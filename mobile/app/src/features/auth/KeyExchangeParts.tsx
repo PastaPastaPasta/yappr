@@ -140,6 +140,37 @@ export function CopyLinkButton({ value }: { value: string }) {
   );
 }
 
+/**
+ * A wallet request, every way at once: the QR code for a wallet on another
+ * device, the button for one on this device, and Copy link. Each wallet
+ * screen shows all three, whichever way the user chose to start.
+ */
+export function WalletRequest({
+  uri,
+  onOpen,
+  openLabel = copy.signin.openWallet,
+  openTestID = 'kx-open-wallet',
+  dimmed,
+  label,
+  testID,
+}: {
+  uri: string;
+  onOpen: () => void;
+  openLabel?: string;
+  openTestID?: string;
+  dimmed?: boolean;
+  label?: string;
+  testID?: string;
+}) {
+  return (
+    <View className="gap-3">
+      <QrCard value={uri} dimmed={dimmed} label={label} testID={testID} />
+      <Button label={openLabel} size="block" onPress={onOpen} testID={openTestID} />
+      <CopyLinkButton value={uri} />
+    </View>
+  );
+}
+
 /** "Waiting for approval… ◌" under the QR code. */
 export function WaitingLine({ label = copy.signin.qrWaiting }: { label?: string }) {
   return (

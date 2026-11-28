@@ -34,7 +34,8 @@ export const copy = {
     nothingOpened:
       'Nothing opened? No wallet app on this device handles Dash links. Scan the QR code with a wallet on another device, or copy the link into your wallet.',
     waiting: 'Waiting for your wallet…',
-    waitingHint: 'Approve the request in your wallet, then come back here.',
+    /** Under a request shown every way at once: the button, the QR code and Copy link. */
+    requestHint: 'Approve the request in your wallet on this device, or scan the code with a wallet on another device.',
     openAgain: 'Open wallet again',
     qrTitle: 'Scan with your Dash wallet',
     qrHint: 'Open your wallet on the other device and scan this code.',
@@ -147,7 +148,6 @@ export const copy = {
     encryptionKey: 'Encrypt your messages',
     continue: 'Continue in wallet',
     qrHint: 'Scan this code with the same wallet to add the keys.',
-    finishing: 'Finishing setup… This can take up to a minute.',
     still: "Still confirming. We'll keep checking.",
     checkNow: 'Check now',
   },

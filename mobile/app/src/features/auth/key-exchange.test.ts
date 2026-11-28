@@ -13,6 +13,7 @@ import {
   continueRegistration,
   currentWalletUri,
   lastKeyExchangeMode,
+  openWallet,
   POLL_MS,
   retry,
   startKeyExchange,
@@ -117,7 +118,6 @@ describe('wallet sign-in', () => {
     });
 
     await startKeyExchange('wallet');
-    await continueRegistration();
 
     expect(loadSignedInAgain).toHaveBeenCalledWith(session);
     expect(phase()).toEqual({ name: 'signed-in', session });
@@ -209,6 +209,21 @@ describe('wallet sign-in', () => {
     for (let i = 0; i < 6; i++) await Promise.resolve();
 
     expect(useKeyExchange.getState().walletOpenFailed).toBe(true);
+  });
+
+  it('clears the failed launch when a later tap opens the wallet', async () => {
+    openURL.mockRejectedValueOnce(new Error('No app'));
+    fakeEngine.method('session.startKeyExchange').mockResolvedValue(request());
+    fakeEngine.method('session.awaitKeyExchange').mockReturnValue(new Promise(() => undefined));
+
+    startKeyExchange('wallet').catch(() => undefined);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(useKeyExchange.getState().walletOpenFailed).toBe(true);
+
+    openWallet();
+    for (let i = 0; i < 2; i++) await Promise.resolve();
+    expect(openURL).toHaveBeenCalledTimes(2);
+    expect(useKeyExchange.getState().walletOpenFailed).toBe(false);
   });
 
   it('reports a request that could not be created', async () => {
@@ -421,22 +436,24 @@ describe('first-login key registration (AUTH-06)', () => {
     ],
   };
 
-  it('waits for "Continue in wallet" on this device, then opens dash-st: and checks', async () => {
+  it('checks at once on this device too, and "Continue in wallet" opens dash-st: without a second check', async () => {
     fakeEngine.method('session.startKeyExchange').mockResolvedValue(request());
     fakeEngine.method('session.awaitKeyExchange').mockResolvedValue(needsRegistration);
-    fakeEngine
-      .method('session.awaitKeyRegistration')
-      .mockResolvedValueOnce({ status: 'pending', requestId: 'r1', expiresAt: request().expiresAt })
-      .mockResolvedValueOnce({ status: 'signed-in', session });
+    const check = deferred<unknown>();
+    fakeEngine.method('session.awaitKeyRegistration').mockReturnValueOnce(check.promise);
 
-    await startKeyExchange('wallet');
-    expect(phase()).toMatchObject({ name: 'registration', uri: 'dash-st:abc?n=d&v=1' });
+    const started = startKeyExchange('wallet');
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    // Shown as a QR code as well, so a wallet on another device may answer before the button is pressed.
+    expect(phase()).toMatchObject({ name: 'registering', uri: 'dash-st:abc?n=d&v=1', slow: false });
     expect(currentWalletUri(useKeyExchange.getState())).toBe('dash-st:abc?n=d&v=1');
 
-    await continueRegistration();
-
+    continueRegistration();
     expect(openURL).toHaveBeenLastCalledWith('dash-st:abc?n=d&v=1');
-    expect(fakeEngine.method('session.awaitKeyRegistration')).toHaveBeenCalledTimes(2);
+    expect(fakeEngine.method('session.awaitKeyRegistration')).toHaveBeenCalledTimes(1);
+
+    check.resolve({ status: 'signed-in', session });
+    await started;
     expect(phase()).toEqual({ name: 'signed-in', session });
   });
 
@@ -482,7 +499,6 @@ describe('first-login key registration (AUTH-06)', () => {
       .mockResolvedValueOnce({ status: 'signed-in', session });
 
     await startKeyExchange('wallet');
-    await continueRegistration();
     expect(phase()).toMatchObject({ name: 'error', retry: 'registration' });
 
     await retry();

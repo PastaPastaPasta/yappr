@@ -16,19 +16,17 @@ import {
   pollNow,
   resetAppConnect,
   startAppConnect,
-  switchToQr,
   useAppConnect,
 } from '~/features/auth/app-connect';
 import { useAccounts } from '~/features/auth/accounts';
 import { copy } from '~/features/auth/copy';
 import {
-  CopyLinkButton,
   DevWalletUri,
   KeepAwake,
-  QrCard,
   StatusBlock,
   useForegroundRepoll,
   WaitingLine,
+  WalletRequest,
 } from '~/features/auth/KeyExchangeParts';
 import { links, openInApp } from '~/features/auth/onboarding';
 import { useCloseSignIn } from '~/features/auth/navigation';
@@ -74,8 +72,9 @@ function AccountCard({ candidate, testID }: { candidate: AppConnectCandidateDTO;
 
 /**
  * Wallet sign-in on App Connect builds (UX_SPEC §4.3/§4.4 states; web's App
- * Connect panel): the request opens the wallet on this device (`mode=wallet`)
- * or shows as a QR code for a wallet on another device (`mode=qr`). Each
+ * Connect panel): the request opens the wallet on this device at once
+ * (`mode=wallet`) or waits to be scanned (`mode=qr`); either way it shows as
+ * a QR code, an "Open wallet" button and Copy link. Each
  * answer is verified on chain, then the user says which account is theirs
  * before anything is stored. `renew=1` renews the signed-in account: only it
  * may answer, and it is accepted without asking. No countdown is ever shown.
@@ -136,6 +135,8 @@ export default function ConnectScreen() {
 
   let body: ReactNode;
   let footer: ReactNode = null;
+  // Only the screen showing the request is top-aligned; every status block is centered.
+  let showsRequest = false;
   const uri = flowUri(flow);
   const tryAgain = <Button label={copy.signin.tryAgain} size="block" onPress={startOver} testID="kx-try-again" />;
 
@@ -202,49 +203,46 @@ export default function ConnectScreen() {
         testID="ac-not-me"
       />
     );
-  } else if (mode === 'qr') {
+  } else {
+    // Either way in, the request shows every way at once: the QR code, "Open wallet" and Copy link.
+    showsRequest = true;
+    const qr = mode === 'qr';
+    const qrTitle = renew ? copy.renew.title : copy.signin.qrTitle;
+    const title = qr ? qrTitle : copy.signin.waiting;
     body = (
-      <>
+      <View className="gap-4" testID={walletOpenFailed ? 'kx-nothing-opened' : 'kx-waiting'}>
         <View className="gap-2">
           <Text variant="titleLarge" tone="emphasis" accessibilityRole="header">
-            {renew ? copy.renew.title : copy.signin.qrTitle}
+            {title}
           </Text>
           <Text variant="body" tone="secondary">
-            {copy.signin.qrHint}
+            {qr ? copy.signin.qrHint : copy.signin.requestHint}
           </Text>
         </View>
         {rejected ? <Notice text={copy.connect.newCode} /> : null}
-        {uri ? <QrCard value={uri} testID="kx-qr" /> : null}
-        {uri ? <CopyLinkButton value={uri} /> : null}
+        {walletOpenFailed ? (
+          <View className={cn('rounded-xl p-4', tw.bgMuted)}>
+            <Text variant="subhead" tone="secondary">
+              {copy.signin.nothingOpened}
+            </Text>
+          </View>
+        ) : null}
+        {uri ? (
+          <WalletRequest
+            uri={uri}
+            onOpen={openWallet}
+            openLabel={qr ? copy.signin.openWallet : copy.signin.openAgain}
+            openTestID={qr ? 'kx-open-wallet' : 'kx-open-again'}
+            testID="kx-qr"
+          />
+        ) : null}
         <WaitingLine />
         <KeepAwake />
-      </>
-    );
-  } else {
-    body = walletOpenFailed ? (
-      <StatusBlock tone="waiting" title={copy.signin.waiting} testID="kx-nothing-opened">
-        <View className={cn('mt-2 rounded-xl p-4', tw.bgMuted)}>
-          <Text variant="subhead" tone="secondary">
-            {copy.signin.nothingOpened}
-          </Text>
-        </View>
-      </StatusBlock>
-    ) : (
-      <StatusBlock tone="waiting" title={copy.signin.waiting} body={copy.signin.waitingHint} testID="kx-waiting">
-        {rejected ? <Notice text={copy.connect.newCode} /> : null}
-      </StatusBlock>
+      </View>
     );
     footer = walletOpenFailed ? (
-      <>
-        <Button label={copy.signin.otherDevice} size="block" onPress={switchToQr} testID="kx-other-device" />
-        <Button label={copy.signin.getWallet} variant="outline" size="block" onPress={() => openInApp(links.getWallet)} />
-      </>
-    ) : (
-      <>
-        <Button label={copy.signin.openAgain} variant="outline" size="block" onPress={openWallet} testID="kx-open-again" />
-        <Button label={copy.signin.otherDevice} variant="ghost" size="block" onPress={switchToQr} testID="kx-other-device" />
-      </>
-    );
+      <Button label={copy.signin.getWallet} variant="outline" size="block" onPress={() => openInApp(links.getWallet)} />
+    ) : null;
   }
 
   return (
@@ -257,7 +255,7 @@ export default function ConnectScreen() {
           headerLeft: first ? () => <HeaderClose onPress={cancel} /> : undefined,
         }}
       />
-      <SignInBody center={mode !== 'qr' || step.name !== 'flow'} footer={footer} testID="sign-in-connect">
+      <SignInBody center={!showsRequest} footer={footer} testID="sign-in-connect">
         {body}
         <DevWalletUri uri={step.name === 'flow' ? uri : null} />
       </SignInBody>

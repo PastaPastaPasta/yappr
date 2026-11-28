@@ -14,10 +14,13 @@ import {
 } from '~/features/auth/key-exchange';
 import {
   DevWalletUri,
+  KeepAwake,
   StatusBlock,
   useCancelOnBack,
   useForegroundRepoll,
   useSignedInHandoff,
+  WaitingLine,
+  WalletRequest,
 } from '~/features/auth/KeyExchangeParts';
 import { links, openInApp } from '~/features/auth/onboarding';
 import { useCloseSignIn } from '~/features/auth/navigation';
@@ -29,7 +32,9 @@ import { tw } from '~/ui/tokens';
 
 /**
  * UX_SPEC §4.3: waiting for the wallet on this device (AUTH-03, AUTH-05,
- * AUTH-07). No countdown: a poll run that ends quietly becomes "Check again".
+ * AUTH-07). The request also shows as a QR code and Copy link, for a wallet
+ * on another device. No countdown: a poll run that ends quietly becomes
+ * "Check again".
  */
 export default function WalletSignInScreen() {
   const { resume } = useLocalSearchParams<{ resume?: string }>();
@@ -47,7 +52,7 @@ export default function WalletSignInScreen() {
   }, [resume]);
 
   // First login: the key registration step is its own screen.
-  const needsRegistration = phase.name === 'registration' || phase.name === 'registering';
+  const needsRegistration = phase.name === 'registering';
   useEffect(() => {
     if (needsRegistration) router.replace('/sign-in/register');
   }, [needsRegistration]);
@@ -55,11 +60,6 @@ export default function WalletSignInScreen() {
   const cancel = () => {
     cancelKeyExchange();
     close();
-  };
-
-  const showQr = () => {
-    useKeyExchange.setState({ mode: 'qr' });
-    router.replace('/sign-in/qr');
   };
 
   let body;
@@ -70,41 +70,42 @@ export default function WalletSignInScreen() {
       body = <StatusBlock tone="waiting" title={copy.signin.starting} />;
       break;
     case 'waiting':
-      body = walletOpenFailed ? (
-        <StatusBlock tone="waiting" title={copy.signin.waiting} testID="kx-nothing-opened">
-          <View className={cn('mt-2 rounded-xl p-4', tw.bgMuted)}>
-            <Text variant="subhead" tone="secondary">
-              {copy.signin.nothingOpened}
+      body = (
+        <View className="gap-4" testID={walletOpenFailed ? 'kx-nothing-opened' : 'kx-waiting'}>
+          <View className="gap-2">
+            <Text variant="titleLarge" tone="emphasis" accessibilityRole="header">
+              {copy.signin.waiting}
+            </Text>
+            <Text variant="body" tone="secondary">
+              {copy.signin.requestHint}
             </Text>
           </View>
-        </StatusBlock>
-      ) : (
-        <StatusBlock
-          tone="waiting"
-          title={copy.signin.waiting}
-          body={copy.signin.waitingHint}
-          testID="kx-waiting"
-        />
+          {walletOpenFailed ? (
+            <View className={cn('rounded-xl p-4', tw.bgMuted)}>
+              <Text variant="subhead" tone="secondary">
+                {copy.signin.nothingOpened}
+              </Text>
+            </View>
+          ) : null}
+          <WalletRequest
+            uri={phase.request.uri}
+            onOpen={openWallet}
+            openLabel={copy.signin.openAgain}
+            openTestID="kx-open-again"
+            testID="kx-qr"
+          />
+          <WaitingLine />
+          <KeepAwake />
+        </View>
       );
       footer = walletOpenFailed ? (
-        <>
-          <Button label={copy.signin.otherDevice} size="block" onPress={showQr} testID="kx-other-device" />
-          <Button
-            label={copy.signin.getWallet}
-            variant="outline"
-            size="block"
-            onPress={() => openInApp(links.getWallet)}
-          />
-        </>
-      ) : (
         <Button
-          label={copy.signin.openAgain}
+          label={copy.signin.getWallet}
           variant="outline"
           size="block"
-          onPress={openWallet}
-          testID="kx-open-again"
+          onPress={() => openInApp(links.getWallet)}
         />
-      );
+      ) : null;
       break;
     case 'no-response':
       body = (
@@ -160,7 +161,7 @@ export default function WalletSignInScreen() {
           headerLeft: () => <HeaderClose onPress={cancel} />,
         }}
       />
-      <SignInBody center footer={footer} testID="sign-in-wallet">
+      <SignInBody center={phase.name !== 'waiting'} footer={footer} testID="sign-in-wallet">
         {body}
         <DevWalletUri uri={currentWalletUri(state)} />
       </SignInBody>

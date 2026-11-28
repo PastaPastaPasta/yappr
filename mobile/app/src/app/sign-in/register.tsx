@@ -1,5 +1,6 @@
 import type { KeyToRegister } from '@engine/api';
 import { router, Stack } from 'expo-router';
+import { useState } from 'react';
 import { View } from 'react-native';
 import { ChatBubbleLeftRightIcon, LockClosedIcon } from 'react-native-heroicons/outline';
 
@@ -12,21 +13,19 @@ import {
   useKeyExchange,
 } from '~/features/auth/key-exchange';
 import {
-  CopyLinkButton,
   DevWalletUri,
   KeepAwake,
-  QrCard,
   StatusBlock,
   useCancelOnBack,
   useForegroundRepoll,
   useSignedInHandoff,
   WaitingLine,
+  WalletRequest,
 } from '~/features/auth/KeyExchangeParts';
 import { useCloseSignIn } from '~/features/auth/navigation';
 import { HeaderClose, SignInBody } from '~/features/auth/SignInChrome';
 import { cn } from '~/lib-allowlist';
 import { Button } from '~/ui/Button';
-import { Spinner } from '~/ui/Spinner';
 import { Text } from '~/ui/Text';
 import { tw, useColors } from '~/ui/tokens';
 
@@ -67,10 +66,11 @@ export default function RegisterKeysScreen() {
     close();
   };
 
-  const registration = phase.name === 'registration' || phase.name === 'registering' ? phase : null;
-  const confirming = phase.name === 'registering';
-  const slow = phase.name === 'registering' && phase.slow;
+  const registration = phase.name === 'registering' ? phase : null;
   const qr = mode === 'qr';
+  // On this device nothing is signed until "Continue in wallet": only then can the check be slow.
+  const [opened, setOpened] = useState(false);
+  const slow = (registration?.slow ?? false) && (qr || opened);
 
   let content;
   let footer;
@@ -103,59 +103,38 @@ export default function RegisterKeysScreen() {
           </Text>
         </View>
         <KeyList keys={registration.keys} />
-        {qr ? (
-          <>
-            <Text variant="subhead" tone="secondary" className="text-center">
-              {copy.keyreg.qrHint}
-            </Text>
-            <QrCard value={registration.uri} testID="kx-register-qr" />
-            <CopyLinkButton value={registration.uri} />
-            <WaitingLine label={slow ? copy.keyreg.still : copy.signin.qrWaiting} />
-          </>
-        ) : null}
-        {!qr && walletOpenFailed ? (
-          <View className={cn('gap-3 rounded-xl p-4', tw.bgMuted)} testID="kx-nothing-opened">
+        <Text variant="subhead" tone="secondary" className="text-center">
+          {copy.keyreg.qrHint}
+        </Text>
+        {walletOpenFailed ? (
+          <View className={cn('rounded-xl p-4', tw.bgMuted)} testID="kx-nothing-opened">
             <Text variant="subhead" tone="secondary">
               {copy.signin.nothingOpened}
             </Text>
-            <Button
-              label={copy.signin.otherDevice}
-              variant="outline"
-              size="block"
-              onPress={() => useKeyExchange.setState({ mode: 'qr', walletOpenFailed: false })}
-            />
           </View>
         ) : null}
-        {!qr && confirming ? (
-          <View className="flex-row items-center gap-3 pt-2" accessibilityLiveRegion="polite" testID="kx-finishing">
-            <Spinner size="sm" />
-            <Text variant="subhead" tone="secondary" className="flex-1">
-              {slow ? copy.keyreg.still : copy.keyreg.finishing}
-            </Text>
-          </View>
-        ) : null}
+        <WalletRequest
+          uri={registration.uri}
+          onOpen={() => {
+            setOpened(true);
+            continueRegistration();
+          }}
+          openLabel={copy.keyreg.continue}
+          openTestID="kx-continue-in-wallet"
+          testID="kx-register-qr"
+        />
+        <WaitingLine label={slow ? copy.keyreg.still : copy.signin.qrWaiting} />
       </>
     );
     if (slow) {
       footer = (
         <Button
           label={copy.keyreg.checkNow}
-          variant={qr ? 'outline' : 'primary'}
+          variant="outline"
           size="block"
           testID="kx-check-now"
           onPress={() => {
             checkRegistrationNow().catch(() => undefined);
-          }}
-        />
-      );
-    } else if (!qr && !confirming) {
-      footer = (
-        <Button
-          label={copy.keyreg.continue}
-          size="block"
-          testID="kx-continue-in-wallet"
-          onPress={() => {
-            continueRegistration().catch(() => undefined);
           }}
         />
       );
@@ -175,7 +154,7 @@ export default function RegisterKeysScreen() {
           headerLeft: () => <HeaderClose onPress={cancel} />,
         }}
       />
-      {qr ? <KeepAwake /> : null}
+      {registration ? <KeepAwake /> : null}
       <SignInBody footer={footer} testID="sign-in-register">
         {content}
         <DevWalletUri uri={registration?.uri ?? null} />
