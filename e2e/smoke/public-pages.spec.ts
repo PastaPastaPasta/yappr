@@ -111,6 +111,7 @@ test('login page shows the login affordance', async ({ page }) => {
   // machine), with copy-the-link as the manual fallback.
   const openWallet = dialog.getByRole('link', { name: 'Open in wallet app' })
   await expect(openWallet).toHaveAttribute('href', /^dash-key:/)
+  await expect(dialog.getByRole('img', { name: 'QR code to scan with your Dash wallet' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Copy link' })).toBeVisible()
   await expect(dialog.getByText(/Nothing opened\?/)).toHaveCount(0)
 

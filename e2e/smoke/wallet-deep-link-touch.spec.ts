@@ -1,16 +1,16 @@
 /**
- * Touch-device layout of the wallet QR (KeyExchangeQR). On a coarse pointer the
- * "Open in wallet app" deep link is the primary action and Copy link stays out
- * of the way, until a launch attempt suggests no wallet handled the link. A
- * phone cannot scan its own screen, so Copy link must then come back as the
- * same-device fallback. Read-only: generating the request writes nothing.
+ * Touch-device layout of the wallet QR (KeyExchangeQR). A phone shows the QR
+ * code, the "Open in wallet app" deep link and Copy link together, as a desktop
+ * does: the user may be signing in through a wallet on another phone. A launch
+ * attempt adds the "Nothing opened?" hint. Read-only: generating the request
+ * writes nothing.
  */
 import { expect, test } from '@playwright/test'
 import { appUrl, isAppConnectBuild } from '../fixtures/app'
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
-test('touch login reveals Copy link after an attempted wallet launch', async ({ page }) => {
+test('touch login shows the QR code, the wallet link and Copy link together', async ({ page }) => {
   test.skip(!isAppConnectBuild(), 'wallet sign-in is offered on App Connect builds only')
   await page.goto(appUrl('/login/'))
 
@@ -19,7 +19,8 @@ test('touch login reveals Copy link after an attempted wallet launch', async ({ 
   const openWallet = dialog.getByRole('link', { name: 'Open in wallet app' })
   await expect(openWallet).toHaveAttribute('href', /^dash-key:/)
   await expect(dialog.getByText('Open in a wallet on this device')).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Copy link' })).toHaveCount(0)
+  await expect(dialog.getByRole('img', { name: 'QR code to scan with your Dash wallet' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Copy link' })).toBeVisible()
 
   // No wallet is registered for dash-key: in the test browser. Keep the page
   // from navigating to the custom scheme while the app still sees the click.
@@ -38,5 +39,6 @@ test('touch login reveals Copy link after an attempted wallet launch', async ({ 
   await openWallet.tap()
 
   await expect(dialog.getByText(/Nothing opened\?/)).toBeVisible()
+  await expect(dialog.getByRole('img', { name: 'QR code to scan with your Dash wallet' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Copy link' })).toBeVisible()
 })
