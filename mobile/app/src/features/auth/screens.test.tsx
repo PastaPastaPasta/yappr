@@ -9,6 +9,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import SignInScreen from '~/app/sign-in/index';
 import KeySignInScreen from '~/app/sign-in/key';
 import RegisterKeysScreen from '~/app/sign-in/register';
+import WalletSignInScreen from '~/app/sign-in/wallet';
 import TermsGateScreen from '~/app/terms-gate';
 import { useSessionStore } from '~/data/session';
 import { markSessionExpired, useExpiredSessions } from '~/data/session-expiry';
@@ -357,6 +358,47 @@ describe('sign-in methods (AUTH-03, AUTH-05)', () => {
     await act(async () => {});
     fireEvent.press(screen.getByTestId('sign-in-other-device'));
     expect(router.push).not.toHaveBeenCalled();
+  });
+});
+
+describe('wallet requests show the QR code, the button and Copy link together', () => {
+  const pending = { requestId: 'r1', uri: 'dash-key:r1', expiresAt: new Date(Date.now() + 600_000) };
+  beforeEach(() => jest.spyOn(Linking, 'openURL').mockResolvedValue(true));
+  afterEach(() => jest.mocked(Linking.openURL).mockRestore());
+
+  it('the wallet sign-in on this device also shows the QR code and Copy link', () => {
+    useKeyExchange.setState({ mode: 'wallet', phase: { name: 'waiting', request: pending }, request: pending });
+    render(<WalletSignInScreen />);
+    expect(screen.getByTestId('kx-qr')).toBeTruthy();
+    expect(screen.getByTestId('kx-copy-link')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('kx-open-again'));
+    expect(Linking.openURL).toHaveBeenCalledWith('dash-key:r1');
+  });
+
+  it.each(['wallet', 'qr'] as const)('the key registration shows all three in %s mode', (mode) => {
+    useKeyExchange.setState({
+      mode,
+      phase: { name: 'registering', request: pending, uri: 'dash-st:r1', keys: [], slow: false },
+      request: pending,
+    });
+    render(<RegisterKeysScreen />);
+    expect(screen.getByTestId('kx-register-qr')).toBeTruthy();
+    expect(screen.getByTestId('kx-copy-link')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('kx-continue-in-wallet'));
+    expect(Linking.openURL).toHaveBeenCalledWith('dash-st:r1');
+  });
+
+  it('on this device says "Still confirming" only once "Continue in wallet" was pressed', () => {
+    fakeEngine.method('session.awaitKeyRegistration').mockReturnValue(new Promise(() => undefined));
+    useKeyExchange.setState({
+      mode: 'wallet',
+      phase: { name: 'registering', request: pending, uri: 'dash-st:r1', keys: [], slow: true },
+      request: pending,
+    });
+    render(<RegisterKeysScreen />);
+    expect(screen.queryByTestId('kx-check-now')).toBeNull();
+    fireEvent.press(screen.getByTestId('kx-continue-in-wallet'));
+    expect(screen.getByTestId('kx-check-now')).toBeTruthy();
   });
 });
 

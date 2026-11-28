@@ -754,21 +754,23 @@ Each screen lists: route, stories, layout from top to bottom, states, interactio
 ### 4.3 Waiting for the wallet (same device)
 
 - **Stories** AUTH-03, AUTH-06, AUTH-07.
+- **Every wallet request shows the QR code, the open-in-wallet button and Copy link together** (owner, 2026-11-28: "Always qr, always button"). This covers sign-in, renewal, key registration and messaging setup. "Open wallet" (4.2) and "Use a wallet on another device" choose only whether the wallet opens at once. Both reach the same request, shown every way.
 
 ```
 ┌─────────────────────────────────┐
 │ Cancel                          │
-│                                 │
-│           ( ◈ )                 │  64 wallet glyph, pulse
-│                                 │
-│    Waiting for your wallet…     │  headline
-│  Approve the request in your    │  subhead, secondary
-│  wallet, then come back here.   │
-│                                 │
+│  Waiting for your wallet…       │  title
+│  Approve it in your wallet on   │  body, secondary
+│  this device, or scan the code  │
+│  with a wallet on another one.  │
+│     ┌─────────────────────┐     │
+│     │ ▓▓ ▓ ▓▓▓  ▓ ▓▓ ▓▓▓ │     │  QR as 4.4
+│     └─────────────────────┘     │
 │  ┌───────────────────────────┐  │
-│  │     Open wallet again     │  │  outline block
+│  │     Open wallet again     │  │  primary block
 │  └───────────────────────────┘  │
-│                                 │
+│        [ Copy link ]            │  secondary sm → "Copied"
+│  Waiting for approval…  ◌       │
 └─────────────────────────────────┘
 ```
 
@@ -790,12 +792,15 @@ Each screen lists: route, stories, layout from top to bottom, states, interactio
 │     │ ▓  QR  ▓▓ ▓  ▓ ▓   │     │  zone, even in dark mode
 │     │ ▓▓▓ ▓ ▓  ▓▓▓ ▓ ▓▓▓ │     │
 │     └─────────────────────┘     │
+│  ┌───────────────────────────┐  │
+│  │        Open wallet        │  │  primary block, for a wallet here
+│  └───────────────────────────┘  │
 │        [ Copy link ]            │  secondary sm → "Copied"
 │  Waiting for approval…  ◌       │  caption + small spinner
 └─────────────────────────────────┘
 ```
 
-- Keeps the screen awake while visible. States as 4.3.
+- Keeps the screen awake while visible, as 4.3 does. States as 4.3.
 - Reopened as the flow's first screen (a relaunch resuming a waiting request, AUTH-03), it has the sign-in modal's "Cancel" (iOS) / close × (Android) in place of Back, as 4.3 does; it closes the flow as the swipe-down does, and an abandoned "Add account" goes back to the previous account.
 
 ### 4.5 First-time key registration
@@ -810,13 +815,18 @@ Each screen lists: route, stories, layout from top to bottom, states, interactio
 │  Keys to be added:              │  subhead.strong
 │  • Sign posts and likes         │  one row per key purpose
 │  • Encrypt your messages        │
+│  Scan this code with the same   │
+│  wallet to add the keys.        │
+│     [ QR code, as 4.4 ]         │
 │  ┌───────────────────────────┐  │
 │  │    Continue in wallet     │  │  primary block
 │  └───────────────────────────┘  │
+│        [ Copy link ]            │
+│  Waiting for approval…  ◌       │
 └─────────────────────────────────┘
 ```
 
-- After the wallet returns: spinner + "Finishing setup… This can take up to a minute."; after 60 s "Still confirming. We'll keep checking." with "Check now".
+- The check starts when the screen appears, whichever device answers. Once the user has acted (scanned, in QR mode, or tapped "Continue in wallet"), after 60 s "Still confirming. We'll keep checking." with "Check now".
 
 ### 4.6 Private key entry
 
@@ -1420,7 +1430,7 @@ Each screen lists: route, stories, layout from top to bottom, states, interactio
 ### 4.38 Unlock messages sheet
 
 - Bottom sheet (large detent). First "Unlocking your messages…" with a spinner (the automatic recovery). On success the sheet closes onto the inbox with the toast "Messages unlocked", with no "recovered" step. If recovery can't work, the manual form: title "Unlock your messages", body `dm.unlock.body`, one secure field (placeholder "Paste your encryption key"), error line, "Unlock" (primary block); success is the same "Messages unlocked". The key's formats are named only in the error for text that is not a key (`dm.unlock.invalid`); a key that is one but not this account's reads `dm.unlock.mismatch`. Sentence case, no "!".
-- App Connect builds, an account with no messaging key yet (signed up before first login added one): title "Set up messaging", body `dm.setup`, "Continue in wallet" (primary block, opens the wallet's approval) and "Use a wallet on another device" (outline block, shows the approval as a QR code with "Copy link"). Then "Waiting for your wallet…" with "Check now" (and "Open wallet again" on this device); the app checks every 5 s and on return from the wallet, and closes with "Messages unlocked" once the key lands. No wallet app on the device shows the QR code instead.
+- App Connect builds, an account with no messaging key yet (signed up before first login added one): title "Set up messaging", body `dm.setup`, "Continue in wallet" (primary block, opens the wallet's approval) and "Use a wallet on another device" (outline block). Either way the approval then shows as a QR code with "Open wallet" and "Copy link" (4.3), then "Waiting for your wallet…" with "Check now"; "Continue in wallet" also opens the wallet at once. The app checks every 5 s and on return from the wallet, and closes with "Messages unlocked" once the key lands. When no wallet app on the device opens the link, `signin.nothingOpened` shows above the QR code.
 
 ### 4.39 Report sheet and block sheet
 
@@ -1456,7 +1466,7 @@ Sentence case everywhere except the network chip, and "Sign in", never "Log in".
 | signin.getWallet | Get a Dash wallet |
 | signin.nothingOpened | Nothing opened? No wallet app on this device handles Dash links. Scan the QR code with a wallet on another device, or copy the link into your wallet. **(web)** |
 | signin.waiting | Waiting for your wallet… |
-| signin.waitingHint | Approve the request in your wallet, then come back here. |
+| signin.requestHint | Approve the request in your wallet on this device, or scan the code with a wallet on another device. |
 | signin.openAgain | Open wallet again |
 | signin.qrTitle | Scan with your Dash wallet |
 | signin.qrHint | Open your wallet on the other device and scan this code. |
@@ -1476,7 +1486,6 @@ Sentence case everywhere except the network chip, and "Sign in", never "Log in".
 | keyreg.body | Yappr needs to add keys to your identity. Your wallet signs this once. (legacy builds only) |
 | keyreg.list | Keys to be added: **(web)** |
 | keyreg.continue | Continue in wallet |
-| keyreg.finishing | Finishing setup… This can take up to a minute. |
 | keyreg.still | Still confirming. We'll keep checking. |
 | keyreg.checkNow | Check now |
 | key.title | Sign in with a private key |
@@ -1793,7 +1802,7 @@ A like, repost, bookmark or reply on a post this device just made and has not se
 | dm.unlock.placeholder | Paste your encryption key |
 | dm.unlock.done | Messages unlocked |
 | dm.setup | Set up messaging / Approve one request in your Dash wallet to start sending and reading private messages. You only do this once. / Continue in wallet / Use a wallet on another device |
-| dm.setup.waiting | Approve the request in your wallet, then come back here. / Scan this code with the wallet you sign in with. / Waiting for your wallet… / Check now / Open wallet again |
+| dm.setup.waiting | Approve the request in your wallet on this device, or scan the code with the wallet you sign in with. / Open wallet / Waiting for your wallet… / Check now |
 | dm.unlock.invalid | That doesn't look like an encryption key. It's a WIF or 64-character hex key from yap.pr. |
 | dm.unlock.mismatch | That isn't the encryption key for this account's messages. (another account's key, another of this account's keys, or another network's) |
 | dm.thread.empty | No messages yet. Start the conversation! **(web)** |

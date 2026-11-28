@@ -100,8 +100,8 @@ export function openWallet(): void {
   }
   installedCarriers()
     .then((installed) => {
-      // Cancelled, replaced by a new request, or switched to the QR code while the schemes were asked about: open nothing.
-      if (get().flow !== flow || get().mode !== 'wallet') return;
+      // Cancelled or replaced by a new request while the schemes were asked about: open nothing.
+      if (get().flow !== flow) return;
       openLink(pickWalletUri(options, installed) ?? uri, failed);
     })
     .catch(() => undefined);
@@ -238,12 +238,6 @@ export async function startAppConnect(
     appendLog('warn', 'host', `Starting the wallet sign-in failed: ${errorMessage(error)}`);
     set({ step: { name: 'error', title: copy.signin.createFailedTitle, message: copy.signin.createFailedBody } });
   }
-}
-
-/** Shows the request as a QR code instead (the wallet is on another device), keeping the same request. */
-export function switchToQr(): void {
-  syncStorage.setItem(MODE_KEY, 'qr');
-  set({ mode: 'qr', walletOpenFailed: false });
 }
 
 /** Poll now: the app came back to the foreground, or the wallet's return link named the request. */

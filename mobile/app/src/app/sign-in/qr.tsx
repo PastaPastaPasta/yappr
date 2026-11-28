@@ -3,29 +3,35 @@ import { useEffect } from 'react';
 import { View } from 'react-native';
 
 import { copy } from '~/features/auth/copy';
-import { cancelKeyExchange, checkAgain, retry, startKeyExchange, useKeyExchange } from '~/features/auth/key-exchange';
+import { cancelKeyExchange, checkAgain, openWallet, retry, startKeyExchange, useKeyExchange } from '~/features/auth/key-exchange';
 import {
-  CopyLinkButton,
   DevWalletUri,
   KeepAwake,
-  QrCard,
   StatusBlock,
   useCancelOnBack,
   useForegroundRepoll,
   useSignedInHandoff,
   WaitingLine,
+  WalletRequest,
 } from '~/features/auth/KeyExchangeParts';
+import { links, openInApp } from '~/features/auth/onboarding';
 import { useCloseSignIn } from '~/features/auth/navigation';
 import { HeaderClose, SignInBody } from '~/features/auth/SignInChrome';
+import { cn } from '~/lib-allowlist';
 import { Button } from '~/ui/Button';
 import { Spinner } from '~/ui/Spinner';
 import { Text } from '~/ui/Text';
+import { tw } from '~/ui/tokens';
 
-/** UX_SPEC §4.4: the request as a QR code for a wallet on another device (AUTH-04). */
+/**
+ * UX_SPEC §4.4: the request as a QR code for a wallet on another device
+ * (AUTH-04), with "Open wallet" and Copy link for one on this device.
+ */
 export default function QrSignInScreen() {
   const { resume } = useLocalSearchParams<{ resume?: string }>();
   const phase = useKeyExchange((s) => s.phase);
   const request = useKeyExchange((s) => s.request);
+  const walletOpenFailed = useKeyExchange((s) => s.walletOpenFailed);
   useForegroundRepoll();
   useSignedInHandoff();
   useCancelOnBack();
@@ -43,7 +49,7 @@ export default function QrSignInScreen() {
     else useKeyExchange.setState({ mode: 'qr' });
   }, [resume]);
 
-  const needsRegistration = phase.name === 'registration' || phase.name === 'registering';
+  const needsRegistration = phase.name === 'registering';
   useEffect(() => {
     if (needsRegistration) router.replace('/sign-in/register');
   }, [needsRegistration]);
@@ -54,6 +60,11 @@ export default function QrSignInScreen() {
   switch (phase.name) {
     case 'waiting':
       status = <WaitingLine />;
+      if (walletOpenFailed) {
+        footer = (
+          <Button label={copy.signin.getWallet} variant="outline" size="block" onPress={() => openInApp(links.getWallet)} />
+        );
+      }
       break;
     case 'no-response':
       status = (
@@ -110,14 +121,20 @@ export default function QrSignInScreen() {
             {copy.signin.qrHint}
           </Text>
         </View>
+        {walletOpenFailed ? (
+          <View className={cn('rounded-xl p-4', tw.bgMuted)} testID="kx-nothing-opened">
+            <Text variant="subhead" tone="secondary">
+              {copy.signin.nothingOpened}
+            </Text>
+          </View>
+        ) : null}
         {uri && phase.name !== 'starting' ? (
-          <QrCard value={uri} dimmed={phase.name === 'no-response'} testID="kx-qr" />
+          <WalletRequest uri={uri} onOpen={openWallet} dimmed={phase.name === 'no-response'} testID="kx-qr" />
         ) : (
           <View className="h-[274px] items-center justify-center">
             <Spinner />
           </View>
         )}
-        {uri ? <CopyLinkButton value={uri} /> : null}
         {status}
       </>
     );

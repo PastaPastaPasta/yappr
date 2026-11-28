@@ -4,7 +4,8 @@ import { AppState, Linking, View } from 'react-native';
 
 import { engine } from '~/engine';
 import { appendLog, errorMessage } from '~/engine/logs';
-import { CopyLinkButton, DevWalletUri, QrCard, WaitingLine } from '~/features/auth/KeyExchangeParts';
+import { copy } from '~/features/auth/copy';
+import { DevWalletUri, WaitingLine, WalletRequest } from '~/features/auth/KeyExchangeParts';
 import { Button } from '~/ui/Button';
 import { Text } from '~/ui/Text';
 
@@ -16,7 +17,7 @@ const CHECK_MS = 5_000;
 const CHECK_FOR_MS = 10 * 60_000;
 const SETUP_FAILED = "Couldn't set up messaging. Try again.";
 
-type Approval = { uri: string; qr: boolean };
+type Approval = { uri: string; openFailed: boolean };
 
 /**
  * "Set up messaging" for an account with no messaging key yet (App Connect
@@ -51,8 +52,8 @@ export function MessagingSetup({
   const openWallet = useCallback((uri: string) => {
     Linking.openURL(uri).catch((e: unknown) => {
       appendLog('info', 'host', `No app opened the wallet link: ${errorMessage(e)}`);
-      // No wallet on this device: the code, for one on another.
-      setApproval({ uri, qr: true });
+      // No wallet on this device: say so; the code is already there for one on another.
+      setApproval({ uri, openFailed: true });
     });
   }, []);
 
@@ -100,7 +101,7 @@ export function MessagingSetup({
         if (!alive.current) return;
         if (result.unlocked) onUnlocked();
         else if (result.reason === 'approve-in-wallet') {
-          setApproval({ uri: result.uri, qr });
+          setApproval({ uri: result.uri, openFailed: false });
           if (!qr) openWallet(result.uri);
         } else if (result.reason === 'needs-setup') setError(SETUP_FAILED);
         else onLocked(result.reason);
@@ -145,36 +146,34 @@ export function MessagingSetup({
   return (
     <View className="gap-3 pb-2" testID="dm-setup-waiting">
       <Text variant="body" tone="secondary">
-        {approval.qr
-          ? 'Scan this code with the wallet you sign in with.'
-          : 'Approve the request in your wallet, then come back here.'}
+        Approve the request in your wallet on this device, or scan the code with the wallet you sign in with.
       </Text>
-      {approval.qr ? (
-        <>
-          <QrCard value={approval.uri} label="Messaging setup QR code" testID="dm-setup-qr" />
-          <CopyLinkButton value={approval.uri} />
-        </>
+      {approval.openFailed ? (
+        <Text variant="subhead" tone="secondary" testID="dm-setup-nothing-opened">
+          {copy.signin.nothingOpened}
+        </Text>
       ) : null}
+      <WalletRequest
+        uri={approval.uri}
+        onOpen={() => {
+          setApproval({ uri: approval.uri, openFailed: false });
+          openWallet(approval.uri);
+        }}
+        openLabel="Open wallet"
+        openTestID="dm-setup-open"
+        label="Messaging setup QR code"
+        testID="dm-setup-qr"
+      />
       <WaitingLine label="Waiting for your wallet…" />
       {errorLine}
       <Button
         label="Check now"
-        variant={approval.qr ? 'outline' : 'primary'}
+        variant="outline"
         size="block"
         loading={checking}
         onPress={check}
         testID="dm-setup-check"
       />
-      {approval.qr ? null : (
-        <Button
-          label="Open wallet again"
-          variant="outline"
-          size="block"
-          loading={starting}
-          onPress={() => start(false)}
-          testID="dm-setup-open"
-        />
-      )}
       <DevWalletUri uri={approval.uri} />
     </View>
   );

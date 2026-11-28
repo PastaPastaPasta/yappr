@@ -46,7 +46,6 @@ export type KeyExchangePhase =
   | { name: 'waiting'; request: KeyExchangeRequestDTO }
   /** A poll run ended without an answer; `expired` means "Check again" needs a fresh request. */
   | { name: 'no-response'; request: KeyExchangeRequestDTO | null }
-  | { name: 'registration'; request: KeyExchangeRequestDTO; uri: string; keys: KeyToRegister[] }
   | { name: 'registering'; request: KeyExchangeRequestDTO; uri: string; keys: KeyToRegister[]; slow: boolean }
   | { name: 'signed-in'; session: SessionDTO }
   | {
@@ -166,12 +165,8 @@ async function handleStep(
   const registration = { request, uri: step.uri, keys: step.keys };
   // A dash-key: link that did not open says nothing about the dash-st: one.
   set({ walletOpenFailed: false });
-  if (get().mode === 'qr') {
-    // Across devices the wallet scans the registration too: show it and start checking at once.
-    await waitForRegistration(gen, { ...registration, slow: false });
-  } else {
-    set({ phase: { name: 'registration', ...registration } });
-  }
+  // The registration shows as a QR code and a wallet link at once, so start checking now.
+  await waitForRegistration(gen, { ...registration, slow: false });
 }
 
 async function poll(gen: number, request: KeyExchangeRequestDTO, superseded = 0): Promise<void> {
@@ -288,14 +283,12 @@ async function waitForRegistration(
   }
 }
 
-/** "Continue in wallet": open the `dash-st:` key registration, then wait for the keys (AUTH-06). */
-export async function continueRegistration(): Promise<void> {
+/** "Continue in wallet": open the `dash-st:` key registration on this device; the check already runs (AUTH-06). */
+export function continueRegistration(): void {
   const { phase } = get();
-  if (phase.name !== 'registration' && phase.name !== 'registering') return;
-  const gen = next();
+  if (phase.name !== 'registering') return;
   set({ walletOpenFailed: false });
   openLink(phase.uri, () => set({ walletOpenFailed: true }));
-  await waitForRegistration(gen, { request: phase.request, uri: phase.uri, keys: phase.keys, slow: false });
 }
 
 /** "Check now" while the registration confirms, and "Try again" after a check failed. */
@@ -342,7 +335,7 @@ export function takeWalletReturnLink(url: string, initial: boolean): boolean {
 /** Whether a wallet sign-in is waiting on the user's wallet (a wallet-return link should land here). */
 export function keyExchangeInProgress(): boolean {
   const { name } = get().phase;
-  return name === 'waiting' || name === 'no-response' || name === 'registration' || name === 'registering';
+  return name === 'waiting' || name === 'no-response' || name === 'registering';
 }
 
 function abandon(request: KeyExchangeRequestDTO): void {
@@ -368,6 +361,6 @@ export function resetKeyExchange(): void {
 /** The `dash-key:` or `dash-st:` link the wallet should open now, if any. */
 export function currentWalletUri(state: KeyExchangeState): string | null {
   const { phase } = state;
-  if (phase.name === 'registration' || phase.name === 'registering') return phase.uri;
+  if (phase.name === 'registering') return phase.uri;
   return state.request?.uri ?? null;
 }

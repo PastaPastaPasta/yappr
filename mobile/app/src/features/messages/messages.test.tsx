@@ -263,6 +263,10 @@ describe('Messages inbox (DM-01, DM-02)', () => {
       expect(fakeEngine.method('dm.setUpMessaging')).toHaveBeenCalledTimes(1);
       expect(openURL).toHaveBeenCalledWith(URI);
       expect(screen.getByText('Waiting for your wallet…')).toBeTruthy();
+      // The QR code and Copy link show beside the button, for a wallet on another device.
+      expect(screen.getByTestId('dm-setup-qr')).toBeTruthy();
+      expect(screen.getByTestId('dm-setup-open')).toBeTruthy();
+      expect(screen.getByTestId('kx-copy-link')).toBeTruthy();
 
       // Not there yet, or a node one block behind that misses the new key: still waiting.
       fireEvent.press(screen.getByTestId('dm-setup-check'));
@@ -285,8 +289,12 @@ describe('Messages inbox (DM-01, DM-02)', () => {
       fireEvent.press(screen.getByTestId('dm-setup-other-device'));
       await act(async () => {});
       expect(screen.getByTestId('dm-setup-qr')).toBeTruthy();
-      expect(screen.getByText('Scan this code with the wallet you sign in with.')).toBeTruthy();
+      expect(screen.getByTestId('kx-copy-link')).toBeTruthy();
       expect(openURL).not.toHaveBeenCalled();
+      // "Open wallet" is there too, for a wallet on this device.
+      fireEvent.press(screen.getByTestId('dm-setup-open'));
+      await act(async () => {});
+      expect(openURL).toHaveBeenCalledWith(URI);
     });
 
     it('shows the QR code when no wallet on this device opens the request', async () => {
@@ -295,6 +303,7 @@ describe('Messages inbox (DM-01, DM-02)', () => {
       fireEvent.press(screen.getByTestId('dm-setup-wallet'));
       await act(async () => {});
       expect(screen.getByTestId('dm-setup-qr')).toBeTruthy();
+      expect(screen.getByTestId('dm-setup-nothing-opened')).toBeTruthy();
     });
 
     it('sends the account to a wallet sign-in, asking before it signs out, when this sign-in cannot set messaging up', async () => {
