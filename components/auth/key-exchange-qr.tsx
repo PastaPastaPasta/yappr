@@ -22,9 +22,9 @@ interface KeyExchangeQRProps {
  * matters on desktop too: Dash Evo Tool runs on the same machine as the
  * browser, so scanning is a detour. Browsers give no signal when no handler is
  * registered, so a fallback hint appears once the link has been clicked.
- * Copy-to-clipboard is the manual fallback. Desktop always shows it; a touch
- * device shows it only after a launch attempt, because there the deep link
- * normally hands the URI over, and a phone cannot scan its own screen.
+ * Copy-to-clipboard is the manual fallback. The QR code, the deep link and
+ * Copy link always show together, on every device: a desktop may run a wallet
+ * app, and a phone may sign in through a wallet on another phone.
  *
  * Deliberately shows no countdown: the request's lifetime is an internal
  * polling budget, and surfacing it made users wonder what happens at zero.
@@ -89,26 +89,23 @@ export function KeyExchangeQR({ uri, size = 200 }: KeyExchangeQRProps) {
           : 'Open your wallet on this computer, or scan with your phone'}
       </p>
 
-      {/* Copy button: on touch, only once the deep link may have failed */}
-      {(!isTouchDevice || launchAttempted) && (
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-full text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-neutral-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yappr-500"
-        >
-          {copied ? (
-            <>
-              <CheckIcon className="w-4 h-4 text-green-500" />
-              <span className="text-green-600 dark:text-green-400">Copied</span>
-            </>
-          ) : (
-            <>
-              <ClipboardIcon className="w-4 h-4" />
-              <span>Copy link</span>
-            </>
-          )}
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={handleCopy}
+        className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-full text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-neutral-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yappr-500"
+      >
+        {copied ? (
+          <>
+            <CheckIcon className="w-4 h-4 text-green-500" />
+            <span className="text-green-600 dark:text-green-400">Copied</span>
+          </>
+        ) : (
+          <>
+            <ClipboardIcon className="w-4 h-4" />
+            <span>Copy link</span>
+          </>
+        )}
+      </button>
 
       {/* Browsers stay silent when no app handles the scheme, so say what to do */}
       {launchAttempted && (
