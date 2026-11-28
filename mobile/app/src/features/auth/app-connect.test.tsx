@@ -171,6 +171,14 @@ describe('the wallet sign-in on App Connect builds', () => {
     expect(Linking.openURL).toHaveBeenCalledWith(URI);
   });
 
+  it('clears "Nothing opened?" when a later tap opens the wallet', async () => {
+    jest.mocked(Linking.openURL).mockRejectedValueOnce(new Error('No app'));
+    await open({ mode: 'wallet' });
+    expect(useAppConnect.getState().walletOpenFailed).toBe(true);
+    await act(async () => fireEvent.press(screen.getByTestId('kx-open-again')));
+    expect(useAppConnect.getState().walletOpenFailed).toBe(false);
+  });
+
   it('a resumed request (the app was killed in the wallet) does not open the wallet again', async () => {
     await open({ mode: 'wallet', resume: '1' });
     expect(Linking.openURL).not.toHaveBeenCalled();

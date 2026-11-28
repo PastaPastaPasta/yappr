@@ -92,6 +92,7 @@ export function openWallet(): void {
   const flow = get().flow;
   const uri = flowUri(flow);
   if (!uri) return;
+  set({ walletOpenFailed: false });
   const failed = () => set({ walletOpenFailed: true });
   const options = flowCarrierUris(flow);
   if (options.length < 2) {

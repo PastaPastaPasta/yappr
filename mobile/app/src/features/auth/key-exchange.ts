@@ -101,7 +101,9 @@ export function openLink(uri: string, onFail: () => void): void {
 /** Opens the current request in the wallet on this device. */
 export function openWallet(): void {
   const uri = get().request?.uri;
-  if (uri) openLink(uri, () => set({ walletOpenFailed: true }));
+  if (!uri) return;
+  set({ walletOpenFailed: false });
+  openLink(uri, () => set({ walletOpenFailed: true }));
 }
 
 function failed(error: unknown, retry: 'start' | 'poll' | 'registration', registration?: Registration): KeyExchangePhase {

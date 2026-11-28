@@ -13,6 +13,7 @@ import {
   continueRegistration,
   currentWalletUri,
   lastKeyExchangeMode,
+  openWallet,
   POLL_MS,
   retry,
   startKeyExchange,
@@ -208,6 +209,21 @@ describe('wallet sign-in', () => {
     for (let i = 0; i < 6; i++) await Promise.resolve();
 
     expect(useKeyExchange.getState().walletOpenFailed).toBe(true);
+  });
+
+  it('clears the failed launch when a later tap opens the wallet', async () => {
+    openURL.mockRejectedValueOnce(new Error('No app'));
+    fakeEngine.method('session.startKeyExchange').mockResolvedValue(request());
+    fakeEngine.method('session.awaitKeyExchange').mockReturnValue(new Promise(() => undefined));
+
+    startKeyExchange('wallet').catch(() => undefined);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(useKeyExchange.getState().walletOpenFailed).toBe(true);
+
+    openWallet();
+    for (let i = 0; i < 2; i++) await Promise.resolve();
+    expect(openURL).toHaveBeenCalledTimes(2);
+    expect(useKeyExchange.getState().walletOpenFailed).toBe(false);
   });
 
   it('reports a request that could not be created', async () => {
