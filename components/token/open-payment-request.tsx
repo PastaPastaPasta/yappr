@@ -8,7 +8,7 @@ import { cancelWalletRequests, type VoidOutcome } from '@/lib/services/identity-
 import { Button } from '@/components/ui/button'
 
 const OUTCOME_MESSAGES: Record<Exclude<VoidOutcome, 'cancelled'>, string> = {
-  executed: 'Your earlier payment request already went through. Check your balance before paying again.',
+  executed: 'Your earlier payment request was used before it could be cancelled. Check your balance before paying again.',
   unknown: 'Your earlier payment request may have gone through. Check your balance before paying again.',
   open: 'That request couldn’t be cancelled right now. Try again in a moment.',
 }

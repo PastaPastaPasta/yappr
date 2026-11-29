@@ -121,13 +121,14 @@ test.describe('a wallet purchase request left open (#777)', () => {
     await heldBehindEarlierRequest(page)
     await page.getByRole('button', { name: 'Cancel earlier request' }).click()
     await expect(page.getByText('A payment request you started earlier is still open')).toHaveCount(0)
+    await expect(page.getByText('Your earlier request was cancelled. You can pay now.')).toBeVisible()
     await page.getByRole('button', { name: 'Approve in wallet' }).click()
     await expect(waitingForWallet(page)).toBeVisible()
     expect((await paymentState(page)).builds).toHaveLength(2)
   })
 
-  for (const [outcome, message] of [['executed', 'already went through'], ['unknown', 'may have gone through']] as const) {
-    test(`says the earlier request ${message} instead of building another`, async ({ page }) => {
+  for (const [outcome, message] of [['executed', 'was used before it could be cancelled'], ['unknown', 'may have gone through']] as const) {
+    test(`says the earlier request ${message.split(' before')[0]} instead of building another`, async ({ page }) => {
       await heldBehindEarlierRequest(page)
       await setTest(page, { cancelOutcome: outcome })
       await page.getByRole('button', { name: 'Cancel earlier request' }).click()
@@ -215,6 +216,7 @@ test.describe('a wallet tip request left open (#777)', () => {
     await expect(page.getByText('A payment request you started earlier is still open')).toBeVisible()
     await page.getByRole('button', { name: 'Cancel earlier request' }).click()
     await expect(page.getByText('A payment request you started earlier is still open')).toHaveCount(0)
+    await expect(page.getByText('Your earlier request was cancelled. You can pay now.')).toBeVisible()
     await page.getByRole('button', { name: 'Approve in wallet' }).click()
     await expect(waitingForWallet(page)).toBeVisible()
     expect((await paymentState(page)).builds).toHaveLength(2)

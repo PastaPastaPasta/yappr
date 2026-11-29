@@ -148,6 +148,8 @@ export function TipModal() {
   const [transferKey, setTransferKey] = useState('')
   const [state, setState] = useState<ModalState>('input')
   const [error, setError] = useState<string | null>(null)
+  // An earlier wallet request was cancelled in this session: said once, until the next payment starts.
+  const [requestCancelled, setRequestCancelled] = useState(false)
   const [balance, setBalance] = useState<number | null>(null)
   const [loadingBalance, setLoadingBalance] = useState(false)
   const [yappBalance, setYappBalance] = useState<bigint | null>(null)
@@ -256,6 +258,7 @@ export function TipModal() {
       setCanSignLocally(null)
       walletMatchRef.current = null
       shownRequestRef.current = null
+      setRequestCancelled(false)
       walletSessionRef.current++
       usedTransferKeyRef.current = null
     }
@@ -372,6 +375,7 @@ export function TipModal() {
       return
     }
     setState('processing')
+    setRequestCancelled(false)
     setError(null)
     const result = await tipService.sendYappTipLocal(
       user.identityId,
@@ -471,6 +475,7 @@ export function TipModal() {
       return
     }
     const session = ++walletSessionRef.current
+    setRequestCancelled(false)
     setState('walletSign')
     setError(null)
     setWalletUri(null)
@@ -570,6 +575,8 @@ export function TipModal() {
 
     setState('processing')
 
+    setRequestCancelled(false)
+
     const dashAmount = parseFloat(amount)
     const credits = tipService.dashToCredits(dashAmount)
 
@@ -620,11 +627,15 @@ export function TipModal() {
   const paymentRequestCancelled = useCallback(() => {
     shownRequestRef.current = null
     setError(null)
+    setRequestCancelled(true)
+    setState(current => (current === 'error' ? 'confirming' : current))
   }, [])
 
   const errorNotice = error === PAYMENT_PENDING_ERROR && user
     ? <OpenPaymentRequest identityId={user.identityId} onCancelled={paymentRequestCancelled} />
-    : error && <p className="text-red-500 text-sm">{error}</p>
+    : error
+      ? <p className="text-red-500 text-sm">{error}</p>
+      : requestCancelled && <p className="text-green-600 dark:text-green-500 text-sm">Your earlier request was cancelled. You can pay now.</p>
 
   // Handle saving the transfer key for future use
   const handleSaveKey = async () => {

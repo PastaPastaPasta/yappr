@@ -64,7 +64,7 @@ export async function buildUnsignedTokenBatch(
     const { current: rawNonce, value: nonce } = await awaitPaymentNonce(ownerId, YAPPR_CONTRACT_ID, (tip, reservation) => {
       const allocated = allocateNonce(tip, reservation);
       return allocated !== null && nonceAdmissible(tip, allocated) && allocated !== lastAcceptedNonce(tip) ? allocated : null;
-    }, true);
+    });
     logger.debug(`${label}: nonce raw=${rawNonce} using=${nonce}`);
 
     const base = new TokenBaseTransition({

@@ -17,7 +17,10 @@ vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => sdk }))
 vi.mock('@dashevo/evo-sdk', () => ({ Identifier: class { constructor(readonly id: string) {} } }))
 // A no-op that spends a stuck nonce (#777): by default it gets no verdict and consumes nothing.
 const voidNonce = vi.hoisted(() => vi.fn<(ownerId: string, contractId: string, nonce: bigint) => Promise<'voided' | 'taken'>>())
-vi.mock('./nonce-void', () => ({ voidNonce }))
+const VoidNotSentError = vi.hoisted(() => class VoidNotSentError extends Error {
+  constructor(readonly reason: unknown) { super(String(reason)) }
+})
+vi.mock('./nonce-void', () => ({ voidNonce, VoidNotSentError }))
 
 const storage = new Map<string, string>()
 const storageFull = { value: false }
@@ -1036,6 +1039,32 @@ describe('a nonce spent on a no-op (#777)', () => {
       expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'unknown' })
     })
 
+    it('says it may have paid, and never that it was cancelled, when the wallet used its nonce before the click', async () => {
+      sdk.identities.contractNonce.mockResolvedValue(n(101))
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'unknown' })
+      expect(voidNonce).not.toHaveBeenCalled()
+      expect(loadReservation(OWNER, CONTRACT)?.pending).toEqual([])
+    })
+
+    it('says it may have paid when no request is stored any more (another tab settled it)', async () => {
+      sdk.identities.contractNonce.mockResolvedValue(n(101))
+      await settle(settlePendingWrites(OWNER, CONTRACT))
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'unknown' })
+    })
+
+    it('stays open at once, without reading the nonce back, when the no-op could not be sent', async () => {
+      voidNonce.mockRejectedValue(new VoidNotSentError(new Error('no signing key')))
+      sdk.identities.contractNonce.mockClear()
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'open' })
+      expect(sdk.identities.contractNonce).toHaveBeenCalledOnce()
+      // Never sent, so a later "already present" is the wallet's own.
+      voidNonce.mockImplementation(async () => {
+        sdk.identities.contractNonce.mockResolvedValue(n(101))
+        return 'taken'
+      })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'executed' })
+    })
+
     it('drops a request at the far edge of the window behind the tip without sending anything', async () => {
       sdk.identities.contractNonce.mockResolvedValue(n(125) | (BigInt(1) << BigInt(40 + 23)))
       expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'cancelled' })
@@ -1075,6 +1104,25 @@ describe('a nonce spent on a no-op (#777)', () => {
       expect(voidNonce).toHaveBeenCalledWith(OWNER, CONTRACT, n(101))
       expect(write).toHaveBeenCalledOnce()
       expect(loadReservation(OWNER, CONTRACT)?.pending).toEqual([])
+    })
+
+    it('is left alone while a wallet request holds the payment back anyway', async () => {
+      reserveNonce(OWNER, CONTRACT, n(102), n(100), WALLET_TOKEN_SCOPE)
+      vi.setSystemTime(Date.now() + MINUTE)
+      expect(await payment()).toEqual({ ok: false, error: new Error(PAYMENT_PENDING_ERROR) })
+      expect(voidNonce).not.toHaveBeenCalled()
+    })
+
+    it('is left alone by a write to a different target, which goes past it', async () => {
+      const key = `yappr:nonce-reservation:${OWNER}:${CONTRACT}`
+      const stored = JSON.parse(storage.get(key) ?? '{}') as { pending: { scope?: string }[] }
+      for (const entry of stored.pending) entry.scope = 'target-a'
+      storage.set(key, JSON.stringify(stored))
+      vi.setSystemTime(Date.now() + MINUTE)
+      const chosen = vi.fn(async () => 'sent')
+      expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', 'target-b', undefined, chosen))).toEqual({ ok: true, value: 'sent' })
+      expect(voidNonce).not.toHaveBeenCalled()
+      expect(chosen).toHaveBeenCalledWith(n(102), expect.any(Function))
     })
 
     it('lets a payment go ahead too', async () => {

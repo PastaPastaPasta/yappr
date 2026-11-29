@@ -47,7 +47,7 @@ import { lastAcceptedNonce, nonceAdmissible } from '@/lib/nonce-rules.mjs';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
 import { CriticalKeyCancelledError } from '@/lib/auth/critical-key';
 import { getEvoSdk } from './evo-sdk-service';
-import { voidNonce, type VoidVerdict } from './nonce-void';
+import { VoidNotSentError, voidNonce, type VoidVerdict } from './nonce-void';
 
 /** A signed transition that may still execute. */
 export interface PendingTransition {
@@ -324,13 +324,17 @@ async function voidPending(ownerId: string, contractId: string, current: bigint 
     return 'cancelled';
   }
   const repeat = voidsSent.has(entry.id);
-  voidsSent.add(entry.id);
   let verdict: VoidVerdict | null = null;
   try {
     verdict = await voidNonce(ownerId, contractId, nonce);
   } catch (error) {
+    if (error instanceof VoidNotSentError) {
+      logger.warn('Could not send a no-op to spend a stuck nonce:', error.reason);
+      return 'open';
+    }
     logger.warn('A no-op to spend a stuck nonce got no verdict:', error);
   }
+  voidsSent.add(entry.id);
   if (verdict === 'taken') {
     releaseNonce(ownerId, contractId, entry, nonce);
     return repeat ? 'unknown' : 'executed';
@@ -344,17 +348,29 @@ async function voidPending(ownerId: string, contractId: string, current: bigint 
  * Cancel this browser's open wallet payment requests for the identity on the
  * contract (#777): each one's nonce is spent on a no-op, so a wallet that
  * scanned its QR can no longer execute it. Resolves to the least settled
- * outcome ({@link voidPending}): 'executed' when one had already paid,
- * 'unknown' when one may have, 'open' when one is still pending, and
- * 'cancelled' when none paid or can any more.
+ * outcome ({@link voidPending}): 'executed' when one's nonce was used before
+ * the no-op, 'unknown' when one may have paid (its nonce is already consumed,
+ * or no request is stored any more), 'open' when one is still pending, and
+ * 'cancelled' only when each request it found is now unable to pay and never
+ * did.
  */
 export async function cancelWalletRequests(ownerId: string, contractId: string): Promise<VoidOutcome> {
   return withIdentityWriteLock(ownerId, contractId, async () => {
     const sdk = await getEvoSdk();
     const current = await sdk.identities.contractNonce(ownerId, contractId);
+    const reservation = loadReservation(ownerId, contractId);
+    const requests = (reservation?.pending ?? []).filter((p) => p.scope === WALLET_TOKEN_SCOPE);
+    if (requests.length === 0) return 'unknown';
+    const live = stillPending(current, reservation);
     const outcomes: VoidOutcome[] = [];
-    for (const entry of stillPending(current, loadReservation(ownerId, contractId)).filter((p) => p.scope === WALLET_TOKEN_SCOPE)) {
-      outcomes.push(await voidPending(ownerId, contractId, current, entry));
+    for (const entry of requests) {
+      if (live.includes(entry)) {
+        outcomes.push(await voidPending(ownerId, contractId, current, entry));
+      } else {
+        // Its nonce is consumed already: by the wallet, as far as anything here can tell.
+        releaseNonce(ownerId, contractId, entry, entry.nonce ?? undefined);
+        outcomes.push('unknown');
+      }
     }
     return (['executed', 'unknown', 'open'] as const).find((outcome) => outcomes.includes(outcome)) ?? 'cancelled';
   });
@@ -364,9 +380,10 @@ export async function cancelWalletRequests(ownerId: string, contractId: string):
  * Read the identity's contract nonce until `ready` finds what a write needs
  * in it (a nonce, or nothing pending), re-reading for a few seconds while an
  * earlier transition settles: one whose answer was lost settles as soon as a
- * node shows it landed. With `voidDormant`, a sent create or chosen write that
- * has stayed unexecuted past {@link DORMANT_AFTER_MS} and holds the write back
- * has its nonce spent on a no-op first ({@link voidPending}), once per call.
+ * node shows it landed. With `blocks`, a sent create or chosen write that has
+ * stayed unexecuted past {@link DORMANT_AFTER_MS} and that `blocks` says holds
+ * the write back has its nonce spent on a no-op first ({@link voidPending}),
+ * once per call.
  * Throws {@link PENDING_WRITE_ERROR}, with nothing sent, when that takes
  * longer. Runs under the caller's write lock.
  */
@@ -374,7 +391,7 @@ export async function awaitNonce<T>(
   ownerId: string,
   contractId: string,
   ready: (current: bigint | undefined, reservation: NonceReservation | null) => T | null,
-  voidDormant = false
+  blocks?: (entry: PendingTransition, pending: PendingTransition[]) => boolean
 ): Promise<{ current: bigint | undefined; value: T }> {
   const sdk = await getEvoSdk();
   const tried = new Set<string>();
@@ -384,7 +401,8 @@ export async function awaitNonce<T>(
     const value = ready(current, reservation);
     if (value !== null) return { current, value };
     const now = Date.now();
-    const stuck = voidDormant ? stillPending(current, reservation, now).filter((entry) => dormant(entry, now) && !tried.has(entry.id)) : [];
+    const pending = blocks ? stillPending(current, reservation, now) : [];
+    const stuck = pending.filter((entry) => dormant(entry, now) && !tried.has(entry.id) && blocks?.(entry, pending));
     if (stuck.length > 0) {
       for (const entry of stuck) {
         tried.add(entry.id);
@@ -410,14 +428,15 @@ export async function awaitPaymentNonce<T>(
   ownerId: string,
   contractId: string,
   ready: (current: bigint | undefined, reservation: NonceReservation | null) => T | null,
-  voidDormant = false
+  blocks?: (entry: PendingTransition, pending: PendingTransition[]) => boolean
 ): Promise<{ current: bigint | undefined; value: T }> {
   let held = false;
   try {
     return await awaitNonce(ownerId, contractId, (tip, reservation) => {
       held = stillPending(tip, reservation).some((entry) => entry.scope === WALLET_TOKEN_SCOPE);
       return held ? null : ready(tip, reservation);
-    }, voidDormant);
+    // Behind a wallet request the payment fails anyway: nothing else is spent on no-ops for it.
+    }, blocks && ((entry, pending) => !pending.some((p) => p.scope === WALLET_TOKEN_SCOPE) && blocks(entry, pending)));
   } catch (error) {
     if (held && error instanceof Error && error.message === PENDING_WRITE_ERROR) throw new Error(PAYMENT_PENDING_ERROR);
     throw error;
@@ -678,13 +697,12 @@ export async function withSdkSignedWrite<T>(
       if (pending.length === 0) return { nonce: null };
       if (!writeWithNonce) return null;
       if (pending.some((entry) => entry.scope !== WALLET_TOKEN_SCOPE) && polls++ < PENDING_POLLS) return null;
-      if (pending.some((entry) => entry.scope !== WALLET_TOKEN_SCOPE &&
-        (scope === undefined || entry.scope === undefined || entry.scope === scope))) return null;
+      if (pending.some((entry) => conflicts(entry, scope))) return null;
       const nonce = allocateNonce(tip, reservation);
       // Drive must admit it, and the last slot it accepts stays for creates.
       if (nonce === null || !nonceAdmissible(tip, nonce) || nonce === lastAcceptedNonce(tip)) return null;
       return { nonce };
-    }, true);
+    }, writeWithNonce ? (entry) => conflicts(entry, scope) : () => true);
     if (precondition && !(await precondition())) throw new Error(WRITE_PRECONDITION_FAILED);
     if (value.nonce !== null && writeWithNonce) {
       const previousMark = loadReservation(ownerId, contractId)?.mark ?? BigInt(0);
@@ -736,6 +754,11 @@ export async function withSdkSignedWrite<T>(
     return result;
   };
   return withIdentityWriteLock(ownerId, contractId, send);
+}
+
+/** Whether a pending entry holds back an app write to `scope`: it is not a wallet request, and either is unscoped or both share a scope. */
+function conflicts(entry: PendingTransition, scope: string | undefined): boolean {
+  return entry.scope !== WALLET_TOKEN_SCOPE && (scope === undefined || entry.scope === undefined || entry.scope === scope);
 }
 
 async function settleChosenNonce(ownerId: string, contractId: string, entry: PendingTransition): Promise<void> {

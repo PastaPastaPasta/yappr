@@ -10,9 +10,9 @@
  * request that was scanned, or a write that was only delayed) lands first, this
  * one is refused with the nonce already present, and nothing is spent.
  */
-import { BatchTransition, BatchedTransition, Document, DocumentDeleteTransition, Identifier, PlatformVersion, PrivateKey } from '@dashevo/wasm-sdk';
+import { BatchTransition, BatchedTransition, Document, DocumentDeleteTransition, Identifier, PlatformVersion, PrivateKey, type StateTransition } from '@dashevo/wasm-sdk';
 import { networkPlatformVersion } from '@/lib/platform-version.mjs';
-import { extractErrorMessage, hasConsensusCode, isNonceSpentRefusal } from '@/lib/error-utils';
+import { extractErrorMessage, hasConsensusCode, isConsensusRefusal, isNonceSpentRefusal } from '@/lib/error-utils';
 import { resolveSigningKey } from '@/lib/auth/signing-keys';
 import { documentSigningRequest } from '@/lib/app-connect/signing-plan';
 import { getEvoSdk } from './evo-sdk-service';
@@ -36,47 +36,75 @@ export function voidableDocumentType(schemas: Record<string, object>): string | 
   return null;
 }
 
+/** The no-op never reached Platform: nothing was broadcast, or the broadcast was refused before execution. */
+export class VoidNotSentError extends Error {
+  constructor(readonly reason: unknown) {
+    super(extractErrorMessage(reason));
+    this.name = 'VoidNotSentError';
+  }
+}
+
+const isDocumentNotFound = (error: unknown) => hasConsensusCode(error, [DOCUMENT_NOT_FOUND]) || /document not found/i.test(extractErrorMessage(error));
+
 /**
- * Send the no-op at `nonce` and wait for its verdict. Throws when there is
- * none (a timeout, a transport failure) or on any other refusal: the nonce may
- * then be consumed or not, and the caller reads it back.
+ * Send the no-op at `nonce` and wait for its verdict. Only a "document not
+ * found" from the wait counts as the no-op having executed: refused at
+ * broadcast, it never entered the mempool and spent nothing. Throws
+ * {@link VoidNotSentError} when nothing went out, and any other error when
+ * there is no verdict: the nonce may then be consumed or not, and the caller
+ * reads it back.
  */
 export async function voidNonce(ownerId: string, contractId: string, nonce: bigint): Promise<VoidVerdict> {
   const sdk = await getEvoSdk();
-  const contract = await sdk.contracts.fetch(contractId);
-  if (!contract) throw new Error('This item is no longer available.');
-  await sdk.contracts.addKnown(contract);
-  const documentType = voidableDocumentType(contract.schemas);
-  if (!documentType) throw new Error(`Contract ${contractId} has no document type a no-op delete can target`);
-  const identity = await sdk.identities.fetch(ownerId);
-  if (!identity) throw new Error('Identity not found');
-  const key = await resolveSigningKey(ownerId, identity.publicKeys, documentSigningRequest(contractId, documentType));
-
-  const missing = Document.fromJSON({
-    $formatVersion: '0',
-    $id: new Identifier(crypto.getRandomValues(new Uint8Array(32))).toBase58(),
-    $ownerId: ownerId,
-    $dataContractId: contractId,
-    $type: documentType,
-    $revision: '1',
-  }, networkPlatformVersion(PlatformVersion, sdk));
-  const transition = BatchTransition.fromBatchedTransitions(
-    [new BatchedTransition(new DocumentDeleteTransition({ document: missing, identityContractNonce: nonce }).toDocumentTransition())],
-    ownerId,
-    0
-  ).toStateTransition();
-  transition.setIdentityContractNonce(nonce);
-  const privateKey = PrivateKey.fromWIF(key.wif);
+  let transition: StateTransition;
   try {
-    transition.sign(privateKey, key.identityKey);
-    await sdk.stateTransitions.broadcastAndWait(transition);
-    return 'voided';
+    const contract = await sdk.contracts.fetch(contractId);
+    if (!contract) throw new Error(`Contract ${contractId} not found`);
+    await sdk.contracts.addKnown(contract);
+    const documentType = voidableDocumentType(contract.schemas);
+    if (!documentType) throw new Error(`Contract ${contractId} has no document type a no-op delete can target`);
+    const identity = await sdk.identities.fetch(ownerId);
+    if (!identity) throw new Error('Identity not found');
+    const key = await resolveSigningKey(ownerId, identity.publicKeys, documentSigningRequest(contractId, documentType));
+    const missing = Document.fromJSON({
+      $formatVersion: '0',
+      $id: new Identifier(crypto.getRandomValues(new Uint8Array(32))).toBase58(),
+      $ownerId: ownerId,
+      $dataContractId: contractId,
+      $type: documentType,
+      $revision: '1',
+    }, networkPlatformVersion(PlatformVersion, sdk));
+    const remove = new DocumentDeleteTransition({ document: missing, identityContractNonce: nonce });
+    const batch = BatchTransition.fromBatchedTransitions([new BatchedTransition(remove.toDocumentTransition())], ownerId, 0);
+    transition = batch.toStateTransition();
+    for (const used of [missing, remove, batch]) used.free();
+    transition.setIdentityContractNonce(nonce);
+    const privateKey = PrivateKey.fromWIF(key.wif);
+    try {
+      transition.sign(privateKey, key.identityKey);
+    } finally {
+      privateKey.free();
+    }
   } catch (error) {
-    if (isNonceSpentRefusal(error)) return 'taken';
-    if (hasConsensusCode(error, [DOCUMENT_NOT_FOUND]) || /document not found/i.test(extractErrorMessage(error))) return 'voided';
-    throw error;
+    throw new VoidNotSentError(error);
+  }
+  try {
+    try {
+      await sdk.stateTransitions.broadcastStateTransition(transition);
+    } catch (error) {
+      if (isNonceSpentRefusal(error)) return 'taken';
+      if (isConsensusRefusal(error)) throw new VoidNotSentError(error);
+      throw error;
+    }
+    try {
+      await sdk.stateTransitions.waitForResponse(transition);
+      return 'voided';
+    } catch (error) {
+      if (isNonceSpentRefusal(error)) return 'taken';
+      if (isDocumentNotFound(error)) return 'voided';
+      throw error;
+    }
   } finally {
-    privateKey.free();
     transition.free();
   }
 }

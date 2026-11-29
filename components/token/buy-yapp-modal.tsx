@@ -73,6 +73,8 @@ export function BuyYappModal() {
   const [amount, setAmount] = useState('100')
   const [state, setState] = useState<ModalState>('input')
   const [error, setError] = useState<string | null>(null)
+  // An earlier wallet request was cancelled in this session: said once, until the next payment starts.
+  const [requestCancelled, setRequestCancelled] = useState(false)
   const [yappBalance, setYappBalance] = useState<bigint | null>(null)
   const [creditBalance, setCreditBalance] = useState<number | null>(null)
   const [pricePerToken, setPricePerToken] = useState<bigint | null>(null)
@@ -121,6 +123,7 @@ export function BuyYappModal() {
       setWalletUri(null)
       setWalletExpired(false)
       shownRequestRef.current = null
+      setRequestCancelled(false)
       walletSessionRef.current++
     }
   }, [isOpen])
@@ -182,6 +185,7 @@ export function BuyYappModal() {
       return
     }
     setState('processing')
+    setRequestCancelled(false)
     setError(null)
     // Cap the spend at the exact cost the user just confirmed. If the on-chain
     // price rose since, the transition is rejected rather than silently overspending.
@@ -224,6 +228,7 @@ export function BuyYappModal() {
   const handleWalletSign = async () => {
     if (!user || costCredits === null) return
     const session = ++walletSessionRef.current
+    setRequestCancelled(false)
     setState('walletSign')
     setError(null)
     setWalletUri(null)
@@ -329,11 +334,15 @@ export function BuyYappModal() {
   const paymentRequestCancelled = useCallback(() => {
     shownRequestRef.current = null
     setError(null)
+    setRequestCancelled(true)
+    setState(current => (current === 'error' ? 'confirming' : current))
   }, [])
 
   const errorNotice = error === PAYMENT_PENDING_ERROR && user
     ? <OpenPaymentRequest identityId={user.identityId} onCancelled={paymentRequestCancelled} />
-    : error && <p className="text-red-500 text-sm">{error}</p>
+    : error
+      ? <p className="text-red-500 text-sm">{error}</p>
+      : requestCancelled && <p className="text-green-600 dark:text-green-500 text-sm">Your earlier request was cancelled. You can pay now.</p>
 
   return (
     <Modal open={isOpen} onOpenChange={handleClose} className="w-[420px] max-w-[90vw]">
