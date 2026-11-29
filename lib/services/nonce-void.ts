@@ -14,7 +14,7 @@ import { BatchTransition, BatchedTransition, Document, DocumentDeleteTransition,
 import { networkPlatformVersion } from '@/lib/platform-version.mjs';
 import { extractErrorMessage, hasConsensusCode, isConsensusRefusal, isNonceSpentRefusal } from '@/lib/error-utils';
 import { resolveSigningKey } from '@/lib/auth/signing-keys';
-import { documentSigningRequest } from '@/lib/app-connect/signing-plan';
+import { nonceVoidSigningRequest } from '@/lib/app-connect/signing-plan';
 import { getEvoSdk } from './evo-sdk-service';
 
 /** `voided`: this transition took the nonce. `taken`: something else already had. */
@@ -65,7 +65,7 @@ export async function voidNonce(ownerId: string, contractId: string, nonce: bigi
     if (!documentType) throw new Error(`Contract ${contractId} has no document type a no-op delete can target`);
     const identity = await sdk.identities.fetch(ownerId);
     if (!identity) throw new Error('Identity not found');
-    const key = await resolveSigningKey(ownerId, identity.publicKeys, documentSigningRequest(contractId, documentType));
+    const key = await resolveSigningKey(ownerId, identity.publicKeys, nonceVoidSigningRequest(contractId, documentType));
     const missing = Document.fromJSON({
       $formatVersion: '0',
       $id: new Identifier(crypto.getRandomValues(new Uint8Array(32))).toBase58(),

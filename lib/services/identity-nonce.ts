@@ -377,6 +377,16 @@ export async function cancelWalletRequests(ownerId: string, contractId: string):
 }
 
 /**
+ * `blocks` for a write that takes a nonce past every one signed
+ * ({@link allocateNonce}): only a window full of sent transitions holds it
+ * back, so a dormant one is worth spending, unless an SDK-signed write is
+ * pending, which holds it back however much is spent (#777).
+ */
+export function blocksAllocation(_entry: PendingTransition, pending: PendingTransition[]): boolean {
+  return !pending.some((entry) => entry.nonce === null);
+}
+
+/**
  * Read the identity's contract nonce until `ready` finds what a write needs
  * in it (a nonce, or nothing pending), re-reading for a few seconds while an
  * earlier transition settles: one whose answer was lost settles as soon as a

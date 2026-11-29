@@ -14,7 +14,7 @@ import { YAPPR_CONTRACT_ID, YAPP_TOKEN_POSITION } from '../constants';
 import { TokenBaseTransition, TokenTransition, BatchedTransition, BatchTransition } from '@dashevo/wasm-sdk';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
 import { lastAcceptedNonce, nonceAdmissible } from '@/lib/nonce-rules.mjs';
-import { WALLET_TOKEN_SCOPE, allocateNonce, awaitPaymentNonce, releaseNonce, reserveNonce } from './identity-nonce';
+import { WALLET_TOKEN_SCOPE, allocateNonce, awaitPaymentNonce, blocksAllocation, releaseNonce, reserveNonce } from './identity-nonce';
 
 /**
  * An unsigned transition for a wallet, and the way to take it back. The bytes
@@ -64,7 +64,7 @@ export async function buildUnsignedTokenBatch(
     const { current: rawNonce, value: nonce } = await awaitPaymentNonce(ownerId, YAPPR_CONTRACT_ID, (tip, reservation) => {
       const allocated = allocateNonce(tip, reservation);
       return allocated !== null && nonceAdmissible(tip, allocated) && allocated !== lastAcceptedNonce(tip) ? allocated : null;
-    });
+    }, blocksAllocation);
     logger.debug(`${label}: nonce raw=${rawNonce} using=${nonce}`);
 
     const base = new TokenBaseTransition({

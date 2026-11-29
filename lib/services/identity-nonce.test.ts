@@ -35,8 +35,8 @@ vi.stubGlobal('localStorage', {
 
 import { CriticalKeyCancelledError } from '@/lib/auth/critical-key'
 import { NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR } from '@/lib/error-utils'
-import { identityContractNonceConsumed } from '@/lib/nonce-rules.mjs'
-import { WALLET_TOKEN_SCOPE, ChosenWriteNotSentError, cancelWalletRequests, WRITE_PRECONDITION_FAILED, allocateNonce, awaitNonce, loadReservation, releaseNonce, reserveNonce, settlePendingWrites, stillPending, walletRequestLive, withSdkSignedWrite } from './identity-nonce'
+import { identityContractNonceConsumed, lastAcceptedNonce, nonceAdmissible } from '@/lib/nonce-rules.mjs'
+import { WALLET_TOKEN_SCOPE, ChosenWriteNotSentError, cancelWalletRequests, WRITE_PRECONDITION_FAILED, allocateNonce, awaitNonce, awaitPaymentNonce, blocksAllocation, loadReservation, releaseNonce, reserveNonce, settlePendingWrites, stillPending, walletRequestLive, withSdkSignedWrite } from './identity-nonce'
 
 const n = (value: number) => BigInt(value)
 const PENDING_STORE = NONCE_STORE_ERROR
@@ -1161,6 +1161,56 @@ describe('a nonce spent on a no-op (#777)', () => {
       vi.setSystemTime(Date.now() + MINUTE)
       voidNonce.mockImplementation(voidLands(n(101)))
       expect(await runSdkWrite(async () => 'sent')).toEqual({ ok: true, value: 'sent' })
+    })
+  })
+
+  describe('a window filled by creates that timed out with no verdict', () => {
+    /** Creates at 101 through `last`, sent with Platform at 100 and never shown consumed. */
+    const fill = (last: number) => {
+      for (let nonce = 101; nonce <= last; nonce++) reserveNonce(OWNER, CONTRACT, n(nonce), n(100))
+      sdk.identities.contractNonce.mockResolvedValue(n(100))
+    }
+    const voidsLand = () => voidNonce.mockImplementation(async (_owner, _contract, nonce) => {
+      sdk.identities.contractNonce.mockResolvedValue(nonce)
+      return 'voided'
+    })
+    const nextCreate = () => settle(awaitNonce(OWNER, CONTRACT, allocateNonce, blocksAllocation).then(({ value }) => value))
+    /** The nonce a QR payment gets, as `buildUnsignedTokenBatch` asks for it. */
+    const nextPayment = () => settle(awaitPaymentNonce(OWNER, CONTRACT, (tip, reservation) => {
+      const allocated = allocateNonce(tip, reservation)
+      return allocated !== null && nonceAdmissible(tip, allocated) && allocated !== lastAcceptedNonce(tip) ? allocated : null
+    }, blocksAllocation).then(({ value }) => value))
+
+    it('holds the next create back for a minute, without spending anything', async () => {
+      fill(124)
+      vi.setSystemTime(Date.now() + 30 * 1000)
+      expect(await nextCreate()).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
+      expect(voidNonce).not.toHaveBeenCalled()
+    })
+
+    it('then spends their nonces on no-ops, and the next create goes past them', async () => {
+      fill(124)
+      vi.setSystemTime(Date.now() + MINUTE)
+      voidsLand()
+      expect(await nextCreate()).toEqual({ ok: true, value: n(125) })
+      expect(voidNonce).toHaveBeenCalledTimes(24)
+      expect(loadReservation(OWNER, CONTRACT)?.pending).toEqual([])
+    })
+
+    it('lets a QR payment go ahead too', async () => {
+      fill(123)
+      vi.setSystemTime(Date.now() + MINUTE)
+      voidsLand()
+      expect(await nextPayment()).toEqual({ ok: true, value: n(124) })
+      expect(voidNonce).toHaveBeenCalledTimes(23)
+    })
+
+    it('spends nothing while an SDK-signed write holds the create back anyway', async () => {
+      fill(124)
+      vi.setSystemTime(Date.now() + MINUTE)
+      reserveNonce(OWNER, CONTRACT, null, n(100))
+      expect(await nextCreate()).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
+      expect(voidNonce).not.toHaveBeenCalled()
     })
   })
 })

@@ -24,7 +24,7 @@ import { buildSignedCreateTransition } from '@/lib/manual-batch';
 import { ensureRegisteredContract } from '@/lib/registered-contracts';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
 import { criticalKeySession, liveSessionCheck } from '@/lib/auth/critical-key';
-import { allocateNonce, awaitNonce, releaseNonce, reserveNonce, withSdkSignedWrite, type PendingTransition } from './identity-nonce';
+import { allocateNonce, awaitNonce, blocksAllocation, releaseNonce, reserveNonce, withSdkSignedWrite, type PendingTransition } from './identity-nonce';
 import {
   DocumentActionFeeAgreement,
   StateTransition,
@@ -682,9 +682,9 @@ class StateTransitionService {
       let nonceRead: { current: bigint | undefined; value: bigint };
       try {
         const replaces = options?.replacesNonce;
-        nonceRead = await awaitNonce(ownerId, contractId, replaces === undefined
-          ? allocateNonce
-          : (current) => (identityContractNonceConsumed(current, replaces) ? null : replaces));
+        nonceRead = replaces === undefined
+          ? await awaitNonce(ownerId, contractId, allocateNonce, blocksAllocation)
+          : await awaitNonce(ownerId, contractId, (current) => (identityContractNonceConsumed(current, replaces) ? null : replaces));
       } catch (error) {
         if (extractErrorMessage(error) === PENDING_WRITE_ERROR) return { success: false, error: PENDING_WRITE_ERROR };
         throw error;

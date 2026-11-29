@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { selectSigningKey, type AppConnectSessionKey } from 'platform-auth'
-import { APP_CONNECT_WRITE_COST_ESTIMATE, documentSigningRequest, explainNoCoveringKey, maxActionFee, rawSessionKey, tokenSigningRequest } from './signing-plan'
+import { APP_CONNECT_WRITE_COST_ESTIMATE, NONCE_VOID_COST_ESTIMATE, documentSigningRequest, explainNoCoveringKey, maxActionFee, nonceVoidSigningRequest, rawSessionKey, tokenSigningRequest } from './signing-plan'
 
 const NOW = 1_000_000_000
 const ctx = { now: NOW, groups: [{ groupId: 'group', members: [{ kind: 'contract' as const, contractId: 'social' }] }] }
@@ -33,6 +33,14 @@ describe('the write cost estimate', () => {
     expect(explainNoCoveringKey([nearlySpent], documentSigningRequest('social', 'post'), ctx)).toBe('renew')
     expect(selectSigningKey([groupKey({ remainingBudget: APP_CONNECT_WRITE_COST_ESTIMATE })], documentSigningRequest('social', 'post'), ctx))
       .toMatchObject({ ok: true })
+  })
+
+  it('lets a key too low for a write still spend a stuck nonce on a no-op (#777)', () => {
+    const low = groupKey({ remainingBudget: NONCE_VOID_COST_ESTIMATE })
+    expect(selectSigningKey([low], documentSigningRequest('social', 'block'), ctx)).toMatchObject({ ok: false })
+    expect(selectSigningKey([low], nonceVoidSigningRequest('social', 'block'), ctx)).toMatchObject({ ok: true, key: { keyId: 5 } })
+    expect(selectSigningKey([groupKey({ remainingBudget: NONCE_VOID_COST_ESTIMATE - 1n })], nonceVoidSigningRequest('social', 'block'), ctx))
+      .toMatchObject({ ok: false })
   })
 })
 
