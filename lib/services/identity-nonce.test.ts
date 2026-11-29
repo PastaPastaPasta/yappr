@@ -15,6 +15,9 @@ const sdk = vi.hoisted(() => ({
 }))
 vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => sdk }))
 vi.mock('@dashevo/evo-sdk', () => ({ Identifier: class { constructor(readonly id: string) {} } }))
+// A no-op that spends a stuck nonce (#777): by default it gets no verdict and consumes nothing.
+const voidNonce = vi.hoisted(() => vi.fn<(ownerId: string, contractId: string, nonce: bigint) => Promise<'voided' | 'taken'>>())
+vi.mock('./nonce-void', () => ({ voidNonce }))
 
 const storage = new Map<string, string>()
 const storageFull = { value: false }
@@ -28,9 +31,9 @@ vi.stubGlobal('localStorage', {
 })
 
 import { CriticalKeyCancelledError } from '@/lib/auth/critical-key'
-import { NONCE_STORE_ERROR, PENDING_WRITE_ERROR } from '@/lib/error-utils'
+import { NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR } from '@/lib/error-utils'
 import { identityContractNonceConsumed } from '@/lib/nonce-rules.mjs'
-import { WALLET_TOKEN_SCOPE, ChosenWriteNotSentError, WRITE_PRECONDITION_FAILED, allocateNonce, awaitNonce, loadReservation, releaseNonce, reserveNonce, settlePendingWrites, stillPending, walletRequestLive, withSdkSignedWrite } from './identity-nonce'
+import { WALLET_TOKEN_SCOPE, ChosenWriteNotSentError, cancelWalletRequests, WRITE_PRECONDITION_FAILED, allocateNonce, awaitNonce, loadReservation, releaseNonce, reserveNonce, settlePendingWrites, stillPending, walletRequestLive, withSdkSignedWrite } from './identity-nonce'
 
 const n = (value: number) => BigInt(value)
 const PENDING_STORE = NONCE_STORE_ERROR
@@ -45,6 +48,8 @@ beforeEach(() => {
   // A fresh identity per test: this tab's in-memory copies are module state.
   OWNER = `owner-${++owner}`
   sdk.identities.contractNonce.mockReset()
+  voidNonce.mockReset()
+  voidNonce.mockRejectedValue(new Error('transport error: Failed to fetch'))
   vi.useFakeTimers()
 })
 afterEach(() => {
@@ -156,6 +161,8 @@ describe('withSdkSignedWrite', () => {
       expect(Date.now() - startedAt).toBe(10_000)
       expect(sdkWrite).not.toHaveBeenCalled()
       expect(warn).not.toHaveBeenCalled()
+      // Dormant, so its nonce was offered to a no-op first; that got no verdict and consumed nothing.
+      expect(voidNonce).toHaveBeenCalledWith(OWNER, CONTRACT, n(102))
       expect(loadReservation(OWNER, CONTRACT)).toEqual(before)
 
       // The delayed clear can still land; only after that may the new warn start.
@@ -963,5 +970,149 @@ describe('localStorage, the one store every tab shares', () => {
     expect(second.id).not.toBe(first.id)
     tabB.releaseNonce(OWNER, CONTRACT, second)
     expect(tabA.loadReservation(OWNER, CONTRACT)?.pending.map((p) => p.nonce)).toEqual([n(101)])
+  })
+})
+
+describe('a nonce spent on a no-op (#777)', () => {
+  /** The no-op lands: Platform now shows `nonce` filled in. */
+  const voidLands = (raw: bigint) => async () => {
+    sdk.identities.contractNonce.mockResolvedValue(raw)
+    return 'voided' as const
+  }
+  const payment = () => settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'paid'))
+
+  describe('a wallet QR shown, then closed without paying', () => {
+    beforeEach(() => {
+      reserveNonce(OWNER, CONTRACT, n(101), n(100), WALLET_TOKEN_SCOPE)
+      sdk.identities.contractNonce.mockResolvedValue(n(100))
+    })
+
+    it('is never spent on its own, however long ago, and holds a new payment back', async () => {
+      vi.setSystemTime(Date.now() + 60 * MINUTE)
+      expect(await payment()).toEqual({ ok: false, error: new Error(PAYMENT_PENDING_ERROR) })
+      expect(voidNonce).not.toHaveBeenCalled()
+    })
+
+    it('is cancelled by spending its nonce, after which a new payment goes out at a later nonce', async () => {
+      voidNonce.mockImplementation(voidLands(n(101)))
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'cancelled' })
+      expect(voidNonce).toHaveBeenCalledWith(OWNER, CONTRACT, n(101))
+      expect(loadReservation(OWNER, CONTRACT)).toMatchObject({ mark: n(101), floor: n(101), pending: [] })
+      expect(await nextCreateNonce()).toEqual({ ok: true, value: n(102) })
+      expect(await payment()).toEqual({ ok: true, value: 'paid' })
+    })
+
+    it('reports a payment the wallet already broadcast, and never builds a second request beside it', async () => {
+      // The wallet's transition took the nonce first: the no-op is refused with it already present.
+      voidNonce.mockImplementation(async () => {
+        sdk.identities.contractNonce.mockResolvedValue(n(101))
+        return 'taken'
+      })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'executed' })
+      expect(loadReservation(OWNER, CONTRACT)?.pending).toEqual([])
+      expect(await nextCreateNonce()).toEqual({ ok: true, value: n(102) })
+    })
+
+    it('says it may have paid when the nonce is consumed but the no-op got no verdict', async () => {
+      voidNonce.mockImplementation(async () => {
+        sdk.identities.contractNonce.mockResolvedValue(n(101))
+        throw new Error('transport error: Failed to fetch')
+      })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'unknown' })
+      expect(loadReservation(OWNER, CONTRACT)?.pending).toEqual([])
+    })
+
+    it('stays open, and keeps holding payments, while nothing shows its nonce consumed', async () => {
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'open' })
+      expect(loadReservation(OWNER, CONTRACT)?.pending.map(p => p.nonce)).toEqual([n(101)])
+      expect(await payment()).toEqual({ ok: false, error: new Error(PAYMENT_PENDING_ERROR) })
+    })
+
+    it('does not claim the wallet paid when a retry finds its own earlier no-op at the nonce', async () => {
+      // The first no-op lands, but every read is from a node still behind it.
+      voidNonce.mockResolvedValueOnce('voided')
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'open' })
+      voidNonce.mockResolvedValueOnce('taken')
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'unknown' })
+    })
+
+    it('drops a request at the far edge of the window behind the tip without sending anything', async () => {
+      sdk.identities.contractNonce.mockResolvedValue(n(125) | (BigInt(1) << BigInt(40 + 23)))
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'cancelled' })
+      expect(voidNonce).not.toHaveBeenCalled()
+      expect(loadReservation(OWNER, CONTRACT)?.pending).toEqual([])
+    })
+
+    it('leaves app writes that are not wallet requests alone', async () => {
+      reserveNonce(OWNER, CONTRACT, n(102), n(100))
+      voidNonce.mockImplementation(voidLands(n(100) | (BigInt(1) << BigInt(40))))
+      // Platform at 102 with 101 filled in behind it would be the no-op; here only 101 is asked for.
+      await settle(cancelWalletRequests(OWNER, CONTRACT))
+      expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([n(101)])
+    })
+  })
+
+  describe('a create broadcast, then timed out with no verdict', () => {
+    beforeEach(() => {
+      // As createDocument leaves it: reserved right before the broadcast, never shown consumed.
+      reserveNonce(OWNER, CONTRACT, n(101), n(100))
+      sdk.identities.contractNonce.mockResolvedValue(n(100))
+    })
+
+    it('holds a later replace or delete back for a minute, without spending its nonce', async () => {
+      vi.setSystemTime(Date.now() + 30 * 1000)
+      const write = vi.fn(async () => 'sent')
+      expect(await runSdkWrite(write)).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
+      expect(write).not.toHaveBeenCalled()
+      expect(voidNonce).not.toHaveBeenCalled()
+    })
+
+    it('then has its nonce spent on a no-op, and the write goes ahead', async () => {
+      vi.setSystemTime(Date.now() + MINUTE)
+      voidNonce.mockImplementation(voidLands(n(101)))
+      const write = vi.fn(async () => 'unliked')
+      expect(await runSdkWrite(write)).toEqual({ ok: true, value: 'unliked' })
+      expect(voidNonce).toHaveBeenCalledWith(OWNER, CONTRACT, n(101))
+      expect(write).toHaveBeenCalledOnce()
+      expect(loadReservation(OWNER, CONTRACT)?.pending).toEqual([])
+    })
+
+    it('lets a payment go ahead too', async () => {
+      vi.setSystemTime(Date.now() + MINUTE)
+      voidNonce.mockImplementation(voidLands(n(101)))
+      expect(await payment()).toEqual({ ok: true, value: 'paid' })
+    })
+
+    it('goes ahead once the late create took the nonce first', async () => {
+      vi.setSystemTime(Date.now() + MINUTE)
+      voidNonce.mockImplementation(async () => {
+        sdk.identities.contractNonce.mockResolvedValue(n(101))
+        return 'taken'
+      })
+      expect(await runSdkWrite(async () => 'sent')).toEqual({ ok: true, value: 'sent' })
+      expect(loadReservation(OWNER, CONTRACT)?.pending).toEqual([])
+    })
+
+    it('stays pending, and holds the write back, when the no-op shows nothing consumed', async () => {
+      vi.setSystemTime(Date.now() + MINUTE)
+      const write = vi.fn(async () => 'sent')
+      expect(await runSdkWrite(write)).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
+      expect(voidNonce).toHaveBeenCalledOnce()
+      expect(write).not.toHaveBeenCalled()
+      expect(loadReservation(OWNER, CONTRACT)?.pending.map(p => p.nonce)).toEqual([n(101)])
+    })
+
+    it('counts one an older build stored without a send time from when this tab first saw it', async () => {
+      const key = `yappr:nonce-reservation:${OWNER}:${CONTRACT}`
+      const stored = JSON.parse(storage.get(key) ?? '{}') as { pending: { sentAt?: number }[] }
+      for (const entry of stored.pending) delete entry.sentAt
+      storage.set(key, JSON.stringify(stored))
+      vi.setSystemTime(Date.now() + 60 * MINUTE)
+      expect(await runSdkWrite(async () => 'sent')).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
+      expect(voidNonce).not.toHaveBeenCalled()
+      vi.setSystemTime(Date.now() + MINUTE)
+      voidNonce.mockImplementation(voidLands(n(101)))
+      expect(await runSdkWrite(async () => 'sent')).toEqual({ ok: true, value: 'sent' })
+    })
   })
 })

@@ -19,6 +19,7 @@ import { identityService } from '@/lib/services/identity-service'
 import { tipService, CREDITS_PER_DASH as CREDITS_PER_DASH_NUM } from '@/lib/services/tip-service'
 import { YAPP_TOKEN_COSTS, YAPPR_CONTRACT_ID, getConfiguredNetwork } from '@/lib/constants'
 import { walletRequestLive } from '@/lib/services/identity-nonce'
+import { OpenPaymentRequest } from '@/components/token/open-payment-request'
 import { repostsAreQuotes } from '@/lib/contract-topology'
 
 // Preset purchase amounts in whole YAPP (must be >= the on-chain minimum of 100).
@@ -324,6 +325,16 @@ export function BuyYappModal() {
     close()
   }
 
+  // The request this session showed can't pay any more: the next purchase builds a new one.
+  const paymentRequestCancelled = useCallback(() => {
+    shownRequestRef.current = null
+    setError(null)
+  }, [])
+
+  const errorNotice = error === PAYMENT_PENDING_ERROR && user
+    ? <OpenPaymentRequest identityId={user.identityId} onCancelled={paymentRequestCancelled} />
+    : error && <p className="text-red-500 text-sm">{error}</p>
+
   return (
     <Modal open={isOpen} onOpenChange={handleClose} className="w-[420px] max-w-[90vw]">
                     <ModalTitle className="mb-4">
@@ -449,7 +460,7 @@ export function BuyYappModal() {
                           </div>
                           <p className="text-xs text-gray-500">{formatCoverage(amountBig)}</p>
                         </div>
-                        {error && <p className="text-red-500 text-sm">{error}</p>}
+                        {errorNotice}
                         <div className="flex gap-3">
                           <Button onClick={() => { setState('input'); setError(null) }} variant="outline" className="flex-1">Back</Button>
                           {preferWallet ? (
@@ -483,7 +494,7 @@ export function BuyYappModal() {
                           <span className="text-gray-600 dark:text-gray-400">Buying {amountBig.toString()} YAPP</span>
                           <span className="font-medium">{costDashLabel}</span>
                         </div>
-                        {error && <p className="text-red-500 text-sm">{error}</p>}
+                        {errorNotice}
                         <div className="flex gap-3">
                           <Button
                             onClick={() => { setState('confirming'); setError(null) }}
@@ -588,7 +599,7 @@ export function BuyYappModal() {
                         <ExclamationCircleIcon className="h-16 w-16 text-red-500 mx-auto" />
                         <div>
                           <p className="text-lg font-medium">Purchase Failed</p>
-                          <p className="text-red-500 text-sm">{error}</p>
+                          {errorNotice}
                         </div>
                         <div className="flex gap-3">
                           <Button onClick={close} variant="outline" className="flex-1">Close</Button>

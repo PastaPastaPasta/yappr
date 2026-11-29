@@ -255,8 +255,12 @@ export const CREATE_NOT_RECORDED_ERROR = 'This was not saved: the network used i
  */
 export const PENDING_WRITE_ERROR = 'We couldn’t confirm an earlier change. This change hasn’t been sent. Check your recent activity before trying again.'
 
-/** A payment held back: a wallet payment request shown earlier may still go through, and a second could pay twice. */
-export const PAYMENT_PENDING_ERROR = 'An earlier payment request is still open. Pay it in your wallet if you scanned it, or try again later.'
+/**
+ * A payment held back: a wallet payment request shown earlier may still go
+ * through, and a second could pay twice. The payment modals offer to cancel it
+ * (`components/token/open-payment-request.tsx`).
+ */
+export const PAYMENT_PENDING_ERROR = 'A payment request you started earlier is still open. If you approved it in your wallet, give it a moment. Otherwise, cancel it to continue.'
 
 /**
  * Why a write was not sent at all: this browser's storage would not record

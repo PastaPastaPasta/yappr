@@ -22,6 +22,7 @@ import { buildUnsignedYappTipTransition } from '@/lib/services/token-transfer-bu
 import { identityService } from '@/lib/services/identity-service'
 import { MIN_YAPP_TIP, YAPPR_CONTRACT_ID, getConfiguredNetwork } from '@/lib/constants'
 import { walletRequestLive } from '@/lib/services/identity-nonce'
+import { OpenPaymentRequest } from '@/components/token/open-payment-request'
 import { TIP_MESSAGE_MAX_LENGTH, type TipTargetKind } from '@/lib/tip-note'
 import { targetKindOf, yappIsLocked } from '@/lib/contract-topology'
 import { creditTipsEnabled } from '@/lib/feature-flags'
@@ -615,6 +616,16 @@ export function TipModal() {
     close()
   }
 
+  // The request this session showed can't pay any more: the next tip builds a new one.
+  const paymentRequestCancelled = useCallback(() => {
+    shownRequestRef.current = null
+    setError(null)
+  }, [])
+
+  const errorNotice = error === PAYMENT_PENDING_ERROR && user
+    ? <OpenPaymentRequest identityId={user.identityId} onCancelled={paymentRequestCancelled} />
+    : error && <p className="text-red-500 text-sm">{error}</p>
+
   // Handle saving the transfer key for future use
   const handleSaveKey = async () => {
     if (!user || !usedTransferKeyRef.current) {
@@ -980,7 +991,7 @@ export function TipModal() {
                       This action cannot be undone.
                     </p>
 
-                    {error && <p className="text-red-500 text-sm">{error}</p>}
+                    {errorNotice}
 
                     <div className="flex gap-3">
                       <Button
@@ -1030,7 +1041,7 @@ export function TipModal() {
                       <span className="text-gray-600 dark:text-gray-400">Tipping {recipientName}</span>
                       <span className="font-medium">{amountLabel}</span>
                     </div>
-                    {error && <p className="text-red-500 text-sm">{error}</p>}
+                    {errorNotice}
                     <div className="flex gap-3">
                       <Button
                         onClick={() => { setState('confirming'); setError(null) }}
@@ -1209,7 +1220,7 @@ export function TipModal() {
                     <ExclamationCircleIcon className="h-16 w-16 text-red-500 mx-auto" />
                     <div>
                       <p className="text-lg font-medium">Transfer Failed</p>
-                      <p className="text-red-500 text-sm">{error}</p>
+                      {errorNotice}
                     </div>
                     <div className="flex gap-3">
                       <Button onClick={close} variant="outline" className="flex-1">
