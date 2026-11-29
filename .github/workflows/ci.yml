@@ -1,15 +1,20 @@
 name: CI
 
 on:
+  # Staging pushes run CI too: two PRs that each pass on their own can break
+  # staging once both merge (#1003 made a field required that #1005's fixture
+  # left out), and only a run on the merged tip catches that.
   push:
-    branches: [master]
+    branches: [master, staging]
   # No base-branch filter: every PR gets lint/typecheck/build regardless of its
   # target (previously PRs into staging or feature branches ran no CI at all).
   pull_request:
 
+# Pushes keep one run per commit, so a failing run names the merge that broke
+# the branch; superseded PR runs are cancelled.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -49,6 +54,15 @@ jobs:
 
       - name: Run TypeScript compiler
         run: npx tsc --noEmit
+
+      # The root tsconfig excludes e2e/, so the browser component fixtures and
+      # the QA specs are checked against the app's types here.
+      - name: Type check component fixtures
+        run: |
+          npx tsc --noEmit -p e2e/components/tsconfig.json
+          npx tsc --noEmit -p e2e/components-qa-round1/tsconfig.json
+          npx tsc --noEmit -p e2e/components-staging/tsconfig.json
+          npx tsc --noEmit -p e2e/qa/tsconfig.json
 
   unit:
     name: Unit Tests
@@ -93,13 +107,6 @@ jobs:
 
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
-
-      - name: Type check component fixtures
-        run: |
-          npx tsc --noEmit -p e2e/components/tsconfig.json
-          npx tsc --noEmit -p e2e/components-qa-round1/tsconfig.json
-          npx tsc --noEmit -p e2e/components-staging/tsconfig.json
-          npx tsc --noEmit -p e2e/qa/tsconfig.json
 
       # Isolated component fixtures simulate service failures; no live network
       # credentials or Platform writes are involved in these browser checks.
@@ -197,10 +204,13 @@ jobs:
     name: End-to-End
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Only for master-bound changes: the suite runs against the test contracts
-    # registered from master's schemas (.env.testing), so a PR into staging or
-    # another branch could pair diverged app code with mismatched contracts.
-    if: github.event_name != 'pull_request' || github.base_ref == 'master'
+    # Only for master and master-bound changes: the suite runs against the test
+    # contracts registered from master's schemas (.env.testing), so a staging
+    # push or a PR into staging or another branch could pair diverged app code
+    # with mismatched contracts.
+    if: >-
+      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master')
+          || (github.event_name == 'pull_request' && github.base_ref == 'master') }}
     # The scripts/ tooling has no default network (scripts/sdk-env.mjs): this
     # job runs against the /testing contracts on testnet (.env.testing).
     env:
