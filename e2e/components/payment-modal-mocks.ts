@@ -18,6 +18,9 @@ const state = {
   balanceReads: 0,
   heldBalance: null as Deferred<bigint> | null,
   heldTipCheck: null as Deferred<{ success: boolean; error?: string }> | null,
+  /** What cancelling an earlier wallet request shows, and how often it was asked for. */
+  cancelOutcome: 'cancelled' as 'cancelled' | 'executed' | 'unknown' | 'open',
+  cancels: 0,
 }
 
 declare global {
@@ -62,6 +65,11 @@ export const tokenService = {
 export const buildUnsignedDirectPurchaseTransition = async (ownerId: string) => request('purchase', ownerId)
 export const buildUnsignedYappTipTransition = async (ownerId: string) => request('tip', ownerId)
 export const walletRequestLive = async () => state.live
+export const cancelWalletRequests = async () => {
+  state.cancels++
+  if (state.cancelOutcome !== 'open') state.live = false
+  return state.cancelOutcome
+}
 
 export const CREDITS_PER_DASH = 100_000_000_000
 export const MIN_TIP_CREDITS = 100_000

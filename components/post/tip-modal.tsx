@@ -22,6 +22,7 @@ import { buildUnsignedYappTipTransition } from '@/lib/services/token-transfer-bu
 import { identityService } from '@/lib/services/identity-service'
 import { MIN_YAPP_TIP, YAPPR_CONTRACT_ID, getConfiguredNetwork } from '@/lib/constants'
 import { walletRequestLive } from '@/lib/services/identity-nonce'
+import { OpenPaymentRequest } from '@/components/token/open-payment-request'
 import { TIP_MESSAGE_MAX_LENGTH, type TipTargetKind } from '@/lib/tip-note'
 import { targetKindOf, yappIsLocked } from '@/lib/contract-topology'
 import { creditTipsEnabled } from '@/lib/feature-flags'
@@ -147,6 +148,8 @@ export function TipModal() {
   const [transferKey, setTransferKey] = useState('')
   const [state, setState] = useState<ModalState>('input')
   const [error, setError] = useState<string | null>(null)
+  // An earlier wallet request was cancelled in this session: said once, until the next payment starts.
+  const [requestCancelled, setRequestCancelled] = useState(false)
   const [balance, setBalance] = useState<number | null>(null)
   const [loadingBalance, setLoadingBalance] = useState(false)
   const [yappBalance, setYappBalance] = useState<bigint | null>(null)
@@ -255,6 +258,7 @@ export function TipModal() {
       setCanSignLocally(null)
       walletMatchRef.current = null
       shownRequestRef.current = null
+      setRequestCancelled(false)
       walletSessionRef.current++
       usedTransferKeyRef.current = null
     }
@@ -371,6 +375,7 @@ export function TipModal() {
       return
     }
     setState('processing')
+    setRequestCancelled(false)
     setError(null)
     const result = await tipService.sendYappTipLocal(
       user.identityId,
@@ -470,6 +475,7 @@ export function TipModal() {
       return
     }
     const session = ++walletSessionRef.current
+    setRequestCancelled(false)
     setState('walletSign')
     setError(null)
     setWalletUri(null)
@@ -569,6 +575,8 @@ export function TipModal() {
 
     setState('processing')
 
+    setRequestCancelled(false)
+
     const dashAmount = parseFloat(amount)
     const credits = tipService.dashToCredits(dashAmount)
 
@@ -614,6 +622,20 @@ export function TipModal() {
     setTransferKey('')
     close()
   }
+
+  // The request this session showed can't pay any more: the next tip builds a new one.
+  const paymentRequestCancelled = useCallback(() => {
+    shownRequestRef.current = null
+    setError(null)
+    setRequestCancelled(true)
+    setState(current => (current === 'error' ? 'confirming' : current))
+  }, [])
+
+  const errorNotice = error === PAYMENT_PENDING_ERROR && user
+    ? <OpenPaymentRequest identityId={user.identityId} onCancelled={paymentRequestCancelled} />
+    : error
+      ? <p className="text-red-500 text-sm">{error}</p>
+      : requestCancelled && <p className="text-green-600 dark:text-green-500 text-sm">Your earlier request was cancelled. You can pay now.</p>
 
   // Handle saving the transfer key for future use
   const handleSaveKey = async () => {
@@ -980,7 +1002,7 @@ export function TipModal() {
                       This action cannot be undone.
                     </p>
 
-                    {error && <p className="text-red-500 text-sm">{error}</p>}
+                    {errorNotice}
 
                     <div className="flex gap-3">
                       <Button
@@ -1030,7 +1052,7 @@ export function TipModal() {
                       <span className="text-gray-600 dark:text-gray-400">Tipping {recipientName}</span>
                       <span className="font-medium">{amountLabel}</span>
                     </div>
-                    {error && <p className="text-red-500 text-sm">{error}</p>}
+                    {errorNotice}
                     <div className="flex gap-3">
                       <Button
                         onClick={() => { setState('confirming'); setError(null) }}
@@ -1209,7 +1231,7 @@ export function TipModal() {
                     <ExclamationCircleIcon className="h-16 w-16 text-red-500 mx-auto" />
                     <div>
                       <p className="text-lg font-medium">Transfer Failed</p>
-                      <p className="text-red-500 text-sm">{error}</p>
+                      {errorNotice}
                     </div>
                     <div className="flex gap-3">
                       <Button onClick={close} variant="outline" className="flex-1">

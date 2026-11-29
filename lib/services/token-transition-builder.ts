@@ -14,15 +14,16 @@ import { YAPPR_CONTRACT_ID, YAPP_TOKEN_POSITION } from '../constants';
 import { TokenBaseTransition, TokenTransition, BatchedTransition, BatchTransition } from '@dashevo/wasm-sdk';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
 import { lastAcceptedNonce, nonceAdmissible } from '@/lib/nonce-rules.mjs';
-import { WALLET_TOKEN_SCOPE, allocateNonce, awaitPaymentNonce, releaseNonce, reserveNonce } from './identity-nonce';
+import { WALLET_TOKEN_SCOPE, allocateNonce, awaitPaymentNonce, blocksAllocation, releaseNonce, reserveNonce } from './identity-nonce';
 
 /**
  * An unsigned transition for a wallet, and the way to take it back. The bytes
  * hold a nonce reserved as pending until Platform shows it consumed, since a
  * wallet can sign them at any later time. Call `discard` only while the bytes
  * have never been shown (the build was abandoned before its QR went up); once
- * a wallet may have them, only consumption of the nonce frees it. It takes the
- * write lock, like every other change to the shared reservation.
+ * a wallet may have them, only consumption of the nonce frees it, by the
+ * wallet or by the user cancelling the request (`cancelWalletRequests`). It
+ * takes the write lock, like every other change to the shared reservation.
  */
 export interface WalletTransitionRequest {
   bytes: Uint8Array;
@@ -63,7 +64,7 @@ export async function buildUnsignedTokenBatch(
     const { current: rawNonce, value: nonce } = await awaitPaymentNonce(ownerId, YAPPR_CONTRACT_ID, (tip, reservation) => {
       const allocated = allocateNonce(tip, reservation);
       return allocated !== null && nonceAdmissible(tip, allocated) && allocated !== lastAcceptedNonce(tip) ? allocated : null;
-    });
+    }, blocksAllocation);
     logger.debug(`${label}: nonce raw=${rawNonce} using=${nonce}`);
 
     const base = new TokenBaseTransition({

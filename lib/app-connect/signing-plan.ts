@@ -35,6 +35,22 @@ export function documentSigningRequest(contractId: string, documentType: string,
 }
 
 /**
+ * What the no-op that spends a stuck nonce is assumed to cost: 1e7 credits
+ * (about 0.6¢), several times the 1.26e6 its delete of a missing document
+ * pays. Held to the generic write estimate, a key with less than that left
+ * could never cancel a stuck request (#777).
+ */
+export const NONCE_VOID_COST_ESTIMATE = 10_000_000n
+
+/** The signing request for that no-op: a delete on `documentType`, which has no action fee. */
+export function nonceVoidSigningRequest(contractId: string, documentType: string): SigningRequest {
+  return {
+    transition: 'batch',
+    members: [{ contractId, documentType, securityLevel: KeySecurityLevel.HIGH, estimatedCost: NONCE_VOID_COST_ESTIMATE }],
+  }
+}
+
+/**
  * The most a declared action fee can charge: both pots, and for
  * multiplier-priced fees scaled by the epoch multiplier the write agrees to
  * plus the tolerance it allows above it.

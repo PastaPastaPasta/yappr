@@ -11,9 +11,10 @@ const paymentState = (page: Page) => page.evaluate(() => {
   const { builds, localPayments } = window.paymentTest.state
   return { builds: builds.map(build => build.ownerId), localPayments }
 })
-const setTest = (page: Page, values: { balance?: number; live?: boolean }) => page.evaluate(({ balance, live }) => {
+const setTest = (page: Page, values: { balance?: number; live?: boolean; cancelOutcome?: 'cancelled' | 'executed' | 'unknown' | 'open' }) => page.evaluate(({ balance, live, cancelOutcome }) => {
   if (balance !== undefined) window.paymentTest.state.balance = BigInt(balance)
   if (live !== undefined) window.paymentTest.state.live = live
+  if (cancelOutcome !== undefined) window.paymentTest.state.cancelOutcome = cancelOutcome
 }, values)
 /** Lets answers already released reach the screen without moving the faked clock past a poll. */
 const settle = async (page: Page) => {
@@ -104,6 +105,49 @@ test.describe('buy YAPP with a wallet', () => {
   })
 })
 
+test.describe('a wallet purchase request left open (#777)', () => {
+  /** A QR shown for 100 YAPP, then left; a purchase of 500 is held back by it. */
+  async function heldBehindEarlierRequest(page: Page) {
+    await showPurchaseQr(page)
+    await page.getByRole('button', { name: 'Back' }).click()
+    await page.getByRole('button', { name: 'Back' }).click()
+    await page.getByRole('button', { name: '500', exact: true }).click()
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Approve in wallet' }).click()
+    await expect(page.getByText('A payment request you started earlier is still open')).toBeVisible()
+  }
+
+  test('builds a new request once the earlier one is cancelled', async ({ page }) => {
+    await heldBehindEarlierRequest(page)
+    await page.getByRole('button', { name: 'Cancel earlier request' }).click()
+    await expect(page.getByText('A payment request you started earlier is still open')).toHaveCount(0)
+    await expect(page.getByText('Your earlier request was cancelled. You can pay now.')).toBeVisible()
+    await page.getByRole('button', { name: 'Approve in wallet' }).click()
+    await expect(waitingForWallet(page)).toBeVisible()
+    expect((await paymentState(page)).builds).toHaveLength(2)
+  })
+
+  for (const [outcome, message] of [['executed', 'was used before it could be cancelled'], ['unknown', 'may have gone through']] as const) {
+    test(`says the earlier request ${message.split(' before')[0]} instead of building another`, async ({ page }) => {
+      await heldBehindEarlierRequest(page)
+      await setTest(page, { cancelOutcome: outcome })
+      await page.getByRole('button', { name: 'Cancel earlier request' }).click()
+      await expect(page.getByText(`Your earlier payment request ${message}`)).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Cancel earlier request' })).toHaveCount(0)
+      expect((await paymentState(page)).builds).toHaveLength(1)
+    })
+  }
+
+  test('offers to cancel again while the earlier request is still open', async ({ page }) => {
+    await heldBehindEarlierRequest(page)
+    await setTest(page, { cancelOutcome: 'open' })
+    await page.getByRole('button', { name: 'Cancel earlier request' }).click()
+    await expect(page.getByText('couldn’t be cancelled right now')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Cancel earlier request' })).toBeEnabled()
+    expect((await paymentState(page)).builds).toHaveLength(1)
+  })
+})
+
 async function showTipQr(page: Page) {
   await page.clock.install()
   await page.goto('/?fixture=tip')
@@ -154,5 +198,28 @@ test.describe('tip YAPP with a wallet', () => {
     await page.getByRole('button', { name: 'Check again' }).click()
     await expect(page.getByText("Couldn't confirm your tip")).toBeVisible()
     expect((await paymentState(page)).builds).toHaveLength(1)
+  })
+})
+
+test.describe('a wallet tip request left open (#777)', () => {
+  test('builds a new request for a changed tip once the earlier one is cancelled', async ({ page }) => {
+    await page.clock.install()
+    await page.goto('/?fixture=tip')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Sign with wallet' }).click()
+    await expect(waitingForWallet(page)).toBeVisible()
+    // From the QR to the key screen, the confirmation, then the amount.
+    for (let step = 0; step < 3; step++) await page.getByRole('button', { name: 'Back' }).click()
+    await page.getByPlaceholder('1', { exact: true }).fill('5')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Sign with wallet' }).click()
+    await expect(page.getByText('A payment request you started earlier is still open')).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel earlier request' }).click()
+    await expect(page.getByText('A payment request you started earlier is still open')).toHaveCount(0)
+    await expect(page.getByText('Your earlier request was cancelled. You can pay now.')).toBeVisible()
+    await page.getByRole('button', { name: 'Approve in wallet' }).click()
+    await expect(waitingForWallet(page)).toBeVisible()
+    expect((await paymentState(page)).builds).toHaveLength(2)
+    expect(await page.evaluate(() => window.paymentTest.state.cancels)).toBe(1)
   })
 })
