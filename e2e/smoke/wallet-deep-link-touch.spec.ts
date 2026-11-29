@@ -21,6 +21,7 @@ test('touch login shows the QR code, the wallet link and Copy link together', as
   await expect(dialog.getByText('Open in a wallet on this device')).toBeVisible()
   await expect(dialog.getByRole('img', { name: 'QR code to scan with your Dash wallet' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Copy link' })).toBeVisible()
+  await expect(dialog.getByText(/Using DashPay Desktop\?/)).toHaveCount(0)
 
   // No wallet is registered for dash-key: in the test browser. Keep the page
   // from navigating to the custom scheme while the app still sees the click.

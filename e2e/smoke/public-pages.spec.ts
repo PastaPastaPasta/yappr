@@ -114,6 +114,17 @@ test('login page shows the login affordance', async ({ page }) => {
   await expect(dialog.getByRole('img', { name: 'QR code to scan with your Dash wallet' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Copy link' })).toBeVisible()
   await expect(dialog.getByText(/Nothing opened\?/)).toHaveCount(0)
+  // DashPay Desktop opens only dashpay://connect itself; a dash-key: link it takes pasted.
+  const pasteHint = dialog.getByText('Using DashPay Desktop? Copy the link and paste it into App Connect.')
+  await expect(pasteHint).toBeVisible()
+  const dashpayCarrier = dialog.getByTestId('app-connect-carrier-dashpay')
+  if (await dashpayCarrier.count()) {
+    await dashpayCarrier.click()
+    await expect(openWallet).toHaveAttribute('href', /^dashpay:\/\/connect/)
+    await expect(pasteHint).toHaveCount(0)
+    await dialog.getByTestId('app-connect-carrier-dash-key').click()
+    await expect(openWallet).toHaveAttribute('href', /^dash-key:/)
+  }
 
   // No wallet is registered for dash-key: in the test browser. Keep the page
   // from navigating to the custom scheme while the app still sees the click,

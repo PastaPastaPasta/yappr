@@ -32,7 +32,7 @@ interface KeyExchangeQRProps {
  */
 export function KeyExchangeQR({ uri, size = 200 }: KeyExchangeQRProps) {
   const [copied, setCopied] = useState(false)
-  const [isTouchDevice, setIsTouchDevice] = useState(false)
+  const [isTouchDevice, setIsTouchDevice] = useState<boolean | null>(null)
   const [launchAttempted, setLaunchAttempted] = useState(false)
 
   // Coarse-pointer detection has to run client-side; the static export renders
@@ -106,6 +106,13 @@ export function KeyExchangeQR({ uri, size = 200 }: KeyExchangeQRProps) {
           </>
         )}
       </button>
+
+      {/* DashPay Desktop opens dashpay://connect but takes dash-key: only when pasted into App Connect */}
+      {isTouchDevice === false && uri.startsWith('dash-key:') && (
+        <p data-testid="key-exchange-desktop-paste-hint" className="text-xs text-center text-gray-500 dark:text-gray-400 max-w-xs">
+          Using DashPay Desktop? Copy the link and paste it into App Connect.
+        </p>
+      )}
 
       {/* Browsers stay silent when no app handles the scheme, so say what to do */}
       {launchAttempted && (
