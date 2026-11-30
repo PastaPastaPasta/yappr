@@ -1,7 +1,7 @@
 'use client'
 
 import { logger } from '@/lib/logger'
-import { EARLIER_PAYMENT_NOTICES, HELD_PAYMENT_ERRORS, PAYMENT_PENDING_ERROR } from '@/lib/error-utils'
+import { EARLIER_PAYMENT_NOTICES, EarlierPaymentNoticeError, HELD_PAYMENT_ERRORS, PAYMENT_PENDING_ERROR } from '@/lib/error-utils'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Modal, ModalTitle } from '@/components/ui/modal'
@@ -19,7 +19,7 @@ import { identityService } from '@/lib/services/identity-service'
 import { tipService, CREDITS_PER_DASH as CREDITS_PER_DASH_NUM } from '@/lib/services/tip-service'
 import { YAPP_TOKEN_COSTS, YAPPR_CONTRACT_ID, getConfiguredNetwork } from '@/lib/constants'
 import { holdWalletRequest } from '@/lib/services/identity-nonce'
-import { acknowledgeAnnouncedPayments, forgetWalletRequests } from '@/lib/services/wallet-receipts'
+import { forgetWalletRequests } from '@/lib/services/wallet-receipts'
 import { walletPaymentOutcome, type PurchasePayment } from '@/lib/services/wallet-payment-outcome'
 import { OpenPaymentRequest, REQUEST_EXPIRED_NOTICE } from '@/components/token/open-payment-request'
 import { repostsAreQuotes } from '@/lib/contract-topology'
@@ -158,13 +158,15 @@ export function BuyYappModal() {
     setError(null)
   }
 
-  // The account a payment attempt started for: a notice it raises belongs to that account only.
-  const attemptOwnerRef = useRef<string | null>(null)
-  // Once a notice about an earlier payment request is on screen, that request stops holding payments back.
+  // The earlier requests the notice a payment attempt raised is about, and the account it started for.
+  const noticeRef = useRef<{ owner: string; nonces: bigint[] } | null>(null)
+  // Once that notice is on screen for its own account, exactly those requests stop holding payments back.
   const identityId = user?.identityId
   useEffect(() => {
-    if (!isOpen || !error || !EARLIER_PAYMENT_NOTICES.includes(error) || !identityId || attemptOwnerRef.current !== identityId) return
-    acknowledgeAnnouncedPayments(identityId, YAPPR_CONTRACT_ID).catch(err => logger.warn('Could not record a payment notice as seen:', err))
+    const notice = noticeRef.current
+    if (!isOpen || !error || !EARLIER_PAYMENT_NOTICES.includes(error) || !identityId || notice?.owner !== identityId) return
+    noticeRef.current = null
+    forgetWalletRequests(identityId, YAPPR_CONTRACT_ID, notice.nonces).catch(err => logger.warn('Could not record a payment notice as seen:', err))
   }, [isOpen, error, identityId])
 
   // A shown request whose outcome this modal is about to show: a later payment no longer needs to read it.
@@ -217,7 +219,7 @@ export function BuyYappModal() {
 
   const handleBuy = async () => {
     if (!user || costCredits === null) return
-    attemptOwnerRef.current = user.identityId
+    noticeRef.current = null
     // This session showed a QR: it is shown again while it can execute, or its purchase is looked up.
     if (shownRequestRef.current) {
       startWalletSign()
@@ -245,6 +247,7 @@ export function BuyYappModal() {
     } else {
       // Sent, but not confirmed: no "Try Again", which could buy twice.
       setState(result.errorCode === 'UNCONFIRMED' ? 'unconfirmed' : 'error')
+      if (result.heldNonces) noticeRef.current = { owner: user.identityId, nonces: result.heldNonces }
       setError(result.error || 'Purchase failed')
     }
   }
@@ -269,7 +272,7 @@ export function BuyYappModal() {
    */
   const handleWalletSign = async () => {
     if (!user || costCredits === null) return
-    attemptOwnerRef.current = user.identityId
+    noticeRef.current = null
     const session = ++walletSessionRef.current
     setNotice(null)
     setState('walletSign')
@@ -311,6 +314,7 @@ export function BuyYappModal() {
     } catch (err) {
       if (walletSessionRef.current !== session) return
       logger.error('Failed to build wallet signing request:', err)
+      if (err instanceof EarlierPaymentNoticeError) noticeRef.current = { owner: user.identityId, nonces: err.nonces }
       exitWalletSign(err instanceof Error && HELD_PAYMENT_ERRORS.includes(err.message) ? err.message : 'Could not prepare the wallet signing request — please try again')
     }
   }

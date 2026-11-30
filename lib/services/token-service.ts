@@ -6,7 +6,7 @@ import { Identifier } from '@dashevo/wasm-sdk';
 import type { IdentityPublicKey as WasmIdentityPublicKey } from '@dashevo/wasm-sdk/compressed';
 import { TOKEN_HISTORY_CONTRACT_ID, YAPPR_CONTRACT_ID, YAPP_TOKEN_POSITION } from '../constants';
 import { starterGrantAmount, yappIsLocked } from '../contract-topology';
-import { HELD_PAYMENT_ERRORS, UNCONFIRMED_WRITE_MESSAGE, extractErrorMessage, isOncePerIdentityAlreadyClaimedError, sentWriteOutcomeUnknown } from '../error-utils';
+import { EarlierPaymentNoticeError, HELD_PAYMENT_ERRORS, UNCONFIRMED_WRITE_MESSAGE, extractErrorMessage, isOncePerIdentityAlreadyClaimedError, sentWriteOutcomeUnknown } from '../error-utils';
 import { withSdkSignedWrite } from './identity-nonce';
 import { SigningUnavailableError, assertRawKeyCovers, hasAppConnectSession, reportSigningFailure, reportSigningSuccess, resolveSigningKey, type SigningKey } from '@/lib/auth/signing-keys';
 import { tokenSigningRequest } from '@/lib/app-connect/signing-plan';
@@ -30,6 +30,8 @@ export interface TokenResult {
      * must never offer a plain retry: that could move the tokens or credits twice.
      */
     | 'UNCONFIRMED';
+  /** With an earlier-payment notice: the requests it is about, forgotten once it is shown (#950). */
+  heldNonces?: bigint[];
 }
 
 /** A token write the SDK sent whose outcome is unknown (see TokenResult's UNCONFIRMED). */
@@ -419,6 +421,7 @@ class TokenService {
       logger.warn(`${fallback} unconfirmed:`, error.message);
       return { success: false, error: UNCONFIRMED_WRITE_MESSAGE, errorCode: 'UNCONFIRMED' };
     }
+    if (error instanceof EarlierPaymentNoticeError) return { success: false, error: error.message, errorCode: 'NETWORK_ERROR', heldNonces: error.nonces };
     const msg = extractErrorMessage(error);
     logger.error(`${fallback}:`, msg);
     const lower = msg.toLowerCase();

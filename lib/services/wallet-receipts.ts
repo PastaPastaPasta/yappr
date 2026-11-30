@@ -9,10 +9,11 @@
  * (`wallet-payment-outcome.ts`) and, when it did, shown. A receipt proved
  * unpaid goes at once; one proved paid stays, and holds every payment back
  * with {@link EARLIER_PAYMENT_PAID_ERROR}, until a modal has shown that
- * message for it in this tab ({@link acknowledgeAnnouncedPayments}).
+ * message for it ({@link EarlierPaymentNoticeError} names the requests it is
+ * about, and the modal forgets exactly those once it is on screen).
  */
 import { logger } from '@/lib/logger';
-import { EARLIER_PAYMENT_PAID_ERROR, EARLIER_PAYMENT_UNCHECKED_ERROR, EARLIER_PAYMENT_UNREADABLE_ERROR } from '@/lib/error-utils';
+import { EARLIER_PAYMENT_PAID_ERROR, EARLIER_PAYMENT_UNCHECKED_ERROR, EARLIER_PAYMENT_UNREADABLE_ERROR, EarlierPaymentNoticeError } from '@/lib/error-utils';
 import { NONCE_SEQUENCE_MASK, nonceAdmissible } from '@/lib/nonce-rules.mjs';
 import { identityContractNonceConsumed } from '@/lib/document-id';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
@@ -34,11 +35,6 @@ export interface EarlierRequests {
 
 /** After this many reads in a row find a spent request's record unreadable, it is shown as "may have gone through". */
 const UNREADABLE_AFTER = 3;
-
-/** Paid receipts this tab told the user about, per identity and contract, which a modal then acknowledges. */
-const announced = new Map<string, bigint[]>();
-
-const announceKey = (ownerId: string, contractId: string) => `${ownerId}:${contractId}`;
 
 /**
  * Read every receipt, under the caller's write lock: one still pending (or
@@ -134,8 +130,9 @@ export async function settleReceipts(ownerId: string, contractId: string): Promi
   const { paid, maybe, live, unknown } = await readReceipts(ownerId, contractId);
   // One message at a time, and only what it says is acknowledged: a "may have gone through" waits for its own turn.
   if (paid.length > 0 || maybe.length > 0) {
-    announced.set(announceKey(ownerId, contractId), paid.length > 0 ? paid : maybe);
-    throw new Error(paid.length > 0 ? EARLIER_PAYMENT_PAID_ERROR : EARLIER_PAYMENT_UNREADABLE_ERROR);
+    throw paid.length > 0
+      ? new EarlierPaymentNoticeError(EARLIER_PAYMENT_PAID_ERROR, paid)
+      : new EarlierPaymentNoticeError(EARLIER_PAYMENT_UNREADABLE_ERROR, maybe);
   }
   if (unknown.length > 0) throw new Error(EARLIER_PAYMENT_UNCHECKED_ERROR);
   return live;
@@ -162,16 +159,4 @@ export async function forgetWalletRequests(ownerId: string, contractId: string, 
     const kept = receipts.filter((r) => !nonces.includes(r.nonce));
     if (kept.length !== receipts.length) saveReceipts(ownerId, contractId, kept);
   });
-}
-
-/**
- * The user has seen the {@link EARLIER_PAYMENT_PAID_ERROR} this tab raised for
- * the identity on the contract: the receipts it was about are dropped, and no
- * others.
- */
-export async function acknowledgeAnnouncedPayments(ownerId: string, contractId: string): Promise<void> {
-  const key = announceKey(ownerId, contractId);
-  const nonces = announced.get(key) ?? [];
-  announced.delete(key);
-  return forgetWalletRequests(ownerId, contractId, nonces);
 }

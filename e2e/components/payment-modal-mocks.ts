@@ -2,7 +2,7 @@
 // transition is built or sent. Each wallet request built, each local payment and each
 // balance or tip-history read goes through `paymentTest`, so a test can steer them.
 import type { SentTipMatch } from '../../lib/services/tip-history-service'
-import { EARLIER_PAYMENT_PAID_ERROR, PAYMENT_PENDING_ERROR } from '../../lib/error-utils'
+import { EARLIER_PAYMENT_PAID_ERROR, EarlierPaymentNoticeError, PAYMENT_PENDING_ERROR } from '../../lib/error-utils'
 
 interface Deferred<T> { promise: Promise<T>; resolve: (value: T) => void }
 function deferred<T>(): Deferred<T> {
@@ -12,6 +12,9 @@ function deferred<T>(): Deferred<T> {
 }
 
 type Outcome = 'paid' | 'not-paid' | 'open' | 'unknown'
+
+/** The earlier request the "went through" notice is about. */
+const NOTICE_NONCE = BigInt(55)
 
 const state = {
   balance: BigInt(1000),
@@ -48,7 +51,7 @@ const state = {
   /** Another tab forgets what a cancel found taken before this tab reviews it. */
   dropTakenOnCancel: false,
   /** The next local purchase answers only on `releaseBuy`. */
-  heldBuy: null as Deferred<{ success: boolean; error?: string; errorCode?: string }> | null,
+  heldBuy: null as Deferred<{ success: boolean; error?: string; errorCode?: string; heldNonces?: bigint[] }> | null,
 }
 
 declare global {
@@ -76,7 +79,7 @@ window.paymentTest = {
   holdNextTipCheck: () => { state.heldTipCheck = deferred() },
   releaseTipCheck: (success) => { state.heldTipCheck?.resolve(success ? { success } : { success, error: 'Not found yet.' }); state.heldTipCheck = null },
   holdNextBuy: () => { state.heldBuy = deferred() },
-  releaseBuy: (error) => { state.heldBuy?.resolve({ success: false, error, errorCode: 'NETWORK_ERROR' }); state.heldBuy = null },
+  releaseBuy: (error) => { state.heldBuy?.resolve({ success: false, error, errorCode: 'NETWORK_ERROR', heldNonces: [NOTICE_NONCE] }); state.heldBuy = null },
   holdNextBuild: () => { state.heldBuild = deferred() },
   releaseBuild: () => { state.heldBuild?.resolve(); state.heldBuild = null },
   holdNextOutcome: () => { state.heldOutcome = deferred() },
@@ -85,7 +88,7 @@ window.paymentTest = {
 
 const request = (kind: 'purchase' | 'tip', ownerId: string, amount: bigint, to = '') => {
   if (state.buildHeld) throw new Error(PAYMENT_PENDING_ERROR)
-  if (state.earlierPaid) throw new Error(EARLIER_PAYMENT_PAID_ERROR)
+  if (state.earlierPaid) throw new EarlierPaymentNoticeError(EARLIER_PAYMENT_PAID_ERROR, [NOTICE_NONCE])
   state.builds.push({ kind, ownerId })
   const nonce = BigInt(100 + state.builds.length)
   const payment = kind === 'tip'
@@ -115,11 +118,12 @@ export const buildUnsignedDirectPurchaseTransition = async (ownerId: string, amo
 }
 export const buildUnsignedYappTipTransition = async (ownerId: string, recipientId: string, amount: bigint) => request('tip', ownerId, amount, recipientId)
 export const holdWalletRequest = async () => state.hold
-export const acknowledgeAnnouncedPayments = async () => {
-  state.acknowledged++
-  state.earlierPaid = false
-}
 export const forgetWalletRequests = async (...[, , nonces]: [string, string, bigint[]]) => {
+  // The notice an earlier paid request raised was shown: it stops holding payments back.
+  if (nonces.includes(NOTICE_NONCE)) {
+    state.acknowledged++
+    state.earlierPaid = false
+  }
   state.forgotten.push(...nonces)
   state.taken = state.taken.filter(nonce => !nonces.includes(nonce))
 }

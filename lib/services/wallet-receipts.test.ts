@@ -28,9 +28,9 @@ vi.stubGlobal('localStorage', {
 })
 
 import { YAPPR_CONTRACT_ID } from '@/lib/constants'
-import { EARLIER_PAYMENT_PAID_ERROR, EARLIER_PAYMENT_UNCHECKED_ERROR, EARLIER_PAYMENT_UNREADABLE_ERROR, NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR } from '@/lib/error-utils'
+import { EarlierPaymentNoticeError, EARLIER_PAYMENT_PAID_ERROR, EARLIER_PAYMENT_UNCHECKED_ERROR, EARLIER_PAYMENT_UNREADABLE_ERROR, NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR } from '@/lib/error-utils'
 import { WALLET_TOKEN_SCOPE, addReceipts, allocateNonce, awaitPaymentNonce, cancelWalletRequests, loadReceipts, loadReservation, reserveNonce } from './identity-nonce'
-import { acknowledgeAnnouncedPayments, forgetWalletRequests, reviewEarlierRequests, settleReceipts } from './wallet-receipts'
+import { forgetWalletRequests, reviewEarlierRequests, settleReceipts } from './wallet-receipts'
 import type { TransferPayment } from './wallet-payment-outcome'
 
 const n = (value: number) => BigInt(value)
@@ -46,7 +46,14 @@ function showQr(nonce: number) {
   addReceipts(OWNER, YAPPR, [{ nonce: n(nonce), payment: tip(nonce) }])
 }
 
-const settled = (promise: Promise<unknown>) => promise.then(() => 'ok', (error: Error) => error.message)
+/** The requests the last notice a payment raised is about (what a modal forgets once it shows it). */
+let lastNotice: bigint[] = []
+const settled = (promise: Promise<unknown>) => promise.then(() => 'ok', (error: Error) => {
+  if (error instanceof EarlierPaymentNoticeError) lastNotice = error.nonces
+  return error.message
+})
+/** A modal showed the last notice. */
+const acknowledge = () => forgetWalletRequests(OWNER, YAPPR, lastNotice)
 
 beforeEach(() => {
   storage.clear()
@@ -82,16 +89,32 @@ describe('a QR the wallet paid after it closed, whose reservation a later write 
     walletPaymentOutcome.mockClear()
     expect(await settled(settleReceipts(OWNER, YAPPR))).toBe(EARLIER_PAYMENT_PAID_ERROR)
     expect(walletPaymentOutcome).not.toHaveBeenCalled()
-    await acknowledgeAnnouncedPayments(OWNER, YAPPR)
+    await acknowledge()
     expect(loadReceipts(OWNER, YAPPR)).toEqual([])
     expect(await settled(settleReceipts(OWNER, YAPPR))).toBe('ok')
+  })
+
+  it('forgets only the requests the shown notice named, not one a later unshown attempt found', async () => {
+    walletPaymentOutcome.mockResolvedValue('paid')
+    await settled(settleReceipts(OWNER, YAPPR))
+    const shownByA = lastNotice
+    expect(shownByA).toEqual([n(101)])
+    // The wallet pays 102 too; attempt B finds both, and its modal closes before showing anything.
+    showQr(102)
+    reserveNonce(OWNER, YAPPR, n(103), n(102))
+    sdk.identities.contractNonce.mockResolvedValue(n(103))
+    await settled(settleReceipts(OWNER, YAPPR))
+    expect(lastNotice).toEqual([n(101), n(102)])
+    await forgetWalletRequests(OWNER, YAPPR, shownByA)
+    expect(await settled(settleReceipts(OWNER, YAPPR))).toBe(EARLIER_PAYMENT_PAID_ERROR)
+    expect(lastNotice).toEqual([n(102)])
   })
 
   it('acknowledges only what this tab announced, not one proved paid since', async () => {
     walletPaymentOutcome.mockResolvedValue('paid')
     await settled(settleReceipts(OWNER, YAPPR))
     addReceipts(OWNER, YAPPR, [{ nonce: n(99), payment: tip(99), paid: true }])
-    await acknowledgeAnnouncedPayments(OWNER, YAPPR)
+    await acknowledge()
     expect(loadReceipts(OWNER, YAPPR).map(r => r.nonce)).toEqual([n(99)])
   })
 
@@ -115,7 +138,7 @@ describe('a QR the wallet paid after it closed, whose reservation a later write 
     expect(await settled(settleReceipts(OWNER, YAPPR))).toBe(EARLIER_PAYMENT_UNCHECKED_ERROR)
     expect(await settled(settleReceipts(OWNER, YAPPR))).toBe(EARLIER_PAYMENT_UNREADABLE_ERROR)
     expect(await settled(settleReceipts(OWNER, YAPPR))).toBe(EARLIER_PAYMENT_UNREADABLE_ERROR)
-    await acknowledgeAnnouncedPayments(OWNER, YAPPR)
+    await acknowledge()
     expect(await settled(settleReceipts(OWNER, YAPPR))).toBe('ok')
   })
 
@@ -290,9 +313,9 @@ describe('one request paid and another unreadable', () => {
     walletPaymentOutcome.mockImplementation(async (_owner, payment) => (payment.nonce === n(101) ? 'paid' : 'unknown'))
     for (let read = 0; read < 3; read++) await settled(settleReceipts(OWNER, YAPPR))
     expect(await settled(settleReceipts(OWNER, YAPPR))).toBe(EARLIER_PAYMENT_PAID_ERROR)
-    await acknowledgeAnnouncedPayments(OWNER, YAPPR)
+    await acknowledge()
     expect(await settled(settleReceipts(OWNER, YAPPR))).toBe(EARLIER_PAYMENT_UNREADABLE_ERROR)
-    await acknowledgeAnnouncedPayments(OWNER, YAPPR)
+    await acknowledge()
     expect(await settled(settleReceipts(OWNER, YAPPR))).toBe('ok')
   })
 })

@@ -280,6 +280,18 @@ export const EARLIER_PAYMENT_UNCHECKED_ERROR = 'We couldn’t check yet whether 
  */
 export const EARLIER_PAYMENT_UNREADABLE_ERROR = 'Your earlier payment request may have gone through. Check your balance before paying again.'
 
+/**
+ * {@link EARLIER_PAYMENT_PAID_ERROR} or {@link EARLIER_PAYMENT_UNREADABLE_ERROR},
+ * carrying the requests it is about: once a modal shows it, exactly those stop
+ * holding payments back, never one another attempt found since (#950).
+ */
+export class EarlierPaymentNoticeError extends Error {
+  constructor(message: string, readonly nonces: bigint[]) {
+    super(message)
+    this.name = 'EarlierPaymentNoticeError'
+  }
+}
+
 /** Shown once per earlier request, then it stops holding payments back (`wallet-receipts.ts`). */
 export const EARLIER_PAYMENT_NOTICES: readonly string[] = [EARLIER_PAYMENT_PAID_ERROR, EARLIER_PAYMENT_UNREADABLE_ERROR]
 
