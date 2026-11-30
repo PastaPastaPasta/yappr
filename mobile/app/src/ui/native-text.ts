@@ -48,6 +48,12 @@ import type { TextInputProps } from 'react-native';
  * (Clearing in place on iOS instead is not safe either: iOS drops a JS text
  * update whose event count is not the field's own, as Android does.)
  *
+ * A caller that empties its `value` itself still gets an in-place clear, so
+ * its input keeps the focus. If the field's next report still starts with
+ * the cleared text, the clear was dropped: only what follows it is kept, by a
+ * swap, so the cleared text never comes back (a paste of it in that instant
+ * loses its copy of it).
+ *
  * What the field reported is kept outside React state, updated as each
  * keystroke arrives, and compared once a render commits: a caller whose
  * value lives in a store (a DM draft) re-renders in another lane than this
@@ -109,8 +115,11 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
   let behind: { text: string; at: number }[] = [];
   /** Each input replaced since the live one was heard from (by its mount), with the text it last reported. */
   const replaced = new Map<number, string>();
-  /** The live input was cleared in place, which Android may have dropped: what it holds is not known. */
-  let clearedInPlace = false;
+  /**
+   * The text the live input held when it was cleared in place, until it next
+   * reports: Android may have dropped the clear, so what it holds is not known.
+   */
+  let clearedFrom: string | null = null;
   /** The live input has reported a focus or a blur. */
   let focusHeard = false;
   /** When the live input was mounted: one mounted to take the focus may hold it unheard as long as JS may lag (`RENDER_LAG_MS`). */
@@ -148,13 +157,15 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
    */
   const swap = (next: string) => {
     cancelRetirement();
-    if (text !== undefined && !clearedInPlace) replaced.set(mount.generation, text);
-    clearedInPlace = false;
-    text = next;
-    behind = [];
     const now = performance.now();
     const focusPending = mount.refocus && !focusHeard && now - mountedAt < RENDER_LAG_MS;
     const hadFocus = mount.focused || focusExpected || focusPending;
+    // Only an input that may hold the keyboard can take keystrokes after this: a late report from
+    // any other was typed before the reset, which replaces it.
+    if (hadFocus && editable && text !== undefined && clearedFrom === null) replaced.set(mount.generation, text);
+    clearedFrom = null;
+    text = next;
+    behind = [];
     focusExpected = false;
     focusHeard = false;
     mountedAt = now;
@@ -197,7 +208,15 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
         return text ?? null;
       }
       replaced.clear();
-      clearedInPlace = false;
+      if (clearedFrom !== null) {
+        const cleared = clearedFrom;
+        clearedFrom = null;
+        // Android dropped the clear: the cleared text never comes back, only what was typed after it.
+        if (next.startsWith(cleared)) {
+          swap(next.slice(cleared.length));
+          return text ?? null;
+        }
+      }
       if (next === text) return next;
       const now = performance.now();
       dropExpired(now);
@@ -246,8 +265,8 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
         // Emptied (a message sent, a search cleared): in place, so the input keeps its focus and
         // keyboard, and the caller hears no blur and focus.
         input.clear();
+        if (text) clearedFrom = text;
         text = '';
-        clearedInPlace = true;
         behind = [];
       } else {
         swap(value);
