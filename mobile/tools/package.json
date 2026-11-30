@@ -2,7 +2,7 @@
   "name": "yappr-mobile-tools",
   "private": true,
   "type": "module",
-  "description": "Test-wallet responder: answers dash-key: and dash-st: requests for sakura pool identities",
+  "description": "Test-wallet responder: answers dashpay://connect, dash-key: and dash-st: requests for pool identities",
   "scripts": {
     "build": "node build.mjs",
     "responder": "node test-wallet-responder.mjs",

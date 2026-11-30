@@ -45,7 +45,7 @@ describe('App Connect request v2 codec', () => {
 
   it('round-trips through the URI with network and callback', () => {
     const request = yapprVectorRequest()
-    const uri = buildAppConnectUri(request, 'testnet', 'https://yap.pr/connect?r=ab')
+    const uri = buildAppConnectUri(request, 'testnet', 'https://yap.pr/connect?r=ab', 'dash-key')
     expect(uri.startsWith('dash-key:')).toBe(true)
     expect(uri).toContain('?n=t&v=2&cb=https%3A%2F%2Fyap.pr%2Fconnect%3Fr%3Dab')
     const parsed = parseAppConnectUri(uri)
@@ -68,16 +68,17 @@ describe('App Connect request v2 codec', () => {
     expect(buildAppConnectUri(request, 'devnet', undefined, 'dashpay')).not.toContain('&cb=')
   })
 
-  it('defaults to dash-key: off mainnet and dashpay:// on mainnet, and never emits dash-key: on mainnet', () => {
+  it('defaults to dashpay://connect on every network, and never emits dash-key: on mainnet', () => {
     const request = yapprVectorRequest()
-    expect(buildAppConnectUri(request, 'testnet').startsWith('dash-key:')).toBe(true)
-    expect(buildAppConnectUri(request, 'devnet').startsWith('dash-key:')).toBe(true)
+    expect(buildAppConnectUri(request, 'testnet').startsWith('dashpay://connect?')).toBe(true)
+    expect(buildAppConnectUri(request, 'devnet').startsWith('dashpay://connect?')).toBe(true)
     expect(buildAppConnectUri(request, 'mainnet').startsWith('dashpay://connect?')).toBe(true)
+    expect(buildAppConnectUri(request, 'testnet', undefined, 'dash-key').startsWith('dash-key:')).toBe(true)
     expect(() => buildAppConnectUri(request, 'mainnet', undefined, 'dash-key')).toThrow(AppConnectRequestError)
   })
 
   it('refuses the dash-key: carrier when n=m', () => {
-    const uri = buildAppConnectUri(yapprVectorRequest(), 'testnet').replace('n=t', 'n=m')
+    const uri = buildAppConnectUri(yapprVectorRequest(), 'testnet', undefined, 'dash-key').replace('n=t', 'n=m')
     expect(refusal(() => parseAppConnectUri(uri)).code).toBe('invalid')
   })
 
@@ -130,7 +131,7 @@ describe('App Connect request v2 codec', () => {
 
   it('ignores an r parameter on the dash-key: carrier, where it is unknown', () => {
     const request = yapprVectorRequest()
-    const uri = buildAppConnectUri(request, 'testnet')
+    const uri = buildAppConnectUri(request, 'testnet', undefined, 'dash-key')
     expect(parseAppConnectUri(`${uri}&r=1&r=2`).request).toEqual(request)
   })
 
@@ -174,7 +175,7 @@ describe('App Connect request v2 codec', () => {
     const bytes = encodeAppConnectRequest(yapprVectorRequest())
     bytes[0] = 1
     expect(refusal(() => decodeAppConnectRequest(bytes)).code).toBe('unsupported')
-    const uri = buildAppConnectUri(yapprVectorRequest(), 'testnet').replace('&v=2', '&v=1')
+    const uri = buildAppConnectUri(yapprVectorRequest(), 'testnet', undefined, 'dash-key').replace('&v=2', '&v=1')
     expect(refusal(() => parseAppConnectUri(uri)).code).toBe('unsupported')
   })
 
@@ -259,7 +260,7 @@ describe('App Connect request v2 codec', () => {
   })
 
   it('checks the URI query', () => {
-    const uri = buildAppConnectUri(yapprVectorRequest(), 'devnet')
+    const uri = buildAppConnectUri(yapprVectorRequest(), 'devnet', undefined, 'dash-key')
     expect(parseAppConnectUri(uri).network).toBe('devnet')
     expect(refusal(() => parseAppConnectUri(uri.replace('n=d', 'n=x'))).code).toBe('invalid')
     expect(refusal(() => parseAppConnectUri(`${uri}&v=2`)).code).toBe('invalid')

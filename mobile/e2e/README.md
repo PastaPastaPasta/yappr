@@ -44,13 +44,13 @@ writes, and only ever to sakura.
 repo root, `mobile/engine` and `mobile/tools`. It starts:
 
 - the **test-wallet responder** (`mobile/tools`, `E2E_RESPONDER_ADDR`), which
-  answers the sign-in QR's `dash-key:` link (App Connect request v2; the legacy v1 exchange and `dash-st:` only for legacy builds) as the app's persona;
+  answers the sign-in QR's `dashpay://connect` link (App Connect request v2; the legacy `dash-key:` v1 exchange and `dash-st:` only for legacy builds) as the app's persona;
 - the **peer** (`mobile/engine/harness/e2e-peer.ts`, `E2E_PEER_ADDR`): the engine
   in Node, signed in as the second persona. Flows reach it through
   `scripts/peer.js`: it publishes the posts that like, reply and report act
   on (and deletes them), and answers the DM round trip;
 - the **QR bridge** (`host/qr-bridge.mjs`, `E2E_BRIDGE_ADDR`): release builds
-  show the sign-in request only as a QR code (the `dash-key:` text is dev
+  show the sign-in request only as a QR code (the `dashpay://connect` text is dev
   only), so `scripts/respond.js` asks the bridge, which takes a screenshot of
   the device (`adb screencap`, `simctl io`), decodes the QR code (Core Image,
   so macOS only) and returns the link for the responder.

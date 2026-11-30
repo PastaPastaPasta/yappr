@@ -17,20 +17,20 @@ test('touch login shows the QR code, the wallet link and Copy link together', as
   const dialog = page.getByRole('dialog', { name: /Sign in to Yappr/ })
   await dialog.getByRole('button', { name: 'Sign in with Dash Wallet' }).click()
   const openWallet = dialog.getByRole('link', { name: 'Open in wallet app' })
-  await expect(openWallet).toHaveAttribute('href', /^dash-key:/)
+  await expect(openWallet).toHaveAttribute('href', /^dashpay:\/\/connect\?/)
   await expect(dialog.getByText('Open in a wallet on this device')).toBeVisible()
   await expect(dialog.getByRole('img', { name: 'QR code to scan with your Dash wallet' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Copy link' })).toBeVisible()
   await expect(dialog.getByText(/Using DashPay Desktop\?/)).toHaveCount(0)
 
-  // No wallet is registered for dash-key: in the test browser. Keep the page
+  // No wallet is registered for dashpay: in the test browser. Keep the page
   // from navigating to the custom scheme while the app still sees the click.
   await page.evaluate(() => {
     window.addEventListener(
       'click',
       (event) => {
         const target = event.target
-        if (target instanceof Element && target.closest('a[href^="dash-key:"]')) {
+        if (target instanceof Element && target.closest('a[href^="dashpay:"]')) {
           event.preventDefault()
         }
       },

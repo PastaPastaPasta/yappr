@@ -6,8 +6,8 @@ import { APP_CONNECT_CARRIER_LABELS, type AppConnectCarrierUris } from '@/lib/ap
 
 /**
  * Two-option switch for a build that offers both App Connect carriers
- * (testnet and devnet staging builds): the same sign-in request as a
- * `dash-key:` link for current wallets or as `dashpay://connect` for new ones.
+ * (testnet and devnet staging builds): the same sign-in request as the
+ * standard `dashpay://connect` link or as `dash-key:` for older wallets.
  * Choosing changes only what the QR code and link show; the request is the same.
  */
 export function CarrierSwitch({ uris, value, onChange }: {
