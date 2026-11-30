@@ -5,13 +5,15 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseEnv } from 'node:util';
 
-// D20: /staging builds the same master commit from the same release file as root.
+// D20: /staging builds from the same release file as root. `source` names the
+// deploy checkout each site is built from: root (the production ref) or sites
+// (green master; the same commit except during a rollback).
 export const NETWORKS = { production: '.env.testnet', staging: '.env.testnet', testing: '.env.testing' };
 export const SITES = [
-  { name: 'production', url: 'https://yap.pr/', network: 'production' },
-  { name: 'testing', url: 'https://yap.pr/testing/', network: 'testing' },
-  { name: 'staging', url: 'https://yap.pr/staging/', network: 'staging' },
-  { name: 'mirror', url: 'https://yappr.pages.dev/', network: 'production' },
+  { name: 'production', url: 'https://yap.pr/', network: 'production', source: 'root' },
+  { name: 'testing', url: 'https://yap.pr/testing/', network: 'testing', source: 'root' },
+  { name: 'staging', url: 'https://yap.pr/staging/', network: 'staging', source: 'sites' },
+  { name: 'mirror', url: 'https://yappr.pages.dev/', network: 'production', source: 'root' },
 ];
 
 function isIdentifier(id) {

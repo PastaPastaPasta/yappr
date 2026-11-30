@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // Record the exact source checkouts used by deploy.yml, without network reads.
+// Root, /testing and the mirror come from the first checkout (a rollback ref
+// during a rollback); /staging comes from the second.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -27,15 +29,16 @@ export async function expectations(root, name) {
 }
 
 async function main() {
-  const [checkout, output, exportRoot = 'site'] = process.argv.slice(2);
-  if (!output) throw new Error('Usage: manifest.mjs <master checkout> <output.json> [combined site export]');
-  const root = resolve(checkout);
-  const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-  const buildId = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  const [rootCheckout, sitesCheckout, output, exportRoot = 'site'] = process.argv.slice(2);
+  if (!output) throw new Error('Usage: manifest.mjs <root and /testing checkout> <other sites checkout> <output.json> [combined site export]');
+  const sources = { root: resolve(rootCheckout), sites: resolve(sitesCheckout) };
   const sites = [];
   const networks = {};
-  for (const name of ['production', 'testing', 'staging']) networks[name] = await expectations(root, name);
+  for (const name of ['production', 'testing', 'staging']) networks[name] = await expectations(sources[name === 'staging' ? 'sites' : 'root'], name);
   for (const site of SITES) {
+    const root = sources[site.source];
+    const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    const buildId = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
     const basePath = new URL(site.url).pathname;
     const chunksRoot = join(exportRoot, basePath, '_next/static/chunks');
     const bundlePaths = existsSync(chunksRoot) ? readdirSync(chunksRoot, { recursive: true }).filter(path => path.endsWith('.js')).map(path => `${basePath}_next/static/chunks/${path}`) : [];

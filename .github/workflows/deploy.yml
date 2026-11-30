@@ -23,8 +23,8 @@ name: Deploy to GitHub Pages
 #   gh workflow run deploy.yml -f production_ref=legacy-testnet-f42ce65
 #
 # A rollback replaces root and /testing only. /staging, /staging-old, /beta,
-# the archived pages, the 404 fallback and the monitoring expectations still
-# come from the newest green master commit, so an old ref without those
+# the archived pages, the 404 fallback and the monitoring script still come
+# from the newest green master commit, so an old ref without those
 # scripts cannot take them down. A rollback holds only until the next master
 # CI run rebuilds from master.
 
@@ -266,12 +266,12 @@ jobs:
           node "$SITES_DIR"/scripts/write-static-404.mjs site/testing /testing
 
       # Expectations are kept outside the public site: they describe exactly
-      # which commit, env files and snapshot hashes this deploy built. During
-      # a rollback they describe the green master commit, so monitoring flags
-      # root and /testing as off-expectation until the rollback ends.
+      # which commits, env files and snapshot hashes this deploy built. Root,
+      # /testing and the mirror are recorded from the root checkout (the
+      # rollback ref during a rollback); /staging from the other sites' one.
       - name: Record monitoring expectations
         continue-on-error: true
-        run: node "$SITES_DIR"/scripts/monitoring/manifest.mjs "$SITES_DIR" monitoring-expectations.json
+        run: node "$SITES_DIR"/scripts/monitoring/manifest.mjs master "$SITES_DIR" monitoring-expectations.json
 
       - name: Save monitoring expectations
         continue-on-error: true

@@ -69,6 +69,13 @@ template covers public application configuration; `BASE_PATH`, Git metadata and
 
 ## Cut-over PR on staging, after registration
 
+> **Historical (2026-10).** This is the order used while `staging` was a
+> separate integration branch. Since 2026-11-30, `master` is the only one:
+> open the configuration PR against `master`, build it locally with
+> `npm run build` and `npm run build:staging` and run steps 1–6 on that build
+> before merging, then follow step 8. Merging deploys root and `/staging`
+> together once master CI passes.
+
 1. Complete the registration and election gates in [TESTNET_RELEASE.md](TESTNET_RELEASE.md).
    Export **only public values** from the production registration journal into
    `.env.testnet`. Fill the profile ID, system IDs, maker identity, YAPP token ID,
