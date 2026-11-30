@@ -1,8 +1,11 @@
 import { logger } from '@/lib/logger';
 import { Post } from '@/lib/types';
-import { followService, postService, unifiedProfileService } from '@/lib/services';
+import { followService, postService } from '@/lib/services';
+import { loadIdentityBatch } from '@/lib/services/identity-batch';
 import { repostService } from '@/lib/services/repost-service';
-import { sortFeedByTimestamp, transformRawPost } from './transform-raw-post';
+import { repostsAreQuotes } from '@/lib/contract-topology';
+import { attachQuotedPosts } from './resolve-quoted-posts';
+import { sortFeedByTimestamp } from './transform-raw-post';
 
 export interface FollowingFeedWindow {
   start: Date;
@@ -16,10 +19,14 @@ export async function loadFollowingFeed(options: {
   forceRefresh: boolean;
   onBatchReady: (posts: Post[], nextWindow: FollowingFeedWindow | null, hasMore: boolean) => void;
   enrichProgressively: (posts: Post[]) => void;
+  /** Runs on the raw page, reposted posts included, just before quote targets are resolved (the mobile engine forgets this page's own targets here). */
+  beforeAttachQuotes?: (posts: Post[]) => void;
 }): Promise<void> {
   const MIN_DATE = new Date('2025-01-01T00:00:00Z');
 
   try {
+    const followedUsers = await followService.getFollowing(options.userId);
+    const followedIds = Array.from(new Set(followedUsers.map(follow => follow.followingId).filter(Boolean)));
     let currentWindow = options.timeWindow;
     let result: Awaited<ReturnType<typeof postService.getFollowingFeed>> = {
       documents: [],
@@ -31,6 +38,7 @@ export async function loadFollowingFeed(options: {
 
     do {
       result = await postService.getFollowingFeed(options.userId, {
+        followingIds: followedIds,
         timeWindowStart: currentWindow?.start,
         timeWindowEnd: currentWindow?.end,
         windowHours: currentWindow?.windowHours,
@@ -52,65 +60,26 @@ export async function loadFollowingFeed(options: {
 
       if (result.documents.length === 0 && followingCursor) {
         if (followingCursor.end < MIN_DATE) {
-          logger.info('Feed: Reached Jan 1 2025 limit, stopping search');
+          logger.debug('Feed: Reached Jan 1 2025 limit, stopping search');
           followingCursor = null;
           break;
         }
 
-        logger.info(`Feed: Empty window, auto-retrying from ${followingCursor.end.toISOString()}`);
+        logger.debug(`Feed: Empty window, auto-retrying from ${followingCursor.end.toISOString()}`);
         currentWindow = followingCursor;
       }
     } while (result.documents.length === 0 && followingCursor);
 
-    const posts = result.documents.map((post) => transformRawPost(post as unknown as Record<string, unknown>));
+    // Tombstoned posts are dropped from the feed but still resolve at their
+    // permalink (see enrich-posts). Never set on v2.
+    const posts = result.documents.filter((post) => !post.deleted);
 
     try {
-      const quotedPostIds = posts
-        .filter((post) => post.quotedPostId)
-        .map((post) => post.quotedPostId as string);
-
-      if (quotedPostIds.length > 0) {
-        const quotedPosts = await postService.fetchPostsOrReplies(quotedPostIds);
-        const quotedPostMap = new Map(quotedPosts.map((post) => [post.id, post]));
-
-        for (const post of posts) {
-          if (post.quotedPostId && quotedPostMap.has(post.quotedPostId)) {
-            post.quotedPost = quotedPostMap.get(post.quotedPostId);
-          }
-        }
-      }
-    } catch (error) {
-      logger.error('Feed: Error fetching quoted posts for following feed:', error);
-    }
-
-    try {
-      const followedUsers = await followService.getFollowing(options.userId);
-      const followedIds = followedUsers
-        .map((followed) => followed.followingId || (followed as unknown as { followedId?: string }).followedId || followed.$id)
-        .filter(Boolean);
-
-      if (followedIds.length > 0) {
-        const allReposts: Array<{ postId: string; reposterId: string; $createdAt: number }> = [];
-        const REPOST_BATCH_SIZE = 20;
-
-        for (let index = 0; index < followedIds.length; index += REPOST_BATCH_SIZE) {
-          const batch = followedIds.slice(index, index + REPOST_BATCH_SIZE);
-          await Promise.all(
-            batch.map(async (followedId) => {
-              try {
-                const userReposts = await repostService.getUserReposts(followedId);
-                allReposts.push(
-                  ...userReposts.map((repost) => ({
-                    ...(repost as { postId: string; $createdAt: number }),
-                    reposterId: followedId,
-                  }))
-                );
-              } catch {
-                // Ignore individual failures to keep feed rendering resilient.
-              }
-            })
-          );
-        }
+      // v10 has no repost documents: a followed user's reposts are bare quote
+      // posts, which the timeline query above already returned.
+      if (followedIds.length > 0 && !repostsAreQuotes()) {
+        const allReposts = (await repostService.getUserRepostsBatch(followedIds))
+          .map(repost => ({ ...repost, reposterId: repost.$ownerId }));
 
         if (allReposts.length > 0) {
           const latestRepostByPostId = new Map<string, { postId: string; reposterId: string; $createdAt: number }>();
@@ -134,27 +103,17 @@ export async function loadFollowingFeed(options: {
             const repostedPostMap = new Map(repostedPosts.map((post) => [post.id, post]));
 
             const reposterIds = Array.from(new Set(canonicalReposts.map((repost) => repost.reposterId)));
-            const reposterProfiles = new Map<string, { displayName?: string; username?: string }>();
-
-            await Promise.all(
-              reposterIds.map(async (id) => {
-                try {
-                  const profile = await unifiedProfileService.getProfileWithUsername(id);
-                  if (profile) {
-                    reposterProfiles.set(id, {
-                      displayName: profile.displayName,
-                      username: profile.username,
-                    });
-                  }
-                } catch {
-                  // Ignore profile fetch failures.
-                }
-              })
-            );
+            const { profiles, usernames } = await loadIdentityBatch(reposterIds);
+            const reposterProfiles = new Map(profiles.map(profile => [profile.$ownerId, {
+              displayName: profile.displayName, username: usernames.get(profile.$ownerId),
+            }]));
 
             for (const repost of canonicalReposts) {
               const originalPost = repostedPostMap.get(repost.postId);
-              if (originalPost && !existingPostIds.has(repost.postId)) {
+              // Repost documents outlive a tombstoned target (reposts are
+              // deletable, targets are not) — skip deleted targets here just
+              // like the direct-timeline filter above does.
+              if (originalPost && !originalPost.deleted && !existingPostIds.has(repost.postId)) {
                 existingPostIds.add(repost.postId);
                 const reposterProfile = reposterProfiles.get(repost.reposterId);
 
@@ -163,7 +122,7 @@ export async function loadFollowingFeed(options: {
                   repostedBy: {
                     id: repost.reposterId,
                     displayName: reposterProfile?.displayName || '',
-                    username: reposterProfile?.username,
+                    username: reposterProfile?.username || usernames.get(repost.reposterId) || undefined,
                   },
                   repostTimestamp: new Date(repost.$createdAt),
                 });
@@ -175,6 +134,12 @@ export async function loadFollowingFeed(options: {
     } catch (error) {
       logger.error('Feed: Error fetching reposts for following feed:', error);
     }
+
+    // Quotes are resolved once the reposted posts are in, so a quote that
+    // reaches the page only through a followed user's repost gets the same
+    // treatment as one from the timeline itself.
+    options.beforeAttachQuotes?.(posts);
+    await attachQuotedPosts(posts);
 
     const sortedPosts = sortFeedByTimestamp(posts);
     options.onBatchReady(sortedPosts, followingCursor, followingCursor !== null);

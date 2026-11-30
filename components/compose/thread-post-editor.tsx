@@ -2,14 +2,16 @@
 
 import { useRef, useEffect, useCallback } from 'react'
 import { motion } from 'framer-motion'
-import { TrashIcon, PhotoIcon } from '@heroicons/react/24/outline'
+import { TrashIcon, PhotoIcon, ChartBarIcon } from '@heroicons/react/24/outline'
 import type { ThreadPost } from '@/lib/store'
-import { MarkdownContent } from '@/components/ui/markdown-content'
-import { FormatButton, CharacterCounter } from './compose-sub-components'
+import { PostContent } from '@/components/post/post-content'
+import { FormatButton, CharacterCounter, showsCharacterCounter } from './compose-sub-components'
 import { MentionAutocomplete } from './mention-autocomplete'
 import { EmojiPicker } from './emoji-picker'
 
-const CHARACTER_LIMIT = 500
+import toast from 'react-hot-toast'
+import { acceptsTextChange } from '@/lib/text-limits'
+import { BYTE_LIMIT, utf8ByteCount, CHARACTER_LIMIT, characterCount } from '@/lib/compose/limits'
 
 interface ThreadPostEditorProps {
   post: ThreadPost
@@ -26,6 +28,20 @@ interface ThreadPostEditorProps {
   onImageClick?: () => void
   canAttachImage?: boolean
   imageTitle?: string
+  /** Poll attachment toggle - only shown on a single, unposted, public post */
+  onPollClick?: () => void
+  pollAttached?: boolean
+  /**
+   * Read-only because this text is now something immutable: it supplied the
+   * question of a poll that already landed on Platform.
+   */
+  locked?: boolean
+  /** Shown under the body when it mentions more people than the post notifies (`mentionLimitHint`). */
+  mentionHint?: string | null
+  /** Shown under the body, as an error, when it names more tags than a post holds (v16, `tagLimitProblem`); the composer refuses to post it. */
+  tagProblem?: string | null
+  /** The first post's placeholder: a reply or a quote asks for something different. */
+  placeholder?: string
 }
 
 export function ThreadPostEditor({
@@ -36,13 +52,26 @@ export function ThreadPostEditor({
   showPreview,
   onActivate,
   onRemove,
-  onContentChange,
+  onContentChange: changeContent,
   textareaRef,
   extraCharacters = 0,
   onImageClick,
   canAttachImage,
   imageTitle,
+  onPollClick,
+  pollAttached = false,
+  locked = false,
+  mentionHint = null,
+  placeholder = "What's on your mind?",
+  tagProblem = null,
 }: ThreadPostEditorProps) {
+  const onContentChange = (text: string) => {
+    if (!acceptsTextChange(post.content, text, { maxLength: Math.max(0, CHARACTER_LIMIT - extraCharacters), maxBytes: BYTE_LIMIT === null ? null : Math.max(0, BYTE_LIMIT - extraCharacters) })) {
+      toast.error('That change would make your post too long. Shorten it and try again.', { id: 'post-too-long' })
+      return
+    }
+    changeContent(text)
+  }
   const localRef = useRef<HTMLTextAreaElement>(null)
   const ref = textareaRef || localRef
 
@@ -167,7 +196,14 @@ export function ThreadPostEditor({
   }
 
   const isPosted = !!post.postedPostId
-  const effectiveLength = post.content.length + extraCharacters
+  const effectiveLength = characterCount(post.content) + extraCharacters
+  const bytesUsed = BYTE_LIMIT === null ? 0 : utf8ByteCount(post.content) + extraCharacters
+  const counter = {
+    current: effectiveLength,
+    limit: CHARACTER_LIMIT,
+    sizeLimitReached: BYTE_LIMIT !== null && bytesUsed >= BYTE_LIMIT,
+    tooLong: BYTE_LIMIT !== null && bytesUsed > BYTE_LIMIT,
+  }
 
   return (
     <motion.div
@@ -179,7 +215,7 @@ export function ThreadPostEditor({
     >
       {/* Thread connector line */}
       {index > 0 && (
-        <div className={`absolute left-5 -top-3 w-0.5 h-3 bg-gradient-to-b ${
+        <div className={`absolute left-6 -top-4 w-px h-4 bg-gradient-to-b ${
           isPosted
             ? 'from-green-300 to-green-400 dark:from-green-700 dark:to-green-600'
             : 'from-gray-200 to-gray-300 dark:from-gray-700 dark:to-gray-600'
@@ -188,18 +224,18 @@ export function ThreadPostEditor({
 
       <div
         onClick={isPosted ? undefined : onActivate}
-        className={`relative rounded-xl border-2 transition-all ${
+        className={`relative rounded-xl border transition-colors ${
           isPosted
             ? 'border-green-300 dark:border-green-700 bg-green-50 dark:bg-green-950/30 cursor-default'
             : isActive
-            ? 'border-yappr-500 bg-white dark:bg-neutral-900 shadow-sm cursor-pointer'
+            ? 'border-gray-300 dark:border-gray-600 bg-white dark:bg-neutral-900 shadow-sm cursor-text'
             : 'border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-neutral-950 hover:border-gray-300 dark:hover:border-gray-700 cursor-pointer'
         }`}
       >
         {/* Post number/status indicator - only show for threads (multiple posts) or posted status */}
         {(!isOnly || isPosted) && (
-          <div className={`absolute -left-2 top-3 flex items-center justify-center w-6 h-6 rounded-full text-white text-xs font-semibold shadow-sm ${
-            isPosted ? 'bg-green-500' : 'bg-yappr-500'
+          <div className={`absolute left-3 top-3 flex items-center justify-center w-6 h-6 rounded-full text-xs font-medium ${
+            isPosted ? 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300' : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
           }`}>
             {isPosted ? (
               <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
@@ -211,7 +247,7 @@ export function ThreadPostEditor({
           </div>
         )}
 
-        <div className={`pr-5 ${!isOnly || isPosted ? 'pl-8' : 'pl-5'} ${isActive ? 'py-4' : 'py-3'}`}>
+        <div className={`px-3 sm:px-4 ${!isOnly || isPosted ? 'pt-12 pb-3' : 'py-3'}`}>
           {/* Posted status badge */}
           {isPosted && (
             <div className="flex items-center gap-2 mb-2 text-xs text-green-600 dark:text-green-400 font-medium">
@@ -219,9 +255,9 @@ export function ThreadPostEditor({
             </div>
           )}
 
-          {/* Formatting toolbar - only show when active and not posted */}
-          {isActive && !showPreview && !isPosted && (
-            <div className="flex items-center gap-1 mb-3 pb-2 border-b border-gray-100 dark:border-gray-800">
+          {/* Formatting toolbar - only show when active, not posted and editable */}
+          {isActive && !showPreview && !isPosted && !locked && (
+            <div className="flex flex-wrap items-center gap-0.5 mb-3 pb-2 border-b border-gray-100 dark:border-gray-800">
               <FormatButton
                 onClick={() => handleInsertFormat('**')}
                 title="Bold (Ctrl+B)"
@@ -253,12 +289,11 @@ export function ThreadPostEditor({
               >
                 <span className="text-sm">#</span>
               </FormatButton>
-              <EmojiPicker onEmojiSelect={handleInsertEmoji} />
+              <EmojiPicker onEmojiSelect={handleInsertEmoji} onSelectionClose={() => ref.current?.focus()} />
 
               {/* Image attachment button */}
               {onImageClick && (
                 <>
-                  <div className="w-px h-4 bg-gray-200 dark:bg-gray-700 mx-1" />
                   <FormatButton
                     onClick={onImageClick}
                     title={imageTitle || 'Attach image'}
@@ -269,27 +304,41 @@ export function ThreadPostEditor({
                 </>
               )}
 
+              {/* Poll attachment button */}
+              {onPollClick && (
+                <FormatButton
+                  onClick={onPollClick}
+                  title={pollAttached ? 'Remove poll' : 'Add poll'}
+                >
+                  <ChartBarIcon className={`w-4 h-4 ${pollAttached ? 'text-yappr-500' : ''}`} />
+                </FormatButton>
+              )}
+
               {/* Remove button for thread posts */}
               {!isOnly && (
-                <>
-                  <div className="flex-1" />
+                <div className="absolute right-2 top-2">
                   <FormatButton onClick={onRemove} title="Remove this post">
-                    <TrashIcon className="w-4 h-4 text-red-500" />
+                    <TrashIcon className="w-4 h-4" />
                   </FormatButton>
-                </>
+                </div>
               )}
             </div>
           )}
 
           {/* Content area */}
-          {showPreview || isPosted ? (
-            <div className={`min-h-[60px] whitespace-pre-wrap break-words ${
+          {showPreview || isPosted || locked ? (
+            <div className={`min-h-[60px] ${
               isPosted
                 ? 'text-gray-600 dark:text-gray-400'
                 : 'text-gray-900 dark:text-gray-100'
             }`}>
               {post.content ? (
-                <MarkdownContent content={post.content} />
+                // Same renderer as the published post: shows the link/image
+                // preview (subject to the link-preview setting) and hides the
+                // previewed URL the same way the feed does. The link-preview
+                // info icon is hidden because its settings modal would open
+                // behind this dialog.
+                <PostContent content={post.content} disableInternalPostEmbed hideLinkPreviewInfo />
               ) : (
                 <span className="text-gray-400 dark:text-gray-600 italic">
                   Nothing to preview
@@ -314,12 +363,8 @@ export function ThreadPostEditor({
                     handleInsertFormat('*')
                   }
                 }}
-                placeholder={
-                  index === 0
-                    ? "What's on your mind?"
-                    : 'Continue your thread...'
-                }
-                className={`w-full text-base resize-none outline-none bg-transparent placeholder:text-gray-400 dark:placeholder:text-gray-600 ${isActive ? 'min-h-[80px]' : ''}`}
+                placeholder={index === 0 ? placeholder : 'Add another post'}
+                className={`w-full text-base text-gray-900 dark:text-gray-100 resize-none outline-none bg-transparent placeholder:text-gray-400 dark:placeholder:text-gray-600 ${isActive ? 'min-h-[80px]' : ''}`}
               />
               <MentionAutocomplete
                 textareaRef={ref}
@@ -346,22 +391,25 @@ export function ThreadPostEditor({
             </div>
           )}
 
-          {/* Footer with formatting hints and character count - only show when active and not posted */}
-          {isActive && !isPosted && (
-            <div className="flex items-center justify-between mt-3 pt-2 border-t border-gray-100 dark:border-gray-800">
-              <div className="flex items-center gap-2 text-xs text-gray-400">
-                <code className="px-1 py-0.5 bg-gray-100 dark:bg-gray-800 rounded">**bold**</code>
-                <code className="px-1 py-0.5 bg-gray-100 dark:bg-gray-800 rounded">*italic*</code>
-                <code className="px-1 py-0.5 bg-gray-100 dark:bg-gray-800 rounded">`code`</code>
-              </div>
-              <div className="flex items-center gap-2">
-                {extraCharacters > 0 && (
-                  <span className="text-xs text-gray-400 tabular-nums">
-                    Image URL +{extraCharacters} chars
-                  </span>
-                )}
-                <CharacterCounter current={effectiveLength} limit={CHARACTER_LIMIT} />
-              </div>
+          {locked && !isPosted && (
+            <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+              This text is your poll&apos;s question and can&apos;t change now that the poll is
+              live. Remove the poll to edit it.
+            </p>
+          )}
+
+          {isActive && !isPosted && !locked && mentionHint && (
+            <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">{mentionHint}</p>
+          )}
+
+          {!isPosted && !locked && tagProblem && (
+            <p className="mt-2 text-xs text-red-500">{tagProblem}</p>
+          )}
+
+          {/* Near the limit, the count (attachment included) shows in edit, preview and locked states. */}
+          {isActive && !isPosted && showsCharacterCounter(counter) && (
+            <div className="flex justify-end mt-3 text-xs">
+              <CharacterCounter {...counter} />
             </div>
           )}
         </div>
@@ -369,5 +417,3 @@ export function ThreadPostEditor({
     </motion.div>
   )
 }
-
-export { CHARACTER_LIMIT }

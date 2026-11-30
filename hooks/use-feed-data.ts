@@ -1,13 +1,19 @@
+import { startVisibilityPolling } from '@/lib/poll-scheduling';
 import { logger } from '@/lib/logger';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/contexts/auth-context';
 import { useAsyncState } from '@/components/ui/loading-state';
 import { Post } from '@/lib/types';
 import { cacheManager } from '@/lib/cache-manager';
-import { useProgressiveEnrichment } from '@/hooks/use-progressive-enrichment';
+import { useProgressiveEnrichment, type PreloadedEnrichment } from '@/hooks/use-progressive-enrichment';
+import { enrichPostsWithRepostsAndQuotes } from '@/lib/feed/enrich-posts';
 import { loadFollowingFeed, type FollowingFeedWindow } from '@/lib/feed/load-following-feed';
+import { readCachedFeedPage, type CachedFeedPage, type FeedPageToken } from '@/lib/feed/feed-page-cache';
 import { loadForYouFeed } from '@/lib/feed/load-for-you-feed';
-import { getFeedItemTimestamp, sortFeedByTimestamp, transformRawPost } from '@/lib/feed/transform-raw-post';
+import { getFeedItemTimestamp, mergeFeedItems, sortFeedByTimestamp, transformRawPost } from '@/lib/feed/transform-raw-post';
+import { repostedAuthorIdOf } from '@/lib/feed/quote-reposts';
+import { withoutHiddenTombstones } from '@/lib/feed/hidden-tombstones';
+import { markAfterCheck, newPostsCheckFrom, type NewPostsMark } from '@/lib/feed/new-posts-mark';
 import { followService, postService } from '@/lib/services';
 import { queryPostsByOwnersSince, queryPostsSince } from '@/lib/services/document-service';
 
@@ -23,6 +29,7 @@ interface PostCreatedEventDetail {
 interface UseFeedDataOptions {
   activeTab: FeedTab;
   feedLanguage?: string;
+  enabled?: boolean;
 }
 
 interface FeedLoadPagination {
@@ -45,32 +52,6 @@ interface UseFeedDataResult {
   getPostEnrichment: ReturnType<typeof useProgressiveEnrichment>['getPostEnrichment'];
 }
 
-function normalizeRelationId(value: unknown): string | null {
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    return trimmed ? trimmed : null;
-  }
-  if (typeof value === 'number' || typeof value === 'bigint') {
-    return String(value);
-  }
-  return null;
-}
-
-function extractFollowedIds(following: Array<Record<string, unknown>>): string[] {
-  const ids = following
-    .map((followed) =>
-      normalizeRelationId(
-        followed.followingId ??
-          followed.followedId ??
-          followed.following ??
-          followed.$id
-      )
-    )
-    .filter((id): id is string => Boolean(id));
-
-  return Array.from(new Set(ids));
-}
-
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (value && typeof value === 'object') {
     return value as Record<string, unknown>;
@@ -86,7 +67,7 @@ function normalizePostId(value: unknown): string | null {
   return null;
 }
 
-export function useFeedData({ activeTab, feedLanguage }: UseFeedDataOptions): UseFeedDataResult {
+export function useFeedData({ activeTab, feedLanguage, enabled = true }: UseFeedDataOptions): UseFeedDataResult {
   const { user } = useAuth();
 
   const postsState = useAsyncState<Post[]>(null);
@@ -98,23 +79,71 @@ export function useFeedData({ activeTab, feedLanguage }: UseFeedDataOptions): Us
     setLoading,
     setError,
   } = postsState;
+  // The tab and loader whose list is on screen, so pausing the feed (Top) and
+  // resuming it keeps that list instead of reloading it.
+  const postsRef = useRef(posts);
+  postsRef.current = posts;
+  const shownFeedRef = useRef<{ tab: FeedTab; loadPosts: unknown } | null>(null);
   const [hasMore, setHasMore] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [lastPostId, setLastPostId] = useState<string | null>(null);
-  const [followingNextWindow, setFollowingNextWindow] = useState<FollowingFeedWindow | null>(null);
+  // Where the next page starts: an id for For You, a time window for Following.
+  const [pageToken, setPageToken] = useState<FeedPageToken | null>(null);
   const [pendingNewPosts, setPendingNewPosts] = useState<Post[]>([]);
   const [newestPostTimestamp, setNewestPostTimestamp] = useState<number | null>(null);
+  // Late page/background results belong to the feed view that requested them.
+  const loadGenerationRef = useRef(0);
+  // How far the new-posts checks of this feed view have read without a gap.
+  const newPostsMarkRef = useRef<NewPostsMark | null>(null);
+  const invalidateFeedLoads = useCallback(() => { loadGenerationRef.current++; }, []);
   const reconcilingPostIdsRef = useRef<Set<string>>(new Set());
 
   const {
     enrichProgressively,
-    enrichmentState,
     reset: resetEnrichment,
+    isAuthorBlocked,
     getPostEnrichment,
   } = useProgressiveEnrichment({
     currentUserId: user?.identityId,
-    skipFollowStatus: activeTab === 'following',
   });
+  // For You is the same list for every viewer, so a sign-in keeps it (its loaded
+  // pages and cursor) and only the viewer's relations and marks are read again.
+  // Following is the viewer's own, so a new viewer loads it afresh.
+  const viewerRef = useRef(user?.identityId);
+  viewerRef.current = user?.identityId;
+  const followingViewer = activeTab === 'following' ? user?.identityId : undefined;
+
+  const applyRepostAndQuoteEnrichment = useCallback(
+    (postsToEnrich: Post[]) => {
+      if (postsToEnrich.length === 0) return;
+      const generation = loadGenerationRef.current;
+
+      enrichPostsWithRepostsAndQuotes(postsToEnrich)
+        .then((enrichedPosts) => {
+          if (generation !== loadGenerationRef.current) return;
+          const enrichedById = new Map(enrichedPosts.map((post) => [post.id, post]));
+          setData((current) => {
+            if (generation !== loadGenerationRef.current || !current) return current;
+            return current.map((post) => {
+              const enriched = enrichedById.get(post.id);
+              if (!enriched) return post;
+              // Merge only enrichment fields so concurrent updates to the post
+              // (e.g. reconciliation clearing _syncPending) are not reverted.
+              return {
+                ...post,
+                ...(enriched.quotedPost ? { quotedPost: enriched.quotedPost } : {}),
+                ...(enriched.repostedBy
+                  ? { repostedBy: enriched.repostedBy, repostTimestamp: enriched.repostTimestamp }
+                  : {}),
+              };
+            });
+          });
+        })
+        .catch((error) => {
+          logger.error('Feed: Error enriching posts with reposts/quotes:', error);
+        });
+    },
+    [setData]
+  );
 
   const normalizeCreatedPost = useCallback(
     (rawPost: unknown, fallbackPostId?: string, confirmed = true): FeedPost | null => {
@@ -212,6 +241,11 @@ export function useFeedData({ activeTab, feedLanguage }: UseFeedDataOptions): Us
 
   const loadPosts = useCallback(
     async (forceRefresh = false, pagination?: FeedLoadPagination) => {
+      const generation = loadGenerationRef.current;
+      const isCurrent = () => generation === loadGenerationRef.current;
+      const enrichCurrent: typeof enrichProgressively = (items, preloaded) => {
+        if (isCurrent()) enrichProgressively(items, preloaded);
+      };
       const isPaginating = Boolean(pagination?.startAfter || pagination?.timeWindow);
 
       if (!isPaginating) {
@@ -220,48 +254,61 @@ export function useFeedData({ activeTab, feedLanguage }: UseFeedDataOptions): Us
       setError(null);
 
       try {
-        if (activeTab === 'following' && !user?.identityId) {
-          logger.info('Feed: Skipping Following feed load - user not logged in');
+        const viewerId = activeTab === 'following' ? followingViewer : viewerRef.current;
+        if (activeTab === 'following' && !viewerId) {
+          logger.debug('Feed: Skipping Following feed load - user not logged in');
           setLoading(false);
           return;
         }
 
-        logger.info(`Feed: Loading ${activeTab} posts from Dash Platform...`, isPaginating ? '(paginating)' : '');
+        logger.debug(`Feed: Loading ${activeTab} posts from Dash Platform...`, isPaginating ? '(paginating)' : '');
 
+        // Per viewer: the cached page carries the viewer's marks.
         const cacheKey =
           activeTab === 'following'
-            ? `feed_following_${user?.identityId}`
-            : `feed_for_you_${feedLanguage || 'all'}`;
+            ? `feed_following_${viewerId}`
+            : `feed_for_you_${feedLanguage || 'all'}_${viewerId ?? 'signed-out'}`;
 
         if (!forceRefresh && !isPaginating) {
-          const cached = cacheManager.get<Post[]>('feed', cacheKey);
+          const cached = readCachedFeedPage(
+            cacheManager.get<CachedFeedPage>('feed', cacheKey),
+            activeTab === 'following' ? 'window' : 'cursor'
+          );
           if (cached) {
-            logger.info('Feed: Using cached data');
-            setData(cached);
+            logger.debug('Feed: Using cached data');
+            setData(cached.posts);
             setLoading(false);
 
-            if (cached.length > 0) {
-              setLastPostId(cached[cached.length - 1].id);
-              setHasMore(cached.length >= 20);
-              const newestTimestamp = Math.max(...cached.map(getFeedItemTimestamp));
+            if (cached.posts.length > 0) {
+              // The token and hasMore are cached with the page: a first page
+              // thinned by tombstones is shorter than the page size and its
+              // last live post is not where the timeline left off.
+              setPageToken(cached.token);
+              setHasMore(cached.hasMore);
+              const newestTimestamp = Math.max(...cached.posts.map(getFeedItemTimestamp));
               setNewestPostTimestamp(newestTimestamp);
             }
             setPendingNewPosts([]);
 
-            enrichProgressively(cached);
+            enrichProgressively(cached.posts);
+            applyRepostAndQuoteEnrichment(cached.posts);
             return;
           }
         }
 
         let posts: Post[] = [];
+        let nextToken: FeedPageToken;
+        let pageHasMore = false;
+        // Enrichment that arrived with the posts (composite For You pages).
+        let forYouPreloaded: PreloadedEnrichment | undefined;
 
-        if (activeTab === 'following' && user?.identityId) {
+        if (activeTab === 'following' && viewerId) {
           let followingPosts: Post[] = [];
           let followingCursor: FollowingFeedWindow | null = null;
           let followingHasMore = false;
 
           await loadFollowingFeed({
-            userId: user.identityId,
+            userId: viewerId,
             timeWindow: pagination?.timeWindow,
             forceRefresh,
             onBatchReady: (batchPosts, nextWindow, batchHasMore) => {
@@ -269,14 +316,17 @@ export function useFeedData({ activeTab, feedLanguage }: UseFeedDataOptions): Us
               followingCursor = nextWindow;
               followingHasMore = batchHasMore;
             },
-            enrichProgressively,
+            enrichProgressively: enrichCurrent,
           });
+          if (!isCurrent()) return;
 
-          setFollowingNextWindow(followingCursor);
-          setHasMore(followingHasMore);
+          pageHasMore = followingHasMore;
+          nextToken = { kind: 'window', window: followingCursor };
+          setPageToken(nextToken);
+          setHasMore(pageHasMore);
 
           if (followingPosts.length === 0) {
-            logger.info('Feed: No posts in this time window, cursor points to next window');
+            logger.debug('Feed: No posts in this time window, cursor points to next window');
             if (!isPaginating) {
               setData([]);
             }
@@ -287,29 +337,30 @@ export function useFeedData({ activeTab, feedLanguage }: UseFeedDataOptions): Us
         } else {
           const forYouResult = await loadForYouFeed({
             startAfter: pagination?.startAfter,
-            forceRefresh,
             feedLanguage,
-            setData,
-            setHasMore,
-            setLastPostId,
-            enrichProgressively,
+            currentUserId: viewerId,
           });
+          // The tab may have changed while this page was in flight; its posts,
+          // cursor and cache entry belong to the view that asked for them.
+          if (!isCurrent()) return;
 
           posts = forYouResult.posts;
+          forYouPreloaded = forYouResult.preloaded;
+          nextToken = { kind: 'cursor', cursor: forYouResult.cursor };
+          pageHasMore = forYouResult.hasMore;
+
+          if (forYouResult.cursor) {
+            setPageToken(nextToken);
+          }
+          setHasMore(pageHasMore);
 
           if (posts.length === 0) {
-            logger.info('Feed: No posts found on platform');
+            logger.debug('Feed: No posts found on platform');
             if (!isPaginating) {
               setData([]);
             }
-            setHasMore(false);
             return;
           }
-
-          if (forYouResult.cursor) {
-            setLastPostId(forYouResult.cursor);
-          }
-          setHasMore(forYouResult.hasMore);
         }
 
         const sortedPosts = sortFeedByTimestamp(posts);
@@ -319,7 +370,7 @@ export function useFeedData({ activeTab, feedLanguage }: UseFeedDataOptions): Us
             const existingIds = new Set((currentItems || []).map((item) => item.id));
             const newItems = sortedPosts.filter((item) => !existingIds.has(item.id));
             const allItems = [...(currentItems || []), ...newItems];
-            logger.info(
+            logger.debug(
               `Feed: Appended ${newItems.length} new items (${sortedPosts.length - newItems.length} duplicates filtered)`
             );
             return allItems;
@@ -335,93 +386,97 @@ export function useFeedData({ activeTab, feedLanguage }: UseFeedDataOptions): Us
         }
 
         if (activeTab !== 'following') {
-          enrichProgressively(sortedPosts);
+          enrichProgressively(sortedPosts, forYouPreloaded);
+          // Repost attribution and the quotes the composite page did not
+          // attach (quoted replies, blog quotes); Following resolves its own.
+          applyRepostAndQuoteEnrichment(sortedPosts);
         }
 
         if (!isPaginating && sortedPosts.length > 0) {
-          cacheManager.set('feed', cacheKey, sortedPosts);
+          cacheManager.set<CachedFeedPage>('feed', cacheKey, { posts: sortedPosts, hasMore: pageHasMore, token: nextToken });
         }
       } catch (error) {
+        if (!isCurrent()) return;
         logger.error('Feed: Failed to load posts from platform:', error);
 
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-        logger.info('Feed: Falling back to empty state due to error:', errorMessage);
-
-        setData([]);
-
-        if (errorMessage.includes('Contract ID not configured') || errorMessage.includes('Not logged in')) {
-          setError(errorMessage);
-        }
+        // Keep the current page visible during refresh and pagination failures.
+        // The feed list renders this error alongside the preserved posts with a
+        // retry action, so a transient DAPI/composite failure is recoverable.
+        setError('Posts are temporarily unavailable. Please try again in a moment.');
       } finally {
-        setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     },
-    [activeTab, enrichProgressively, feedLanguage, setData, setError, setLoading, user?.identityId]
+    [activeTab, applyRepostAndQuoteEnrichment, enrichProgressively, feedLanguage, followingViewer, setData, setError, setLoading]
   );
 
   const loadMore = useCallback(async () => {
     if (isLoadingMore || !hasMore) return;
 
-    if (activeTab === 'following') {
-      if (!followingNextWindow) return;
-    } else if (!lastPostId) {
-      return;
-    }
+    const pagination: FeedLoadPagination | null =
+      activeTab === 'following'
+        ? pageToken?.kind === 'window' && pageToken.window ? { timeWindow: pageToken.window } : null
+        : pageToken?.kind === 'cursor' && pageToken.cursor ? { startAfter: pageToken.cursor } : null;
+    if (!pagination) return;
 
+    const generation = loadGenerationRef.current;
     setIsLoadingMore(true);
     try {
-      if (activeTab === 'following' && followingNextWindow) {
-        await loadPosts(false, { timeWindow: followingNextWindow });
-      } else if (lastPostId) {
-        await loadPosts(false, { startAfter: lastPostId });
-      }
+      await loadPosts(false, pagination);
     } finally {
-      setIsLoadingMore(false);
+      if (generation === loadGenerationRef.current) setIsLoadingMore(false);
     }
-  }, [activeTab, followingNextWindow, hasMore, isLoadingMore, lastPostId, loadPosts]);
+  }, [activeTab, hasMore, isLoadingMore, loadPosts, pageToken]);
 
   const checkForNewPosts = useCallback(async () => {
     if (!newestPostTimestamp || isLoading) return;
+    const generation = loadGenerationRef.current;
 
-    try {
-      logger.info('Feed: Checking for new posts since', new Date(newestPostTimestamp).toISOString());
-      const OVERLAP_MS = 2000;
-      const sinceTimestamp = Math.max(0, newestPostTimestamp - OVERLAP_MS);
+    // Read from where this view's checks have read without a gap (the
+    // newest post on screen before the first check), so each check reads
+    // only what is newer and a partial one is read again.
+    const scannedThrough = newPostsCheckFrom(newestPostTimestamp, newPostsMarkRef.current, generation);
+    logger.debug('Feed: Checking for new posts since', new Date(scannedThrough).toISOString());
+    const OVERLAP_MS = 2000;
+    const sinceTimestamp = Math.max(0, scannedThrough - OVERLAP_MS);
 
-      let newPosts: Array<Record<string, unknown>> = [];
+    let newPosts: Array<Record<string, unknown>> = [];
+    let complete = true;
+    let failure: Error | undefined;
 
-      if (activeTab === 'following' && user?.identityId) {
-        const following = await followService.getFollowing(user.identityId);
-        const followingIds = extractFollowedIds(following as unknown as Array<Record<string, unknown>>);
+    if (activeTab === 'following' && user?.identityId) {
+      // Held a minute: the whole following list is not re-read on every poll.
+      const followingIds = await followService.getFollowingIdsCached(user.identityId);
 
-        if (followingIds.length > 0) {
-          newPosts = await queryPostsByOwnersSince(followingIds, sinceTimestamp, 50);
-        }
-      } else {
-        newPosts = await queryPostsSince(sinceTimestamp, 50, feedLanguage || 'en');
+      if (followingIds.length > 0) {
+        ({ posts: newPosts, complete, failure } = await queryPostsByOwnersSince(followingIds, sinceTimestamp, 50));
       }
-
-      if (newPosts.length === 0) return;
-
-      logger.info(`Feed: Found ${newPosts.length} new posts`);
-
-      const transformedPosts = newPosts.map((doc) => transformRawPost(doc));
-      sortFeedByTimestamp(transformedPosts);
-
-      const existingIds = new Set([
-        ...(posts || []).map((item) => item.id),
-        ...pendingNewPosts.map((item) => item.id),
-      ]);
-
-      const uniqueNewPosts = transformedPosts.filter((post) => !existingIds.has(post.id));
-
-      if (uniqueNewPosts.length > 0) {
-        logger.info(`Feed: ${uniqueNewPosts.length} unique new posts to show`);
-        setPendingNewPosts((prev) => [...uniqueNewPosts, ...prev]);
-      }
-    } catch (error) {
-      logger.error('Feed: Error checking for new posts:', error);
+    } else {
+      newPosts = await queryPostsSince(sinceTimestamp, 50, feedLanguage || 'en');
     }
+
+    if (generation !== loadGenerationRef.current) return;
+    // A partial scan may have missed posts older than its newest: the mark stays at its start.
+    newPostsMarkRef.current = markAfterCheck(generation, scannedThrough, { posts: newPosts, complete });
+    if (newPosts.length > 0) logger.debug(`Feed: Found ${newPosts.length} new posts`);
+
+    // v11: a post deleted since it was written is still listed, blank.
+    const transformedPosts = withoutHiddenTombstones(newPosts.map((doc) => transformRawPost(doc)));
+    sortFeedByTimestamp(transformedPosts);
+
+    const existingIds = new Set([
+      ...(posts || []).map((item) => item.id),
+      ...pendingNewPosts.map((item) => item.id),
+    ]);
+
+    const uniqueNewPosts = transformedPosts.filter((post) => !existingIds.has(post.id));
+
+    if (uniqueNewPosts.length > 0) {
+      logger.debug(`Feed: ${uniqueNewPosts.length} unique new posts to show`);
+      setPendingNewPosts((prev) => generation === loadGenerationRef.current ? mergeFeedItems(uniqueNewPosts, prev) : prev);
+    }
+    // Preserve useful partial data and its retry watermark, then slow failed reads.
+    if (failure !== undefined) throw failure;
   }, [activeTab, feedLanguage, isLoading, newestPostTimestamp, pendingNewPosts, posts, user?.identityId]);
 
   const showNewPosts = useCallback(() => {
@@ -429,80 +484,117 @@ export function useFeedData({ activeTab, feedLanguage }: UseFeedDataOptions): Us
 
     const newestPendingTimestamp = Math.max(...pendingNewPosts.map(getFeedItemTimestamp));
 
-    setData((currentItems) => {
-      const existing = currentItems || [];
-      return [...pendingNewPosts, ...existing];
-    });
+    // Placed by time: a recovered post can be older than ones already shown.
+    setData((currentItems) => mergeFeedItems(pendingNewPosts, currentItems || []));
 
     enrichProgressively(pendingNewPosts);
-    setNewestPostTimestamp(newestPendingTimestamp);
+    applyRepostAndQuoteEnrichment(pendingNewPosts);
+    // The newest shown post only moves forward; an older recovered batch does not pull it back.
+    setNewestPostTimestamp((prev) => Math.max(prev ?? 0, newestPendingTimestamp));
     setPendingNewPosts([]);
-  }, [enrichProgressively, pendingNewPosts, setData]);
+  }, [applyRepostAndQuoteEnrichment, enrichProgressively, pendingNewPosts, setData]);
 
   const refresh = useCallback(async () => {
+    invalidateFeedLoads();
+    setIsLoadingMore(false);
     resetEnrichment();
     await loadPosts(true);
-  }, [loadPosts, resetEnrichment]);
+  }, [invalidateFeedLoads, loadPosts, resetEnrichment]);
 
+  // Keep the timer (and failure history) stable as enrichment or pending posts change.
+  const checkForNewPostsRef = useRef(checkForNewPosts);
+  checkForNewPostsRef.current = checkForNewPosts;
+  const canPoll = enabled && Boolean(newestPostTimestamp);
   useEffect(() => {
-    if (!newestPostTimestamp) return;
+    if (!canPoll) return;
+    return startVisibilityPolling(
+      () => checkForNewPostsRef.current(),
+      30_000,
+      (error) => logger.error('Failed to check for new posts:', error),
+    );
+  }, [canPoll]);
 
-    const intervalId = setInterval(() => {
-      checkForNewPosts().catch((error) => logger.error('Failed to check for new posts:', error));
-    }, 15000);
+  // Your own new post goes straight into Latest. Posted while Latest is hidden
+  // (the feed is on Top), it waits here and is put in place once Latest loads.
+  const createdWhileHiddenRef = useRef<PostCreatedEventDetail[]>([]);
+  const insertCreatedPost = useCallback((detail: PostCreatedEventDetail) => {
+    const createdPost = normalizeCreatedPost(detail.post, detail.postId, detail.confirmed !== false);
 
-    return () => clearInterval(intervalId);
-  }, [checkForNewPosts, newestPostTimestamp]);
+    if (!createdPost) {
+      refresh().catch((error) => logger.error('Failed to load posts:', error));
+      return;
+    }
+
+    cacheManager.clear('feed');
+
+    setData((currentItems) => {
+      const existing = currentItems || [];
+      const existingIds = new Set(existing.map((item) => item.id));
+      const merged = existingIds.has(createdPost.id)
+        ? existing.map((item) => (item.id === createdPost.id ? ({ ...item, ...createdPost } as FeedPost) : item))
+        : ([createdPost, ...existing] as FeedPost[]);
+
+      return sortFeedByTimestamp(merged);
+    });
+
+    enrichProgressively([createdPost]);
+    applyRepostAndQuoteEnrichment([createdPost]);
+    setNewestPostTimestamp((prev) => Math.max(prev || 0, getFeedItemTimestamp(createdPost)));
+
+    reconcileCreatedPost(createdPost.id).catch((error) =>
+      logger.error('Failed to reconcile created post:', error)
+    );
+  }, [applyRepostAndQuoteEnrichment, enrichProgressively, normalizeCreatedPost, reconcileCreatedPost, refresh, setData]);
+  // Read through a ref by the load effect, which must not re-run when enrichment callbacks change.
+  const insertCreatedPostRef = useRef(insertCreatedPost);
+  insertCreatedPostRef.current = insertCreatedPost;
 
   useEffect(() => {
     const handlePostCreated = (event: Event) => {
-      const customEvent = event as CustomEvent<PostCreatedEventDetail>;
-      const detail = customEvent.detail || {};
-      const createdPost = normalizeCreatedPost(detail.post, detail.postId, detail.confirmed !== false);
-
-      if (!createdPost) {
-        resetEnrichment();
-        loadPosts(true).catch((error) => logger.error('Failed to load posts:', error));
+      const detail = (event as CustomEvent<PostCreatedEventDetail>).detail || {};
+      if (enabled) {
+        insertCreatedPost(detail);
         return;
       }
-
       cacheManager.clear('feed');
-
-      setData((currentItems) => {
-        const existing = currentItems || [];
-        const existingIds = new Set(existing.map((item) => item.id));
-        const merged = existingIds.has(createdPost.id)
-          ? existing.map((item) => (item.id === createdPost.id ? ({ ...item, ...createdPost } as FeedPost) : item))
-          : ([createdPost, ...existing] as FeedPost[]);
-
-        return sortFeedByTimestamp(merged);
-      });
-
-      enrichProgressively([createdPost]);
-      setNewestPostTimestamp((prev) => Math.max(prev || 0, getFeedItemTimestamp(createdPost)));
-
-      reconcileCreatedPost(createdPost.id).catch((error) =>
-        logger.error('Failed to reconcile created post:', error)
-      );
+      createdWhileHiddenRef.current.push(detail);
     };
 
     window.addEventListener('post-created', handlePostCreated as EventListener);
     return () => {
       window.removeEventListener('post-created', handlePostCreated as EventListener);
     };
-  }, [enrichProgressively, loadPosts, normalizeCreatedPost, reconcileCreatedPost, resetEnrichment, setData]);
+  }, [enabled, insertCreatedPost]);
 
   useEffect(() => {
+    // Switching to Top and back pauses this feed rather than tearing it down:
+    // the list already shown for this tab stays (no skeleton, no card
+    // re-hydration) and polling picks up anything new once it resumes.
+    if (!enabled) {
+      // A first page or a next page cut off here is dropped; neither may leave its flag set.
+      setLoading(false);
+      setIsLoadingMore(false);
+      return invalidateFeedLoads;
+    }
+    const shown = shownFeedRef.current;
+    if (shown && shown.tab === activeTab && shown.loadPosts === loadPosts && postsRef.current) {
+      createdWhileHiddenRef.current.splice(0).forEach((detail) => insertCreatedPostRef.current(detail));
+      return invalidateFeedLoads;
+    }
+    shownFeedRef.current = { tab: activeTab, loadPosts };
     resetEnrichment();
     setData(null);
-    setLastPostId(null);
-    setFollowingNextWindow(null);
+    setPageToken(null);
+    setIsLoadingMore(false);
     setHasMore(true);
     setPendingNewPosts([]);
     setNewestPostTimestamp(null);
 
-    loadPosts().catch((error) => logger.error('Failed to load posts:', error));
-  }, [activeTab, loadPosts, resetEnrichment, setData]);
+    loadPosts()
+      .then(() => createdWhileHiddenRef.current.splice(0).forEach((detail) => insertCreatedPostRef.current(detail)))
+      .catch((error) => logger.error('Failed to load posts:', error));
+    return invalidateFeedLoads;
+  }, [enabled, activeTab, invalidateFeedLoads, loadPosts, resetEnrichment, setData, setLoading]);
 
   const handlePostDelete = useCallback(
     (postId: string) => {
@@ -518,12 +610,12 @@ export function useFeedData({ activeTab, feedLanguage }: UseFeedDataOptions): Us
     if (!posts) return null;
 
     return posts.filter((post) => {
-      if (enrichmentState.blockStatus.size > 0 && enrichmentState.blockStatus.get(post.author.id)) {
-        return false;
-      }
-      return true;
+      if (isAuthorBlocked(post.author.id)) return false;
+      // v10: a bare repost is shown as its target's author's post.
+      const repostedAuthorId = repostedAuthorIdOf(post);
+      return !(repostedAuthorId && isAuthorBlocked(repostedAuthorId));
     });
-  }, [enrichmentState.blockStatus, posts]);
+  }, [isAuthorBlocked, posts]);
 
   return {
     posts,

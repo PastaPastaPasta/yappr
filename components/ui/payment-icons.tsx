@@ -1,11 +1,14 @@
 'use client'
 
-import { CurrencyDollarIcon } from '@heroicons/react/24/outline'
+import { dashTestNetwork } from '@/lib/services/insight-api-service'
+
+// tdash addresses are shared by testnet and devnet; match the payment watcher.
+export const TDASH_NETWORK_LABEL = dashTestNetwork() === 'devnet' ? 'Devnet' : 'Testnet'
 
 // Payment scheme to display name mapping
 export const PAYMENT_SCHEME_LABELS: Record<string, string> = {
   'dash:': 'Dash',
-  'tdash:': 'Dash (Testnet)',
+  'tdash:': `Dash (${TDASH_NETWORK_LABEL})`,
   'bitcoin:': 'Bitcoin',
   'litecoin:': 'Litecoin',
   'ethereum:': 'Ethereum',
@@ -86,7 +89,7 @@ function getSchemeAbbreviation(scheme: string): string {
   const lowerScheme = scheme.toLowerCase()
   switch (lowerScheme) {
     case 'dash:': return 'D'
-    case 'tdash:': return 'tD'
+    case 'tdash:': return TDASH_NETWORK_LABEL === 'Devnet' ? 'dD' : 'tD'
     case 'bitcoin:': return 'B'
     case 'litecoin:': return 'L'
     case 'ethereum:': return 'E'
@@ -103,25 +106,6 @@ function getSchemeAbbreviation(scheme: string): string {
     case 'lightning:': return 'LN'
     default: return '?'
   }
-}
-
-// Fallback generic payment icon
-export function GenericPaymentIcon({
-  className = '',
-  size = 'md',
-}: {
-  className?: string
-  size?: 'sm' | 'md' | 'lg'
-}) {
-  const sizeClasses = {
-    sm: 'w-4 h-4',
-    md: 'w-5 h-5',
-    lg: 'w-6 h-6',
-  }
-
-  return (
-    <CurrencyDollarIcon className={`${sizeClasses[size]} text-gray-500 ${className}`} />
-  )
 }
 
 // Get display label for a payment URI

@@ -1,0 +1,422 @@
+import type { CapabilitiesDTO, PostDTO, ProfileDTO, SessionDTO } from '@engine/api';
+import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
+import { router } from 'expo-router';
+import { ActionSheetIOS, RefreshControl, StyleSheet } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+
+import { queryKeys } from '~/data/keys';
+import { useSignInPrompt } from '~/data/require-auth';
+import { useSessionStore } from '~/data/session';
+import { advance, fakeEngine, ticket } from '~/data/testing/fake-engine';
+import { waitOutRetry, withoutRetry, withProductionRetry } from '~/data/testing/production-retry';
+import { resetWriteTracking } from '~/data/writes';
+import { queryClient } from '~/state/query-client';
+import { resetBlockDecisions, useAuthorBlocked } from '~/features/safety/block-state';
+import { keepHandlesWhole } from '~/ui/handle';
+import { fixturePost } from '~/ui/post/fixtures';
+import { useToastStore } from '~/ui/toast';
+
+import { ProfileScreen } from './ProfileScreen';
+
+jest.mock('~/engine', () => jest.requireActual('~/data/testing/fake-engine').engineModule);
+// The root of the profile's stack: another screen for a pushed profile, the profile itself at a tab root.
+let mockStackRoot = 'home';
+jest.mock('expo-router', () => ({
+  router: { push: jest.fn(), back: jest.fn(), canGoBack: () => true, replace: jest.fn() },
+  Stack: { Screen: () => null },
+  useFocusEffect: jest.fn(),
+  // canGoBack() also asks the tab navigator, which could go back to another tab.
+  useNavigation: () => ({
+    getState: () => ({ index: 1, routes: [{ key: mockStackRoot }, { key: 'post' }] }),
+    canGoBack: () => true,
+    goBack: jest.fn(),
+  }),
+  useRoute: () => ({ key: 'profile' }),
+}));
+jest.mock('expo-status-bar', () => ({ setStatusBarStyle: jest.fn() }));
+// FlashList's own Jest setup (@shopify/flash-list/jestSetup): fixed layouts, so cells render.
+jest.mock('@shopify/flash-list/dist/recyclerview/utils/measureLayout', () => {
+  const layout = { x: 0, y: 0, width: 400, height: 900 };
+  return {
+    ...jest.requireActual('@shopify/flash-list/dist/recyclerview/utils/measureLayout'),
+    measureParentSize: () => layout,
+    measureFirstChildLayout: () => layout,
+    measureItemLayout: () => ({ x: 0, y: 0, width: 400, height: 100 }),
+  };
+});
+
+const VIEWER = 'as7CNcWaqWqJND2pxfnKjc6da6AhWVpsXGR92yraATc';
+const OTHER = '53KCzjNSdd659otdCFWfKk46zPDuHzcn1LchBbNNHijz';
+
+const viewer: SessionDTO = {
+  identityId: VIEWER,
+  network: 'devnet',
+  username: 'jana',
+  credits: 1n,
+  hasEncryptionKey: true,
+  method: 'key',
+};
+
+const profile = (overrides: Partial<ProfileDTO> = {}): ProfileDTO => ({
+  id: OTHER,
+  username: 'sigrid',
+  usernames: ['sigrid', 'sigrid-alt'],
+  displayName: 'Sigrid Dahl',
+  avatar: { uri: null, dicebear: { style: 'thumbs', seed: OTHER } },
+  hasProfile: true,
+  bio: 'Home cook.',
+  location: 'Colombo',
+  website: 'https://sigrid.dev',
+  pronouns: 'she/her',
+  joinedAt: new Date(2026, 9, 1),
+  stats: { posts: 1, followers: 3, following: 4 },
+  viewer: { follows: false, blocks: false, blockedBy: null, isSelf: false },
+  ...overrides,
+});
+
+const emptyPage = { items: [], cursor: null, hasMore: false };
+
+function renderProfile(idOrName = OTHER, props: { ownTab?: boolean } = {}) {
+  return render(
+    <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, left: 0, right: 0, bottom: 34 } }}>
+      <QueryClientProvider client={queryClient}>
+        <ProfileScreen idOrName={idOrName} {...props} />
+      </QueryClientProvider>
+    </SafeAreaProvider>,
+  );
+}
+
+/** Lets the reads resolve and FlashList finish its layout pass (it measures on a timer). */
+const flush = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
+
+beforeAll(() => {
+  notifyManager.setScheduler((callback) => callback());
+  queryClient.setDefaultOptions({ queries: { ...queryClient.getDefaultOptions().queries, retry: false } });
+});
+// Unanswered reads would otherwise keep retrying (and Jest from exiting).
+afterEach(() => {
+  queryClient.clear();
+  withoutRetry();
+});
+
+let sheet: { options: string[]; choose: (label: string) => void } | null = null;
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  fakeEngine.reset();
+  // A write a test left pending would keep its key busy for the next.
+  resetWriteTracking();
+  // A block decision a test made would hold for the next (features/safety).
+  resetBlockDecisions();
+  queryClient.clear();
+  fakeEngine.setStatus({ info: { capabilities: { rankings: true } as CapabilitiesDTO } });
+  useSessionStore.setState({ status: 'signed-in', session: viewer, accounts: [] });
+  useToastStore.setState({ current: null });
+  useSignInPrompt.setState({ open: false });
+  fakeEngine.method('settings.get').mockResolvedValue({ gateMediaFromNonFollowed: false, sensitiveContentMode: 'blur' });
+  fakeEngine.method('profiles.posts').mockResolvedValue(emptyPage);
+  sheet = null;
+  jest.spyOn(ActionSheetIOS, 'showActionSheetWithOptions').mockImplementation((options, callback) => {
+    const labels = options.options;
+    sheet = { options: labels, choose: (label) => callback(labels.indexOf(label)) };
+  });
+});
+
+describe('ProfileScreen', () => {
+  it('shows the header: name, handle, pronouns, bio, meta, counts and aliases', async () => {
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    renderProfile();
+    await flush();
+
+    expect(screen.getByTestId('profile-name')).toHaveTextContent('Sigrid Dahl');
+    expect(screen.getByTestId('profile-handle')).toHaveTextContent('@sigrid');
+    expect(screen.getByText('· she/her')).toBeTruthy();
+    expect(screen.getByText('Home cook.')).toBeTruthy();
+    expect(StyleSheet.flatten(screen.getByText('Home cook.').props.style)).toMatchObject({ textAlign: 'left' });
+    expect(screen.getByText('Colombo')).toBeTruthy();
+    expect(screen.getByTestId('profile-website')).toHaveTextContent('sigrid.dev');
+    expect(screen.getByText('Joined Oct 2026')).toBeTruthy();
+    expect(screen.getByText('Also known as @sigrid-alt')).toBeTruthy();
+    expect(screen.getByLabelText('3 Followers')).toBeTruthy();
+    expect(screen.getByLabelText('Message Sigrid Dahl')).toBeTruthy();
+    expect(screen.getByTestId('profile-tabs-top')).toBeTruthy();
+    expect(fakeEngine.method('profiles.posts')).toHaveBeenCalledWith({ id: OTHER, tab: 'posts', cursor: null });
+    expect(await screen.findByText('No posts yet')).toBeTruthy();
+  });
+
+  it('right-aligns an RTL paragraph of the bio', async () => {
+    fakeEngine.method('profiles.get').mockResolvedValue(profile({ bio: 'Home cook.\nשלום עולם' }));
+    renderProfile();
+    await flush();
+
+    const style = (text: string) => StyleSheet.flatten(screen.getByText(text).props.style);
+    expect(style('Home cook.')).toMatchObject({ textAlign: 'left', writingDirection: 'ltr' });
+    expect(style('שלום עולם')).toMatchObject({ textAlign: 'right', writingDirection: 'rtl' });
+  });
+
+  it('follows at once, and asks before unfollowing', async () => {
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    const pending = ticket({ op: 'follow', target: { identityId: OTHER } });
+    fakeEngine.method('graph.follow').mockResolvedValue(pending);
+    renderProfile();
+    await flush();
+
+    await act(async () => fireEvent.press(screen.getByTestId('profile-follow')));
+    expect(fakeEngine.method('graph.follow')).toHaveBeenCalledWith(OTHER);
+    expect(screen.getByTestId('profile-follow')).toHaveAccessibleName('Following Sigrid Dahl');
+    expect(screen.getByLabelText('4 Followers')).toBeTruthy();
+    expect(useToastStore.getState().current?.message).toBe('Following!');
+    act(() => fakeEngine.emit('write.status', advance(pending, { state: 'confirmed' })));
+
+    fakeEngine.method('graph.unfollow').mockResolvedValue(ticket({ op: 'unfollow', target: { identityId: OTHER } }));
+    fireEvent.press(screen.getByTestId('profile-follow'));
+    expect(sheet?.options).toEqual(['Unfollow', 'Cancel']);
+    await act(async () => sheet?.choose('Unfollow'));
+    expect(fakeEngine.method('graph.unfollow')).toHaveBeenCalledWith(OTHER);
+    expect(screen.getByTestId('profile-follow')).toHaveAccessibleName('Follow Sigrid Dahl');
+    expect(screen.getByLabelText('3 Followers')).toBeTruthy();
+  });
+
+  it("says on the profile when the person hasn't set up messaging yet, by handle (D-900)", async () => {
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    fakeEngine
+      .method('dm.startDirect')
+      .mockRejectedValue(Object.assign(new Error("This person hasn't set up messaging yet."), { code: 'PEER_NO_MESSAGING' }));
+    renderProfile();
+    await flush();
+
+    await act(async () => fireEvent.press(screen.getByTestId('profile-message')));
+    expect(fakeEngine.method('dm.startDirect')).toHaveBeenCalledWith(OTHER);
+    expect(useToastStore.getState().current?.message).toBe(keepHandlesWhole("@sigrid hasn't set up messaging yet."));
+    // Stays on the profile: New message would only fail the same way.
+    expect(router.push).not.toHaveBeenCalledWith(expect.objectContaining({ pathname: '/messages/new' }));
+  });
+
+  it('rolls the follow back when the write is refused', async () => {
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    fakeEngine.method('graph.follow').mockRejectedValue(Object.assign(new Error('Not enough credits'), { code: 'FEE_UNPAYABLE' }));
+    renderProfile();
+    await flush();
+
+    await act(async () => fireEvent.press(screen.getByTestId('profile-follow')));
+    await flush();
+    expect(fakeEngine.method('graph.follow')).toHaveBeenCalledWith(OTHER);
+    expect(screen.getByTestId('profile-follow')).toHaveAccessibleName('Follow Sigrid Dahl');
+    expect(screen.getByLabelText('3 Followers')).toBeTruthy();
+  });
+
+  it('asks a signed-out reader to sign in instead of following', async () => {
+    useSessionStore.setState({ status: 'signed-out', session: null });
+    fakeEngine.method('profiles.get').mockResolvedValue(profile({ viewer: undefined }));
+    renderProfile();
+    await flush();
+    fireEvent.press(screen.getByTestId('profile-follow'));
+    expect(fakeEngine.method('graph.follow')).not.toHaveBeenCalled();
+    expect(useSignInPrompt.getState().open).toBe(true);
+  });
+
+  it('replaces the tabs with the blocked notice, and unblocks optimistically', async () => {
+    fakeEngine.method('profiles.get').mockResolvedValue(profile({ viewer: { follows: false, blocks: true, blockedBy: 'self', isSelf: false } }));
+    fakeEngine.method('safety.unblock').mockResolvedValue(ticket({ op: 'unblock', target: { identityId: OTHER } }));
+    renderProfile();
+    await flush();
+
+    expect(screen.getByText('You blocked this user')).toBeTruthy();
+    expect(screen.queryByTestId('profile-tabs')).toBeNull();
+    expect(screen.queryByLabelText('Message Sigrid Dahl')).toBeNull();
+    expect(fakeEngine.method('profiles.posts')).not.toHaveBeenCalled();
+
+    await act(async () => fireEvent.press(screen.getByText('Unblock')));
+    expect(fakeEngine.method('safety.unblock')).toHaveBeenCalledWith(OTHER);
+    expect(screen.queryByText('You blocked this user')).toBeNull();
+    expect(screen.getByTestId('profile-tabs')).toBeTruthy();
+    // The shared unblock (features/safety): the author's posts come back everywhere else too.
+    expect(renderHook(() => useAuthorBlocked(OTHER, true)).result.current).toBe(false);
+  });
+
+  it('brings the blocked notice back when the unblock is refused (a followed block list)', async () => {
+    const blocked = profile({ viewer: { follows: false, blocks: true, blockedBy: 'self', isSelf: false } });
+    fakeEngine.method('profiles.get').mockResolvedValue(blocked);
+    fakeEngine
+      .method('safety.unblock')
+      .mockRejectedValue(Object.assign(new Error('Blocked through a block list you follow'), { code: 'STILL_BLOCKED' }));
+    renderProfile();
+    await flush();
+
+    await act(async () => fireEvent.press(screen.getByText('Unblock')));
+    await flush();
+    expect(fakeEngine.method('safety.unblock')).toHaveBeenCalledWith(OTHER);
+    expect(screen.getByText('You blocked this user')).toBeTruthy();
+    expect(screen.queryByTestId('profile-tabs')).toBeNull();
+  });
+
+  it('says when the block comes from a followed block list, with no Unblock (PROF-11)', async () => {
+    fakeEngine
+      .method('profiles.get')
+      .mockResolvedValue(profile({ viewer: { follows: false, blocks: true, blockedBy: 'list', isSelf: false } }));
+    renderProfile();
+    await flush();
+
+    expect(screen.getByText('This user is blocked')).toBeTruthy();
+    expect(screen.getByText('A block list you follow hides their posts.')).toBeTruthy();
+    expect(screen.queryByText('Unblock')).toBeNull();
+    expect(screen.queryByTestId('profile-tabs')).toBeNull();
+  });
+
+  it('treats the Profile tab as the viewer’s own while the session restores', async () => {
+    useSessionStore.setState({ status: 'unknown', session: null, accounts: [] });
+    fakeEngine.method('profiles.get').mockResolvedValue(
+      profile({ id: VIEWER, username: 'jana', displayName: 'Jana Abara', viewer: undefined }),
+    );
+    renderProfile(VIEWER, { ownTab: true });
+    await flush();
+
+    expect(screen.getByTestId('profile-edit')).toBeTruthy();
+    expect(screen.getByTestId('profile-settings')).toBeTruthy();
+    expect(screen.queryByTestId('profile-follow')).toBeNull();
+    expect(screen.queryByLabelText('Message Jana Abara')).toBeNull();
+  });
+
+  it('has Back on a pushed profile and none at the Profile tab root', async () => {
+    fakeEngine.method('profiles.get').mockResolvedValue(
+      profile({ id: VIEWER, username: 'jana', displayName: 'Jana Abara', viewer: undefined }),
+    );
+    renderProfile(VIEWER, { ownTab: true });
+    await flush();
+    expect(screen.getByTestId('profile-back')).toBeTruthy();
+
+    // A pushed screen above the root (index 1) still leaves the root without Back.
+    mockStackRoot = 'profile';
+    try {
+      screen.unmount();
+      renderProfile(VIEWER, { ownTab: true });
+      await flush();
+      expect(screen.queryByTestId('profile-back')).toBeNull();
+    } finally {
+      mockStackRoot = 'home';
+    }
+  });
+
+  it('shows the own profile with Edit profile and the username card when nameless', async () => {
+    fakeEngine.method('profiles.get').mockResolvedValue(
+      profile({ id: VIEWER, username: null, usernames: [], hasProfile: false, displayName: 'User yraATc', viewer: { follows: false, blocks: false, blockedBy: null, isSelf: true } }),
+    );
+    renderProfile(VIEWER, { ownTab: true });
+    await flush();
+
+    fireEvent.press(screen.getByTestId('profile-edit'));
+    expect(router.push).toHaveBeenCalledWith('/profile/edit');
+    expect(screen.queryByTestId('profile-follow')).toBeNull();
+    // Nameless: the truncated id is the name, and copies.
+    expect(screen.getByTestId('profile-copy-id')).toBeTruthy();
+    expect(screen.getByText('Get a username')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('username-card-dismiss'));
+    expect(screen.queryByText('Get a username')).toBeNull();
+  });
+
+  it('keeps a non-followed banner gated until the media setting says otherwise', async () => {
+    let settle: (value: { gateMediaFromNonFollowed: boolean; sensitiveContentMode: 'blur' }) => void = () => undefined;
+    fakeEngine.method('settings.get').mockReturnValue(new Promise((resolve) => (settle = resolve)));
+    fakeEngine.method('profiles.get').mockResolvedValue(profile({ bannerUrl: 'https://example.com/banner.jpg' }));
+    renderProfile();
+    await flush();
+    // The banner is decorative, so hidden from accessibility.
+    const hidden = { includeHiddenElements: true };
+    expect(screen.getByTestId('profile-banner', hidden)).toBeTruthy();
+    expect(screen.queryByTestId('profile-banner-image', hidden)).toBeNull();
+
+    await act(async () => settle({ gateMediaFromNonFollowed: false, sensitiveContentMode: 'blur' }));
+    await flush();
+    expect(screen.getByTestId('profile-banner-image', hidden)).toBeTruthy();
+  });
+
+  it('gates an NSFW profile behind the interstitial', async () => {
+    fakeEngine.method('profiles.get').mockResolvedValue(profile({ nsfw: true }));
+    renderProfile();
+    await flush();
+    expect(screen.getByText('This profile may contain adult content')).toBeTruthy();
+    expect(screen.queryByTestId('profile-header')).toBeNull();
+    fireEvent.press(screen.getByTestId('profile-nsfw-view'));
+    expect(screen.getByTestId('profile-header')).toBeTruthy();
+  });
+
+  it('says when a user does not exist, and when an id is invalid', async () => {
+    fakeEngine.method('profiles.get').mockResolvedValue(null);
+    renderProfile();
+    await flush();
+    expect(screen.getByText('User not found')).toBeTruthy();
+
+    queryClient.clear();
+    renderProfile('not/a valid id');
+    await flush();
+    expect(screen.getByText('Invalid identity ID')).toBeTruthy();
+  });
+
+  // A post deleted on another device must leave Top on a pull to refresh,
+  // not wait out the engine's minute-long ranked page (RC16-I-04).
+  it('reads the Top tab afresh on a pull to refresh, retry included, and only then', async () => {
+    withProductionRetry();
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    const posts = fakeEngine.method('profiles.posts');
+    renderProfile();
+    await flush();
+    fireEvent.press(screen.getByTestId('profile-tabs-top'));
+    await flush();
+    const top = { id: OTHER, tab: 'top', cursor: null };
+    expect(posts).toHaveBeenLastCalledWith(top);
+
+    // The refresh's first read fails; TanStack's retry must read afresh too.
+    jest.useFakeTimers();
+    posts.mockRejectedValueOnce(Object.assign(new Error('down'), { code: 'TIMEOUT' }));
+    const calls = posts.mock.calls.length;
+    await act(async () => {
+      screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+    });
+    await waitOutRetry();
+    expect(posts.mock.calls.slice(calls)).toEqual([[{ ...top, refresh: true }], [{ ...top, refresh: true }]]);
+
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: queryKeys.profile.posts(OTHER, 'top') });
+    });
+    expect(fakeEngine.method('profiles.posts')).toHaveBeenLastCalledWith({ id: OTHER, tab: 'top', cursor: null });
+  });
+
+  it('keeps the Top tab’s posts when a pull to refresh fails, and says so (FEED-06)', async () => {
+    // Posts render here, so the cards need what each kind of post allows.
+    const capabilities = { rankings: true, repostable: { post: true, reply: true }, bookmarkable: { post: true, reply: false } };
+    fakeEngine.setStatus({ info: { capabilities: capabilities as CapabilitiesDTO } });
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    const posts = fakeEngine.method('profiles.posts');
+    posts.mockResolvedValue({ items: [fixturePost({ id: 't1', content: 'most liked of theirs' }) as PostDTO], cursor: null, hasMore: false });
+    renderProfile();
+    await flush();
+    fireEvent.press(screen.getByTestId('profile-tabs-top'));
+    await flush();
+    expect(screen.getByText('most liked of theirs')).toBeTruthy();
+
+    posts.mockRejectedValue(Object.assign(new Error('down'), { code: 'TIMEOUT' }));
+    await act(async () => {
+      screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+    });
+    await flush();
+
+    expect(posts).toHaveBeenLastCalledWith({ id: OTHER, tab: 'top', cursor: null, refresh: true });
+    expect(screen.getByText('most liked of theirs')).toBeTruthy();
+    expect(useToastStore.getState().current?.message).toMatch(/temporarily unavailable/);
+  });
+
+  it('loads the tab picked, with each tab’s own empty state', async () => {
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    renderProfile();
+    await flush();
+    fireEvent.press(screen.getByTestId('profile-tabs-mentions'));
+    await flush();
+    expect(fakeEngine.method('profiles.posts')).toHaveBeenCalledWith({ id: OTHER, tab: 'mentions', cursor: null });
+    expect(screen.getByText('No mentions yet')).toBeTruthy();
+    expect(queryClient.getQueryData(queryKeys.profile.posts(OTHER, 'mentions'))).toBeDefined();
+  });
+});

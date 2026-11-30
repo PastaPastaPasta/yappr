@@ -22,37 +22,51 @@ import {
   TableCellsIcon
 } from '@heroicons/react/24/outline'
 import toast from 'react-hot-toast'
-import { Sidebar } from '@/components/layout/sidebar'
-import { RightSidebar } from '@/components/layout/right-sidebar'
+import { PageShell, PageHeader } from '@/components/layout/page-shell'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Spinner } from '@/components/ui/spinner'
-import { ShippingZoneModal, PaymentMethodModal, InventoryUploadModal, PriceRangeDisplay } from '@/components/store'
+import { ShippingZoneModal, PaymentMethodModal, InventoryUploadModal, PriceRangeDisplay, DigitalBadge } from '@/components/store'
 import { AddEncryptionKeyModal } from '@/components/auth/add-encryption-key-modal'
 import { formatPrice } from '@/lib/utils/format'
 import { getStoreStatusLabel, getStoreStatusDescription } from '@/lib/utils/store-status'
+import { isValidPaymentAddress } from '@/lib/utils/payment-uri'
 import { withAuth, useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/contexts/sdk-context'
-import { useSettingsStore } from '@/lib/store'
 import { storeService } from '@/lib/services/store-service'
 import { storeItemService } from '@/lib/services/store-item-service'
 import { shippingZoneService } from '@/lib/services/shipping-zone-service'
+import { storeStatsService } from '@/lib/services/store-stats-service'
 import { storeOrderService } from '@/lib/services/store-order-service'
+import { storefrontIsV2 } from '@/lib/constants'
+import { shipsToLabel, zoneDeletionImpact, zoneDeletionMessage } from '@/lib/storefront/item-zones'
+import { isAppConnectBuild } from '@/lib/app-connect/config'
 import { identityService } from '@/lib/services/identity-service'
 import { unifiedProfileService } from '@/lib/services/unified-profile-service'
 import type { Store, StoreItem, ShippingZone } from '@/lib/types'
+import { IpfsImage } from '@/components/ui/ipfs-image'
+import { ModerationClosedBanner } from '@/components/moderation/moderation-closed-notice'
+import { ModerationLabel } from '@/components/moderation/moderation-label'
+import { reportModerationRefusal } from '@/components/moderation/barred-writer-notice'
 
 function StoreManagePage() {
+  const appConnect = isAppConnectBuild()
   const router = useRouter()
   const searchParams = useSearchParams()
   const storeId = searchParams.get('id')
   const { user } = useAuth()
+  /** A write's failure, said in storefront words when its moderators refused it (closed, or the seller barred). */
+  const writeFailed = (error: unknown, message: string) => {
+    if (!reportModerationRefusal(error, user?.identityId, 'storefront')) toast.error(message)
+  }
   const { isReady: sdkReady } = useSdk()
-  const potatoMode = useSettingsStore((s) => s.potatoMode)
 
   const [store, setStore] = useState<Store | null>(null)
   const [items, setItems] = useState<StoreItem[]>([])
+  const [itemsLoadError, setItemsLoadError] = useState(false)
+  const [isReloadingItems, setIsReloadingItems] = useState(false)
   const [zones, setZones] = useState<ShippingZone[]>([])
+  const [zonesLoaded, setZonesLoaded] = useState(false)
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0)
   const [isLoading, setIsLoading] = useState(true)
   const [activeTab, setActiveTab] = useState<'items' | 'shipping' | 'settings'>('items')
@@ -80,6 +94,7 @@ function StoreManagePage() {
 
       try {
         setIsLoading(true)
+        setItemsLoadError(false)
 
         // If no storeId, try to get user's store
         let currentStoreId = storeId
@@ -103,18 +118,23 @@ function StoreManagePage() {
 
         // Load items, zones, pending orders count, and check encryption key - handle each independently
         const [itemsResult, zonesResult, ordersResult, encKeyResult] = await Promise.allSettled([
-          storeItemService.getByStore(currentStoreId, { limit: 100 }),
+          storeItemService.getAllByStore(currentStoreId, { includeHidden: true }),
           shippingZoneService.getByStore(currentStoreId),
-          storeOrderService.getSellerOrders(user.identityId, { limit: 100 }),
+          // v2: O(1) countable index (v6: on the store); v1: the legacy capped page length.
+          storefrontIsV2()
+            ? storeStatsService.countSellerOrders(user.identityId, currentStoreId)
+            : storeOrderService.getSellerOrders(user.identityId, { limit: 100 }).then((result) => result.orders.length),
           identityService.hasEncryptionKey(user.identityId)
         ])
 
         if (itemsResult.status === 'fulfilled') {
-          setItems(itemsResult.value.items)
+          setItems(itemsResult.value.filter(item => item.status !== 'deleted'))
         } else {
           logger.error('Failed to load items:', itemsResult.reason)
+          setItemsLoadError(true)
         }
 
+        setZonesLoaded(zonesResult.status === 'fulfilled')
         if (zonesResult.status === 'fulfilled') {
           setZones(zonesResult.value)
         } else {
@@ -122,7 +142,7 @@ function StoreManagePage() {
         }
 
         if (ordersResult.status === 'fulfilled') {
-          setPendingOrdersCount(ordersResult.value.orders.length)
+          setPendingOrdersCount(ordersResult.value)
         } else {
           logger.error('Failed to load orders:', ordersResult.reason)
         }
@@ -143,16 +163,35 @@ function StoreManagePage() {
     loadData().catch((error) => logger.error(error))
   }, [sdkReady, storeId, user?.identityId, router])
 
+  const reloadItems = async () => {
+    if (!store?.id || isReloadingItems) return
+
+    setIsReloadingItems(true)
+    try {
+      const allItems = await storeItemService.getAllByStore(store.id, { includeHidden: true })
+      setItems(allItems.filter(item => item.status !== 'deleted'))
+      setItemsLoadError(false)
+    } catch (error) {
+      logger.error('Failed to reload items:', error)
+      setItemsLoadError(true)
+    } finally {
+      setIsReloadingItems(false)
+    }
+  }
+
   const handleDeleteItem = async () => {
     if (!user?.identityId || !deleteItemId) return
 
     try {
       setIsDeleting(true)
-      await storeItemService.delete(deleteItemId, user.identityId)
+      const item = items.find(i => i.id === deleteItemId)
+      if (!item) throw new Error('Product not found')
+      await storeItemService.archiveItem(deleteItemId, user.identityId, item.storeId)
       setItems(items.filter(i => i.id !== deleteItemId))
       setDeleteItemId(null)
     } catch (error) {
       logger.error('Failed to delete item:', error)
+      writeFailed(error, 'Failed to delete product. Please try again.')
     } finally {
       setIsDeleting(false)
     }
@@ -189,7 +228,7 @@ function StoreManagePage() {
       setShowZoneModal(false)
     } catch (err) {
       logger.error('Failed to create shipping zone:', err)
-      toast.error('Failed to create shipping zone')
+      writeFailed(err, 'Failed to create shipping zone')
     }
   }
 
@@ -209,7 +248,7 @@ function StoreManagePage() {
       setEditingZone(null)
     } catch (err) {
       logger.error('Failed to update shipping zone:', err)
-      toast.error('Failed to update shipping zone')
+      writeFailed(err, 'Failed to update shipping zone')
     }
   }
 
@@ -234,7 +273,7 @@ function StoreManagePage() {
       setShowPaymentModal(false)
     } catch (error) {
       logger.error('Failed to add payment method:', error)
-      toast.error('Failed to add payment method')
+      writeFailed(error, 'Failed to add payment method')
     }
   }
 
@@ -244,16 +283,19 @@ function StoreManagePage() {
     setIsImporting(true)
     try {
       const profileUris = await unifiedProfileService.getPaymentUris(user.identityId)
+      const validProfileUris = profileUris.filter(({ scheme, uri }) =>
+        isValidPaymentAddress(scheme, uri.slice(uri.indexOf(':') + 1))
+      )
 
-      if (profileUris.length === 0) {
-        toast('No payment addresses found on your profile', { icon: 'ℹ️' })
+      if (validProfileUris.length === 0) {
+        toast('No valid payment addresses found on your profile', { icon: 'ℹ️' })
         return
       }
 
       const currentUris = store.paymentUris || []
       const currentUriSet = new Set(currentUris.map(u => u.uri))
       const seenUris = new Set<string>()
-      const newUris = profileUris.filter(u => {
+      const newUris = validProfileUris.filter(u => {
         if (currentUriSet.has(u.uri) || seenUris.has(u.uri)) return false
         seenUris.add(u.uri)
         return true
@@ -271,7 +313,7 @@ function StoreManagePage() {
       toast.success(`Imported ${newUris.length} payment method${newUris.length !== 1 ? 's' : ''} from profile`)
     } catch (error) {
       logger.error('Failed to import payment methods:', error)
-      toast.error('Failed to import payment methods')
+      writeFailed(error, 'Failed to import payment methods')
     } finally {
       setIsImporting(false)
     }
@@ -290,6 +332,7 @@ function StoreManagePage() {
       setDeletePaymentIndex(null)
     } catch (error) {
       logger.error('Failed to remove payment method:', error)
+      writeFailed(error, 'Failed to remove payment method')
     } finally {
       setIsDeleting(false)
     }
@@ -297,15 +340,9 @@ function StoreManagePage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-[calc(100vh-40px)] flex">
-        <Sidebar />
-        <div className="flex-1 flex justify-center min-w-0">
-          <main className="w-full max-w-[700px] md:border-x border-gray-200 dark:border-gray-800 flex items-center justify-center">
+      <PageShell mainClassName="flex items-center justify-center">
             <Spinner />
-          </main>
-        </div>
-        <RightSidebar />
-      </div>
+      </PageShell>
     )
   }
 
@@ -314,15 +351,13 @@ function StoreManagePage() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-40px)] flex">
-      <Sidebar />
-
-      <div className="flex-1 flex justify-center min-w-0">
-        <main className="w-full max-w-[700px] md:border-x border-gray-200 dark:border-gray-800">
-          <header className={`sticky top-[32px] sm:top-[40px] z-40 bg-white/80 dark:bg-neutral-900/80 border-b border-gray-200 dark:border-gray-800 ${potatoMode ? '' : 'backdrop-blur-xl'}`}>
+    <>
+    <PageShell>
+          <PageHeader>
             <div className="flex items-center justify-between p-4">
               <div className="flex items-center gap-4">
                 <button
+                  aria-label="Back"
                   onClick={() => router.push('/store')}
                   className="p-2 -ml-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-900"
                 >
@@ -339,7 +374,10 @@ function StoreManagePage() {
                 <ShoppingBagIcon className="h-4 w-4" />
                 Orders
                 {pendingOrdersCount > 0 && (
-                  <span className="ml-1 w-5 h-5 bg-yappr-500 text-white text-xs rounded-full flex items-center justify-center">
+                  <span
+                    className="ml-1 min-w-5 h-5 px-1.5 bg-yappr-500 text-white text-xs rounded-full flex items-center justify-center"
+                    title={`${pendingOrdersCount} orders received`}
+                  >
                     {pendingOrdersCount}
                   </span>
                 )}
@@ -350,7 +388,7 @@ function StoreManagePage() {
             <div className="px-4 pb-4 flex items-center gap-4">
               <div className="w-16 h-16 rounded-xl bg-gray-200 dark:bg-gray-800 overflow-hidden flex-shrink-0">
                 {store.logoUrl ? (
-                  <img src={store.logoUrl} alt={store.name} className="w-full h-full object-cover" />
+                  <IpfsImage src={store.logoUrl} alt={store.name} className="w-full h-full object-cover" />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center">
                     <BuildingStorefrontIcon className="h-8 w-8 text-gray-400" />
@@ -362,6 +400,7 @@ function StoreManagePage() {
                 <p className="text-sm text-gray-500">
                   {getStoreStatusLabel(store.status)}
                 </p>
+                <ModerationLabel contract="storefront" moderation={store.moderation} className="mt-1" />
               </div>
               <Button
                 variant="outline"
@@ -411,7 +450,9 @@ function StoreManagePage() {
                 )}
               </button>
             </div>
-          </header>
+          </PageHeader>
+
+          <ModerationClosedBanner product="storefront" docType="storeItem" className="m-4" />
 
           {/* Setup Warnings */}
           {(hasEncryptionKey === false || (store && (!store.paymentUris || store.paymentUris.length === 0))) && (
@@ -421,9 +462,11 @@ function StoreManagePage() {
                   <div className="flex items-start gap-3">
                     <ExclamationTriangleIcon className="h-5 w-5 text-red-500 flex-shrink-0 mt-0.5" />
                     <div className="flex-1 min-w-0">
-                      <p className="font-semibold text-red-800 dark:text-red-200">Encryption Key Required</p>
+                      <p className="font-semibold text-red-800 dark:text-red-200">{appConnect ? 'Set up messaging to take orders' : 'Add your encryption key to take orders'}</p>
                       <p className="text-sm text-red-700 dark:text-red-300 mt-1">
-                        Buyers cannot place orders until you add an encryption key to your identity. This key is needed to securely receive shipping addresses and order details.
+                        {appConnect
+                          ? 'Buyers send their shipping details privately. Set up messaging so they can place orders.'
+                          : 'Buyers send their shipping details privately, so they can only order once your encryption key is on your account.'}
                       </p>
                     </div>
                   </div>
@@ -433,7 +476,7 @@ function StoreManagePage() {
                     className="mt-3 w-full bg-red-600 hover:bg-red-700 text-white"
                   >
                     <KeyIcon className="h-4 w-4 mr-2" />
-                    Set Up Encryption Key
+                    {appConnect ? 'Set up messaging' : 'Set Up Encryption Key'}
                   </Button>
                 </div>
               )}
@@ -467,9 +510,9 @@ function StoreManagePage() {
           {/* Content */}
           {activeTab === 'items' && (
             <div className="p-4">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="font-medium">Products ({items.length})</h3>
-                <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <h3 className="font-medium">Products{!itemsLoadError || items.length > 0 ? ` (${items.length})` : ''}</h3>
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     size="sm"
                     variant="outline"
@@ -497,7 +540,20 @@ function StoreManagePage() {
                 </div>
               </div>
 
-              {items.length === 0 ? (
+              {itemsLoadError && (
+                <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/30">
+                  <p className="text-sm text-red-700 dark:text-red-300">
+                    {items.length > 0
+                      ? 'Could not refresh all products. Your previous list is shown.'
+                      : 'Could not load all products. Please try again.'}
+                  </p>
+                  <Button className="mt-3" size="sm" variant="outline" onClick={reloadItems} disabled={isReloadingItems}>
+                    {isReloadingItems ? 'Retrying…' : 'Retry products'}
+                  </Button>
+                </div>
+              )}
+
+              {items.length === 0 && !itemsLoadError && (
                 <div className="py-12 text-center">
                   <CubeIcon className="h-12 w-12 text-gray-300 mx-auto mb-4" />
                   <p className="text-gray-500">No products yet</p>
@@ -506,10 +562,13 @@ function StoreManagePage() {
                     Add Your First Product
                   </Button>
                 </div>
-              ) : (
+              )}
+              {items.length > 0 && (
                 <div className="space-y-3">
                   {items.map((item, index) => {
                     const priceRange = storeItemService.getPriceRange(item)
+                    // Only a v9 listing names zones; everything else ships under all of them.
+                    const shipsTo = zonesLoaded ? shipsToLabel(item, zones) : null
 
                     return (
                       <motion.div
@@ -520,16 +579,21 @@ function StoreManagePage() {
                         className="flex items-center gap-4 p-3 border border-gray-200 dark:border-gray-800 rounded-lg"
                       >
                         <div className="w-16 h-16 bg-gray-100 dark:bg-gray-800 rounded-lg overflow-hidden flex-shrink-0">
-                          {item.imageUrls?.[0] ? (
-                            <img src={item.imageUrls[0]} alt={item.title} className="w-full h-full object-cover" />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                              <CubeIcon className="h-6 w-6 text-gray-300" />
-                            </div>
-                          )}
+                          <IpfsImage
+                            src={item.imageUrls?.[0] ?? ''}
+                            size="thumbnail"
+                            alt={item.title}
+                            className="w-full h-full object-cover"
+                            fallback={
+                              <div className="w-full h-full flex items-center justify-center">
+                                <CubeIcon className="h-6 w-6 text-gray-300" />
+                              </div>
+                            }
+                          />
                         </div>
                         <div className="flex-1 min-w-0">
                           <h4 className="font-medium truncate">{item.title}</h4>
+                          {item.fulfillment === 'digital' && <DigitalBadge />}
                           <PriceRangeDisplay
                             minPrice={priceRange.min}
                             maxPrice={priceRange.max}
@@ -540,15 +604,19 @@ function StoreManagePage() {
                             {item.status === 'active' ? 'Active' : item.status}
                             {item.stockQuantity !== undefined && ` • ${item.stockQuantity} in stock`}
                           </p>
+                          {shipsTo && <p className="text-xs text-gray-500 truncate">{shipsTo}</p>}
+                          <ModerationLabel contract="storefront" moderation={item.moderation} className="mt-1" />
                         </div>
                         <div className="flex gap-1">
                           <button
+                            aria-label={`Edit ${item.title}`}
                             onClick={() => router.push(`/store/item/add?itemId=${item.id}&storeId=${store?.id}`)}
                             className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg"
                           >
                             <PencilIcon className="h-4 w-4 text-gray-500" />
                           </button>
                           <button
+                            aria-label={`Delete ${item.title}`}
                             onClick={() => setDeleteItemId(item.id)}
                             className="p-2 hover:bg-red-100 dark:hover:bg-red-900/20 rounded-lg"
                           >
@@ -607,12 +675,14 @@ function StoreManagePage() {
                         </div>
                         <div className="flex gap-1">
                           <button
+                            aria-label={`Edit ${zone.name}`}
                             onClick={() => setEditingZone(zone)}
                             className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg"
                           >
                             <PencilIcon className="h-4 w-4 text-gray-500" />
                           </button>
                           <button
+                            aria-label={`Delete ${zone.name}`}
                             onClick={() => setDeleteZoneId(zone.id)}
                             className="p-2 hover:bg-red-100 dark:hover:bg-red-900/20 rounded-lg"
                           >
@@ -645,13 +715,15 @@ function StoreManagePage() {
                         value={store.status}
                         onChange={async (e) => {
                           const newStatus = e.target.value as 'active' | 'paused' | 'closed'
+                          if (!user?.identityId) return
                           try {
-                            const updated = await storeService.patchStore(store.id, user!.identityId, {
+                            const updated = await storeService.patchStore(store.id, user.identityId, {
                               status: newStatus
                             })
                             setStore(updated)
                           } catch (error) {
                             logger.error('Failed to update status:', error)
+                            writeFailed(error, 'Failed to update store status. Please try again.')
                           }
                         }}
                         className="px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900"
@@ -718,16 +790,14 @@ function StoreManagePage() {
 
             </div>
           )}
-        </main>
-      </div>
-
-      <RightSidebar />
+    </PageShell>
 
       {/* Modals */}
       <ShippingZoneModal
         isOpen={showZoneModal}
         onClose={() => setShowZoneModal(false)}
         onSave={handleCreateZone}
+        defaultCurrency={store?.defaultCurrency || 'USD'}
       />
 
       <ShippingZoneModal
@@ -760,15 +830,10 @@ function StoreManagePage() {
         ownerId={user?.identityId || ''}
         currency={store?.defaultCurrency || 'USD'}
         onComplete={(addedCount) => {
-          setShowInventoryUpload(false)
           if (addedCount > 0) {
             toast.success(`Added ${addedCount} item${addedCount !== 1 ? 's' : ''} to your store`)
             // Reload items
-            if (store?.id) {
-              storeItemService.getByStore(store.id, { limit: 100 })
-                .then(result => setItems(result.items))
-                .catch((error) => logger.error(error))
-            }
+            void reloadItems()
           }
         }}
       />
@@ -790,7 +855,7 @@ function StoreManagePage() {
         onClose={() => setDeleteZoneId(null)}
         onConfirm={handleDeleteZone}
         title="Delete Shipping Zone"
-        message="Are you sure you want to delete this shipping zone? This action cannot be undone."
+        message={zoneDeletionMessage(deleteZoneId ? zoneDeletionImpact(deleteZoneId, items, zones) : { limited: 0, stranded: 0 }, { productsUnknown: itemsLoadError })}
         confirmText="Delete"
         variant="danger"
         isLoading={isDeleting}
@@ -806,7 +871,7 @@ function StoreManagePage() {
         variant="danger"
         isLoading={isDeleting}
       />
-    </div>
+    </>
   )
 }
 

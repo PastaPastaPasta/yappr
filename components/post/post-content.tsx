@@ -3,32 +3,40 @@
 import Link from 'next/link'
 import { Fragment, useMemo } from 'react'
 import { ExclamationTriangleIcon } from '@heroicons/react/24/outline'
-import { HashtagValidationStatus } from '@/hooks/use-hashtag-validation'
-import { MentionValidationStatus } from '@/hooks/use-mention-validation'
-import { LinkPreview, LinkPreviewSkeleton, LinkPreviewEnablePrompt, LinkPreviewInfoIcon } from './link-preview'
-import { useLinkPreview, extractFirstUrl, stripTrailingPunctuation } from '@/hooks/use-link-preview'
+import type { FieldValidationStatus } from '@/hooks/use-post-field-validation'
+import { LinkPreview, LinkPreviewSkeleton, LinkPreviewInfoIcon } from './link-preview'
+import { GatedMediaPlaceholder } from './gated-media'
+import type { MediaGate } from '@/hooks/use-media-gate'
+import { useLinkPreview } from '@/hooks/use-link-preview'
+import { extractFirstUrl, stripFirstUrlAndTrim, stripTrailingPunctuation } from '@/lib/link-preview/urls'
 import { useYapprPostReference } from '@/hooks/use-yappr-post-reference'
 import { useSettingsStore } from '@/lib/store'
-import { cashtagDisplayToStorage, normalizeDpnsUsername } from '@/lib/post-helpers'
+import { CASHTAG_PATTERN, HASHTAG_PATTERN, URL_PATTERN, normalizeDpnsUsername, tagStorage } from '@/lib/post-helpers'
+import { tagMaxLength } from '@/lib/contract-topology'
 import { MentionLink } from './mention-link'
 import { cn, isEmojiOnly } from '@/lib/utils'
 import { EmbeddedPostCard, EmbeddedPostSkeleton } from './embedded-post-card'
+import { HiddenContentStub } from '@/components/moderation/moderation-label'
 
 interface PostContentProps {
   content: string
   className?: string
   /** Optional: validation status per tag (normalized storage format, no # or $) */
-  hashtagValidations?: Map<string, HashtagValidationStatus>
+  hashtagValidations?: Map<string, FieldValidationStatus>
   /** Optional: callback when failed hashtag/cashtag warning is clicked */
   onFailedHashtagClick?: (hashtag: string) => void
   /** Optional: validation status per mention (normalized, no @) */
-  mentionValidations?: Map<string, MentionValidationStatus>
+  mentionValidations?: Map<string, FieldValidationStatus>
   /** Optional: callback when failed mention warning is clicked */
   onFailedMentionClick?: (username: string) => void
   /** Optional: disable link preview */
   disableLinkPreview?: boolean
   /** Optional: disable internal Yappr post embedding for this content block */
   disableInternalPostEmbed?: boolean
+  /** Optional: hide the "enable link previews" info icon next to URLs (e.g. inside the compose dialog, where its settings modal cannot open on top) */
+  hideLinkPreviewInfo?: boolean
+  /** Optional: follow-gate for external media/previews; omitted = ungated (own/trusted content) */
+  mediaGate?: MediaGate
 }
 
 type PartType = 'text' | 'hashtag' | 'cashtag' | 'mention' | 'url' | 'bold' | 'italic' | 'code'
@@ -38,32 +46,6 @@ interface ContentPart {
   value: string
   // For bold/italic, children contains parsed inner content (hashtags, mentions, etc.)
   children?: ContentPart[]
-}
-
-function stripFirstUrlAndTrim(content: string, firstUrl: string | null): string {
-  if (!firstUrl) return content
-
-  const urlPattern = /(https?:\/\/[^\s<>\"\']+|ipfs:\/\/[^\s<>\"\']+|www\.[^\s<>\"\']+)/i
-  const match = content.match(urlPattern)
-  if (!match || typeof match.index !== 'number') return content
-
-  const rawUrl = match[0]
-  const hasPrependedScheme = rawUrl.toLowerCase().startsWith('www.')
-  const normalizedRawUrl = hasPrependedScheme ? `https://${rawUrl}` : rawUrl
-  const cleanRawUrl = stripTrailingPunctuation(normalizedRawUrl)
-
-  if (cleanRawUrl !== firstUrl) return content
-
-  const trailingNormalized = normalizedRawUrl.slice(cleanRawUrl.length)
-  const trailingLength = Math.min(trailingNormalized.length, rawUrl.length)
-  const trailingPunctuation = trailingLength > 0
-    ? rawUrl.slice(rawUrl.length - trailingLength)
-    : ''
-  const displayWithoutTrailingPunctuation = rawUrl.slice(0, rawUrl.length - trailingPunctuation.length)
-  const before = content.slice(0, match.index)
-  const after = content.slice(match.index + displayWithoutTrailingPunctuation.length + trailingPunctuation.length)
-
-  return `${before}${trailingPunctuation}${after}`.trim()
 }
 
 /**
@@ -78,10 +60,11 @@ export function PostContent({
   mentionValidations,
   onFailedMentionClick,
   disableLinkPreview = false,
-  disableInternalPostEmbed = false
+  disableInternalPostEmbed = false,
+  hideLinkPreviewInfo = false,
+  mediaGate
 }: PostContentProps) {
-  const linkPreviewsChoice = useSettingsStore((s) => s.linkPreviewsChoice)
-  const linkPreviewsEnabled = linkPreviewsChoice === 'enabled'
+  const linkPreviewsEnabled = useSettingsStore((s) => s.linkPreviewsEnabled)
 
   // Extract first URL for preview
   const firstUrl = useMemo(() => extractFirstUrl(content), [content])
@@ -90,17 +73,23 @@ export function PostContent({
     matched: internalReferenceMatched,
     post: internalReferencePost,
     loading: internalReferenceLoading,
-    resolved: internalReferenceResolved
+    resolved: internalReferenceResolved,
+    hidden: internalReferenceHidden,
   } = useYapprPostReference(firstUrl, { disabled: !shouldResolveInternalReference })
+  /** The link resolved to something embedded in its place: the post, or the hidden stub (v18). */
+  const internalReferenceEmbedded = internalReferencePost !== null || internalReferenceHidden
 
-  // Only fetch preview if link previews are enabled
+  // Only fetch preview if link previews are enabled and the author isn't
+  // follow-gated — a gated author's URL must not be fetched at all. Internal
+  // post links are never previewed either: even when embedding is disabled
+  // (quote-in-quote) they degrade to a plain link, not an external preview.
   const { data: previewData, loading: previewLoading } = useLinkPreview(
     firstUrl,
-    { disabled: disableLinkPreview || !linkPreviewsEnabled }
+    { disabled: disableLinkPreview || !linkPreviewsEnabled || mediaGate?.gated || internalReferenceMatched }
   )
 
   const shouldHideFirstUrl = (
-    (internalReferenceMatched && (internalReferenceLoading || internalReferencePost !== null)) ||
+    (internalReferenceMatched && (internalReferenceLoading || internalReferenceEmbedded)) ||
     (linkPreviewsEnabled && !!firstUrl && (previewLoading || !!previewData))
   )
 
@@ -116,13 +105,14 @@ export function PostContent({
     // Patterns for inline elements (hashtags, cashtags, mentions, urls)
     const inlinePatterns: Array<{ regex: RegExp; type: PartType }> = [
       // URLs: http://, https://, ipfs://, or www. prefixed
-      { regex: /(https?:\/\/[^\s<>\"\']+|ipfs:\/\/[^\s<>\"\']+|www\.[^\s<>\"\']+)/g, type: 'url' },
-      // Hashtags: # followed by alphanumeric/underscore (1-63 chars)
-      { regex: /#([a-zA-Z0-9_]{1,63})/g, type: 'hashtag' },
-      // Cashtags: $ followed by letter then alphanumeric/underscore (1-63 chars total)
-      { regex: /\$([a-zA-Z][a-zA-Z0-9_]{0,62})/g, type: 'cashtag' },
-      // Mentions: @ followed by alphanumeric/underscore, optionally with .dash suffix (no hyphens - DPNS doesn't allow them)
-      { regex: /@([a-zA-Z0-9_]{1,100}(?:\.dash)?)/gi, type: 'mention' },
+      // (shared with the tag extraction, so a tag inside a link is never indexed)
+      { regex: URL_PATTERN, type: 'url' },
+      // Hashtags and cashtags: a whole ASCII word (shared with the tag
+      // extraction); one too long to index renders as plain text below
+      { regex: HASHTAG_PATTERN, type: 'hashtag' },
+      { regex: CASHTAG_PATTERN, type: 'cashtag' },
+      // Include hyphens in DPNS labels so rendering matches mention indexing.
+      { regex: /@([a-zA-Z0-9_-]{1,100}(?:\.dash)?)/gi, type: 'mention' },
     ]
 
     // Parse text for inline elements only (used for inner content of bold/italic)
@@ -284,7 +274,7 @@ export function PostContent({
         internalReferenceMatched &&
         firstUrl &&
         cleanHref === firstUrl &&
-        (internalReferenceLoading || internalReferencePost !== null)
+        (internalReferenceLoading || internalReferenceEmbedded)
       ) {
         return trailingPunctuation ? <Fragment key={key}>{trailingPunctuation}</Fragment> : null
       }
@@ -296,7 +286,7 @@ export function PostContent({
       }
 
       // When link previews are disabled, truncate long URLs
-      const shouldTruncate = linkPreviewsChoice === 'disabled'
+      const shouldTruncate = !linkPreviewsEnabled
       const maxLength = 40
       const truncatedDisplay = shouldTruncate && cleanDisplay.length > maxLength
         ? cleanDisplay.slice(0, maxLength) + '...'
@@ -314,16 +304,18 @@ export function PostContent({
           >
             {truncatedDisplay}
           </a>
-          {shouldTruncate && <LinkPreviewInfoIcon />}
+          {shouldTruncate && !hideLinkPreviewInfo && <LinkPreviewInfoIcon />}
           {trailingPunctuation}
         </Fragment>
       )
     }
 
-    if (part.type === 'hashtag') {
-      const tag = part.value.slice(1).toLowerCase()
-      const validationStatus = hashtagValidations?.get(tag)
-      const isFailed = validationStatus === 'invalid'
+    if (part.type === 'hashtag' || part.type === 'cashtag') {
+      const tag = tagStorage(part.value, tagMaxLength())
+      // A tag longer than the contract stores is no tag: plain text, as it is never indexed.
+      if (tag === null) return <Fragment key={key}>{part.value}</Fragment>
+      const isCashtag = part.type === 'cashtag'
+      const isFailed = hashtagValidations?.get(tag) === 'invalid'
 
       return (
         <span key={key} className="inline-flex items-center">
@@ -332,7 +324,7 @@ export function PostContent({
             onClick={(e) => e.stopPropagation()}
             className={`text-yappr-500 hover:underline ${isFailed ? 'opacity-70' : ''}`}
           >
-            {part.value}
+            {isCashtag ? '$' + part.value.slice(1).toUpperCase() : part.value}
           </Link>
           {isFailed && onFailedHashtagClick && (
             <button
@@ -342,39 +334,7 @@ export function PostContent({
                 onFailedHashtagClick(tag)
               }}
               className="ml-0.5 text-amber-500 hover:text-amber-600 transition-colors"
-              title="Hashtag not registered - click to fix"
-            >
-              <ExclamationTriangleIcon className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </span>
-      )
-    }
-
-    if (part.type === 'cashtag') {
-      const storageTag = cashtagDisplayToStorage(part.value)
-      const validationStatus = hashtagValidations?.get(storageTag)
-      const isFailed = validationStatus === 'invalid'
-      const displayValue = '$' + part.value.slice(1).toUpperCase()
-
-      return (
-        <span key={key} className="inline-flex items-center">
-          <Link
-            href={`/hashtag?tag=${encodeURIComponent(storageTag)}`}
-            onClick={(e) => e.stopPropagation()}
-            className={`text-yappr-500 hover:underline ${isFailed ? 'opacity-70' : ''}`}
-          >
-            {displayValue}
-          </Link>
-          {isFailed && onFailedHashtagClick && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                e.preventDefault()
-                onFailedHashtagClick(storageTag)
-              }}
-              className="ml-0.5 text-amber-500 hover:text-amber-600 transition-colors"
-              title="Cashtag not registered - click to fix"
+              title={isCashtag ? 'Cashtag not registered - click to fix' : 'Hashtag not registered - click to fix'}
             >
               <ExclamationTriangleIcon className="h-3.5 w-3.5" />
             </button>
@@ -454,16 +414,20 @@ export function PostContent({
       {shouldResolveInternalReference && internalReferenceMatched && internalReferencePost && (
         <EmbeddedPostCard post={internalReferencePost} />
       )}
+      {/* v18: a linked post the moderators hid embeds as the hidden stub, never its content. */}
+      {shouldResolveInternalReference && internalReferenceMatched && internalReferenceHidden && (
+        <HiddenContentStub noun="post" documentId="linked" variant="embed" />
+      )}
       {/* Link preview */}
-      {!disableLinkPreview && linkPreviewsEnabled && (!internalReferenceMatched || (internalReferenceResolved && !internalReferencePost)) && previewLoading && (
+      {!disableLinkPreview && linkPreviewsEnabled && (!internalReferenceMatched || (internalReferenceResolved && !internalReferenceEmbedded)) && previewLoading && (
         <LinkPreviewSkeleton url={firstUrl ?? undefined} />
       )}
-      {!disableLinkPreview && linkPreviewsEnabled && (!internalReferenceMatched || (internalReferenceResolved && !internalReferencePost)) && previewData && (
+      {!disableLinkPreview && linkPreviewsEnabled && (!internalReferenceMatched || (internalReferenceResolved && !internalReferenceEmbedded)) && previewData && (
         <LinkPreview data={previewData} />
       )}
-      {/* Enable link previews prompt - only shown when user hasn't made a choice yet */}
-      {!disableLinkPreview && linkPreviewsChoice === 'undecided' && firstUrl && !internalReferenceMatched && (
-        <LinkPreviewEnablePrompt />
+      {/* Follow-gated preview: nothing was fetched; offer click-to-reveal */}
+      {!disableLinkPreview && linkPreviewsEnabled && mediaGate?.gated && firstUrl && !internalReferenceMatched && (
+        <GatedMediaPlaceholder kind="preview" onReveal={mediaGate.reveal} className="mt-3" />
       )}
     </div>
   )

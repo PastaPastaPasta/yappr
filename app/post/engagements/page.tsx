@@ -1,24 +1,27 @@
 'use client'
 
 import { logger } from '@/lib/logger';
-import { useState, useEffect, useCallback, Suspense } from 'react'
+import { useState, useEffect, useCallback, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { motion } from 'framer-motion'
 import { ArrowLeftIcon } from '@heroicons/react/24/outline'
-import { Sidebar } from '@/components/layout/sidebar'
-import { RightSidebar } from '@/components/layout/right-sidebar'
+import { PageShell, PageHeader } from '@/components/layout/page-shell'
 import { withAuth, useAuth } from '@/contexts/auth-context'
-import { useRequireAuth } from '@/hooks/use-require-auth'
+import { useFollow } from '@/hooks/use-follow'
 import { LoadingState, useAsyncState } from '@/components/ui/loading-state'
 import ErrorBoundary from '@/components/error-boundary'
-import { followService, dpnsService, unifiedProfileService, likeService, repostService, postService } from '@/lib/services'
+import { likeService, repostService, postService } from '@/lib/services'
 import { UserAvatar } from '@/components/ui/avatar-image'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import toast from 'react-hot-toast'
-import { useSettingsStore } from '@/lib/store'
+import { loadIdentityBatch } from '@/lib/services/identity-batch'
+import { loadEngagementCounts } from '@/lib/services/social-stats-service'
+import { canRepost, repostsAreQuotes, type TargetKind } from '@/lib/contract-topology'
+import { splitRepostsAndQuotes } from '@/lib/feed/quote-reposts'
+import type { Post } from '@/lib/types'
 
 type TabType = 'quotes' | 'reposts' | 'likes'
 
@@ -29,55 +32,97 @@ interface EngagementUser {
   bio?: string
   hasDpnsName: boolean
   hasProfile: boolean
-  isFollowing: boolean
   // For quotes tab
   quoteContent?: string
   quotePostId?: string
 }
 
 /**
- * Batch resolve user data for a list of owner IDs.
- * Returns engagement user objects with DPNS names, profiles, and follow status.
+ * Batch resolve user data for a list of owner IDs: DPNS names and profiles.
+ * Follow status is the viewer's, read per row (`FollowRowButton`), so the list
+ * stays right when the viewer signs in or switches account with it open.
  */
 async function resolveEngagementUsers(
-  ownerIds: string[],
-  currentUserId: string | undefined
-): Promise<Pick<EngagementUser, 'id' | 'username' | 'displayName' | 'bio' | 'hasDpnsName' | 'hasProfile' | 'isFollowing'>[]> {
-  const [dpnsNamesMap, profiles, followStatus] = await Promise.all([
-    dpnsService.resolveUsernamesBatch(ownerIds),
-    unifiedProfileService.getProfilesByIdentityIds(ownerIds),
-    currentUserId
-      ? followService.getFollowStatusBatch(ownerIds, currentUserId)
-      : Promise.resolve(new Map<string, boolean>())
-  ])
+  ownerIds: string[]
+): Promise<Pick<EngagementUser, 'id' | 'username' | 'displayName' | 'bio' | 'hasDpnsName' | 'hasProfile'>[]> {
+  const { usernames: dpnsNamesMap, profiles } = await loadIdentityBatch(ownerIds)
 
-  const profileMap = new Map(profiles.map((p: any) => [p.$ownerId || p.ownerId, p]))
+  const profileMap = new Map(profiles.map((p) => [p.$ownerId, p]))
 
   return ownerIds.map((id) => {
     const username = dpnsNamesMap.get(id) || null
     const profile = profileMap.get(id)
-    const profileData = (profile as any)?.data || profile
-    const profileDisplayName = profileData?.displayName
+    const profileDisplayName = profile?.displayName
 
     return {
       id,
       username: username || id.slice(-8),
       displayName: profileDisplayName || username || `User ${id.slice(-8)}`,
-      bio: profileData?.bio,
+      bio: profile?.bio,
       hasDpnsName: !!username,
-      hasProfile: !!profileDisplayName,
-      isFollowing: followStatus.get(id) || false
+      hasProfile: !!profileDisplayName
     }
   })
+}
+
+/** Follow or unfollow one listed account, as the current viewer (read per viewer, shared with every other follow control). */
+function FollowRowButton({ userId }: { userId: string }) {
+  const { isFollowing, isLoading, toggleFollow } = useFollow(userId)
+  return (
+    <Button
+      variant={isFollowing ? 'outline' : 'default'}
+      size="sm"
+      onClick={() => {
+        toggleFollow().catch((error: unknown) => logger.error('Follow toggle failed:', error))
+      }}
+      className="ml-4 flex-shrink-0"
+      disabled={isLoading}
+    >
+      {isLoading ? <Spinner size="sm" className={isFollowing ? undefined : 'border-white'} /> : isFollowing ? 'Following' : 'Follow'}
+    </Button>
+  )
+}
+
+/** v10 reads the whole quote list once to split it into reposts and quotes: the query's page cap. */
+const QUOTE_LIST_LIMIT = 100
+
+/** One quote post's author, with the quote itself for the Quotes tab. */
+async function quoteUsersOf(quotePosts: Post[]): Promise<EngagementUser[]> {
+  if (quotePosts.length === 0) return []
+  const ownerIds = quotePosts.map(p => p.author.id).filter(Boolean)
+  const baseUsers = await resolveEngagementUsers(ownerIds)
+
+  // Create Map for O(1) lookups - avoids index mismatch when filter(Boolean) removes IDs
+  const baseUsersMap = new Map(baseUsers.map(u => [u.id, u]))
+
+  // Add quote-specific fields by joining with quotePosts data using ID-based lookup
+  return quotePosts.map((post) => ({
+    ...(baseUsersMap.get(post.author.id) || {
+      id: post.author.id,
+      username: post.author.id?.slice(-8) || 'unknown',
+      displayName: 'User ' + (post.author.id?.slice(-8) || 'unknown'),
+      hasDpnsName: false,
+      hasProfile: false
+    }),
+    quoteContent: post.content,
+    quotePostId: post.id
+  }))
 }
 
 function EngagementsPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const { user } = useAuth()
-  const { requireAuth } = useRequireAuth()
-  const potatoMode = useSettingsStore((s) => s.potatoMode)
   const postId = searchParams.get('id')
+  // Which doctype the id belongs to. Every query on this page reads a different
+  // doctype for a reply than for a post on the v9 topology, and an id alone does
+  // not say which — so PostCard puts the kind in the link.
+  const targetKind: TargetKind = searchParams.get('kind') === 'reply' ? 'reply' : 'post'
+  const repostable = canRepost(targetKind)
+  // v10: no repost doctype. The target's quote list holds its bare reposts and
+  // its quotes with text, so one read fills both tabs (and their counts).
+  const repostsFromQuotes = repostsAreQuotes()
+  const tabs: TabType[] = repostable ? ['quotes', 'reposts', 'likes'] : ['quotes', 'likes']
 
   const [activeTab, setActiveTab] = useState<TabType>('likes')
 
@@ -86,7 +131,13 @@ function EngagementsPageContent() {
   const repostsState = useAsyncState<EngagementUser[]>(null)
   const likesState = useAsyncState<EngagementUser[]>(null)
 
-  const [actionInProgress, setActionInProgress] = useState<Set<string>>(new Set())
+  // O(1) count-tree tab counts, loaded once independent of which tab's full
+  // list is active - avoids paginating a full list just to show a number.
+  const [tabCounts, setTabCounts] = useState<Record<TabType, number> | null>(null)
+  // v10: the Reposts/Quotes split read off a quote list that filled its page,
+  // so each is a floor ("100+"), not an exact count.
+  const [splitTruncated, setSplitTruncated] = useState(false)
+
 
   // Load likes
   const loadLikes = useCallback(async () => {
@@ -97,7 +148,7 @@ function EngagementsPageContent() {
     setError(null)
 
     try {
-      const likes = await likeService.getPostLikes(postId)
+      const likes = await likeService.getPostLikes(postId, targetKind)
       const ownerIds = likes.map(l => l.$ownerId).filter(Boolean)
 
       if (ownerIds.length === 0) {
@@ -105,7 +156,7 @@ function EngagementsPageContent() {
         return
       }
 
-      const users = await resolveEngagementUsers(ownerIds, user?.identityId)
+      const users = await resolveEngagementUsers(ownerIds)
       setData(users)
     } catch (error) {
       logger.error('Failed to load likes:', error)
@@ -113,11 +164,52 @@ function EngagementsPageContent() {
     } finally {
       setLoading(false)
     }
-  }, [postId, user?.identityId, likesState])
+  }, [postId, targetKind, likesState])
+
+  // v10: load the quote list once and split it between the two tabs. Only the
+  // (stable) setters are used, so the loader keeps its identity across renders.
+  const { setLoading: setRepostsLoading, setError: setRepostsError, setData: setRepostsData } = repostsState
+  const { setLoading: setQuotesLoading, setError: setQuotesError, setData: setQuotesData } = quotesState
+  const loadQuoteList = useCallback(async () => {
+    if (!postId) return
+
+    setRepostsLoading(true)
+    setQuotesLoading(true)
+
+    try {
+      const { reposts, quotes } = splitRepostsAndQuotes(await postService.getQuotePosts(postId, targetKind, { limit: QUOTE_LIST_LIMIT }))
+      const [repostUsers, quoteUsers] = await Promise.all([
+        quoteUsersOf(reposts),
+        quoteUsersOf(quotes),
+      ])
+      setRepostsData(repostUsers)
+      setQuotesData(quoteUsers)
+      // The split is exact only while the list is complete; off a full page
+      // the badges read as floors ("12+"), and a zero shows no badge at all.
+      setSplitTruncated(reposts.length + quotes.length >= QUOTE_LIST_LIMIT)
+      setTabCounts((counts) => counts && { ...counts, reposts: reposts.length, quotes: quotes.length })
+    } catch (error) {
+      logger.error('Failed to load quotes and reposts:', error)
+      const message = error instanceof Error ? error.message : 'Failed to load quotes and reposts'
+      setRepostsError(message)
+      setQuotesError(message)
+    } finally {
+      setRepostsLoading(false)
+      setQuotesLoading(false)
+    }
+  }, [postId, targetKind, setRepostsLoading, setRepostsError, setRepostsData, setQuotesLoading, setQuotesError, setQuotesData])
+
+  // The counts effect below runs once per target; it reaches the current
+  // loader through this ref rather than re-running when the loader changes.
+  const loadQuoteListRef = useRef(loadQuoteList)
+  useEffect(() => {
+    loadQuoteListRef.current = loadQuoteList
+  })
 
   // Load reposts
   const loadReposts = useCallback(async () => {
     if (!postId) return
+    if (repostsFromQuotes) return loadQuoteList()
 
     const { setLoading, setError, setData } = repostsState
     setLoading(true)
@@ -132,7 +224,7 @@ function EngagementsPageContent() {
         return
       }
 
-      const users = await resolveEngagementUsers(ownerIds, user?.identityId)
+      const users = await resolveEngagementUsers(ownerIds)
       setData(users)
     } catch (error) {
       logger.error('Failed to load reposts:', error)
@@ -140,52 +232,27 @@ function EngagementsPageContent() {
     } finally {
       setLoading(false)
     }
-  }, [postId, user?.identityId, repostsState])
+  }, [postId, repostsState, repostsFromQuotes, loadQuoteList])
 
   // Load quotes
   const loadQuotes = useCallback(async () => {
     if (!postId) return
+    if (repostsFromQuotes) return loadQuoteList()
 
     const { setLoading, setError, setData } = quotesState
     setLoading(true)
     setError(null)
 
     try {
-      const quotePosts = await postService.getQuotePosts(postId)
-
-      if (quotePosts.length === 0) {
-        setData([])
-        return
-      }
-
-      const ownerIds = quotePosts.map(p => p.author.id).filter(Boolean)
-      const baseUsers = await resolveEngagementUsers(ownerIds, user?.identityId)
-
-      // Create Map for O(1) lookups - avoids index mismatch when filter(Boolean) removes IDs
-      const baseUsersMap = new Map(baseUsers.map(u => [u.id, u]))
-
-      // Add quote-specific fields by joining with quotePosts data using ID-based lookup
-      const users: EngagementUser[] = quotePosts.map((post) => ({
-        ...(baseUsersMap.get(post.author.id) || {
-          id: post.author.id,
-          username: post.author.id?.slice(-8) || 'unknown',
-          displayName: 'User ' + (post.author.id?.slice(-8) || 'unknown'),
-          hasDpnsName: false,
-          hasProfile: false,
-          isFollowing: false
-        }),
-        quoteContent: post.content,
-        quotePostId: post.id
-      }))
-
-      setData(users)
+      const quotePosts = await postService.getQuotePosts(postId, targetKind)
+      setData(await quoteUsersOf(quotePosts))
     } catch (error) {
       logger.error('Failed to load quotes:', error)
       setError(error instanceof Error ? error.message : 'Failed to load quotes')
     } finally {
       setLoading(false)
     }
-  }, [postId, user?.identityId, quotesState])
+  }, [postId, targetKind, quotesState, repostsFromQuotes, loadQuoteList])
 
   // Load data for active tab (only if not yet loaded)
   useEffect(() => {
@@ -211,69 +278,24 @@ function EngagementsPageContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, postId])
 
-  const handleFollow = async (userId: string) => {
-    const authedUser = requireAuth('follow')
-    if (!authedUser) return
+  // Load tab-bar counts once, in parallel, independent of which tab is active.
+  useEffect(() => {
+    if (!postId) return
 
-    setActionInProgress(prev => new Set(prev).add(userId))
+    let cancelled = false
 
-    try {
-      const result = await followService.followUser(authedUser.identityId, userId)
-      if (result.success) {
-        // Update local state in all tabs
-        const updateUsers = (users: EngagementUser[] | null) =>
-          (users || []).map(u => u.id === userId ? { ...u, isFollowing: true } : u)
+    loadEngagementCounts(postId, targetKind).then(({ quotes, reposts, likes }) => {
+      if (cancelled) return
+      // v10: `quotes` counts bare reposts too; the split comes from the list,
+      // which this also loads (the tabs' counts follow it).
+      setTabCounts((counts) => repostsFromQuotes && counts ? { ...counts, likes } : { quotes, reposts, likes })
+      if (repostsFromQuotes && quotes > 0) loadQuoteListRef.current().catch(err => logger.error('Failed to load quotes and reposts:', err))
+    }).catch(err => logger.error('Failed to load engagement tab counts:', err))
 
-        likesState.setData(updateUsers)
-        repostsState.setData(updateUsers)
-        quotesState.setData(updateUsers)
-        toast.success('Following!')
-      } else {
-        toast.error('Failed to follow user')
-      }
-    } catch (error) {
-      logger.error('Error following user:', error)
-      toast.error('Failed to follow user')
-    } finally {
-      setActionInProgress(prev => {
-        const newSet = new Set(prev)
-        newSet.delete(userId)
-        return newSet
-      })
+    return () => {
+      cancelled = true
     }
-  }
-
-  const handleUnfollow = async (userId: string) => {
-    const authedUser = requireAuth('follow')
-    if (!authedUser) return
-
-    setActionInProgress(prev => new Set(prev).add(userId))
-
-    try {
-      const result = await followService.unfollowUser(authedUser.identityId, userId)
-      if (result.success) {
-        // Update local state in all tabs
-        const updateUsers = (users: EngagementUser[] | null) =>
-          (users || []).map(u => u.id === userId ? { ...u, isFollowing: false } : u)
-
-        likesState.setData(updateUsers)
-        repostsState.setData(updateUsers)
-        quotesState.setData(updateUsers)
-        toast.success('Unfollowed')
-      } else {
-        toast.error('Failed to unfollow user')
-      }
-    } catch (error) {
-      logger.error('Error unfollowing user:', error)
-      toast.error('Failed to unfollow user')
-    } finally {
-      setActionInProgress(prev => {
-        const newSet = new Set(prev)
-        newSet.delete(userId)
-        return newSet
-      })
-    }
-  }
+  }, [postId, targetKind, repostable, repostsFromQuotes])
 
   const getCurrentState = () => {
     switch (activeTab) {
@@ -312,22 +334,19 @@ function EngagementsPageContent() {
 
   if (!postId) {
     return (
-      <div className="min-h-[calc(100vh-40px)] flex items-center justify-center">
+      <div className="min-h-screen flex items-center justify-center">
         <p className="text-gray-500">Post not found</p>
       </div>
     )
   }
 
   return (
-    <div className="min-h-[calc(100vh-40px)] flex">
-      <Sidebar />
-
-      <div className="flex-1 flex justify-center min-w-0">
-        <main className="w-full max-w-[700px] md:border-x border-gray-200 dark:border-gray-800">
-          <header className={`sticky top-[32px] sm:top-[40px] z-40 bg-white/80 dark:bg-neutral-900/80 ${potatoMode ? '' : 'backdrop-blur-xl'}`}>
+    <PageShell>
+          <PageHeader borderless>
             <div className="px-4 py-3">
               <div className="flex items-center gap-3">
                 <button
+                  aria-label="Back"
                   onClick={() => router.back()}
                   className="p-1 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-full transition-colors"
                 >
@@ -339,7 +358,7 @@ function EngagementsPageContent() {
 
             {/* Tabs */}
             <div className="flex border-b border-gray-200 dark:border-gray-800">
-              {(['quotes', 'reposts', 'likes'] as const).map((tab) => (
+              {tabs.map((tab) => (
                 <button
                   key={tab}
                   onClick={() => setActiveTab(tab)}
@@ -351,13 +370,18 @@ function EngagementsPageContent() {
                   )}
                 >
                   {tab.charAt(0).toUpperCase() + tab.slice(1)}
+                  {tabCounts !== null && tabCounts[tab] > 0 && (
+                    <span className="ml-1 text-gray-500 dark:text-gray-400 font-normal">
+                      {tabCounts[tab]}{splitTruncated && tab !== 'likes' ? '+' : ''}
+                    </span>
+                  )}
                   {activeTab === tab && (
                     <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-14 h-1 bg-yappr-500 rounded-full" />
                   )}
                 </button>
               ))}
             </div>
-          </header>
+          </PageHeader>
 
           <ErrorBoundary level="component">
             <LoadingState
@@ -448,37 +472,7 @@ function EngagementsPageContent() {
                             )}
                           </div>
 
-                          {/* Follow/Unfollow button */}
-                          {user?.identityId !== engagement.id && (
-                            engagement.isFollowing ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => handleUnfollow(engagement.id)}
-                                className="ml-4 flex-shrink-0"
-                                disabled={actionInProgress.has(engagement.id)}
-                              >
-                                {actionInProgress.has(engagement.id) ? (
-                                  <Spinner size="sm" />
-                                ) : (
-                                  'Following'
-                                )}
-                              </Button>
-                            ) : (
-                              <Button
-                                size="sm"
-                                onClick={() => handleFollow(engagement.id)}
-                                className="ml-4 flex-shrink-0"
-                                disabled={actionInProgress.has(engagement.id)}
-                              >
-                                {actionInProgress.has(engagement.id) ? (
-                                  <Spinner size="sm" className="border-white" />
-                                ) : (
-                                  'Follow'
-                                )}
-                              </Button>
-                            )
-                          )}
+                          {user?.identityId !== engagement.id && <FollowRowButton userId={engagement.id} />}
                         </div>
                       </div>
                     </div>
@@ -487,18 +481,14 @@ function EngagementsPageContent() {
               </div>
             </LoadingState>
           </ErrorBoundary>
-        </main>
-      </div>
-
-      <RightSidebar />
-    </div>
+    </PageShell>
   )
 }
 
 function EngagementsPage() {
   return (
     <Suspense fallback={
-      <div className="min-h-[calc(100vh-40px)] flex items-center justify-center">
+      <div className="min-h-screen flex items-center justify-center">
         <Spinner size="md" />
       </div>
     }>
@@ -507,4 +497,4 @@ function EngagementsPage() {
   )
 }
 
-export default withAuth(EngagementsPage)
+export default withAuth(EngagementsPage, { optional: true })

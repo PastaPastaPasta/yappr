@@ -2,13 +2,21 @@
 
 import { logger } from '@/lib/logger';
 import * as Dialog from '@radix-ui/react-dialog'
+import { Modal, ModalTitle } from '@/components/ui/modal'
 import { XMarkIcon, TrashIcon } from '@heroicons/react/24/outline'
-import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { useDeleteConfirmationModal } from '@/hooks/use-delete-confirmation-modal'
+import { targetKindOf } from '@/lib/contract-topology'
 
 export function DeleteConfirmationModal() {
   const { isOpen, post, isDeleting, onConfirm, close, setDeleting } = useDeleteConfirmationModal()
+
+  const noun = post && targetKindOf(post) === 'reply' ? 'reply' : 'post'
+  // One sentence on every topology: whether the document is erased (v10) or
+  // blanked to a tombstone (v9, v11) is the network's business, and either
+  // way what named it shows that it was deleted. Never "permanently removed
+  // from the platform", which a blockchain's history doesn't bear out.
+  const description = "This can't be undone. Replies and quotes will show that it was deleted."
 
   const handleConfirm = async () => {
     if (!onConfirm || isDeleting) return
@@ -24,32 +32,14 @@ export function DeleteConfirmationModal() {
   }
 
   return (
-    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && !isDeleting && close()}>
-      <AnimatePresence>
-        {isOpen && (
-          <Dialog.Portal forceMount>
-            <Dialog.Overlay asChild>
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center px-4"
-              >
-                <Dialog.Content asChild>
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.95 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.95 }}
-                    className="bg-white dark:bg-neutral-900 rounded-2xl p-6 w-[400px] max-w-[90vw] shadow-xl relative"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <Dialog.Title className="text-xl font-bold mb-2 flex items-center gap-2">
+    <Modal open={isOpen} onOpenChange={(open) => !open && !isDeleting && close()} className="w-[400px] max-w-[90vw]">
+                    <ModalTitle>
                       <TrashIcon className="h-6 w-6 text-red-500" />
-                      Delete post?
-                    </Dialog.Title>
+                      Delete {noun}?
+                    </ModalTitle>
 
                     <Dialog.Description className="text-gray-600 dark:text-gray-400 mb-6">
-                      This action cannot be undone. The post will be permanently removed from the platform.
+                      {description}
                     </Dialog.Description>
 
                     {!isDeleting && (
@@ -109,13 +99,6 @@ export function DeleteConfirmationModal() {
                         Cancel
                       </Button>
                     </div>
-                  </motion.div>
-                </Dialog.Content>
-              </motion.div>
-            </Dialog.Overlay>
-          </Dialog.Portal>
-        )}
-      </AnimatePresence>
-    </Dialog.Root>
+    </Modal>
   )
 }

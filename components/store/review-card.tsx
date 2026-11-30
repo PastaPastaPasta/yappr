@@ -4,9 +4,14 @@ import { logger } from '@/lib/logger';
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { motion } from 'framer-motion'
+import { CheckBadgeIcon } from '@heroicons/react/24/solid'
 import { UserAvatar } from '@/components/ui/avatar-image'
 import { RatingStars } from './rating-stars'
 import { ProfileHoverCard } from '@/components/profile/profile-hover-card'
+import { ContractReportButton } from '@/components/moderation/contract-report-button'
+import { ModeratorContentMenu } from '@/components/moderation/moderator-content-menu'
+import { ModerationLabel } from '@/components/moderation/moderation-label'
+import { documentRemovalTarget } from '@/hooks/use-moderator-remove-modal'
 import { formatDate } from '@/lib/utils/format'
 import { dpnsService } from '@/lib/services/dpns-service'
 import { unifiedProfileService } from '@/lib/services/unified-profile-service'
@@ -15,9 +20,11 @@ import type { StoreReview } from '@/lib/types'
 interface ReviewCardProps {
   review: StoreReview
   index?: number
+  /** Shown to the storefront's moderators: runs once they removed the review. */
+  onRemoved?: () => void
 }
 
-export function ReviewCard({ review, index = 0 }: ReviewCardProps) {
+export function ReviewCard({ review, index = 0, onRemoved }: ReviewCardProps) {
   const [username, setUsername] = useState<string | null>(review.reviewerUsername || null)
   const [displayName, setDisplayName] = useState<string | null>(review.reviewerDisplayName || null)
 
@@ -110,7 +117,26 @@ export function ReviewCard({ review, index = 0 }: ReviewCardProps) {
             <span className="text-sm text-gray-500">
               {formatDate(review.createdAt)}
             </span>
+            {review.ordered && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700 dark:bg-green-900/30 dark:text-green-300"
+                title="This reviewer ordered from this store"
+              >
+                <CheckBadgeIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                Ordered
+              </span>
+            )}
+            <ContractReportButton contract="storefront" docType="storeReview" targetId={review.id} ownerId={review.reviewerId} />
+            {onRemoved && (
+              <ModeratorContentMenu
+                className="ml-auto"
+                target={documentRemovalTarget('storefront', 'storeReview', 'review', review, [review.title, review.content].filter(Boolean).join(' — '))}
+                ownerId={review.reviewerId}
+                onRemoved={onRemoved}
+              />
+            )}
           </div>
+          <ModerationLabel contract="storefront" moderation={review.moderation} className="mt-1" />
 
           {/* Review title */}
           {review.title && (

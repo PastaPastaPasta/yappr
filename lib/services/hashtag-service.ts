@@ -1,8 +1,10 @@
 import { logger } from '@/lib/logger';
+import { TtlMap } from '@/lib/caches/ttl-map';
 import { BaseDocumentService } from './document-service';
 import { stateTransitionService } from './state-transition-service';
-import { identifierStringToDocumentBytes, identifierToBase58, normalizeSDKResponse } from './sdk-helpers';
-import { paginateCount, paginateFetchAll } from './pagination-utils';
+import { identifierStringToDocumentBytes, identifierToBase58, normalizeSDKResponse, RequestDeduplicator } from './sdk-helpers';
+import { documentCount, paginateFetchAll } from './pagination-utils';
+import { hashtagsAreInline, prefixRankingsAvailable } from '../contract-topology';
 
 export interface PostHashtagDocument {
   $id: string;
@@ -18,11 +20,9 @@ export interface TrendingHashtag {
 }
 
 class HashtagService extends BaseDocumentService<PostHashtagDocument> {
-  private trendingCache: {
-    data: TrendingHashtag[];
-    timestamp: number;
-  } | null = null;
-  private readonly TRENDING_CACHE_TTL = 300000; // 5 minutes
+  /** v9: the all-time and today rankings are different indexes, cached separately. */
+  /** Per window: the ranking read and how many places it asked for (a cached top 12 cannot answer a top 50). */
+  private trendingCacheByWindow = new TtlMap<'all' | 'today', { limit: number; hashtags: TrendingHashtag[] }>(5 * 60 * 1000);
 
   constructor() {
     super('postHashtag');
@@ -57,6 +57,13 @@ class HashtagService extends BaseDocumentService<PostHashtagDocument> {
    * Create a single hashtag document for a post
    */
   async createPostHashtag(postId: string, ownerId: string, hashtag: string): Promise<boolean> {
+    // v9: the postHashtag doctype does not exist — a post's single hashtag is
+    // written inline at post creation and cannot be added afterwards.
+    if (hashtagsAreInline()) {
+      logger.warn('createPostHashtag called on an inline-hashtag topology — nothing to write');
+      return false;
+    }
+
     // Validate and normalize hashtag
     const normalizedTag = this.normalizeHashtag(hashtag);
     if (!normalizedTag) {
@@ -68,7 +75,7 @@ class HashtagService extends BaseDocumentService<PostHashtagDocument> {
       // Check if already exists (unique index on postId + hashtag)
       const existing = await this.getHashtagForPost(postId, normalizedTag);
       if (existing) {
-        logger.info('Hashtag already exists for post:', normalizedTag);
+        logger.debug('Hashtag already exists for post:', normalizedTag);
         return true;
       }
 
@@ -84,7 +91,7 @@ class HashtagService extends BaseDocumentService<PostHashtagDocument> {
       );
 
       // Invalidate trending cache when new hashtag is created
-      this.trendingCache = null;
+      this.trendingCacheByWindow.clear();
 
       return result.success;
     } catch (error) {
@@ -169,30 +176,27 @@ class HashtagService extends BaseDocumentService<PostHashtagDocument> {
   }
 
   /**
-   * Get the count of posts with a specific hashtag.
-   * Paginates through all results for accurate count.
+   * Get the count of posts with a specific hashtag via the `byHashtag`
+   * count tree (O(1)).
    */
   async getPostCountByHashtag(hashtag: string): Promise<number> {
     try {
-      const sdk = await import('../services/evo-sdk-service').then(m => m.getEvoSdk());
       const normalizedTag = this.normalizeHashtag(hashtag);
-
       if (!normalizedTag) return 0;
 
-      const { count } = await paginateCount(
-        sdk,
-        () => ({
-          dataContractId: this.contractId,
-          documentTypeName: this.documentType,
-          where: [
-            ['hashtag', '==', normalizedTag],
-            ['$createdAt', '>', 0]
-          ],
-          orderBy: [['hashtag', 'asc'], ['$createdAt', 'desc']]
-        })
-      );
+      // v9: no postHashtag count tree — count posts on post.tagAndTime instead.
+      if (hashtagsAreInline()) {
+        const { postService } = await import('./post-service');
+        return postService.countPostsByHashtag(normalizedTag);
+      }
 
-      return count;
+      const sdk = await import('../services/evo-sdk-service').then(m => m.getEvoSdk());
+
+      return await documentCount(sdk, {
+        dataContractId: this.contractId,
+        documentTypeName: this.documentType,
+        where: [['hashtag', '==', normalizedTag]],
+      });
     } catch (error) {
       logger.error('Error getting post count by hashtag:', error);
       return 0;
@@ -203,9 +207,14 @@ class HashtagService extends BaseDocumentService<PostHashtagDocument> {
    * Get post IDs that have a specific hashtag.
    * Paginates through all results to return complete list.
    * Returns postHashtag documents - caller should fetch actual posts and filter by ownership.
+   * A failed read returns `[]` unless `throwOnError` is set.
    */
-  async getPostIdsByHashtag(hashtag: string): Promise<PostHashtagDocument[]> {
+  async getPostIdsByHashtag(hashtag: string, options: { throwOnError?: boolean } = {}): Promise<PostHashtagDocument[]> {
     try {
+      // v9: no postHashtag documents to list — tag pages query post.tagAndTime
+      // directly (see postService.getPostsByHashtag / app/hashtag).
+      if (hashtagsAreInline()) return [];
+
       const sdk = await import('../services/evo-sdk-service').then(m => m.getEvoSdk());
       const normalizedTag = this.normalizeHashtag(hashtag);
 
@@ -228,6 +237,7 @@ class HashtagService extends BaseDocumentService<PostHashtagDocument> {
       return documents;
     } catch (error) {
       logger.error('Error getting posts by hashtag:', error);
+      if (options.throwOnError) throw error;
       return [];
     }
   }
@@ -268,17 +278,55 @@ class HashtagService extends BaseDocumentService<PostHashtagDocument> {
     timeWindowHours?: number;
     minPosts?: number;
     limit?: number;
+    /** `'today'` reads the recent window (v9 `beat.byDayHashtagPost`, v10 `like.byTrendHashtagPost`); default all-time. */
+    window?: 'all' | 'today';
   } = {}): Promise<TrendingHashtag[]> {
     const {
       timeWindowHours = 24,
       minPosts = 1,
-      limit = 12
+      limit = 12,
+      window = 'all',
     } = options;
 
-    // Check cache
-    if (this.trendingCache &&
-        Date.now() - this.trendingCache.timestamp < this.TRENDING_CACHE_TTL) {
-      return this.trendingCache.data.slice(0, limit);
+    // Check cache (per window)
+    const cached = this.trendingCacheByWindow.get(window);
+    if (cached && cached.limit >= limit) return cached.hashtags.slice(0, limit);
+
+    // The sidebar and the explore page ask together on first load: one read.
+    return this.trendingReads.dedupe(`${window}:${limit}:${minPosts}:${timeWindowHours}`, () =>
+      this.readTrendingHashtags({ timeWindowHours, minPosts, limit, window })
+    );
+  }
+
+  private trendingReads = new RequestDeduplicator<string, TrendingHashtag[]>(0);
+
+  /** {@link getTrendingHashtags} past its cache. */
+  private async readTrendingHashtags({ timeWindowHours, minPosts, limit, window }: {
+    timeWindowHours: number;
+    minPosts: number;
+    limit: number;
+    window: 'all' | 'today';
+  }): Promise<TrendingHashtag[]> {
+    // v9: trending is a PROVED prefix ranked page — groupBy at `hashtag` on
+    // `like.byHashtagPost {at: hashtag}` (skipIfAbsent, so only tagged likes
+    // exist in the index). NOTE the metric: the count is LIKES ON TAGGED
+    // POSTS per tag, not post-count — a ranking of tag engagement rather than
+    // tag usage. It rides the TrendingHashtag shape unchanged; consumers that
+    // print a unit label gate on `prefixRankingsAvailable()`. Fail-soft: on
+    // any error trending degrades to empty.
+    if (prefixRankingsAvailable()) {
+      try {
+        const { topHashtagsByLikes } = await import('./ranked-likes');
+        const ranked = await topHashtagsByLikes(limit, window);
+        const trending: TrendingHashtag[] = ranked
+          .filter((entry) => entry.count >= minPosts)
+          .map((entry) => ({ hashtag: entry.key, postCount: entry.count }));
+        this.trendingCacheByWindow.set(window, { limit, hashtags: trending });
+        return trending.slice(0, limit);
+      } catch (error) {
+        logger.error('Error fetching proved trending hashtags:', error);
+        return [];
+      }
     }
 
     try {
@@ -303,24 +351,14 @@ class HashtagService extends BaseDocumentService<PostHashtagDocument> {
       // Sort by post count descending
       trending.sort((a, b) => b.postCount - a.postCount);
 
-      // Cache the full result
-      this.trendingCache = {
-        data: trending,
-        timestamp: Date.now()
-      };
+      // Cache the full result (the v2 postHashtag count is all-time by construction)
+      this.trendingCacheByWindow.set('all', { limit: Infinity, hashtags: trending });
 
       return trending.slice(0, limit);
     } catch (error) {
       logger.error('Error calculating trending hashtags:', error);
       return [];
     }
-  }
-
-  /**
-   * Clear trending cache (call when new posts are created)
-   */
-  invalidateTrendingCache(): void {
-    this.trendingCache = null;
   }
 
   /**

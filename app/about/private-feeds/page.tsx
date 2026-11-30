@@ -1,8 +1,12 @@
 'use client'
 
-import { ArrowLeftIcon, LockClosedIcon, KeyIcon, ShieldCheckIcon, QuestionMarkCircleIcon, CpuChipIcon, ArrowPathIcon, ExclamationTriangleIcon, CheckCircleIcon, XCircleIcon } from '@heroicons/react/24/outline'
-import Link from 'next/link'
-import { motion } from 'framer-motion'
+import { LockClosedIcon, KeyIcon, ShieldCheckIcon, QuestionMarkCircleIcon, CpuChipIcon, ArrowPathIcon, ExclamationTriangleIcon, CheckCircleIcon, XCircleIcon } from '@heroicons/react/24/outline'
+import { InfoPage } from '@/components/layout/info-page'
+import { SOURCE_URL } from '@/lib/legal'
+import { contentLimits } from '@/lib/contract-topology'
+
+/** A full-length post's characters; at about a byte each, 1,000 follower copies cost this many KB. */
+const POST_MAX_LENGTH = contentLimits().maxLength
 
 // Reusable Components
 function CalloutBox({
@@ -116,37 +120,13 @@ function SubSection({ title, children }: { title: string; children: React.ReactN
 
 export default function PrivateFeedsPage() {
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-950">
-      <div className="max-w-4xl mx-auto px-4 py-8">
-        {/* Back link */}
-        <div className="mb-8">
-          <Link
-            href="/about"
-            className="inline-flex items-center gap-2 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 transition-colors"
-          >
-            <ArrowLeftIcon className="h-4 w-4" />
-            Back to About
-          </Link>
-        </div>
-
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="bg-white dark:bg-neutral-900 rounded-2xl shadow-lg overflow-hidden"
-        >
-          {/* Header */}
-          <div className="bg-gradient-yappr p-8 text-white">
-            <div className="flex items-center gap-3 mb-4">
-              <LockClosedIcon className="h-8 w-8" />
-              <h1 className="text-3xl font-bold">How Private Feeds Work</h1>
-            </div>
-            <p className="text-lg opacity-90">
-              End-to-end encrypted content sharing with efficient revocation on a public blockchain
-            </p>
-          </div>
-
-          {/* Content */}
-          <div className="p-8 space-y-10">
+    <InfoPage
+      icon={LockClosedIcon}
+      title="How Private Feeds Work"
+      subtitle="Encrypted posts for approved followers, with efficient revocation, on a public blockchain"
+      back={{ href: '/about', label: 'Back to About' }}
+      spacing="loose"
+    >
             {/* Section 1: The Challenge */}
             <Section icon={QuestionMarkCircleIcon} title="The Challenge: Privacy on a Public Blockchain">
               <p>
@@ -163,9 +143,10 @@ export default function PrivateFeedsPage() {
                 &quot;only show this to my approved followers.&quot;
               </p>
               <p>
-                The answer is cryptography. Instead of controlling <em>who can access</em> the data, we control{' '}
+                The answer is cryptography. Instead of limiting <em>who can access</em> the data, encryption limits{' '}
                 <em>who can understand</em> it. Private posts are encrypted before they&apos;re stored on the
-                blockchain. Only approved followers have the keys to decrypt them.
+                blockchain. Only approved followers have the keys to decrypt them, plus the moderators, if someone reports
+                a private post.
               </p>
               <p>
                 But this creates new problems. How do you share keys with hundreds of followers efficiently?
@@ -194,9 +175,9 @@ export default function PrivateFeedsPage() {
                 </p>
                 <p>
                   <strong>The Fatal Flaw:</strong> Storage explodes. With 1,000 followers, every post
-                  requires 1,000 separate encrypted copies stored on the blockchain. A 500-character
-                  post becomes 500KB of data. Post ten times a day for a year, and you&apos;ve used
-                  nearly 2GB of blockchain storage—just for your posts.
+                  requires 1,000 separate encrypted copies stored on the blockchain. A {POST_MAX_LENGTH}-character
+                  post becomes {POST_MAX_LENGTH}KB of data. Post ten times a day for a year, and you&apos;ve used
+                  nearly {Math.ceil((POST_MAX_LENGTH * 3650) / 1_000_000)}GB of blockchain storage—just for your posts.
                 </p>
                 <p className="text-sm text-gray-500 dark:text-gray-500">
                   <strong>Cost:</strong> O(N) storage per post, where N is your follower count.
@@ -246,18 +227,18 @@ export default function PrivateFeedsPage() {
                   <tbody>
                     <tr>
                       <td className="p-3 border border-gray-200 dark:border-gray-700">Encrypt per-follower</td>
-                      <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono text-red-600 dark:text-red-400">O(N)</td>
+                      <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono text-danger">O(N)</td>
                       <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono">O(1)</td>
                     </tr>
                     <tr className="bg-gray-50 dark:bg-gray-900">
                       <td className="p-3 border border-gray-200 dark:border-gray-700">Share one key</td>
                       <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono">O(1)</td>
-                      <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono text-red-600 dark:text-red-400">O(N) or impossible</td>
+                      <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono text-danger">O(N) or impossible</td>
                     </tr>
                     <tr>
                       <td className="p-3 border border-gray-200 dark:border-gray-700">Re-encrypt on revoke</td>
                       <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono">O(1)</td>
-                      <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono text-red-600 dark:text-red-400">O(posts × N)</td>
+                      <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono text-danger">O(posts × N)</td>
                     </tr>
                     <tr className="bg-green-50 dark:bg-green-950/30">
                       <td className="p-3 border border-gray-200 dark:border-gray-700 font-semibold text-green-700 dark:text-green-300">What we need</td>
@@ -316,7 +297,7 @@ export default function PrivateFeedsPage() {
             {/* Section 4: The Binary Key Tree */}
             <Section title="The Key Tree Structure">
               <p>
-                The key tree is a binary tree with 1,024 leaf positions—each leaf can be assigned to
+                The key tree is a binary tree with 4,096 leaf positions—each leaf can be assigned to
                 one follower. The tree looks like this:
               </p>
 
@@ -387,10 +368,10 @@ export default function PrivateFeedsPage() {
 
                   {/* Leaf slots - Alice */}
                   <g transform="translate(60, 290)">
-                    <rect x="-28" y="-15" width="56" height="26" rx="5" className="fill-green-500 dark:fill-green-600" />
+                    <rect x="-28" y="-15" width="56" height="26" rx="5" className="fill-success-solid" />
                     <text x="0" y="3" textAnchor="middle" className="fill-white text-xs font-medium">Slot 1</text>
                   </g>
-                  <text x="60" y="315" textAnchor="middle" className="fill-green-600 dark:fill-green-400 text-xs font-medium">Alice</text>
+                  <text x="60" y="315" textAnchor="middle" className="fill-success text-xs font-medium">Alice</text>
 
                   {/* Leaf slots - empty */}
                   <g transform="translate(120, 290)">
@@ -405,11 +386,11 @@ export default function PrivateFeedsPage() {
                   </g>
                   <g transform="translate(540, 290)">
                     <rect x="-35" y="-15" width="70" height="26" rx="5" className="fill-orange-500 dark:fill-orange-600" />
-                    <text x="0" y="3" textAnchor="middle" className="fill-white text-xs font-medium">Slot 1024</text>
+                    <text x="0" y="3" textAnchor="middle" className="fill-white text-xs font-medium">Slot 4096</text>
                   </g>
                   <text x="540" y="315" textAnchor="middle" className="fill-orange-600 dark:fill-orange-400 text-xs font-medium">Bob</text>
                 </svg>
-                <p className="text-sm text-gray-500 dark:text-gray-400 mt-2 text-center">Binary key tree structure with 1,024 leaf slots</p>
+                <p className="text-sm text-gray-500 dark:text-gray-400 mt-2 text-center">Binary key tree structure with 4,096 leaf slots</p>
               </div>
 
               <p>
@@ -463,7 +444,7 @@ export default function PrivateFeedsPage() {
 
                     {/* Slot 1 */}
                     <div className="flex items-center gap-4 relative pl-16">
-                      <div className="relative z-10 px-4 py-2 bg-green-500 dark:bg-green-600 text-white rounded-lg text-sm font-semibold min-w-[85px] text-center shadow-sm">
+                      <div className="relative z-10 px-4 py-2 bg-success-solid text-white rounded-lg text-sm font-semibold min-w-[85px] text-center shadow-sm">
                         Slot 1
                       </div>
                       <span className="text-sm text-gray-500 dark:text-gray-400 flex items-center gap-2">
@@ -474,7 +455,7 @@ export default function PrivateFeedsPage() {
                   </div>
                 </div>
                 <div className="mt-6 pt-4 border-t border-gray-200 dark:border-gray-700">
-                  <p className="text-sm text-red-600 dark:text-red-400">
+                  <p className="text-sm text-danger">
                     <strong>Alice does NOT know:</strong> <span className="text-gray-600 dark:text-gray-400">Node B, Node D, Node E, etc. (these are on other followers&apos; paths)</span>
                   </p>
                 </div>
@@ -487,12 +468,12 @@ export default function PrivateFeedsPage() {
               </p>
             </Section>
 
-            {/* Section 5: The Epoch System */}
-            <Section icon={ArrowPathIcon} title="Epochs: Forward Secrecy Through Time">
+            {/* Section 5: Key Generations */}
+            <Section icon={ArrowPathIcon} title="Key Generations: Forward Secrecy Through Time">
               <p>
                 The root key doesn&apos;t directly encrypt posts. Instead, it unlocks a{' '}
-                <strong>Content Encryption Key (CEK)</strong> for the current &quot;epoch.&quot; Each
-                time you revoke someone, the epoch advances, and a new CEK is used for future posts.
+                <strong>Content Encryption Key (CEK)</strong> for the current &quot;key generation.&quot; Each
+                time you revoke someone, the key generation advances, and a new CEK is used for future posts.
               </p>
               <p>
                 CEKs are connected in a clever way called a hash chain:
@@ -502,10 +483,10 @@ export default function PrivateFeedsPage() {
               <div className="my-6 p-6 bg-gray-50 dark:bg-gray-950 rounded-xl border border-gray-200 dark:border-gray-800">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-center text-gray-500 dark:text-gray-400 mb-6">Hash Chain</h4>
                 <div className="flex flex-col items-center">
-                  {/* CEK[2000] */}
+                  {/* CEK[4095] */}
                   <div className="flex items-center gap-4">
                     <div className="px-4 py-2 bg-gray-200 dark:bg-gray-800 text-gray-500 dark:text-gray-400 rounded-lg font-mono text-sm">
-                      CEK[2000]
+                      CEK[4095]
                     </div>
                     <span className="text-xs text-gray-400 dark:text-gray-500">Pre-generated at setup</span>
                   </div>
@@ -522,7 +503,7 @@ export default function PrivateFeedsPage() {
                     <div className="px-4 py-2 bg-gray-200 dark:bg-gray-800 text-gray-500 dark:text-gray-400 rounded-lg font-mono text-sm">
                       CEK[1999]
                     </div>
-                    <span className="text-xs text-gray-400 dark:text-gray-500">= SHA256(CEK[2000])</span>
+                    <span className="text-xs text-gray-400 dark:text-gray-500">= SHA256(CEK[4095])</span>
                   </div>
 
                   {/* Arrow with SHA256 */}
@@ -560,38 +541,38 @@ export default function PrivateFeedsPage() {
                     <div className="px-4 py-2 bg-yappr-500 text-white rounded-lg font-mono text-sm font-semibold shadow-sm">
                       CEK[1]
                     </div>
-                    <span className="text-xs text-yappr-600 dark:text-yappr-400 font-medium">Initial epoch (feed starts here)</span>
+                    <span className="text-xs text-yappr-600 dark:text-yappr-400 font-medium">Initial key generation (feed starts here)</span>
                   </div>
                 </div>
 
                 <div className="mt-6 pt-4 border-t border-gray-200 dark:border-gray-700 space-y-3">
                   <p className="text-sm text-gray-600 dark:text-gray-400">
-                    <strong className="text-gray-700 dark:text-gray-300">Epoch numbers increase over time:</strong> 1 → 2 → 3 → ... (higher = newer content)
+                    <strong className="text-gray-700 dark:text-gray-300">Key generations increase over time:</strong> 1 → 2 → 3 → ... (higher = newer content)
                   </p>
                   <div className="flex flex-col sm:flex-row gap-3 text-sm">
                     <div className="flex items-center gap-2 px-3 py-2 bg-green-50 dark:bg-green-950/30 rounded-lg border border-green-200 dark:border-green-800">
-                      <span className="text-green-600 dark:text-green-400 font-bold">✓</span>
+                      <span className="text-success font-bold">✓</span>
                       <span className="text-green-700 dark:text-green-300">CEK[5] → CEK[4] → CEK[3]</span>
-                      <span className="text-green-600/70 dark:text-green-400/70 text-xs">(CAN derive older)</span>
+                      <span className="text-success text-xs">(CAN derive older)</span>
                     </div>
                     <div className="flex items-center gap-2 px-3 py-2 bg-red-50 dark:bg-red-950/30 rounded-lg border border-red-200 dark:border-red-800">
-                      <span className="text-red-600 dark:text-red-400 font-bold">✗</span>
+                      <span className="text-danger font-bold">✗</span>
                       <span className="text-red-700 dark:text-red-300">CEK[3] → CEK[4] → CEK[5]</span>
-                      <span className="text-red-600/70 dark:text-red-400/70 text-xs">(CANNOT derive newer)</span>
+                      <span className="text-danger text-xs">(CANNOT derive newer)</span>
                     </div>
                   </div>
                 </div>
               </div>
 
               <p>
-                Epoch numbers increase over time (1 → 2 → 3 ...). Higher epochs correspond to newer
+                Key generations increase over time (1 → 2 → 3 ...). Higher generations correspond to newer
                 content. The chain has a crucial property:
               </p>
               <ul className="list-disc list-inside space-y-2 pl-4">
                 <li>
                   <strong>Backward derivation works:</strong> If you learn CEK[5], you can compute
                   CEK[4] by hashing. You can keep going back to derive CEK[3], CEK[2], CEK[1]—all
-                  the older epochs.
+                  the older key generations.
                 </li>
                 <li>
                   <strong>Forward derivation is impossible:</strong> If you only have CEK[3], you cannot
@@ -599,7 +580,7 @@ export default function PrivateFeedsPage() {
                 </li>
               </ul>
               <p>
-                Why does this matter? When we revoke someone at epoch 3, we advance to epoch 4. The revoked
+                Why does this matter? When we revoke someone at key generation 3, we advance to key generation 4. The revoked
                 user has CEK[3], so they can still derive older keys (CEK[2], CEK[1]) and read historical
                 posts. But they can&apos;t derive CEK[4]—they&apos;re locked out of all future content.
               </p>
@@ -616,7 +597,7 @@ export default function PrivateFeedsPage() {
                 Now for the clever bit. When you revoke Alice, you need to:
               </p>
               <ol className="list-decimal list-inside space-y-2 pl-4">
-                <li>Advance to a new epoch (so Alice can&apos;t derive the new CEK)</li>
+                <li>Advance to a new key generation (so Alice can&apos;t derive the new CEK)</li>
                 <li>Share the new CEK with remaining followers (without telling Alice)</li>
               </ol>
               <p>
@@ -633,7 +614,7 @@ export default function PrivateFeedsPage() {
                 <div className="p-5 bg-gray-50 dark:bg-gray-950 rounded-xl border border-gray-200 dark:border-gray-800">
                   <div className="text-center mb-4">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">Before Revocation</h4>
-                    <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">(Epoch 1)</p>
+                    <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">(Key generation 1)</p>
                   </div>
                   <svg viewBox="0 0 280 180" className="w-full" style={{ maxHeight: '180px' }}>
                     {/* Lines */}
@@ -668,7 +649,7 @@ export default function PrivateFeedsPage() {
                       <rect x="-35" y="-14" width="70" height="28" rx="5" className="fill-red-100 dark:fill-red-900/50" />
                       <text x="0" y="4" textAnchor="middle" className="fill-red-700 dark:fill-red-300 text-xs font-medium">Alice (v1)</text>
                     </g>
-                    <text x="40" y="175" textAnchor="middle" className="fill-red-500 text-xs font-bold">↑ REVOKED</text>
+                    <text x="40" y="175" textAnchor="middle" className="fill-danger text-xs font-bold">↑ REVOKED</text>
 
                     {/* Bob */}
                     <g transform="translate(100, 148)">
@@ -688,7 +669,7 @@ export default function PrivateFeedsPage() {
                 <div className="p-5 bg-green-50 dark:bg-green-950/30 rounded-xl border border-green-200 dark:border-green-800">
                   <div className="text-center mb-4">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-green-700 dark:text-green-300">After Revoking Alice</h4>
-                    <p className="text-xs text-green-600/70 dark:text-green-400/70 mt-1">(Epoch 2)</p>
+                    <p className="text-xs text-success mt-1">(Key generation 2)</p>
                   </div>
                   <svg viewBox="0 0 280 180" className="w-full" style={{ maxHeight: '180px' }}>
                     {/* Lines */}
@@ -702,17 +683,17 @@ export default function PrivateFeedsPage() {
 
                     {/* Root - NEW */}
                     <g transform="translate(140, 22)">
-                      <rect x="-45" y="-12" width="90" height="26" rx="5" className="fill-green-500 dark:fill-green-600" />
+                      <rect x="-45" y="-12" width="90" height="26" rx="5" className="fill-success-solid" />
                       <text x="0" y="5" textAnchor="middle" className="fill-white text-xs font-semibold">Root (v2)</text>
                     </g>
-                    <text x="195" y="26" className="fill-green-600 dark:fill-green-400 text-xs font-medium">New!</text>
+                    <text x="195" y="26" className="fill-success text-xs font-medium">New!</text>
 
                     {/* Node 2 - NEW */}
                     <g transform="translate(70, 85)">
-                      <rect x="-45" y="-12" width="90" height="26" rx="5" className="fill-green-500 dark:fill-green-600" />
+                      <rect x="-45" y="-12" width="90" height="26" rx="5" className="fill-success-solid" />
                       <text x="0" y="5" textAnchor="middle" className="fill-white text-xs font-semibold">Node 2 (v2)</text>
                     </g>
-                    <text x="125" y="89" className="fill-green-600 dark:fill-green-400 text-xs font-medium">New!</text>
+                    <text x="125" y="89" className="fill-success text-xs font-medium">New!</text>
 
                     {/* Node 3 - Same */}
                     <g transform="translate(210, 85)">
@@ -724,9 +705,9 @@ export default function PrivateFeedsPage() {
                     {/* Alice - revoked */}
                     <g transform="translate(40, 148)">
                       <rect x="-35" y="-14" width="70" height="28" rx="5" className="fill-red-100 dark:fill-red-900/30" strokeDasharray="4,2" stroke="currentColor" strokeWidth="1" style={{ stroke: 'rgb(239 68 68 / 0.5)' }} />
-                      <text x="0" y="4" textAnchor="middle" className="fill-red-400 dark:fill-red-500 text-xs line-through">Alice (v1)</text>
+                      <text x="0" y="4" textAnchor="middle" className="fill-danger text-xs line-through">Alice (v1)</text>
                     </g>
-                    <text x="40" y="175" textAnchor="middle" className="fill-red-500 dark:fill-red-400 text-xs">Can&apos;t decrypt</text>
+                    <text x="40" y="175" textAnchor="middle" className="fill-danger text-xs">Can&apos;t decrypt</text>
 
                     {/* Bob */}
                     <g transform="translate(100, 148)">
@@ -764,7 +745,7 @@ export default function PrivateFeedsPage() {
                     Alice doesn&apos;t have access to either of these keys.
                   </li>
                   <li>
-                    <strong>Encrypt new CEK under new Root:</strong> Finally, encrypt CEK[epoch 2] under Root v2.
+                    <strong>Encrypt new CEK under new Root:</strong> Finally, encrypt CEK[generation 2] under Root v2.
                   </li>
                 </ol>
               </SubSection>
@@ -796,7 +777,7 @@ export default function PrivateFeedsPage() {
                     },
                     {
                       packet: 4,
-                      content: <><code className="text-xs bg-yappr-100 dark:bg-yappr-900 px-1 rounded">CEK[epoch2]</code> encrypted under <code className="text-xs bg-green-100 dark:bg-green-900 px-1 rounded">new_Root_v2</code></>,
+                      content: <><code className="text-xs bg-yappr-100 dark:bg-yappr-900 px-1 rounded">CEK[gen2]</code> encrypted under <code className="text-xs bg-green-100 dark:bg-green-900 px-1 rounded">new_Root_v2</code></>,
                       who: 'Anyone with Root v2',
                       why: null,
                     },
@@ -808,7 +789,7 @@ export default function PrivateFeedsPage() {
                       <div className="flex-1 min-w-0">
                         <div className="text-sm">{item.content}</div>
                         <div className="text-xs text-gray-500 mt-1">
-                          → <span className="text-green-600 dark:text-green-400">{item.who}</span> can decrypt
+                          → <span className="text-success">{item.who}</span> can decrypt
                           {item.why && <span className="text-gray-400"> ({item.why})</span>}
                         </div>
                       </div>
@@ -818,7 +799,7 @@ export default function PrivateFeedsPage() {
                 <div className="px-4 py-3 bg-red-50 dark:bg-red-950/30 border-t border-gray-200 dark:border-gray-700">
                   <p className="text-sm text-red-700 dark:text-red-300">
                     <strong>Alice can read these packets, but can&apos;t decrypt ANY of them.</strong>
-                    <span className="text-red-600 dark:text-red-400"> She doesn&apos;t have Bob&apos;s leaf key, Node3, or the new versions.</span>
+                    <span className="text-danger"> She doesn&apos;t have Bob&apos;s leaf key, Node3, or the new versions.</span>
                   </p>
                 </div>
               </div>
@@ -832,7 +813,7 @@ export default function PrivateFeedsPage() {
               <CalloutBox title="Cost comparison">
                 <ul className="space-y-1">
                   <li><strong>Naive approach:</strong> Contact 999 followers individually = O(N)</li>
-                  <li><strong>LKH approach:</strong> Post ~20 packets = O(log N)</li>
+                  <li><strong>LKH approach:</strong> Post ~23 packets = O(log N)</li>
                 </ul>
               </CalloutBox>
             </Section>
@@ -849,10 +830,10 @@ export default function PrivateFeedsPage() {
                 steps={[
                   'Generate random 256-bit seed (master secret)',
                   'Derive tree node keys from seed',
-                  'Pre-compute hash chain: CEK[2000] → CEK[1]',
+                  'Derive the hash chain: CEK[4095] → CEK[1]',
                   'Encrypt seed to your own public key (for recovery)',
                   'Store encrypted seed on blockchain',
-                  'Local state: epoch=1, all 1024 slots available',
+                  'Local state: key generation 1, all 4,096 slots available',
                 ]}
               />
 
@@ -861,31 +842,43 @@ export default function PrivateFeedsPage() {
                 steps={[
                   'Pick available leaf slot (say, slot 2)',
                   'Compute path keys: slot → intermediate nodes → root',
-                  'Bundle: path keys + current CEK + current epoch',
+                  'Bundle: path keys + current CEK + current key generation',
                   'Encrypt bundle to Bob\'s public key (ECIES)',
                   'Store grant document on blockchain',
                   'Mark slot 2 as assigned to Bob',
                 ]}
-                note="Bob receives ~500 bytes containing everything needed to decrypt all current and past private posts."
+                note="Bob receives about 600 bytes containing everything needed to decrypt all current and past private posts."
+              />
+
+              <FlowBox
+                title="Renew Private Feed (new keys)"
+                steps={[
+                  'Open the next feed with a fresh seed, sealed to your current key',
+                  { text: 'Optionally link history:', sub: ['seal the old feed\'s last CEK and history key under the new feed\'s history key'] },
+                  'Re-grant every follower into the new feed automatically, one grant each',
+                  'Private posting pauses until everyone has been moved',
+                  'With a history link, delete the old feed\'s grants; without one, keep them',
+                ]}
+                note="Followers do nothing: their original request is their standing consent. A moderator holding a report's key cannot follow the history link, which needs the feed's history key."
               />
 
               <FlowBox
                 title="Create Private Post"
                 steps={[
-                  'Get CEK for current epoch',
+                  'Get CEK for current key generation',
                   'Generate random nonce (prevents duplicate keys)',
                   { text: 'Derive post key:', sub: ['HKDF(CEK, "post" || nonce || authorId)'] },
                   { text: 'Encrypt with XChaCha20-Poly1305' },
-                  { text: 'Store on blockchain:', sub: ['encryptedContent (ciphertext)', 'epoch (which CEK version)', 'nonce (for key derivation)', 'teaser (optional public preview)'] },
+                  { text: 'Store on blockchain:', sub: ['encryptedContent (ciphertext)', 'feed and keyGeneration (which key)', 'nonce (for key derivation)', 'teaser (optional public preview)'] },
                 ]}
               />
 
               <FlowBox
                 title="Decrypt Post (Bob reading Alice's post)"
                 steps={[
-                  'Check post\'s epoch vs Bob\'s cached epoch',
+                  'Check post\'s key generation vs Bob\'s cached key generation',
                   'If behind: fetch rekey documents, apply them',
-                  { text: 'Derive CEK for post\'s epoch:', sub: ['If same as cached: use cached CEK', 'If older: hash backward from cached CEK'] },
+                  { text: 'Derive CEK for post\'s key generation:', sub: ['If same as cached: use cached CEK', 'If older: hash backward from cached CEK'] },
                   { text: 'Derive post key:', sub: ['HKDF(CEK, "post" || nonce || ownerId)'] },
                   'Decrypt with XChaCha20-Poly1305',
                   'If decryption fails: show teaser or "locked" icon',
@@ -896,10 +889,10 @@ export default function PrivateFeedsPage() {
                 title="Revoke Access (Alice revokes Bob)"
                 steps={[
                   'Look up Bob\'s leaf slot (slot 2)',
-                  'Increment epoch: 1 → 2',
+                  'Increment key generation: 1 → 2',
                   'Compute Bob\'s path to root',
                   'Generate new versions for each node on path',
-                  { text: 'Create rekey packets (~20 packets):', sub: ['Each new key encrypted under sibling subtree keys'] },
+                  { text: 'Create rekey packets (~23 packets):', sub: ['Each new key encrypted under sibling subtree keys'] },
                   'Encrypt new CEK under new root key',
                   'Store rekey document on blockchain',
                   'Delete Bob\'s grant document',
@@ -1004,7 +997,7 @@ export default function PrivateFeedsPage() {
                     <strong className="text-gray-900 dark:text-gray-100">PrivateFeedRekey</strong>
                     <p className="text-sm mt-1">
                       Created on each revocation. Contains rekey packets (new keys encrypted for sibling subtrees),
-                      the new epoch number, and a state snapshot for recovery. ~1-2 KB.
+                      the new key generation, and a state snapshot for recovery. ~1-2 KB.
                     </p>
                   </li>
                   <li className="bg-gray-50 dark:bg-gray-950 rounded-lg p-4">
@@ -1012,7 +1005,7 @@ export default function PrivateFeedsPage() {
                     <span className="text-xs ml-2 text-gray-500">(extended)</span>
                     <p className="text-sm mt-1">
                       Private posts add fields to the standard post document: <code className="text-xs bg-gray-200 dark:bg-gray-800 px-1 rounded">encryptedContent</code>,{' '}
-                      <code className="text-xs bg-gray-200 dark:bg-gray-800 px-1 rounded">epoch</code>,{' '}
+                      <code className="text-xs bg-gray-200 dark:bg-gray-800 px-1 rounded">keyGeneration</code>,{' '}
                       <code className="text-xs bg-gray-200 dark:bg-gray-800 px-1 rounded">nonce</code>, and optional public{' '}
                       <code className="text-xs bg-gray-200 dark:bg-gray-800 px-1 rounded">teaser</code>.
                     </p>
@@ -1045,10 +1038,10 @@ export default function PrivateFeedsPage() {
                         </td>
                       </tr>
                       <tr>
-                        <td className="p-3 border border-gray-200 dark:border-gray-700 align-top">Epoch chain</td>
+                        <td className="p-3 border border-gray-200 dark:border-gray-700 align-top">CEK chain</td>
                         <td className="p-3 border border-gray-200 dark:border-gray-700">
                           <div className="font-mono text-sm">SHA256 hash chain</div>
-                          <div className="text-xs text-gray-500 mt-1">2000 epochs pre-generated</div>
+                          <div className="text-xs text-gray-500 mt-1">4,095 key generations per feed</div>
                         </td>
                       </tr>
                       <tr className="bg-gray-50 dark:bg-gray-900">
@@ -1074,20 +1067,20 @@ export default function PrivateFeedsPage() {
                     </thead>
                     <tbody>
                       <tr>
-                        <td className="p-3 border border-gray-200 dark:border-gray-700">Maximum private followers</td>
-                        <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono">1,024</td>
+                        <td className="p-3 border border-gray-200 dark:border-gray-700">Private followers per feed</td>
+                        <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono">4,096 (renewing can grow it to 32,768)</td>
                       </tr>
                       <tr className="bg-gray-50 dark:bg-gray-900">
-                        <td className="p-3 border border-gray-200 dark:border-gray-700">Maximum epochs (revocations)</td>
-                        <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono">2,000</td>
+                        <td className="p-3 border border-gray-200 dark:border-gray-700">Removals per feed</td>
+                        <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono">4,094, then renew</td>
                       </tr>
                       <tr>
                         <td className="p-3 border border-gray-200 dark:border-gray-700">Rekey packets per revocation</td>
-                        <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono">~20</td>
+                        <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono">~23</td>
                       </tr>
                       <tr className="bg-gray-50 dark:bg-gray-900">
                         <td className="p-3 border border-gray-200 dark:border-gray-700">Grant document size</td>
-                        <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono">~500 bytes</td>
+                        <td className="p-3 border border-gray-200 dark:border-gray-700 font-mono">~600 bytes</td>
                       </tr>
                       <tr>
                         <td className="p-3 border border-gray-200 dark:border-gray-700">Rekey document size</td>
@@ -1104,7 +1097,7 @@ export default function PrivateFeedsPage() {
               <h2 className="text-xl font-semibold mb-4">Resources</h2>
               <div className="grid md:grid-cols-2 gap-4">
                 <a
-                  href="https://github.com/pastapastapasta/yappr/blob/master/docs/YAPPR_PRIVATE_FEED_SPEC_v1.md"
+                  href={`${SOURCE_URL}/blob/master/docs/YAPPR_PRIVATE_FEED_SPEC.md`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="block bg-gray-50 dark:bg-gray-950 rounded-lg p-4 hover:bg-gray-100 dark:hover:bg-gray-900 transition-colors"
@@ -1115,7 +1108,7 @@ export default function PrivateFeedsPage() {
                   </p>
                 </a>
                 <a
-                  href="https://github.com/pastapastapasta/yappr"
+                  href={SOURCE_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="block bg-gray-50 dark:bg-gray-950 rounded-lg p-4 hover:bg-gray-100 dark:hover:bg-gray-900 transition-colors"
@@ -1137,11 +1130,8 @@ export default function PrivateFeedsPage() {
                   </p>
                 </a>
               </div>
-              <p className="text-sm text-gray-500 mt-6">Last updated: January 2026</p>
+              <p className="text-sm text-gray-500 mt-6">Last updated: October 2026</p>
             </div>
-          </div>
-        </motion.div>
-      </div>
-    </div>
+    </InfoPage>
   )
 }

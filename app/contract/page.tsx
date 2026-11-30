@@ -1,16 +1,46 @@
 'use client'
 
 import { useState } from 'react'
-import { ArrowLeftIcon, DocumentDuplicateIcon, CheckIcon, CodeBracketIcon } from '@heroicons/react/24/outline'
-import Link from 'next/link'
-import { motion } from 'framer-motion'
+import { DocumentDuplicateIcon, CheckIcon, CodeBracketIcon } from '@heroicons/react/24/outline'
+import { InfoPage } from '@/components/layout/info-page'
 import toast from 'react-hot-toast'
-import contractDocuments from '@/contracts/yappr-social-contract-actual.json'
+import socialContractV2 from '@/contracts/yappr-social-contract-v2.json'
+import socialContractV9 from '@/contracts/yappr-social-contract-v9.json'
+import socialContractV10 from '@/contracts/yappr-social-contract-v10.json'
+import socialContractV11 from '@/contracts/yappr-social-contract-v11.json'
+import socialContractV12 from '@/contracts/yappr-social-contract-v12.json'
+import socialContractV13 from '@/contracts/yappr-social-contract-v13.json'
+import socialContractV14 from '@/contracts/yappr-social-contract-v14.json'
+import socialContractV15 from '@/contracts/yappr-social-contract-v15.json'
+import socialContractV16 from '@/contracts/yappr-social-contract-v16.json'
+import socialContractV17 from '@/contracts/yappr-social-contract-v17.json'
+import socialContractV18 from '@/contracts/yappr-social-contract-v18.json'
+import socialContractV19 from '@/contracts/yappr-social-contract-v19.json'
+import socialContractV20 from '@/contracts/yappr-social-contract-v20.json'
+import { getContractTopology } from '@/lib/constants'
+import { contentLimits } from '@/lib/contract-topology'
+import { ElectionStatusPanel } from '@/components/moderation/election-status-panel'
 
-// Wrap the actual contract documents in the expected format
+// The deployed social contract for this build's topology, reshaped for display.
+const CONTRACTS_BY_TOPOLOGY = {
+  v2: socialContractV2,
+  v9: socialContractV9,
+  v10: socialContractV10,
+  v11: socialContractV11,
+  v12: socialContractV12,
+  v13: socialContractV13,
+  v14: socialContractV14,
+  v15: socialContractV15,
+  v16: socialContractV16,
+  v17: socialContractV17,
+  v18: socialContractV18,
+  v19: socialContractV19,
+  v20: socialContractV20,
+}
+const socialContract = CONTRACTS_BY_TOPOLOGY[getContractTopology()]
 const dataContract = {
-  version: 7,
-  documents: contractDocuments
+  version: socialContract.version,
+  documents: socialContract.documentSchemas
 }
 
 export default function ContractPage() {
@@ -29,50 +59,34 @@ export default function ContractPage() {
   }
 
   const documentCount = Object.keys(dataContract.documents).length
-  const totalIndices = Object.values(dataContract.documents).reduce((acc, doc: any) => 
-    acc + (doc.indices?.length || 0), 0
-  )
+  const totalIndices = Object.values(dataContract.documents as Record<string, { indices?: unknown[] }>)
+    .reduce((acc, doc) => acc + (doc.indices?.length || 0), 0)
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-950">
-      <div className="max-w-7xl mx-auto px-4 py-8">
-        <div className="mb-8">
-          <Link 
-            href="/" 
-            className="inline-flex items-center gap-2 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 transition-colors"
-          >
-            <ArrowLeftIcon className="h-4 w-4" />
-            Back to Yappr
-          </Link>
-        </div>
-
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="bg-white dark:bg-neutral-900 rounded-2xl shadow-lg overflow-hidden"
-        >
-          <div className="bg-gradient-yappr p-8 text-white">
-            <div className="flex items-center gap-3 mb-4">
-              <CodeBracketIcon className="h-8 w-8" />
-              <h1 className="text-3xl font-bold">Yappr Data Contract</h1>
-            </div>
-            <p className="text-lg opacity-90 mb-6">
-              Dash Platform data contract for the Yappr social media platform
-            </p>
-            <div className="flex gap-6 text-sm">
-              <div>
-                <span className="opacity-75">Version:</span> {dataContract.version}
-              </div>
-              <div>
-                <span className="opacity-75">Documents:</span> {documentCount}
-              </div>
-              <div>
-                <span className="opacity-75">Indices:</span> {totalIndices}
-              </div>
-            </div>
+    <InfoPage
+      icon={CodeBracketIcon}
+      title="Yappr Data Contract"
+      subtitle="Dash Platform data contract for the Yappr social media platform"
+      width="wide"
+      headerExtra={
+        <div className="flex gap-6 text-sm">
+          <div>
+            <span className="opacity-75">Version:</span> {dataContract.version}
           </div>
-
-          <div className="p-8">
+          <div>
+            <span className="opacity-75">Documents:</span> {documentCount}
+          </div>
+          <div>
+            <span className="opacity-75">Indices:</span> {totalIndices}
+          </div>
+        </div>
+      }
+    >
+      <div>
+            {/* Elected moderation (v9): anyone can watch the team's election. */}
+            <div className="mb-8">
+              <ElectionStatusPanel />
+            </div>
             <div className="flex items-center justify-between mb-6">
               <h2 className="text-xl font-semibold">Contract Definition</h2>
               <button
@@ -117,7 +131,7 @@ export default function ContractPage() {
                 <ul className="space-y-2 text-sm">
                   <li className="flex items-center gap-2">
                     <div className="h-2 w-2 bg-green-500 rounded-full" />
-                    <span>500 character posts</span>
+                    <span>{contentLimits().maxLength} character posts</span>
                   </li>
                   <li className="flex items-center gap-2">
                     <div className="h-2 w-2 bg-green-500 rounded-full" />
@@ -125,7 +139,7 @@ export default function ContractPage() {
                   </li>
                   <li className="flex items-center gap-2">
                     <div className="h-2 w-2 bg-green-500 rounded-full" />
-                    <span>Encrypted DMs</span>
+                    <span>Private feeds</span>
                   </li>
                   <li className="flex items-center gap-2">
                     <div className="h-2 w-2 bg-green-500 rounded-full" />
@@ -133,7 +147,7 @@ export default function ContractPage() {
                   </li>
                   <li className="flex items-center gap-2">
                     <div className="h-2 w-2 bg-green-500 rounded-full" />
-                    <span>Lists & bookmarks</span>
+                    <span>Bookmarks</span>
                   </li>
                 </ul>
               </div>
@@ -148,9 +162,7 @@ export default function ContractPage() {
                 <li>Start building your decentralized social network!</li>
               </ol>
             </div>
-          </div>
-        </motion.div>
       </div>
-    </div>
+    </InfoPage>
   )
 }

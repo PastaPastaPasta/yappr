@@ -1,5 +1,10 @@
 import { Post } from '@/lib/types';
 import { identifierToBase58, normalizeBytes } from '@/lib/services/sdk-helpers';
+import { extractPostEmbedFields } from '@/lib/poll-embed';
+import { mediaFromDocument } from '@/lib/media/media-fields';
+import { inlinePostTags } from '@/lib/contract-topology';
+import { nextReadVersion } from '@/lib/moderation-view';
+import { postModerationOf } from './post-moderation';
 
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
 
@@ -72,6 +77,17 @@ export function sortFeedByTimestamp(posts: Post[]): Post[] {
   return posts.sort((a, b) => getFeedItemTimestamp(b) - getFeedItemTimestamp(a));
 }
 
+/**
+ * `incoming` merged into `current`, newest first by feed time, each id once
+ * (the copy in `incoming` wins). New posts recovered from an earlier
+ * partial check can be older than ones already shown or waiting, so they
+ * are placed by time, not stacked on top.
+ */
+export function mergeFeedItems(incoming: readonly Post[], current: readonly Post[]): Post[] {
+  const ids = new Set(incoming.map((post) => post.id));
+  return sortFeedByTimestamp([...incoming, ...current.filter((post) => !ids.has(post.id))]);
+}
+
 export function transformRawPost(doc: Record<string, unknown>): Post {
   const data = (doc.data || doc) as Record<string, unknown>;
   const existingAuthor = (doc.author || {}) as Record<string, unknown>;
@@ -80,9 +96,19 @@ export function transformRawPost(doc: Record<string, unknown>): Post {
   const rawQuotedPostId = data.quotedPostId || doc.quotedPostId;
   const quotedPostId = rawQuotedPostId ? identifierToBase58(rawQuotedPostId) || undefined : undefined;
 
+  // v9 only: quotes of replies live in their own field. Absent on v2 documents.
+  const rawQuotedReplyId = data.quotedReplyId || doc.quotedReplyId;
+  const quotedReplyId = rawQuotedReplyId ? identifierToBase58(rawQuotedReplyId) || undefined : undefined;
+  // The quoted document's author (consensus-bound on v9/v10). A v10 bare
+  // repost is shown as that author's post, so block filtering reads it.
+  const rawQuotedPostOwnerId = data.quotedPostOwnerId || doc.quotedPostOwnerId;
+  const quotedPostOwnerId = rawQuotedPostOwnerId ? identifierToBase58(rawQuotedPostOwnerId) || undefined : undefined;
+
   const rawEncryptedContent = data.encryptedContent || doc.encryptedContent;
   const rawNonce = data.nonce || doc.nonce;
-  const epoch = (data.epoch ?? doc.epoch) as number | undefined;
+  // Also takes an already-built Post (optimistic feed cards), which uses the same names.
+  const keyGeneration = (data.keyGeneration ?? doc.keyGeneration) as number | undefined;
+  const feed = (data.feed ?? doc.feed) as number | undefined;
 
   const username = (existingAuthor.username as string | undefined) || '';
   const hasResolvedUsername = Boolean(username && !username.startsWith('user_'));
@@ -93,9 +119,19 @@ export function transformRawPost(doc: Record<string, unknown>): Post {
     : new Date((createdAtValue as number | string | undefined) || Date.now());
 
   const resolvedId = getFirstValidIdentifier(doc.$id, doc.id);
+  const id = resolvedId || createPlaceholderPostId(doc, data);
+  // v18: the moderators' hide marks, and lane 2 for a restricted author's post.
+  const moderation = postModerationOf(doc, data);
+
+  // Same media mapping as postService.transformDocument — without it, feed
+  // cards render without the post's image while the detail page shows it.
+  // normalizeMediaUrl restores ipfs:// from stored gateway URLs so IpfsImage
+  // gets multi-gateway failover instead of being pinned to one host.
 
   return {
-    id: resolvedId || createPlaceholderPostId(doc, data),
+    id,
+    // Feed documents come off the `post` doctype.
+    targetKind: 'post',
     content: (data.content || '') as string,
     author: {
       id: authorId,
@@ -112,13 +148,27 @@ export function transformRawPost(doc: Record<string, unknown>): Post {
     likes: (doc.likes as number | undefined) || 0,
     replies: (doc.replies as number | undefined) || 0,
     reposts: (doc.reposts as number | undefined) || 0,
+    quotes: (doc.quotes as number | undefined) || 0,
     views: (doc.views as number | undefined) || 0,
     liked: (doc.liked as boolean | undefined) || false,
     reposted: (doc.reposted as boolean | undefined) || false,
     bookmarked: (doc.bookmarked as boolean | undefined) || false,
+    media: mediaFromDocument(id, data, doc),
     quotedPostId,
+    quotedReplyId,
+    quotedPostOwnerId,
+    deleted: (data.deleted ?? doc.deleted) === true ? true : undefined,
+    sensitive: (data.sensitive ?? doc.sensitive) === true ? true : undefined,
+    // Devnet cuts omit the untagged property on chain; normalize that absence
+    // to the client's known-untagged `[]` so index-only likes can reuse the
+    // agreement-bound list without refetching the target post.
+    tags: inlinePostTags(data, doc),
+    ...extractPostEmbedFields(data, doc),
     encryptedContent: rawEncryptedContent ? normalizeBytes(rawEncryptedContent) ?? undefined : undefined,
-    epoch,
+    keyGeneration,
     nonce: rawNonce ? normalizeBytes(rawNonce) ?? undefined : undefined,
+    feed,
+    ...(moderation ? { moderation } : {}),
+    readVersion: nextReadVersion(),
   };
 }

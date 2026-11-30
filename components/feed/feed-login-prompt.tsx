@@ -1,10 +1,10 @@
 'use client';
 
 import { Button } from '@/components/ui/button';
-import { useLoginPromptModal } from '@/hooks/use-login-prompt-modal';
+import { useLoginModal } from '@/hooks/use-login-modal';
 
 export function FeedLoginPrompt() {
-  const { open: openLoginPrompt } = useLoginPromptModal();
+  const openLoginPrompt = useLoginModal((s) => s.open);
 
   return (
     <div className="flex flex-col items-center justify-center py-16 px-4">
@@ -20,10 +20,10 @@ export function FeedLoginPrompt() {
       </div>
       <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-2">See posts from people you follow</h3>
       <p className="text-gray-500 dark:text-gray-400 text-center max-w-sm mb-6">
-        Log in to view your personalized following feed and see updates from accounts you care about.
+        Sign in to see what the people you follow are posting.
       </p>
       <Button onClick={() => openLoginPrompt()} className="px-6">
-        Log in
+        Sign in
       </Button>
     </div>
   );

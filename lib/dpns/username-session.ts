@@ -1,47 +1,47 @@
-/**
- * What a DPNS registration does to the session's username, and whether a
- * page sends the user to username setup. Pure, with storage passed in
- * (scripts/contest-deposit.test.mjs). A contested name that succeeds has only
- * joined its vote: it is never the session's username. A user with none that
- * gets such a name goes on without one, as "Skip for now" does, from the
- * moment it succeeds, whatever the wizard shows afterwards.
- */
+import { rememberUsernameSkip } from '@/lib/username-skip'
+
 type RegistrationResult = { label: string; success: boolean; isContested: boolean }
+
+interface SessionLike {
+  sessionEpoch(): number
+  getState(): { user: { identityId: string } | null }
+}
 
 /**
  * The name a registration batch grants the user now: the first non-contested
  * success. A contested one has only joined its vote, so it never becomes the
- * session's username (nor replaces one the user owns); null leaves it as is.
+ * session's username (nor replaces one the user owns).
  */
 export function grantedUsername(results: ReadonlyArray<RegistrationResult>): string | null {
   return results.find((result) => result.success && !result.isContested)?.label ?? null
 }
 
+interface Sender { identityId: string; epoch: number; username: string | null | undefined }
+
 /**
- * Record a batch's outcome: returns the name it grants (to save as the
- * session's username), and sets the skip marker under `skipKey` when it only
- * joined votes for a user with no username.
+ * Whether the session that sent a batch is still the active one. A batch that
+ * resolves after a sign-out or an account switch records nothing (#999).
  */
-export function recordRegistration(
-  results: ReadonlyArray<RegistrationResult>,
-  currentUsername: string | null | undefined,
-  store: Pick<Storage, 'setItem'>,
-  skipKey: string
-): string | null {
-  const granted = grantedUsername(results)
-  if (!granted && !currentUsername && results.some((result) => result.success && result.isContested)) {
-    store.setItem(skipKey, 'true')
-  }
-  return granted
+export function senderStillActive(sender: Sender, session: SessionLike): boolean {
+  return session.getState().user?.identityId === sender.identityId && session.sessionEpoch() === sender.epoch
 }
 
-/** Whether a page guarded by `withAuth` sends this user to username setup. */
-export function needsUsernameSetup(
-  user: { dpnsUsername?: string | null } | null | undefined,
-  options: { allowWithoutDPNS?: boolean; optional?: boolean } | undefined,
-  store: Pick<Storage, 'getItem'> | null,
-  skipKey: string
-): boolean {
-  if (!user || options?.optional || options?.allowWithoutDPNS || user.dpnsUsername) return false
-  return store?.getItem(skipKey) !== 'true'
+/** `fn`, made to do nothing once the sending session has ended or been replaced. */
+export function whileSenderActive<A extends unknown[]>(sender: Sender, session: SessionLike, fn: (...args: A) => unknown): (...args: A) => void {
+  return (...args) => {
+    if (senderStillActive(sender, session)) fn(...args)
+  }
+}
+
+/**
+ * Record a batch's outcome for the session that sent it: returns the name to
+ * save as its username, or null. A user with no username whose batch only
+ * joined votes goes on without one, as "Skip for now" does.
+ */
+export function recordRegistration(results: ReadonlyArray<RegistrationResult>, sender: Sender): string | null {
+  const granted = grantedUsername(results)
+  if (!granted && !sender.username && results.some((result) => result.success && result.isContested)) {
+    rememberUsernameSkip(sender.identityId)
+  }
+  return granted
 }

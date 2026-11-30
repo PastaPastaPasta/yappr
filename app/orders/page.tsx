@@ -1,52 +1,106 @@
 'use client'
 
 import { logger } from '@/lib/logger';
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   ArrowLeftIcon,
-  ShoppingBagIcon
+  ShoppingBagIcon,
+  CloudArrowDownIcon
 } from '@heroicons/react/24/outline'
-import { Sidebar } from '@/components/layout/sidebar'
-import { RightSidebar } from '@/components/layout/right-sidebar'
+import { PageShell, PageHeader } from '@/components/layout/page-shell'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { OrderCard, ReviewModal } from '@/components/orders'
+import { DeliveryContents } from '@/components/digital'
+import { orderDeliveryService } from '@/lib/services/order-delivery-service'
+import { digitalOrders } from '@/lib/services/digital-delivery-plan'
+import { formatDate } from '@/lib/utils/format'
 import { withAuth, useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/contexts/sdk-context'
-import { useSettingsStore } from '@/lib/store'
 import { storeOrderService } from '@/lib/services/store-order-service'
-import { orderStatusService } from '@/lib/services/order-status-service'
+import { orderStatusService, openStatusNotesAsBuyer } from '@/lib/services/order-status-service'
 import { storeService } from '@/lib/services/store-service'
 import { storeReviewService } from '@/lib/services/store-review-service'
+import { ModerationLabel } from '@/components/moderation/moderation-label'
+import { isHidden, type ModerationMarks } from '@/lib/moderation-view'
+import { storeStatsService } from '@/lib/services/store-stats-service'
+import { storefrontIsV2, storefrontStatusIsSealed, storefrontSupportsDigital } from '@/lib/constants'
 import { identityService } from '@/lib/services/identity-service'
-import { findEncryptionKey } from '@/lib/crypto/encryption-key-lookup'
+import { resolveEncryptionPublicKey } from '@/lib/crypto/encryption-key-lookup'
 import { getEncryptionKeyBytes } from '@/lib/secure-storage'
-import type { StoreOrder, OrderStatusUpdate, Store, OrderPayload } from '@/lib/types'
+import type { StoreOrder, OrderStatusUpdate, Store, OrderPayload, OrderDelivery } from '@/lib/types'
+
+/** A seller's encryption public key, which both order and delivery decryption need. */
+async function sellerEncryptionPublicKey(sellerId: string): Promise<Uint8Array | null> {
+  return resolveEncryptionPublicKey(sellerId, async () => (await identityService.getIdentity(sellerId))?.publicKeys ?? null)
+}
 
 /**
- * Normalize key data from various formats to Uint8Array
+ * v10 seals a status's tracking and message to its order. Open them with the
+ * buyer's view of the order key; a note that cannot be opened stays sealed,
+ * which the order card shows as no tracking at all.
  */
-function normalizeKeyData(data: unknown): Uint8Array | null {
-  if (!data) return null
-  if (data instanceof Uint8Array) return data
-  if (Array.isArray(data)) return new Uint8Array(data)
-  if (typeof data === 'string') {
-    try {
-      const binaryString = atob(data)
-      return Uint8Array.from(binaryString, (c) => c.charCodeAt(0))
-    } catch {
-      return null
-    }
+function readableStatuses(
+  statuses: Map<string, OrderStatusUpdate>,
+  orders: readonly StoreOrder[],
+  buyerId: string,
+  sellerKeys: ReadonlyMap<string, Uint8Array>
+): Map<string, OrderStatusUpdate> {
+  const buyerPrivateKey = storefrontStatusIsSealed() ? getEncryptionKeyBytes(buyerId) : null
+  return buyerPrivateKey ? openStatusNotesAsBuyer(statuses, orders, buyerPrivateKey, sellerKeys) : statuses
+}
+
+/**
+ * Everything delivered to this buyer, read from the `buyerDeliveries` index
+ * (not just the loaded order page), each delivery decrypted with the key both
+ * parties derive from its order (lib/crypto/digital-delivery.ts). Orders
+ * outside `knownOrders` are fetched, since decryption needs them. A delivery
+ * that does not decrypt is kept without a payload, so the reader can say so.
+ */
+async function loadBuyerLibrary(
+  buyerId: string,
+  knownOrders: readonly StoreOrder[],
+  buyerPrivateKey: Uint8Array | null,
+  sellerKeys: Map<string, Uint8Array>
+): Promise<{ deliveries: Map<string, OrderDelivery[]>; orders: StoreOrder[] }> {
+  const byOrder = await orderDeliveryService.getForBuyer(buyerId)
+  const ordersById = new Map(knownOrders.map((order) => [order.id, order]))
+  const missing = [...byOrder.keys()].filter((orderId) => !ordersById.has(orderId))
+  for (const order of await storeOrderService.getMany(missing)) ordersById.set(order.id, order)
+
+  const sellerIds = new Set([...byOrder.keys()].flatMap((orderId) => ordersById.get(orderId)?.sellerId ?? []))
+  for (const sellerId of sellerIds) {
+    if (sellerKeys.has(sellerId)) continue
+    const key = await sellerEncryptionPublicKey(sellerId).catch(() => null)
+    if (key) sellerKeys.set(sellerId, key)
   }
-  return null
+
+  const deliveries = new Map<string, OrderDelivery[]>()
+  const orders: StoreOrder[] = []
+  for (const [orderId, list] of byOrder) {
+    const order = ordersById.get(orderId)
+    if (!order) continue
+    orders.push(order)
+    const sellerKey = sellerKeys.get(order.sellerId)
+    deliveries.set(orderId, list.map((delivery) => {
+      try {
+        if (!buyerPrivateKey || !sellerKey) throw new Error('No key on this device to decrypt the delivery')
+        return { ...delivery, payload: orderDeliveryService.decryptAsBuyer(delivery, order, buyerPrivateKey, sellerKey) }
+      } catch (error) {
+        logger.warn(`Could not decrypt delivery ${delivery.id}:`, error instanceof Error ? error.message : 'unknown error')
+        return delivery
+      }
+    }))
+  }
+  orders.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+  return { deliveries, orders }
 }
 
 function OrdersPage() {
   const router = useRouter()
   const { user } = useAuth()
   const { isReady: sdkReady } = useSdk()
-  const potatoMode = useSettingsStore((s) => s.potatoMode)
 
   const [orders, setOrders] = useState<StoreOrder[]>([])
   const [orderPayloads, setOrderPayloads] = useState<Map<string, OrderPayload>>(new Map())
@@ -55,35 +109,53 @@ function OrdersPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [expandedOrder, setExpandedOrder] = useState<string | null>(null)
   const [reviewedOrders, setReviewedOrders] = useState<Set<string>>(new Set())
+  const [hiddenReviews, setHiddenReviews] = useState<Map<string, ModerationMarks>>(new Map())
   const [reviewModalData, setReviewModalData] = useState<{ order: StoreOrder; store: Store } | null>(null)
 
-  // Refresh just the order statuses (lightweight refresh)
-  // Merges new statuses into existing map to preserve data on transient failures
-  const refreshStatuses = useCallback(async (orderList: StoreOrder[]) => {
-    if (orderList.length === 0) return
+  // Digital delivery (storefront v6)
+  const supportsDigital = storefrontSupportsDigital()
+  const [deliveries, setDeliveries] = useState<Map<string, OrderDelivery[]>>(new Map())
+  // Every order with a delivery, including ones older than the loaded order page.
+  const [libraryOrders, setLibraryOrders] = useState<StoreOrder[]>([])
+  const [tab, setTab] = useState<'orders' | 'library'>('orders')
+  // Seller encryption keys fetched while decrypting orders; reused to decrypt deliveries.
+  const sellerKeysRef = useRef<Map<string, Uint8Array>>(new Map())
 
-    const updates: Array<{ orderId: string; status: OrderStatusUpdate }> = []
-    await Promise.all(
-      orderList.map(async (order) => {
-        try {
-          const status = await orderStatusService.getLatestStatus(order.id)
-          if (status) {
-            updates.push({ orderId: order.id, status })
-          }
-        } catch (e) {
-          // Ignore errors - preserve existing status for this order
-        }
+  const refreshDeliveries = useCallback(async (orderList: StoreOrder[]) => {
+    if (!supportsDigital || !user?.identityId) return
+    try {
+      const library = await loadBuyerLibrary(user.identityId, orderList, getEncryptionKeyBytes(user.identityId), sellerKeysRef.current)
+      setDeliveries(prev => new Map([...prev, ...library.deliveries]))
+      setLibraryOrders(library.orders)
+      // Store names for library orders outside the loaded page.
+      const storeIds = [...new Set(library.orders.map((order) => order.storeId))]
+      const fetched = await storeService.getMany(storeIds.filter((id) => !orderList.some((order) => order.storeId === id)))
+      if (fetched.length > 0) setStores(prev => new Map([...prev, ...fetched.map((store): [string, Store] => [store.id, store])]))
+    } catch (e) {
+      logger.warn('Failed to refresh deliveries:', e)
+    }
+  }, [supportsDigital, user?.identityId])
+
+  // Refresh just the order statuses (one `in` query per 100 orders).
+  // Merges new statuses into the existing map to preserve data on transient failures.
+  const refreshStatuses = useCallback(async (orderList: StoreOrder[]) => {
+    if (orderList.length === 0 || !user?.identityId) return
+    try {
+      const latest = readableStatuses(
+        await orderStatusService.getLatestStatuses(orderList.map((order) => order.id)),
+        orderList,
+        user.identityId,
+        sellerKeysRef.current
+      )
+      setOrderStatuses(prev => {
+        const merged = new Map(prev)
+        for (const [orderId, status] of latest) merged.set(orderId, status)
+        return merged
       })
-    )
-    // Merge updates into existing map
-    setOrderStatuses(prev => {
-      const merged = new Map(prev)
-      for (const { orderId, status } of updates) {
-        merged.set(orderId, status)
-      }
-      return merged
-    })
-  }, [])
+    } catch (e) {
+      logger.warn('Failed to refresh order statuses:', e)
+    }
+  }, [user?.identityId])
 
   // Load orders
   useEffect(() => {
@@ -92,51 +164,66 @@ function OrdersPage() {
     const loadOrders = async () => {
       try {
         setIsLoading(true)
-        const { orders: userOrders } = await storeOrderService.getBuyerOrders(user.identityId, { limit: 50 })
+        // One composite proof: orders + store joins + review-exists + status
+        // history. Falls back to batched `in` queries when the composite is
+        // unavailable (older networks).
+        // The by-id store join needs v2's refersTo; v1 takes the batched path.
+        const composite = storefrontIsV2() ? await storeStatsService.loadBuyerOrdersComposite(user.identityId, 50) : null
+        const userOrders = composite
+          ? composite.orders.map((doc) => storeOrderService.fromDocument(doc))
+          : (await storeOrderService.getBuyerOrders(user.identityId, { limit: 50 })).orders
         setOrders(userOrders)
 
         // Get buyer's encryption private key for decryption
         const buyerPrivKey = getEncryptionKeyBytes(user.identityId)
 
-        // Load latest status for each order, decrypt payloads, and check if reviewed
         const payloadMap = new Map<string, OrderPayload>()
-        const statusMap = new Map<string, OrderStatusUpdate>()
-        const storeMap = new Map<string, Store>()
-        const reviewedSet = new Set<string>()
+        let stores: Store[]
+        let reviewedOrderIds: string[]
+        let statusMap: Map<string, OrderStatusUpdate>
+        // The buyer's own reviews a moderator hid: neither read is laned, so they arrive with their marks
+        // and the order shows them labelled instead of dropping the review.
+        const hiddenReviewMarks = new Map<string, ModerationMarks>()
+
+        if (composite) {
+          stores = composite.stores.map((doc) => storeService.fromDocument(doc))
+          const ownReviews = composite.reviews.map((doc) => storeReviewService.fromDocument(doc))
+          reviewedOrderIds = ownReviews.map((review) => review.orderId)
+          for (const review of ownReviews) if (isHidden(review.moderation)) hiddenReviewMarks.set(review.orderId, review.moderation ?? {})
+          statusMap = orderStatusService.latestPerOrder(composite.statuses.map((doc) => orderStatusService.fromDocument(doc)))
+        } else {
+          const orderIds = userOrders.map((order) => order.id)
+          const [fetchedStores, reviews, statuses] = await Promise.all([
+            storeService.getMany([...new Set(userOrders.map((order) => order.storeId))]),
+            storeReviewService.getOrderReviews(orderIds),
+            orderStatusService.getLatestStatuses(orderIds),
+          ])
+          stores = fetchedStores
+          reviewedOrderIds = [...reviews.keys()]
+          for (const [orderId, review] of reviews) if (isHidden(review.moderation)) hiddenReviewMarks.set(orderId, review.moderation ?? {})
+          statusMap = statuses
+        }
+        const storeMap = new Map(stores.map((store) => [store.id, store]))
+        // A join sub-result should cover every order; backfill any it missed
+        // so the store name and the review button never silently vanish.
+        const missingStoreIds = [...new Set(userOrders.map((order) => order.storeId))].filter((id) => !storeMap.has(id))
+        for (const store of await storeService.getMany(missingStoreIds)) storeMap.set(store.id, store)
+        const reviewedSet = new Set(reviewedOrderIds)
 
         await Promise.all(
           userOrders.map(async (order) => {
             try {
-              const [status, store, existingReview] = await Promise.all([
-                orderStatusService.getLatestStatus(order.id),
-                storeService.getById(order.storeId),
-                storeReviewService.getOrderReview(order.id)
-              ])
-
-              if (status) {
-                statusMap.set(order.id, status)
-              }
-              if (store) {
-                storeMap.set(order.storeId, store)
-              }
-              if (existingReview) {
-                reviewedSet.add(order.id)
-              }
-
               // Decrypt order payload if we have the private key
               if (buyerPrivKey) {
                 try {
                   // Fetch seller's public key for decryption
-                  const sellerIdentity = await identityService.getIdentity(order.sellerId)
-                  const sellerEncryptionKey = sellerIdentity ? findEncryptionKey(sellerIdentity.publicKeys) : undefined
-                  const sellerPubKey = sellerEncryptionKey?.data
-                    ? normalizeKeyData(sellerEncryptionKey.data)
-                    : null
+                  const sellerPubKey = await sellerEncryptionPublicKey(order.sellerId)
 
                   // Skip decryption if seller public key is missing
                   if (!sellerPubKey) {
                     logger.warn(`Skipping order ${order.id} decryption: seller public key not found`)
                   } else {
+                    sellerKeysRef.current.set(order.sellerId, sellerPubKey)
                     const payload = await storeOrderService.decryptOrderPayload(
                       order.encryptedPayload,
                       order.nonce,
@@ -155,15 +242,17 @@ function OrdersPage() {
                 }
               }
             } catch (e) {
-              // Ignore errors for status/store/review fetching
+              // Ignore decryption errors for one order
             }
           })
         )
 
         setOrderPayloads(payloadMap)
-        setOrderStatuses(statusMap)
+        setOrderStatuses(readableStatuses(statusMap, userOrders, user.identityId, sellerKeysRef.current))
         setStores(storeMap)
         setReviewedOrders(reviewedSet)
+        setHiddenReviews(hiddenReviewMarks)
+        await refreshDeliveries(userOrders)
       } catch (error) {
         logger.error('Failed to load orders:', error)
       } finally {
@@ -172,30 +261,31 @@ function OrdersPage() {
     }
 
     loadOrders().catch((error) => logger.error(error))
-  }, [sdkReady, user?.identityId])
+  }, [sdkReady, user?.identityId, refreshDeliveries])
 
-  // Refresh statuses when page becomes visible again
+  // Refresh statuses (and deliveries) when page becomes visible again
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible' && orders.length > 0) {
         refreshStatuses(orders).catch((err) => logger.error('Failed to refresh order statuses:', err))
+        refreshDeliveries(orders).catch((err) => logger.error('Failed to refresh deliveries:', err))
       }
     }
 
     document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
-  }, [orders, refreshStatuses])
+  }, [orders, refreshStatuses, refreshDeliveries])
+
+  const hasDigitalOrders = supportsDigital && (digitalOrders(orders, orderPayloads).length > 0 || libraryOrders.length > 0)
 
   return (
-    <div className="min-h-[calc(100vh-40px)] flex">
-      <Sidebar />
-
-      <div className="flex-1 flex justify-center min-w-0">
-        <main className="w-full max-w-[700px] md:border-x border-gray-200 dark:border-gray-800">
-          <header className={`sticky top-[32px] sm:top-[40px] z-40 bg-white/80 dark:bg-neutral-900/80 border-b border-gray-200 dark:border-gray-800 ${potatoMode ? '' : 'backdrop-blur-xl'}`}>
+    <>
+    <PageShell>
+          <PageHeader>
             <div className="flex items-center justify-between p-4">
               <div className="flex items-center gap-4">
                 <button
+                  aria-label="Back"
                   onClick={() => router.back()}
                   className="p-2 -ml-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-900"
                 >
@@ -214,7 +304,26 @@ function OrdersPage() {
                 Seller Orders
               </Button>
             </div>
-          </header>
+            {hasDigitalOrders && (
+              <div role="tablist" aria-label="Orders view" className="flex border-b border-gray-200 dark:border-gray-800">
+                {([['orders', 'Orders'], ['library', 'Library']] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    role="tab"
+                    aria-selected={tab === value}
+                    onClick={() => setTab(value)}
+                    className={`flex-1 py-3 text-sm font-medium border-b-2 transition-colors ${
+                      tab === value
+                        ? 'border-yappr-500 text-yappr-600'
+                        : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </PageHeader>
 
           {isLoading ? (
             <div className="p-8 text-center">
@@ -230,38 +339,72 @@ function OrdersPage() {
                 Browse Stores
               </Button>
             </div>
+          ) : tab === 'library' && hasDigitalOrders ? (
+            libraryOrders.length === 0 ? (
+              <div className="p-8 text-center">
+                <CloudArrowDownIcon className="h-16 w-16 text-gray-300 mx-auto mb-4" />
+                <p className="text-gray-500 font-medium">Nothing delivered yet</p>
+                <p className="text-sm text-gray-400 mt-1">Digital items appear here once the seller delivers them</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-gray-200 dark:divide-gray-800">
+                {libraryOrders.map((order) => (
+                  <section key={order.id} className="p-4 space-y-3" aria-label={`Delivery from ${stores.get(order.storeId)?.name ?? 'store'}`}>
+                    <div>
+                      <button
+                        onClick={() => router.push(`/store/view?id=${order.storeId}`)}
+                        className="font-medium hover:text-yappr-500 transition-colors text-left"
+                      >
+                        {stores.get(order.storeId)?.name || 'Unknown Store'}
+                      </button>
+                      <p className="text-xs text-gray-400">Ordered {formatDate(order.createdAt)}</p>
+                    </div>
+                    <DeliveryContents deliveries={deliveries.get(order.id) ?? []} />
+                  </section>
+                ))}
+              </div>
+            )
           ) : (
             <div className="divide-y divide-gray-200 dark:divide-gray-800">
               {orders.map((order, index) => {
                 const status = orderStatuses.get(order.id)
                 const store = stores.get(order.storeId)
-                const canReview = !reviewedOrders.has(order.id)
+                // A seller who ordered from their own store cannot rate it
+                // (storefront v4 refuses it in consensus, sellerId distinctFrom $ownerId).
+                const canReview = !reviewedOrders.has(order.id) && order.sellerId !== user?.identityId
+
+                const hiddenReview = hiddenReviews.get(order.id)
 
                 return (
-                  <OrderCard
-                    key={order.id}
-                    order={order}
-                    payload={orderPayloads.get(order.id)}
-                    status={status}
-                    store={store}
-                    expanded={expandedOrder === order.id}
-                    onToggle={() => setExpandedOrder(expandedOrder === order.id ? null : order.id)}
-                    index={index}
-                    canReview={canReview}
-                    onLeaveReview={() => {
-                      if (store) {
-                        setReviewModalData({ order, store })
-                      }
-                    }}
-                  />
+                  <div key={order.id}>
+                    <OrderCard
+                      order={order}
+                      payload={orderPayloads.get(order.id)}
+                      status={status}
+                      store={store}
+                      expanded={expandedOrder === order.id}
+                      onToggle={() => setExpandedOrder(expandedOrder === order.id ? null : order.id)}
+                      index={index}
+                      canReview={canReview}
+                      onLeaveReview={() => {
+                        if (store) {
+                          setReviewModalData({ order, store })
+                        }
+                      }}
+                      deliveries={supportsDigital ? deliveries.get(order.id) ?? [] : undefined}
+                    />
+                    {hiddenReview && (
+                      <div className="px-4 pb-3">
+                        <p className="mb-1 text-xs text-gray-500 dark:text-gray-400">Your review of this order is hidden by the moderators.</p>
+                        <ModerationLabel contract="storefront" moderation={hiddenReview} />
+                      </div>
+                    )}
+                  </div>
                 )
               })}
             </div>
           )}
-        </main>
-      </div>
-
-      <RightSidebar />
+    </PageShell>
 
       {reviewModalData && (
         <ReviewModal
@@ -269,6 +412,7 @@ function OrdersPage() {
           onClose={() => setReviewModalData(null)}
           order={reviewModalData.order}
           store={reviewModalData.store}
+          payload={orderPayloads.get(reviewModalData.order.id)}
           onSuccess={() => {
             setReviewedOrders((prev) => {
               const next = new Set(prev)
@@ -278,7 +422,7 @@ function OrdersPage() {
           }}
         />
       )}
-    </div>
+    </>
   )
 }
 

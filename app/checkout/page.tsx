@@ -1,11 +1,11 @@
 'use client'
 
 import { logger } from '@/lib/logger';
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { ArrowLeftIcon, CheckCircleIcon } from '@heroicons/react/24/outline'
-import { Sidebar } from '@/components/layout/sidebar'
-import { RightSidebar } from '@/components/layout/right-sidebar'
+import Link from 'next/link'
+import { ArrowLeftIcon, CheckCircleIcon, ClockIcon, CloudArrowDownIcon } from '@heroicons/react/24/outline'
+import { PageShell, PageHeader } from '@/components/layout/page-shell'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import {
@@ -18,56 +18,60 @@ import {
 } from '@/components/checkout'
 import { withAuth, useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/contexts/sdk-context'
-import { useSettingsStore } from '@/lib/store'
-import { cartService } from '@/lib/services/cart-service'
+import { cartService, getCartCurrency, HIDDEN_STORE_MESSAGE } from '@/lib/services/cart-service'
+import { actionsBlockedByHide } from '@/lib/moderation-view'
+import { isDigitalLine } from '@/lib/services/digital-delivery-plan'
 import { storeService } from '@/lib/services/store-service'
-import { shippingZoneService } from '@/lib/services/shipping-zone-service'
+import { SHIPPING_CHECK_FAILED_MESSAGE, SHIPPING_UNAVAILABLE_MESSAGE, checkShipping, finalShippingCheck, shippingZoneService, type ShippingCheck } from '@/lib/services/shipping-zone-service'
+import { formatPrice } from '@/lib/utils/format'
 import { storeOrderService } from '@/lib/services/store-order-service'
+import { NOT_FOR_SALE_YET_MESSAGE, ORDER_PAYMENT_FIELD_LIMITS, OWN_STORE_ORDER_MESSAGE, isOwnStore, orderPaymentBudgetError } from '@/lib/storefront/storefront-contract'
+import { storefrontIsV6 } from '@/lib/constants'
 import { identityService } from '@/lib/services/identity-service'
-import { findEncryptionKey } from '@/lib/crypto/encryption-key-lookup'
+import { resolveEncryptionPublicKey } from '@/lib/crypto/encryption-key-lookup'
 import { parseStorePolicies } from '@/lib/utils/policies'
 import { savedAddressService } from '@/lib/services/saved-address-service'
 import { hasEncryptionKey, getEncryptionKeyBytes } from '@/lib/secure-storage'
 import { useEncryptionKeyModal } from '@/hooks/use-encryption-key-modal'
-import type { Store, CartItem, ShippingAddress, BuyerContact, ParsedPaymentUri, ShippingZone, StorePolicy, SavedAddress } from '@/lib/types'
+import type { Store, CartItem, ShippingAddress, BuyerContact, ParsedPaymentUri, ShippingLine, StorePolicy, SavedAddress } from '@/lib/types'
+import { normalizeBytes } from '@/lib/bytes'
+import { isDashScheme } from '@/lib/services/insight-api-service'
+import { orderPaymentStatus, orderPlacedPaymentNote, placeOrderNote, type DetectedPayment, type OrderPaymentStatus } from '@/lib/storefront/checkout-payment'
+import {
+  ORDER_CHECKED_ELSEWHERE_MESSAGE,
+  ORDER_NOT_PLACED_MESSAGE,
+  checkPendingCheckoutOrder,
+  loadPendingCheckoutOrder,
+  sendCheckoutOrder,
+  type CheckoutOrderResult,
+  type ReplacingOrder
+} from '@/lib/storefront/pending-checkout-order'
+
+const ORDER_CHECK_FAILED_MESSAGE = 'Your order couldn’t be checked just now. Try again in a moment.'
+
+const CHECKOUT_STEP_LABELS = { details: 'Details', policies: 'Policies', payment: 'Payment' } as const
+
+const FULFILLMENT_CHANGED_MESSAGE = 'The seller changed how one of these products is delivered (shipped or digital). Review your order and shipping again before continuing.'
 
 /**
- * Normalize key data from various formats to Uint8Array
+ * The seller's encryption public key as bytes, or null if the identity key
+ * data does not decode to a secp256k1 point (33-byte compressed or 65-byte
+ * uncompressed).
  */
 function normalizeKeyData(data: unknown): Uint8Array | null {
-  if (!data) return null
-  if (data instanceof Uint8Array) return data
-  if (Array.isArray(data)) return new Uint8Array(data)
-  if (typeof data === 'string') {
-    const isValidSecpPublicKey = (bytes: Uint8Array) =>
-      (bytes.length === 33 && (bytes[0] === 0x02 || bytes[0] === 0x03)) ||
-      (bytes.length === 65 && bytes[0] === 0x04)
-
-    // Hex (common for stored keys)
-    if (/^[0-9a-fA-F]+$/.test(data) && (data.length === 66 || data.length === 130)) {
-      const bytes = new Uint8Array(data.length / 2)
-      for (let i = 0; i < bytes.length; i++) {
-        const byte = parseInt(data.substr(i * 2, 2), 16)
-        if (Number.isNaN(byte)) return null
-        bytes[i] = byte
-      }
-      if (isValidSecpPublicKey(bytes)) return bytes
-    }
-
-    // Base64
-    try {
-      const binaryString = atob(data)
-      const bytes = Uint8Array.from(binaryString, (c) => c.charCodeAt(0))
-      if (isValidSecpPublicKey(bytes)) return bytes
-      return null
-    } catch {
-      return null
-    }
-  }
-  return null
+  const bytes = normalizeBytes(data)
+  if (!bytes) return null
+  const isSecpPoint =
+    (bytes.length === 33 && (bytes[0] === 0x02 || bytes[0] === 0x03)) ||
+    (bytes.length === 65 && bytes[0] === 0x04)
+  return isSecpPoint ? bytes : null
 }
 
 type CheckoutReadinessBlocker =
+  | 'own-store'
+  | 'store-unavailable'
+  | 'store-hidden'
+  | 'store-check-failed'
   | 'no-payment-methods'
   | 'missing-buyer-key'
   | 'missing-seller-key'
@@ -82,13 +86,17 @@ type CheckoutReadinessState = {
   buyerEncryptionPrivateKey: Uint8Array | null
 }
 
-function getCheckoutReadinessMessage(blocker: CheckoutReadinessBlocker | null): string | null {
+function getCheckoutReadinessMessage(blocker: CheckoutReadinessBlocker | null, ownerUsername?: string | null): string | null {
   if (!blocker) return null
 
   const messages: Record<CheckoutReadinessBlocker, string> = {
-    'no-payment-methods': 'This store has not configured any payment methods.',
+    'own-store': OWN_STORE_ORDER_MESSAGE,
+    'store-unavailable': 'This store is not accepting orders right now.',
+    'store-hidden': HIDDEN_STORE_MESSAGE,
+    'store-check-failed': 'Could not confirm this store is open. Please try again.',
+    'no-payment-methods': `${NOT_FOR_SALE_YET_MESSAGE}.`,
     'missing-buyer-key': 'Add your encryption key to continue to payment.',
-    'missing-seller-key': 'This store has not published an active encryption key.',
+    'missing-seller-key': `${ownerUsername ? `@${ownerUsername}` : "This store's owner"} hasn't set up messaging yet, so this store can't take orders.`,
     'invalid-seller-key': "This store's encryption key is invalid. Contact the store owner.",
     'service-error': 'Could not verify store encryption key. Please try again later.'
   }
@@ -101,8 +109,8 @@ function CheckoutPage() {
   const searchParams = useSearchParams()
   const storeId = searchParams.get('storeId')
   const { user } = useAuth()
+  const buyerId = user?.identityId
   const { isReady: sdkReady } = useSdk()
-  const potatoMode = useSettingsStore((s) => s.potatoMode)
   const { open: openEncryptionKeyModal } = useEncryptionKeyModal()
 
   const [store, setStore] = useState<Store | null>(null)
@@ -110,9 +118,30 @@ function CheckoutPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [orderCreated, setOrderCreated] = useState(false)
+  // What payment the placed order went out with, for the confirmation screen.
+  const [placedPayment, setPlacedPayment] = useState<OrderPaymentStatus | null>(null)
+  const [placedDigital, setPlacedDigital] = useState(false)
+  // An order sent for this cart and not confirmed yet (lib/storefront/pending-checkout-order.ts):
+  // while it stands nothing new is sent and the cart is kept. `stalled`: refused for now, it may still land.
+  const [pendingOrder, setPendingOrder] = useState<{ stalled: ReplacingOrder | null; error?: string } | null>(null)
+  const [isCheckingOrder, setIsCheckingOrder] = useState(false)
+  // Set by "Place it again" on a stalled order: the next order is signed at its nonce, so only one can land.
+  const [replacingOrder, setReplacingOrder] = useState<ReplacingOrder | null>(null)
   const [step, setStep] = useState<'details' | 'policies' | 'payment'>('details')
   const [includeShipping, setIncludeShipping] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [stockError, setStockError] = useState<string | null>(null)
+  const [isCheckingAvailability, setIsCheckingAvailability] = useState(false)
+  const stockErrorRef = useRef<HTMLDivElement>(null)
+  const availabilityRequest = useRef(0)
+  const currentStoreId = useRef(storeId)
+  currentStoreId.current = storeId
+
+  useEffect(() => () => { availabilityRequest.current += 1 }, [])
+
+  useEffect(() => {
+    if (stockError && !isLoading) stockErrorRef.current?.scrollIntoView({ block: 'center' })
+  }, [stockError, isLoading])
 
   // Policies
   const [storePolicies, setStorePolicies] = useState<StorePolicy[]>([])
@@ -132,14 +161,22 @@ function CheckoutPage() {
   const [buyerContact, setBuyerContact] = useState<BuyerContact>({})
 
   // Shipping
-  const [matchedZone, setMatchedZone] = useState<ShippingZone | null>(null)
-  const [shippingCost, setShippingCost] = useState(0)
-  const [zonesLoadFailed, setZonesLoadFailed] = useState(false)
-  const [hasNoZones, setHasNoZones] = useState(false)
+  // One shipment per zone the cart's lines ship under (docs/STOREFRONT_V9.md).
+  const [shippingCheck, setShippingCheck] = useState<ShippingCheck | null>(null)
+  const shippingCost = shippingCheck?.quote?.cost ?? 0
+  /** The shipping problem last shown, cleared again when the address or cart changes. */
+  const shippingErrorRef = useRef<string | null>(null)
+  // The listings could not be read for the quote: checkout waits (never priced as if every item shipped everywhere).
+  const [shippingCheckFailed, setShippingCheckFailed] = useState(false)
+  /** Bumped to read the listings again after a failed shipping check. */
+  const [shippingRetry, setShippingRetry] = useState(0)
+  const [isCalculatingShipping, setIsCalculatingShipping] = useState(false)
 
   // Payment
   const [selectedPaymentUri, setSelectedPaymentUri] = useState<ParsedPaymentUri | null>(null)
   const [txid, setTxid] = useState('')
+  const [detectedPayment, setDetectedPayment] = useState<DetectedPayment | null>(null)
+  const placeOrderRef = useRef<HTMLButtonElement>(null)
   const [notes, setNotes] = useState('')
   const [refundAddress, setRefundAddress] = useState('')
 
@@ -159,17 +196,86 @@ function CheckoutPage() {
     buyerEncryptionPrivateKey: null
   })
 
+  /**
+   * Check the lines against current inventory. Resolves to the lines as they
+   * now check out, or null when any is unavailable or the check was superseded.
+   *
+   * A product switched to or from digital changes whether it ships, and with
+   * it the address, shipping cost and total the buyer reviewed. Unless
+   * `requireReview` is off (the first load, before anything was reviewed),
+   * such a change also resolves null and sends the buyer back to the details
+   * step, so no later step proceeds on the old shipping.
+   */
+  const validateCartAvailability = useCallback(async (
+    items: CartItem[],
+    { requireReview = true }: { requireReview?: boolean } = {}
+  ): Promise<CartItem[] | null> => {
+    const request = ++availabilityRequest.current
+    setIsCheckingAvailability(true)
+    try {
+      const availability = await cartService.getAvailability(items)
+      if (request !== availabilityRequest.current || currentStoreId.current !== storeId) return null
+      const current = availability.map(result => result.item)
+      const fulfillmentChanged = current.some((item, index) => item.fulfillment !== items[index]?.fulfillment)
+      if (current.some((item, index) => item !== items[index])) setCartItems(current)
+      if (fulfillmentChanged && requireReview) {
+        setError(FULFILLMENT_CHANGED_MESSAGE)
+        setStep('details')
+        return null
+      }
+      const unavailable = availability.filter(result => result.reason)
+      const message = unavailable.length > 0
+        ? unavailable.map(result => `${result.item.title}: ${result.reason}`).join(' ')
+        : null
+      setStockError(message)
+      return message === null ? current : null
+    } finally {
+      if (request === availabilityRequest.current && currentStoreId.current === storeId) {
+        setIsCheckingAvailability(false)
+      }
+    }
+  }, [storeId])
+
   const validateCheckoutReadiness = useCallback(async (storeToValidate: Store | null): Promise<CheckoutReadinessState> => {
     function blocked(
       blocker: CheckoutReadinessBlocker,
-      buyerEncryptionPrivateKey: Uint8Array | null = null
+      buyerEncryptionPrivateKey: Uint8Array | null = null,
+      ownerUsername: string | null = null
     ): CheckoutReadinessState {
       return {
         isReady: false,
         blocker,
-        blockerMessage: getCheckoutReadinessMessage(blocker),
+        blockerMessage: getCheckoutReadinessMessage(blocker, ownerUsername),
         sellerEncryptionPublicKey: null,
         buyerEncryptionPrivateKey
+      }
+    }
+
+    // A seller never orders from their own store (storefront v6 refuses it on chain).
+    if (isOwnStore(storeToValidate, user?.identityId)) {
+      const state = blocked('own-store')
+      setCheckoutReadiness(state)
+      return state
+    }
+
+    // Before storefront v5 consensus cannot stop an order to a paused or closed
+    // store, so the client must; from v5 it refuses one too (QA D-25; 40127 on
+    // v8), and this check keeps the buyer from paying for a refusal. Re-read past the document
+    // cache so a store closed mid-checkout is caught.
+    if (storeToValidate) {
+      let current: Store | null
+      try {
+        current = await storeService.getCurrent(storeToValidate.id)
+      } catch (err) {
+        logger.error('Failed to read current store status', err)
+        const state = blocked('store-check-failed')
+        setCheckoutReadiness(state)
+        return state
+      }
+      if (current?.status !== 'active' || actionsBlockedByHide(current)) {
+        const state = blocked(actionsBlockedByHide(current) ? 'store-hidden' : 'store-unavailable')
+        setCheckoutReadiness(state)
+        return state
       }
     }
 
@@ -193,17 +299,19 @@ function CheckoutPage() {
     }
 
     try {
-      const sellerIdentity = await identityService.getIdentity(storeToValidate.ownerId)
-      const encryptionKey = sellerIdentity ? findEncryptionKey(sellerIdentity.publicKeys) : undefined
-
-      if (!encryptionKey?.data) {
-        const state = blocked('missing-seller-key', buyerPrivateKey)
+      const sellerEncryptionPublicKey = await resolveEncryptionPublicKey(
+        storeToValidate.ownerId,
+        async () => (await identityService.getIdentity(storeToValidate.ownerId))?.publicKeys ?? null
+      )
+      if (!sellerEncryptionPublicKey) {
+        const { dpnsService } = await import('@/lib/services/dpns-service')
+        const ownerUsername = await dpnsService.resolveUsername(storeToValidate.ownerId).catch(() => null)
+        const state = blocked('missing-seller-key', buyerPrivateKey, ownerUsername)
         setCheckoutReadiness(state)
         return state
       }
 
-      const sellerEncryptionPublicKey = normalizeKeyData(encryptionKey.data)
-      if (!sellerEncryptionPublicKey) {
+      if (!normalizeKeyData(sellerEncryptionPublicKey)) {
         const state = blocked('invalid-seller-key', buyerPrivateKey)
         setCheckoutReadiness(state)
         return state
@@ -234,6 +342,7 @@ function CheckoutPage() {
       return
     }
 
+    // Nothing to check out goes back to the cart (the effect below), unless an order is confirming or placed.
     const loadData = async () => {
       try {
         setIsLoading(true)
@@ -242,13 +351,12 @@ function CheckoutPage() {
           cartService.getItemsForStore(storeId)
         ])
 
-        if (!storeData || items.length === 0) {
-          router.push('/cart')
-          return
-        }
+        // No single amount exists for lines in different currencies; the cart explains why.
+        if (!storeData || items.length === 0 || !getCartCurrency(items)) return
 
         setStore(storeData)
         setCartItems(items)
+        await validateCartAvailability(items, { requireReview: false })
         setStorePolicies(parseStorePolicies(storeData.policies))
 
         // Select first payment URI by default
@@ -256,17 +364,87 @@ function CheckoutPage() {
           setSelectedPaymentUri(storeData.paymentUris[0])
         }
 
-        await validateCheckoutReadiness(storeData)
+        const readiness = await validateCheckoutReadiness(storeData)
+        if (readiness.blocker === 'store-unavailable' || readiness.blocker === 'store-hidden' || readiness.blocker === 'own-store') setError(readiness.blockerMessage)
       } catch (error) {
         logger.error('Failed to load checkout data:', error)
-        router.push('/cart')
       } finally {
         setIsLoading(false)
       }
     }
 
     loadData().catch((error) => logger.error(error))
-  }, [sdkReady, storeId, router, validateCheckoutReadiness])
+  }, [sdkReady, storeId, router, validateCheckoutReadiness, validateCartAvailability])
+
+  /** Checkout's next step for an order's result (the order's own module already cleared the cart if it was placed). */
+  const applyOrderResult = useCallback((result: CheckoutOrderResult, cartStoreId: string) => {
+    switch (result.kind) {
+      case 'placed':
+        setPendingOrder(null)
+        setReplacingOrder(null)
+        setPlacedPayment(result.payment)
+        setPlacedDigital(result.hasDigital)
+        setOrderCreated(true)
+        break
+      case 'confirming':
+        setPendingOrder({ stalled: null, error: result.error })
+        break
+      case 'stalled':
+        setPendingOrder({ stalled: result.replacing, error: result.error })
+        break
+      case 'not-placed':
+        setPendingOrder(null)
+        setReplacingOrder(null)
+        setError(ORDER_NOT_PLACED_MESSAGE)
+        // The payment the order carried, so placing it again doesn't leave it out.
+        if (result.txid) setTxid((current) => current || result.txid || '')
+        break
+      case 'failed':
+        setError(result.error)
+        break
+      case 'none':
+        // Only an order this window knew of comes back as none: another window settled it. The cart is
+        // read again (an order placed there emptied it, which sends this window back to the cart).
+        setPendingOrder(null)
+        setReplacingOrder(null)
+        setError(ORDER_CHECKED_ELSEWHERE_MESSAGE)
+        setCartItems(cartService.getItemsForStore(cartStoreId))
+        break
+    }
+  }, [])
+
+  /** "Check again": settles the order that went out (re-sending the same signed order while it may still land). */
+  const checkOrder = useCallback(async () => {
+    if (!buyerId || !storeId) return
+    setIsCheckingOrder(true)
+    try {
+      const result = await checkPendingCheckoutOrder(buyerId, storeId, (receipt) => storeOrderService.settleOrder(receipt), () => cartService.removeStoreItems(storeId))
+      // Another store's checkout may be open by now; this store's cart was still cleared if its order landed.
+      if (currentStoreId.current === storeId) applyOrderResult(result, storeId)
+    } catch (checkError) {
+      logger.error('Failed to check the pending order:', checkError)
+      setPendingOrder((current) => current && { ...current, error: ORDER_CHECK_FAILED_MESSAGE })
+    } finally {
+      setIsCheckingOrder(false)
+    }
+  }, [buyerId, storeId, applyOrderResult])
+
+  // An order of this cart sent earlier (before a reload, or in another window) and not confirmed: show it and check it once.
+  useEffect(() => {
+    if (!sdkReady || !buyerId || !storeId) return
+    setReplacingOrder(null)
+    if (!loadPendingCheckoutOrder(buyerId, storeId)) {
+      setPendingOrder(null)
+      return
+    }
+    setPendingOrder({ stalled: null })
+    checkOrder().catch((checkError) => logger.error(checkError))
+  }, [sdkReady, buyerId, storeId, checkOrder])
+
+  // Nothing pending and nothing to check out (the cart emptied or the store unread while an order was confirming).
+  useEffect(() => {
+    if (!isLoading && !pendingOrder && !orderCreated && (!store || cartItems.length === 0)) router.push('/cart')
+  }, [isLoading, pendingOrder, orderCreated, store, cartItems.length, router])
 
   // Load saved addresses
   useEffect(() => {
@@ -310,60 +488,77 @@ function CheckoutPage() {
     loadSavedAddresses().catch((error) => logger.error(error))
   }, [sdkReady, user?.identityId])
 
+  // Digital lines are delivered on chain, so an all-digital cart has nothing to ship.
+  const digitalCount = cartItems.filter(isDigitalLine).length
+  const digitalOnly = digitalCount > 0 && digitalCount === cartItems.length
+  // A cart with anything to ship starts with shipping on, as in any shop; the buyer can still turn it off.
+  const hasShippedLines = cartItems.length > 0 && !digitalOnly
+  const shippingDefaulted = useRef(false)
+  useEffect(() => {
+    if (digitalOnly) setIncludeShipping(false)
+    else if (hasShippedLines && !shippingDefaulted.current) {
+      shippingDefaulted.current = true
+      setIncludeShipping(true)
+    }
+  }, [digitalOnly, hasShippedLines])
+
   // Calculate shipping when address changes (only when shipping is included)
   useEffect(() => {
+    const shownProblem = shippingErrorRef.current
+    shippingErrorRef.current = null
+    setError(current => current !== null && current === shownProblem ? null : current)
     if (!includeShipping) {
-      setMatchedZone(null)
-      setShippingCost(0)
-      setHasNoZones(false)
-      setZonesLoadFailed(false)
+      setIsCalculatingShipping(false)
+      setShippingCheck(null)
+      setShippingCheckFailed(false)
       setShowSavePrompt(false)
       return
     }
 
-    if (!sdkReady || !storeId || !shippingAddress.postalCode || !shippingAddress.country) return
+    if (!sdkReady || !storeId || !shippingAddress.postalCode || !shippingAddress.country) {
+      setIsCalculatingShipping(false)
+      return
+    }
+
+    let cancelled = false
 
     const calculateShipping = async () => {
+      setIsCalculatingShipping(true)
       try {
-        setZonesLoadFailed(false)
-        setMatchedZone(null)
-        setShippingCost(0)
-        setHasNoZones(false)
+        setShippingCheckFailed(false)
+        setShippingCheck(null)
 
-        // First try to get zones to check if store has any configured
-        const zones = await shippingZoneService.getByStore(storeId)
-
-        if (zones.length === 0) {
-          // Store has no shipping zones - allow checkout without shipping cost
-          setHasNoZones(true)
-          setMatchedZone(null)
-          setShippingCost(0)
+        // The lines first: an item limited to some zones must never pass as
+        // unrestricted, whatever the zones turn out to be. Digital lines add
+        // neither weight nor subtotal.
+        let lines: ShippingLine[]
+        try {
+          lines = await cartService.getShippingLines(cartItems)
+        } catch (error) {
+          if (cancelled) return
+          logger.error('Failed to read the cart for shipping:', error)
+          setShippingCheckFailed(true)
           return
         }
+        if (cancelled) return
 
-        setHasNoZones(false)
-        const subtotal = cartItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
-        const weight = await cartService.getTotalWeight(storeId)
+        // Unreadable zones (null) still check out free, but only for lines no zone limits.
+        const zones = await shippingZoneService.getByStore(storeId).catch((error: unknown) => {
+          logger.error('Failed to load shipping zones:', error)
+          return null
+        })
+        if (cancelled) return
 
-        const { zone, cost } = await shippingZoneService.calculateShipping(
-          storeId,
-          shippingAddress,
-          { totalWeight: weight, subtotal }
-        )
-
-        setMatchedZone(zone)
-        setShippingCost(cost)
-      } catch (error) {
-        logger.error('Failed to calculate shipping:', error)
-        // If zones failed to load, allow checkout anyway
-        setZonesLoadFailed(true)
-        setMatchedZone(null)
-        setShippingCost(0)
+        setShippingCheck(checkShipping(zones, lines, shippingAddress))
+        setError(current => current === SHIPPING_CHECK_FAILED_MESSAGE ? null : current)
+      } finally {
+        if (!cancelled) setIsCalculatingShipping(false)
       }
     }
 
     calculateShipping().catch((error) => logger.error(error))
-  }, [includeShipping, sdkReady, storeId, shippingAddress, cartItems])
+    return () => { cancelled = true }
+  }, [includeShipping, sdkReady, storeId, shippingAddress, cartItems, shippingRetry])
 
   const subtotal = useMemo(() => {
     return cartItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
@@ -373,13 +568,36 @@ function CheckoutPage() {
     return subtotal + shippingCost
   }, [subtotal, shippingCost])
 
-  const currency = cartItems[0]?.currency || 'USD'
+  const currency = getCartCurrency(cartItems) ?? 'USD'
+
+  // v6 caps the encrypted order (5,120 B). Checked before payment is offered,
+  // so nobody pays for an order the chain then refuses: everything known now,
+  // plus worst-case room for what the payment step still takes (transaction id,
+  // refund address, notes), whose inputs are capped to match.
+  const paymentFieldLimits = storefrontIsV6() ? ORDER_PAYMENT_FIELD_LIMITS : undefined
+  const orderSizeError = useMemo(() => {
+    if (!store) return null
+    const draft = storeOrderService.buildOrderPayload(
+      cartItems,
+      includeShipping ? shippingAddress : undefined,
+      buyerContact,
+      shippingCost,
+      selectedPaymentUri?.uri ?? '',
+      currency
+    )
+    return orderPaymentBudgetError(draft, (store.paymentUris ?? []).map((payment) => payment.uri))
+  }, [store, cartItems, includeShipping, shippingAddress, buyerContact, shippingCost, selectedPaymentUri, currency])
 
   const handleDetailsSubmit = () => {
+    if (checkoutReadiness.blocker === 'store-unavailable' || checkoutReadiness.blocker === 'store-hidden') {
+      setError(checkoutReadiness.blockerMessage)
+      return
+    }
     if (!includeShipping) {
       setStep('policies')
       return
     }
+    if (isCalculatingShipping) return
 
     // If using a saved address, validate shipping then go to policies
     if (selectedSavedAddressId) {
@@ -521,7 +739,14 @@ function CheckoutPage() {
       if (!privKey) throw new Error('Encryption key not found')
 
       await savedAddressService.removeAddress(user.identityId, id, userEncryptionPubKey, privKey)
-      setSavedAddresses((prev) => prev.filter((a) => a.id !== id))
+      setSavedAddresses((prev) => {
+        const removedDefault = prev.find((address) => address.id === id)?.isDefault
+        const remaining = prev.filter((address) => address.id !== id)
+        // The service promotes the first remaining address when deleting the default.
+        return removedDefault
+          ? remaining.map((address, index) => ({ ...address, isDefault: index === 0 }))
+          : remaining
+      })
 
       // If we deleted the selected address, deselect it
       if (selectedSavedAddressId === id) {
@@ -550,10 +775,28 @@ function CheckoutPage() {
     }
   }
 
+  /**
+   * Why the cart cannot ship to the address as checked, or null (see
+   * `checkShipping`: a store without zones, or with unreadable ones, ships
+   * unrestricted lines free). A failed read of the listings blocks.
+   */
+  const shippingBlocker = (): string | null => {
+    if (shippingCheckFailed) return SHIPPING_CHECK_FAILED_MESSAGE
+    return shippingCheck ? shippingCheck.problem : SHIPPING_UNAVAILABLE_MESSAGE
+  }
+
+  /** Show `problem`; a failed check is read again (its message stays until that succeeds). */
+  const showShippingBlocker = (problem: string) => {
+    if (problem === SHIPPING_CHECK_FAILED_MESSAGE) setShippingRetry(attempt => attempt + 1)
+    else shippingErrorRef.current = problem
+    setError(problem)
+  }
+
   const handleShippingValidation = () => {
-    // Allow checkout if: zone matched, zones failed to load, or store has no zones
-    if (!matchedZone && !zonesLoadFailed && !hasNoZones) {
-      setError('We cannot ship to this address. Please check your shipping address.')
+    if (isCalculatingShipping) return
+    const problem = shippingBlocker()
+    if (problem) {
+      showShippingBlocker(problem)
       return
     }
     setError(null)
@@ -563,10 +806,10 @@ function CheckoutPage() {
   const promptForEncryptionKeyThenContinue = useCallback(() => {
     openEncryptionKeyModal('generic', () => {
       validateCheckoutReadiness(store)
-        .then((readiness) => {
-          if (readiness.isReady) {
-            setError(null)
-            setStep('payment')
+        .then(async (readiness) => {
+          if (readiness.isReady && await validateCartAvailability(cartItems)) {
+            setError(orderSizeError)
+            if (!orderSizeError) setStep('payment')
             return
           }
           setError(readiness.blockerMessage)
@@ -576,10 +819,15 @@ function CheckoutPage() {
           setError(err instanceof Error ? err.message : 'Failed to verify checkout readiness.')
         })
     })
-  }, [openEncryptionKeyModal, validateCheckoutReadiness, store])
+  }, [openEncryptionKeyModal, validateCheckoutReadiness, validateCartAvailability, cartItems, store, orderSizeError])
 
   const handlePoliciesSubmit = async () => {
     setError(null)
+    if (orderSizeError) {
+      setError(orderSizeError)
+      return
+    }
+    if (!await validateCartAvailability(cartItems)) return
     const readiness = await validateCheckoutReadiness(store)
     if (readiness.isReady) {
       setStep('payment')
@@ -609,13 +857,54 @@ function CheckoutPage() {
     })
   }
 
+  const paymentStatus = orderPaymentStatus({
+    detected: detectedPayment,
+    txid,
+    canDetect: !!selectedPaymentUri && isDashScheme(selectedPaymentUri.scheme),
+  })
+  const placeOrderDisabled = isSubmitting || isCheckingAvailability || isCalculatingShipping || Boolean(stockError) || !selectedPaymentUri
+
   const handlePlaceOrder = async () => {
-    if (!user?.identityId || !store || !selectedPaymentUri) return
+    // A quote being recalculated reads as 0 until it settles: never place on it.
+    if (!user?.identityId || !store || !selectedPaymentUri || isSubmitting || isCheckingAvailability || isCalculatingShipping || stockError) return
 
     setIsSubmitting(true)
     setError(null)
 
     try {
+      // Shipping again, fresh: the seller may have limited an item or deleted
+      // a zone since the buyer reviewed it, which re-runs nothing here.
+      if (includeShipping && storeId) {
+        let fresh: ShippingCheck | null
+        try {
+          const [lines, zones] = await Promise.all([
+            cartService.getShippingLines(cartItems),
+            shippingZoneService.getByStore(storeId).catch((zoneError: unknown) => {
+              logger.error('Failed to load shipping zones:', zoneError)
+              return null
+            }),
+          ])
+          fresh = checkShipping(zones, lines, shippingAddress)
+        } catch (readError) {
+          logger.error('Failed to read the cart for shipping:', readError)
+          fresh = null
+        }
+        const verdict = finalShippingCheck(shippingCost, fresh, (cost) => formatPrice(cost, currency))
+        if (verdict.kind !== 'proceed') {
+          if (fresh) setShippingCheck(fresh)
+          if (verdict.kind === 'back') {
+            showShippingBlocker(verdict.message)
+            setStep('details')
+          } else {
+            setError(verdict.message)
+          }
+          return
+        }
+      }
+
+      // Resolves null (and returns the buyer to review) if any line's fulfillment changed.
+      if (!await validateCartAvailability(cartItems)) return
+
       const payload = storeOrderService.buildOrderPayload(
         cartItems,
         includeShipping ? shippingAddress : undefined,
@@ -662,17 +951,28 @@ function CheckoutPage() {
         store.id
       )
 
-      await storeOrderService.createOrder(user.identityId, {
+      // Kept as a recovery record before it is broadcast; refused while an earlier order of this cart may still
+      // land, or once the stored cart no longer holds these lines (another window placed them).
+      // createOrder refuses an own-store order or (v6) an oversized payload before signing.
+      const buyer = user.identityId
+      const result = await sendCheckoutOrder({
+        buyerId: buyer,
         storeId: store.id,
-        sellerId: store.ownerId,
-        encryptedPayload,
-        nonce
+        payment: paymentStatus,
+        hasDigital: digitalCount > 0,
+        txid: payload.txid,
+        replacing: replacingOrder ?? undefined,
+        cartHolds: () => cartService.storedCartHolds(cartItems),
+        clearCart: () => cartService.removeStoreItems(store.id),
+        create: (options) => storeOrderService.createOrder(buyer, {
+          storeId: store.id,
+          sellerId: store.ownerId,
+          encryptedPayload,
+          nonce
+        }, options),
       })
-
-      // Clear cart items for this store
-      cartService.removeStoreItems(store.id)
-
-      setOrderCreated(true)
+      // The checkout open now may be another store's; the cart of the store ordered from was cleared if it was placed.
+      if (currentStoreId.current === store.id) applyOrderResult(result, store.id)
     } catch (err) {
       logger.error('Failed to create order:', err)
       setError(err instanceof Error ? err.message : 'Failed to create order')
@@ -681,31 +981,72 @@ function CheckoutPage() {
     }
   }
 
-  if (isLoading) {
+  // An order still confirming shows straight away; the store and cart behind it may still be loading.
+  if (isLoading && !pendingOrder) {
     return (
-      <div className="min-h-[calc(100vh-40px)] flex">
-        <Sidebar />
-        <div className="flex-1 flex justify-center min-w-0">
-          <main className="w-full max-w-[700px] md:border-x border-gray-200 dark:border-gray-800 flex items-center justify-center">
+      <PageShell mainClassName="flex items-center justify-center">
             <Spinner size="md" />
-          </main>
-        </div>
-        <RightSidebar />
-      </div>
+      </PageShell>
+    )
+  }
+
+  if (pendingOrder && !orderCreated) {
+    const { stalled, error: pendingError } = pendingOrder
+    return (
+      <PageShell mainClassName="flex flex-col items-center justify-center p-8">
+            <ClockIcon className="h-20 w-20 text-yappr-500 mb-4" aria-hidden="true" />
+            <h1 className="text-2xl font-bold mb-2">{stalled ? 'Order not accepted yet' : 'Order sent — confirming…'}</h1>
+            <p role="status" className="text-gray-500 text-center max-w-sm mb-4">
+              {stalled
+                ? 'The network hasn’t accepted your order yet, but it may still go through, so your cart is kept. Check again later, or place it again: only one of the two can ever go through.'
+                : 'Your order went out, but it hasn’t been confirmed yet. Your cart is kept until it is, and the order won’t be sent twice.'}
+            </p>
+            <p className="text-sm text-center max-w-sm mb-6 text-gray-700 dark:text-gray-300">
+              If you’ve already paid, don’t pay again.
+            </p>
+            {pendingError && (
+              <p role="alert" className="text-sm text-center max-w-sm mb-6 text-red-600 dark:text-red-300">{pendingError}</p>
+            )}
+            <div className="flex flex-wrap justify-center gap-4">
+              <Button onClick={() => { checkOrder().catch((checkError) => logger.error(checkError)) }} disabled={isCheckingOrder}>
+                {isCheckingOrder ? 'Checking…' : 'Check again'}
+              </Button>
+              {stalled && (
+                <Button
+                  variant="outline"
+                  disabled={isCheckingOrder}
+                  onClick={() => {
+                    setReplacingOrder(stalled)
+                    setPendingOrder(null)
+                    // The payment the earlier order carried goes with this one too.
+                    if (stalled.txid) setTxid((current) => current || stalled.txid || '')
+                  }}
+                >
+                  Place it again
+                </Button>
+              )}
+              <Button variant="outline" onClick={() => router.push('/orders')}>
+                View Orders
+              </Button>
+            </div>
+      </PageShell>
     )
   }
 
   if (orderCreated) {
     return (
-      <div className="min-h-[calc(100vh-40px)] flex">
-        <Sidebar />
-        <div className="flex-1 flex justify-center min-w-0">
-          <main className="w-full max-w-[700px] md:border-x border-gray-200 dark:border-gray-800 flex flex-col items-center justify-center p-8">
+      <PageShell mainClassName="flex flex-col items-center justify-center p-8">
             <CheckCircleIcon className="h-20 w-20 text-green-500 mb-4" />
             <h1 className="text-2xl font-bold mb-2">Order Placed!</h1>
             <p className="text-gray-500 text-center max-w-sm mb-6">
               Your order has been sent to the seller. They will process it and provide updates.
+              {placedDigital && ' Your digital items will appear under My Orders → Library as soon as the seller delivers them.'}
             </p>
+            {placedPayment && (
+              <p role="status" className="text-sm text-center max-w-sm mb-6 text-gray-700 dark:text-gray-300">
+                {orderPlacedPaymentNote(placedPayment)}
+              </p>
+            )}
             <div className="flex gap-4">
               <Button variant="outline" onClick={() => router.push('/orders')}>
                 View Orders
@@ -714,22 +1055,17 @@ function CheckoutPage() {
                 Continue Shopping
               </Button>
             </div>
-          </main>
-        </div>
-        <RightSidebar />
-      </div>
+      </PageShell>
     )
   }
 
   return (
-    <div className="min-h-[calc(100vh-40px)] flex">
-      <Sidebar />
-
-      <div className="flex-1 flex justify-center min-w-0">
-        <main className="w-full max-w-[700px] md:border-x border-gray-200 dark:border-gray-800">
-          <header className={`sticky top-[32px] sm:top-[40px] z-40 bg-white/80 dark:bg-neutral-900/80 border-b border-gray-200 dark:border-gray-800 ${potatoMode ? '' : 'backdrop-blur-xl'}`}>
+    <>
+    <PageShell>
+          <PageHeader>
             <div className="flex items-center gap-4 p-4">
               <button
+                aria-label="Back"
                 onClick={() => {
                   switch (step) {
                     case 'details':
@@ -771,9 +1107,13 @@ function CheckoutPage() {
                   <div key={s} className="flex items-center flex-1 last:flex-none">
                     <div
                       className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium flex-shrink-0 ${stepClass}`}
+                      aria-current={isCurrent ? 'step' : undefined}
                     >
                       {i + 1}
                     </div>
+                    <span className={`ml-2 text-sm ${isCurrent ? 'font-medium' : 'hidden sm:inline text-gray-500'}`}>
+                      {CHECKOUT_STEP_LABELS[s]}
+                    </span>
                     {i < 2 && (
                       <div
                         className={`flex-1 h-0.5 mx-2 ${
@@ -785,11 +1125,65 @@ function CheckoutPage() {
                 )
               })}
             </div>
-          </header>
+          </PageHeader>
+
+          {stockError && (
+            <div ref={stockErrorRef} role="alert" className="m-4 p-4 border border-red-200 bg-red-50 dark:bg-red-900/20 rounded-lg space-y-3">
+              <p className="font-medium text-red-700 dark:text-red-200">Please review item availability</p>
+              <p className="text-sm text-red-600 dark:text-red-300">{stockError}</p>
+              <p className="text-sm">Your cart and checkout details have been kept. Check availability again without leaving this page.</p>
+              {step === 'payment' && (
+                <p className="text-sm font-medium">
+                  Do not send payment while availability is unresolved. If you have already paid, do not pay again. Keep the payment details below and contact the seller to arrange fulfillment or a refund.
+                </p>
+              )}
+              <Button
+                variant="outline"
+                onClick={() => validateCartAvailability(cartItems)}
+                disabled={isCheckingAvailability || isSubmitting}
+              >
+                {isCheckingAvailability ? 'Checking availability...' : 'Check availability again'}
+              </Button>
+              {step === 'payment' && store && (
+                <Link
+                  href={`/messages?startConversation=${store.ownerId}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block text-sm text-yappr-600 underline"
+                >
+                  Contact seller (opens in a new tab)
+                </Link>
+              )}
+              {step !== 'payment' && (
+                <Button variant="ghost" onClick={() => router.push('/cart')}>Review Cart</Button>
+              )}
+            </div>
+          )}
 
           {error && (
             <div className="m-4 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-300 text-sm">
               {error}
+            </div>
+          )}
+
+          {replacingOrder && (
+            <div role="status" className="m-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-amber-800 dark:text-amber-200 text-sm">
+              This order replaces your earlier one, which hasn’t gone through. Only one of them can. If you’ve already paid, don’t pay again: include your payment’s transaction ID.
+            </div>
+          )}
+
+          {/* Digital delivery notice */}
+          {step === 'details' && !showSavePrompt && digitalCount > 0 && (
+            <div className="px-4 pt-4">
+              <div className="flex items-start gap-2 p-3 bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 rounded-lg text-sm text-sky-800 dark:text-sky-200">
+                <CloudArrowDownIcon className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+                <span>
+                  {digitalOnly
+                    ? 'Everything in this order is digital, so no shipping address is needed. '
+                    : `${digitalCount} digital item${digitalCount === 1 ? ' is' : 's are'} delivered online; only the rest ships. `}
+                  Find them in My Orders → Library once the seller delivers them.
+                </span>
+              </div>
             </div>
           )}
 
@@ -806,7 +1200,8 @@ function CheckoutPage() {
               onSavedAddressSelect={handleSavedAddressSelect}
               onManageSavedAddresses={() => setShowAddressModal(true)}
               includeShipping={includeShipping}
-              onIncludeShippingChange={setIncludeShipping}
+              onIncludeShippingChange={digitalOnly ? undefined : setIncludeShipping}
+              isCalculatingShipping={isCalculatingShipping}
             />
           )}
 
@@ -843,17 +1238,17 @@ function CheckoutPage() {
           )}
 
           {/* Payment Step */}
-          {step === 'payment' && !checkoutReadiness.isReady && (
+          {step === 'payment' && (!checkoutReadiness.isReady || orderSizeError) && (
             <div className="p-4 space-y-4">
               <div className="p-4 border border-yellow-200 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg">
                 <p className="font-medium text-yellow-800 dark:text-yellow-200 mb-2">
                   Cannot proceed to payment yet
                 </p>
                 <p className="text-sm text-yellow-700 dark:text-yellow-300">
-                  {checkoutReadiness.blockerMessage || 'Checkout is blocked due to missing prerequisites.'}
+                  {orderSizeError || checkoutReadiness.blockerMessage || 'Checkout is blocked due to missing prerequisites.'}
                 </p>
               </div>
-              {checkoutReadiness.blocker === 'missing-buyer-key' && (
+              {!orderSizeError && checkoutReadiness.blocker === 'missing-buyer-key' && (
                 <Button onClick={promptForEncryptionKeyThenContinue} className="w-full">
                   Add Encryption Key
                 </Button>
@@ -867,7 +1262,7 @@ function CheckoutPage() {
               </Button>
             </div>
           )}
-          {step === 'payment' && checkoutReadiness.isReady && (
+          {step === 'payment' && checkoutReadiness.isReady && !orderSizeError && (
             <div>
               <PaymentSelector
                 paymentUris={store?.paymentUris || []}
@@ -875,20 +1270,30 @@ function CheckoutPage() {
                 onSelect={setSelectedPaymentUri}
                 txid={txid}
                 onTxidChange={setTxid}
+                txidMaxLength={paymentFieldLimits?.txid}
                 orderTotal={total}
                 orderCurrency={currency}
+                detectedPayment={detectedPayment}
+                onDetectedPaymentChange={setDetectedPayment}
+                onContinue={() => {
+                  // The refund address, review and notes sit between the payment and Place Order.
+                  placeOrderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                  placeOrderRef.current?.focus({ preventScroll: true })
+                }}
               />
 
               <div className="p-4 space-y-4">
                 {/* Refund Address */}
                 <div>
-                  <label className="block text-sm font-medium mb-1">
+                  <label htmlFor="checkout-refund-address" className="block text-sm font-medium mb-1">
                     Refund Address (optional){selectedPaymentUri?.scheme && <span className="text-gray-500 font-normal"> - {selectedPaymentUri.scheme}</span>}
                   </label>
                   <input
+                    id="checkout-refund-address"
                     type="text"
                     value={refundAddress}
                     onChange={(e) => setRefundAddress(e.target.value)}
+                    maxLength={paymentFieldLimits?.refundAddress}
                     placeholder={`Your ${selectedPaymentUri?.scheme || 'crypto'} address for refunds`}
                     className="w-full px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-yappr-500 font-mono text-sm"
                   />
@@ -908,10 +1313,12 @@ function CheckoutPage() {
               <div className="p-4 space-y-4">
                 {/* Notes */}
                 <div>
-                  <label className="block text-sm font-medium mb-1">Order Notes (optional)</label>
+                  <label htmlFor="checkout-order-notes" className="block text-sm font-medium mb-1">Order Notes (optional)</label>
                   <textarea
+                    id="checkout-order-notes"
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
+                    maxLength={paymentFieldLimits?.notes}
                     placeholder="Any special instructions for the seller"
                     rows={2}
                     className="w-full px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-yappr-500 resize-none"
@@ -919,12 +1326,19 @@ function CheckoutPage() {
                 </div>
 
                 <Button
+                  ref={placeOrderRef}
                   className="w-full"
                   onClick={handlePlaceOrder}
-                  disabled={isSubmitting || !selectedPaymentUri}
+                  disabled={placeOrderDisabled}
                 >
                   {isSubmitting ? 'Placing Order...' : 'Place Order'}
                 </Button>
+
+                {selectedPaymentUri && placeOrderNote(paymentStatus) && (
+                  <p data-testid="place-order-payment-note" className="text-xs text-center text-gray-500">
+                    {placeOrderNote(paymentStatus)}
+                  </p>
+                )}
 
                 <p className="text-xs text-center text-gray-500">
                   Your order details will be encrypted and sent securely to the seller.
@@ -932,10 +1346,7 @@ function CheckoutPage() {
               </div>
             </div>
           )}
-        </main>
-      </div>
-
-      <RightSidebar />
+    </PageShell>
 
       {/* Saved Address Management Modal */}
       <SavedAddressModal
@@ -947,7 +1358,7 @@ function CheckoutPage() {
         onDelete={handleDeleteAddressFromModal}
         onSetDefault={handleSetDefaultFromModal}
       />
-    </div>
+    </>
   )
 }
 

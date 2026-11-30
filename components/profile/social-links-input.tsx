@@ -1,8 +1,13 @@
 'use client'
 
+import { LimitedInput } from '@/components/ui/limited-text'
+import { fieldLimits } from '@/lib/field-limits'
+import { textBytes } from '@/lib/text-limits'
+
 import { useState, useEffect } from 'react'
 import { PlusIcon, TrashIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline'
 import { SocialLink } from '@/lib/types'
+import { socialLinkAddProblem, validateSocialHandle } from '@/lib/social-link-validation'
 
 interface SocialLinksInputProps {
   links: SocialLink[]
@@ -15,7 +20,7 @@ interface SocialLinksInputProps {
 }
 
 // Supported social platforms
-const SOCIAL_PLATFORMS = [
+export const SOCIAL_PLATFORMS = [
   { id: 'email', label: 'Email', placeholder: 'email@example.com' },
   { id: 'signal', label: 'Signal', placeholder: 'phone or username' },
   { id: 'twitter', label: 'Twitter/X', placeholder: '@username' },
@@ -33,73 +38,14 @@ const SOCIAL_PLATFORMS = [
 
 type SocialPlatform = typeof SOCIAL_PLATFORMS[number]['id']
 
-function getPlatformLabel(platformId: string): string {
+export function getPlatformLabel(platformId: string): string {
   const platform = SOCIAL_PLATFORMS.find(p => p.id === platformId)
   return platform?.label || platformId
 }
 
-function getPlatformPlaceholder(platformId: string): string {
+export function getPlatformPlaceholder(platformId: string): string {
   const platform = SOCIAL_PLATFORMS.find(p => p.id === platformId)
   return platform?.placeholder || 'handle'
-}
-
-function validateHandle(platform: string, handle: string): string | null {
-  const trimmed = handle.trim()
-
-  switch (platform) {
-    case 'twitter':
-    case 'github':
-    case 'twitch':
-    case 'instagram':
-    case 'telegram':
-      if (!/^@?[\w]+$/.test(trimmed)) {
-        return 'Only letters, numbers, and underscores allowed'
-      }
-      break
-    case 'youtube':
-      if (!/^@?[\w.-]+$/.test(trimmed)) {
-        return 'Invalid YouTube handle'
-      }
-      break
-    case 'linkedin':
-      if (!/^[\w-]+$/.test(trimmed)) {
-        return 'Only letters, numbers, and hyphens allowed'
-      }
-      break
-    case 'email':
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-        return 'Invalid email address'
-      }
-      break
-    case 'mastodon':
-      if (!/^@?[\w]+@[a-zA-Z0-9.-]+$/.test(trimmed)) {
-        return 'Use format @user@instance.social'
-      }
-      break
-    case 'discord':
-      if (!/^[\w.]+(?:#\d{4})?$/.test(trimmed)) {
-        return 'Invalid Discord username (e.g., username or username#1234)'
-      }
-      break
-    case 'nostr':
-      if (!/^npub1[a-z0-9]{58}$/.test(trimmed)) {
-        return 'Invalid npub format'
-      }
-      break
-    case 'other':
-      if (/^https?:\/\//i.test(trimmed)) {
-        try {
-          const url = new URL(trimmed)
-          if (!['http:', 'https:'].includes(url.protocol)) {
-            return 'Only http/https URLs allowed'
-          }
-        } catch {
-          return 'Invalid URL'
-        }
-      }
-      break
-  }
-  return null
 }
 
 export function SocialLinksInput({
@@ -125,6 +71,8 @@ export function SocialLinksInput({
   }
 
   const [selectedPlatform, setSelectedPlatform] = useState<SocialPlatform>(getDefaultPlatform())
+  const linkLimits = fieldLimits('social', 'yapprProfile', 'socialLinks[]')
+  const prefix = `${selectedPlatform}:`
   const [handle, setHandle] = useState('')
   const [error, setError] = useState<string | null>(null)
 
@@ -151,13 +99,20 @@ export function SocialLinksInput({
       return
     }
 
-    const validationError = validateHandle(selectedPlatform, handle)
+    const validationError = validateSocialHandle(selectedPlatform, handle)
     if (validationError) {
       setError(validationError)
       return
     }
 
-    onChange([...links, { platform: selectedPlatform, handle: handle.trim() }])
+    const link = { platform: selectedPlatform, handle: handle.trim() }
+    const addProblem = socialLinkAddProblem(links, link, getPlatformLabel(selectedPlatform))
+    if (addProblem) {
+      setError(addProblem)
+      return
+    }
+
+    onChange([...links, link])
     setHandle('')
     setError(null)
   }
@@ -228,7 +183,7 @@ export function SocialLinksInput({
               </option>
             ))}
           </select>
-          <input
+          <LimitedInput limits={{ maxLength: (linkLimits.maxLength ?? 256) - [...prefix].length, maxBytes: (linkLimits.maxBytes ?? 256) - textBytes(prefix) }}
             type="text"
             value={handle}
             onChange={(e) => {
@@ -238,7 +193,7 @@ export function SocialLinksInput({
             onKeyPress={handleKeyPress}
             disabled={disabled}
             placeholder={getPlatformPlaceholder(selectedPlatform)}
-            className="flex-1 px-3 py-2 text-sm border rounded-lg bg-white dark:bg-gray-900
+            className="min-w-0 flex-1 px-3 py-2 text-sm border rounded-lg bg-white dark:bg-gray-900
                        border-gray-300 dark:border-gray-600
                        focus:ring-2 focus:ring-blue-500 focus:border-transparent
                        disabled:opacity-50 disabled:cursor-not-allowed"

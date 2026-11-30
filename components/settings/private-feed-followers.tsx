@@ -9,16 +9,15 @@ import { UserAvatar } from '@/components/ui/avatar-image'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   UserGroupIcon,
-  LockClosedIcon,
   MagnifyingGlassIcon,
   ExclamationTriangleIcon,
 } from '@heroicons/react/24/outline'
 import { Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import Link from 'next/link'
-import { TREE_CAPACITY } from '@/lib/services'
 import { usePrivateFeedRefreshStore } from '@/lib/stores/private-feed-refresh-store'
-import { resolveUserDetails, type UserDetails } from '@/lib/utils/resolve-user-details'
+import { resolveUserDetailsBatch, type UserDetails } from '@/lib/utils/resolve-user-details'
+import { withoutRevokedGrants } from '@/lib/utils/revoked-grants'
 
 interface PrivateFollower extends UserDetails {
   grantedAt: Date
@@ -42,7 +41,9 @@ export function PrivateFeedFollowers() {
   const [revokingId, setRevokingId] = useState<string | null>(null)
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null)
   const [hasPrivateFeed, setHasPrivateFeed] = useState(false)
+  const [treeCapacity, setTreeCapacity] = useState(0)
   const refreshKey = usePrivateFeedRefreshStore((s) => s.refreshKey)
+  const markGrantRevoked = usePrivateFeedRefreshStore((s) => s.markGrantRevoked)
 
   const loadFollowers = useCallback(async () => {
     if (!user?.identityId) {
@@ -54,17 +55,20 @@ export function PrivateFeedFollowers() {
       setIsLoading(true)
       const { privateFeedService } = await import('@/lib/services')
 
-      // Check if user has private feed enabled
-      const hasFeed = await privateFeedService.hasPrivateFeed(user.identityId)
-      setHasPrivateFeed(hasFeed)
+      // The current feed and its followers
+      const overview = await privateFeedService.getOverview(user.identityId)
+      setHasPrivateFeed(overview !== null)
 
-      if (!hasFeed) {
+      if (!overview) {
         setFollowers([])
         return
       }
+      setTreeCapacity(overview.feed.treeCapacity)
 
-      // Get all private followers
-      const grants = await privateFeedService.getPrivateFollowers(user.identityId)
+      const grants = withoutRevokedGrants(
+        overview.followers,
+        usePrivateFeedRefreshStore.getState().revokedGrantsFor(user.identityId)
+      )
 
       if (grants.length === 0) {
         setFollowers([])
@@ -72,16 +76,15 @@ export function PrivateFeedFollowers() {
       }
 
       // Resolve usernames and profiles for followers
-      const followersWithDetails = await Promise.all(
-        grants.map(async (grant) => {
-          const details = await resolveUserDetails(grant.recipientId)
+      const users = await resolveUserDetailsBatch(grants.map(item => item.recipientId))
+      const followersWithDetails = grants.map((grant) => {
+          const details = users.get(grant.recipientId) ?? { id: grant.recipientId, displayName: `User ${grant.recipientId.slice(-6)}`, hasDpns: false }
           return {
             ...details,
             grantedAt: new Date(grant.grantedAt),
             leafIndex: grant.leafIndex,
           }
         })
-      )
 
       // Sort by granted date (newest first)
       followersWithDetails.sort((a, b) => b.grantedAt.getTime() - a.grantedAt.getTime())
@@ -148,9 +151,18 @@ export function PrivateFeedFollowers() {
         toast.success(
           `Revoked access for ${follower.username ? `@${follower.username}` : follower.displayName}`
         )
+        // The follower is cryptographically revoked even if their grant still
+        // reads back for a moment: hide it in every card, and refresh the stats
+        // and dashboard, since the revocation advanced the key generation.
+        markGrantRevoked(user.identityId, follower.id, follower.grantedAt.getTime())
       } else {
+        if (result.errorCode === 'MOVE_IN_PROGRESS' || result.errorCode === 'GENERATIONS_USED' || result.errorCode === 'KEY_CHANGED') {
+          toast.error(result.error ?? 'Could not remove this follower')
+          setRevokingId(null)
+          return
+        }
         // Check if this is a sync required error
-        if (result.error?.startsWith('SYNC_REQUIRED:')) {
+        if (result.errorCode === 'SYNC_REQUIRED') {
           const { useEncryptionKeyModal } = await import('@/hooks/use-encryption-key-modal')
           useEncryptionKeyModal.getState().open('sync_state', () => {
             toast('Please try revoking again now that your keys are synced')
@@ -202,27 +214,8 @@ export function PrivateFeedFollowers() {
     )
   }
 
-  if (!hasPrivateFeed) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <UserGroupIcon className="h-5 w-5" />
-            Private Followers
-          </CardTitle>
-          <CardDescription>Manage who can access your private posts</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="bg-gray-50 dark:bg-gray-900 p-4 rounded-lg text-center">
-            <LockClosedIcon className="h-8 w-8 mx-auto text-gray-400 mb-2" />
-            <p className="text-gray-500 text-sm">
-              Enable your private feed to manage followers
-            </p>
-          </div>
-        </CardContent>
-      </Card>
-    )
-  }
+  // Nothing to manage until the private feed is on; its own card says how to turn it on.
+  if (!hasPrivateFeed) return null
 
   return (
     <Card>
@@ -231,7 +224,7 @@ export function PrivateFeedFollowers() {
           <UserGroupIcon className="h-5 w-5" />
           Private Followers
           <span className="ml-auto text-sm font-normal text-gray-500">
-            {followers.length}/{TREE_CAPACITY}
+            {followers.length}/{treeCapacity.toLocaleString()}
           </span>
         </CardTitle>
         <CardDescription>Manage who can access your private posts</CardDescription>
@@ -333,8 +326,9 @@ export function PrivateFeedFollowers() {
         {followers.length > 0 && (
           <div className="pt-4 border-t text-xs text-gray-500">
             <p>
-              Revoking access will prevent the user from seeing your future private posts. They
-              will still be able to see posts from when they had access.
+              Revoking access will prevent the user from seeing your future private posts and
+              replies. Posts from when they had access stay readable only on devices where they
+              already unlocked them.
             </p>
           </div>
         )}

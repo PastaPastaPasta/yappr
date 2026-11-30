@@ -1,9 +1,11 @@
 import { logger } from '@/lib/logger';
-import { BaseDocumentService, QueryOptions } from './document-service'
-import { stateTransitionService } from './state-transition-service'
-import { identifierStringToDocumentBytes, identifierToBase58, normalizeSDKResponse, toUint8Array } from './sdk-helpers'
+import { BaseDocumentService } from './document-service'
+import { stateTransitionService, type StateTransitionResult } from './state-transition-service'
+import { identifierStringToDocumentBytes, identifierToBase58, normalizeSDKResponse, normalizeBytes, RequestDeduplicator } from './sdk-helpers'
 import { getEvoSdk } from './evo-sdk-service'
 import { DOCUMENT_TYPES } from '../constants'
+import { blockFollowsAreTyped, blocksContractId, privateFeedClientSupported } from '../contract-topology'
+import { decodeBlockFollowIds, encodeBlockFollowIds } from '../typed-array-codecs'
 import { BloomFilter, BLOOM_FILTER_VERSION } from '../bloom-filter'
 import { BlockDocument, BlockFollowData } from '../types'
 import {
@@ -11,9 +13,10 @@ import {
   initializeBlockCache,
   addOwnBlock,
   removeOwnBlock,
-  isInOwnBlocks,
+  getOwnBlocksFromCache,
+  getRecordedOwnBlocks,
+  setOwnBlocks,
   getConfirmedBlock,
-  addConfirmedBlock,
   addConfirmedBlocksBatch,
   getMergedBloomFilter,
   setMergedBloomFilter,
@@ -21,10 +24,53 @@ import {
   setBlockFollows,
   invalidateBlockCache
 } from '../caches/block-cache'
-import bs58 from 'bs58'
 
 // Max users whose blocks can be followed (100 * 32 bytes = 3200 bytes)
 const MAX_BLOCK_FOLLOWS = 100
+
+/** A followed blocker's block on a target, as found by an inherited-block query. */
+interface InheritedBlock {
+  blockedBy: string
+  message?: string
+}
+
+/** A bloom filter holding exactly `ids`. */
+export function buildBloomFilter(ids: Iterable<string>): BloomFilter {
+  const filter = new BloomFilter()
+  for (const id of new Set(ids)) filter.add(id)
+  return filter
+}
+
+/** Whether a blocked target is blocked by the viewer's own block or only by a followed list. */
+export type BlockSource = 'own' | 'inherited'
+
+/** Why a target is blocked for a viewer; own and inherited can both hold. */
+export interface BlockProvenance {
+  isBlocked: boolean
+  /** The viewer's own block document exists. */
+  isOwnBlock: boolean
+  /** A followed blocker whose list blocks the target, if any. */
+  inheritedFrom: string | null
+}
+
+/** What a block write answers on a deployment without its blocks contract. */
+const BLOCKS_UNAVAILABLE = 'Blocking isn\'t available yet.'
+
+/** What `blockUser` and `unblockUser` answer. */
+export interface BlockWriteResult extends StateTransitionResult {
+  /** `blockUser`: the target's private feed access was revoked too. */
+  autoRevoked?: boolean
+  /**
+   * The write stopped before sending anything because reading the viewer's
+   * block on the target failed: nothing changed, and it may be tried again.
+   */
+  lookupFailed?: true
+}
+
+/** A block write that sent nothing: its lookup of the block failed, which proves neither "blocked" nor "not blocked". */
+function lookupFailure(error: unknown): BlockWriteResult {
+  return { success: false, error: error instanceof Error ? error.message : 'Failed to read the block', lookupFailed: true }
+}
 
 /**
  * Block Service - Manages enhanced blocking with bloom filters and block following.
@@ -36,8 +82,47 @@ const MAX_BLOCK_FOLLOWS = 100
  * - SessionStorage caching for page load optimization
  */
 class BlockService extends BaseDocumentService<BlockDocument> {
+  private ownBlocksInFlight = new RequestDeduplicator<string, string[]>(0)
+  private ownBlockVersions = new Map<string, number>()
+
+  private updateOwnBlock(userId: string, targetId: string, blocked: boolean): void {
+    this.ownBlockVersions.set(userId, (this.ownBlockVersions.get(userId) ?? 0) + 1)
+    if (blocked) addOwnBlock(userId, targetId)
+    else removeOwnBlock(userId, targetId)
+  }
+
+  /** Share the complete owner list across auth, cards and feed enrichment. */
+  private async getOwnBlockedIds(userId: string): Promise<string[]> {
+    if (!this.available) return []
+    const cached = getOwnBlocksFromCache(userId)
+    if (cached !== null) return cached
+
+    return this.ownBlocksInFlight.dedupe(userId, async () => {
+      for (;;) {
+        const version = this.ownBlockVersions.get(userId)
+        // Every page of the ownerAndBlocked index; never a capped page.
+        const blockedIds = (await this.getUserBlocks(userId)).map(block => block.blockedId)
+        // A local block/unblock completed while this snapshot was loading.
+        // Read again so an older result cannot undo that mutation.
+        if (version !== this.ownBlockVersions.get(userId)) continue
+        setOwnBlocks(userId, blockedIds)
+        return blockedIds
+      }
+    })
+  }
+
   constructor() {
-    super(DOCUMENT_TYPES.BLOCK)
+    // v13 keeps block, blockFilter and blockFollow in the blocks contract.
+    super(DOCUMENT_TYPES.BLOCK, blocksContractId() ?? '')
+  }
+
+  /**
+   * False on v13 when the deployment names no blocks contract: nothing is
+   * read (nobody is blocked) and every write refuses, instead of querying a
+   * contract that is not there.
+   */
+  private get available(): boolean {
+    return this.contractId !== ''
   }
 
   /**
@@ -77,13 +162,19 @@ class BlockService extends BaseDocumentService<BlockDocument> {
     blockerId: string,
     targetUserId: string,
     message?: string
-  ): Promise<{ success: boolean; error?: string; autoRevoked?: boolean }> {
+  ): Promise<BlockWriteResult> {
+    if (!this.available) return { success: false, error: BLOCKS_UNAVAILABLE }
     try {
       if (blockerId === targetUserId) {
         return { success: false, error: 'Cannot block yourself' }
       }
 
-      const existing = await this.getBlock(targetUserId, blockerId)
+      let existing: BlockDocument | null
+      try {
+        existing = await this.getBlock(targetUserId, blockerId, { throwOnError: true })
+      } catch (error) {
+        return lookupFailure(error)
+      }
       if (existing) {
         return { success: true }
       }
@@ -103,7 +194,7 @@ class BlockService extends BaseDocumentService<BlockDocument> {
       )
 
       if (result.success) {
-        addOwnBlock(blockerId, targetUserId)
+        this.updateOwnBlock(blockerId, targetUserId, true)
         await this.addToBloomFilter(blockerId, targetUserId)
 
         // Auto-revoke private feed access if target is a private follower (PRD §8.1)
@@ -135,27 +226,22 @@ class BlockService extends BaseDocumentService<BlockDocument> {
   ): Promise<boolean> {
     try {
       // Dynamically import to avoid circular dependencies
-      const { privateFeedService, privateFeedKeyStore } = await import('./index')
+      if (!privateFeedClientSupported()) return false
+      const { privateFeedService } = await import('./index')
+      const { fetchGrantsTo } = await import('./private-feed-reads')
 
-      // Check if blocker has private feed enabled locally
-      if (!privateFeedKeyStore.hasFeedSeed()) {
+      // Anyone holding a grant from the blocker: a member of the current feed, or one still to be moved after a renewal.
+      if ((await fetchGrantsTo(blockerId, targetUserId)).length === 0) {
         return false
       }
 
-      // Check if target is a private follower by looking for their grant
-      const followers = await privateFeedService.getPrivateFollowers(blockerId)
-      const isPrivateFollower = followers.some(f => f.recipientId === targetUserId)
-
-      if (!isPrivateFollower) {
-        return false
-      }
-
-      // Revoke their access
-      logger.info(`Auto-revoking private feed access for blocked user: ${targetUserId}`)
-      const revokeResult = await privateFeedService.revokeFollower(blockerId, targetUserId)
+      // Revoke their access; the owner's keys must be on this device (or the session's encryption key recovers them).
+      logger.debug(`Auto-revoking private feed access for blocked user: ${targetUserId}`)
+      const { getEncryptionKeyBytes } = await import('@/lib/secure-storage')
+      const revokeResult = await privateFeedService.revokeFollower(blockerId, targetUserId, getEncryptionKeyBytes(blockerId) ?? undefined)
 
       if (revokeResult.success) {
-        logger.info(`Successfully auto-revoked private feed access for: ${targetUserId}`)
+        logger.debug(`Successfully auto-revoked private feed access for: ${targetUserId}`)
         return true
       } else {
         // Log the error but don't fail the block operation
@@ -175,11 +261,19 @@ class BlockService extends BaseDocumentService<BlockDocument> {
   async unblockUser(
     blockerId: string,
     targetUserId: string
-  ): Promise<{ success: boolean; error?: string }> {
+  ): Promise<BlockWriteResult> {
+    if (!this.available) return { success: false, error: BLOCKS_UNAVAILABLE }
     try {
-      const block = await this.getBlock(targetUserId, blockerId)
+      let block: BlockDocument | null
+      try {
+        block = await this.getBlock(targetUserId, blockerId, { throwOnError: true })
+      } catch (error) {
+        // Never "no block": that would report an unblock and drop the block from the cache while it stands.
+        return lookupFailure(error)
+      }
+      // Proved absent by a read that succeeded: nothing to delete.
       if (!block) {
-        removeOwnBlock(blockerId, targetUserId)
+        this.updateOwnBlock(blockerId, targetUserId, false)
         return { success: true }
       }
 
@@ -191,8 +285,9 @@ class BlockService extends BaseDocumentService<BlockDocument> {
       )
 
       if (result.success) {
-        removeOwnBlock(blockerId, targetUserId)
-        // Note: Bloom filter is add-only. False positives may occur until rebuilt.
+        this.updateOwnBlock(blockerId, targetUserId, false)
+        // A bloom filter cannot drop one item: rebuild it from the blocks left.
+        await this.rebuildBloomFilter(blockerId, targetUserId)
       }
 
       return result
@@ -206,9 +301,12 @@ class BlockService extends BaseDocumentService<BlockDocument> {
   }
 
   /**
-   * Get a specific block document.
+   * Get a specific block document. A failed read answers null (no block)
+   * unless `throwOnError` is set: block and unblock set it, so a failure is
+   * never taken for "no block".
    */
-  async getBlock(targetUserId: string, blockerId: string): Promise<BlockDocument | null> {
+  async getBlock(targetUserId: string, blockerId: string, options: { throwOnError?: boolean } = {}): Promise<BlockDocument | null> {
+    if (!this.available) return null
     try {
       const result = await this.query({
         where: [
@@ -220,25 +318,23 @@ class BlockService extends BaseDocumentService<BlockDocument> {
       return result.documents[0] || null
     } catch (error) {
       logger.error('Error getting block:', error)
+      if (options.throwOnError) throw error
       return null
     }
   }
 
   /**
-   * Get all blocks by a user.
+   * Every block a user made, read to the end on the ownerAndBlocked index
+   * (`$ownerId ==`, ordered by blockedId). Rejects when the read fails, so a
+   * failure never passes for "no blocks".
    */
-  async getUserBlocks(userId: string, options: QueryOptions = {}): Promise<BlockDocument[]> {
-    try {
-      const result = await this.query({
-        where: [['$ownerId', '==', userId]],
-        limit: 100,
-        ...options
-      })
-      return result.documents
-    } catch (error) {
-      logger.error('Error getting user blocks:', error)
-      return []
-    }
+  async getUserBlocks(userId: string): Promise<BlockDocument[]> {
+    if (!this.available) return []
+    const { documents } = await this.queryAll({
+      where: [['$ownerId', '==', userId]],
+      orderBy: [['$ownerId', 'asc'], ['blockedId', 'asc']],
+    })
+    return documents
   }
 
   // ============================================================
@@ -249,6 +345,7 @@ class BlockService extends BaseDocumentService<BlockDocument> {
    * Get the bloom filter for a user.
    */
   async getBloomFilter(userId: string): Promise<{ filter: BloomFilter; documentId: string; revision: number } | null> {
+    if (!this.available) return null
     try {
       const sdk = await getEvoSdk()
       const response = await sdk.documents.query({
@@ -263,7 +360,7 @@ class BlockService extends BaseDocumentService<BlockDocument> {
 
       const doc = documents[0]
       const data = (doc.data || doc) as Record<string, unknown>
-      const bytes = toUint8Array(data.filterData)
+      const bytes = normalizeBytes(data.filterData)
       if (!bytes) {
         logger.error('Unknown filterData format:', typeof data.filterData)
         return null
@@ -290,7 +387,7 @@ class BlockService extends BaseDocumentService<BlockDocument> {
    */
   async getBloomFiltersBatch(userIds: string[]): Promise<Map<string, BloomFilter>> {
     const result = new Map<string, BloomFilter>()
-    if (userIds.length === 0) return result
+    if (userIds.length === 0 || !this.available) return result
 
     try {
       const sdk = await getEvoSdk()
@@ -307,7 +404,7 @@ class BlockService extends BaseDocumentService<BlockDocument> {
       for (const doc of documents) {
         const data = (doc.data || doc) as Record<string, unknown>
         const ownerId = (doc.$ownerId || doc.ownerId) as string
-        const bytes = toUint8Array(data.filterData)
+        const bytes = normalizeBytes(data.filterData)
         if (!bytes) continue
 
         result.set(ownerId, new BloomFilter(bytes, (data.itemCount as number) || 0))
@@ -320,48 +417,71 @@ class BlockService extends BaseDocumentService<BlockDocument> {
   }
 
   /**
+   * Write `filter` as the user's blockFilter: an update of `existing`, or the
+   * first one. An empty filter is still a full-size byte array (filterData
+   * has minItems 1), so a user with no blocks left keeps a filter that
+   * matches nobody.
+   */
+  private async writeBloomFilter(
+    userId: string,
+    filter: BloomFilter,
+    existing: { documentId: string; revision: number } | null
+  ): Promise<void> {
+    const data = {
+      filterData: filter.serialize(),
+      itemCount: filter.itemCount,
+      version: BLOOM_FILTER_VERSION
+    }
+    const result = existing
+      ? await stateTransitionService.updateDocument(
+        this.contractId,
+        DOCUMENT_TYPES.BLOCK_FILTER,
+        existing.documentId,
+        userId,
+        data,
+        existing.revision
+      )
+      : await stateTransitionService.createDocument(this.contractId, DOCUMENT_TYPES.BLOCK_FILTER, userId, data)
+    if (!result.success) throw new Error(result.error || 'blockFilter write failed')
+  }
+
+  /**
    * Add a blocked user ID to the bloom filter.
    * Creates the filter document if it doesn't exist.
    */
   async addToBloomFilter(userId: string, blockedId: string): Promise<void> {
     try {
       const existing = await this.getBloomFilter(userId)
-
-      if (existing) {
-        // Add to existing filter
-        existing.filter.add(blockedId)
-
-        await stateTransitionService.updateDocument(
-          this.contractId,
-          DOCUMENT_TYPES.BLOCK_FILTER,
-          existing.documentId,
-          userId,
-          {
-            filterData: existing.filter.serialize(),
-            itemCount: existing.filter.itemCount,
-            version: BLOOM_FILTER_VERSION
-          },
-          existing.revision
-        )
-      } else {
-        // Create new filter
-        const filter = new BloomFilter()
-        filter.add(blockedId)
-
-        await stateTransitionService.createDocument(
-          this.contractId,
-          DOCUMENT_TYPES.BLOCK_FILTER,
-          userId,
-          {
-            filterData: filter.serialize(),
-            itemCount: filter.itemCount,
-            version: BLOOM_FILTER_VERSION
-          }
-        )
-      }
+      const filter = existing?.filter ?? new BloomFilter()
+      filter.add(blockedId)
+      await this.writeBloomFilter(userId, filter, existing)
     } catch (error) {
       logger.error('Error adding to bloom filter:', error)
       // Non-fatal - block still succeeded
+    }
+  }
+
+  /**
+   * Rebuild the user's bloom filter from their remaining blocks, after
+   * `unblockedId` was unblocked: followers who inherit this user's blocks
+   * pre-screen against it, so a stale bit keeps flagging the unblocked user.
+   * The just-deleted block is left out even if a read still returns it.
+   */
+  async rebuildBloomFilter(userId: string, unblockedId: string): Promise<void> {
+    try {
+      const existing = await this.getBloomFilter(userId)
+      // No filter means nothing stale to correct.
+      if (!existing) return
+      // A fresh read: this tab's cached list misses blocks made elsewhere, and
+      // a filter that misses a block hides nothing (a miss is a definite "not
+      // blocked"). Every block this tab recorded is added too, complete list
+      // or not, for those it broadcast that the read may not show yet.
+      const fresh = (await this.getUserBlocks(userId)).map(block => block.blockedId)
+      const remaining = [...fresh, ...getRecordedOwnBlocks(userId)].filter(id => id && id !== unblockedId)
+      await this.writeBloomFilter(userId, buildBloomFilter(remaining), existing)
+    } catch (error) {
+      logger.error('Error rebuilding bloom filter:', error)
+      // Non-fatal - the unblock still succeeded; the filter only pre-screens
     }
   }
 
@@ -369,62 +489,66 @@ class BlockService extends BaseDocumentService<BlockDocument> {
   // BLOCK FOLLOW MANAGEMENT
   // ============================================================
 
+  // In-flight dedup: on a cold session, auth initialization and feed
+  // enrichment all request the block follow document concurrently —
+  // share one query instead of firing identical ones.
+  private blockFollowInFlight = new Map<string, Promise<BlockFollowData | null>>()
+
   /**
    * Get the block follow document for a user.
+   * Concurrent calls for the same user share a single query.
    */
-  async getBlockFollow(userId: string): Promise<BlockFollowData | null> {
-    try {
-      const sdk = await getEvoSdk()
-      const response = await sdk.documents.query({
-        dataContractId: this.contractId,
-        documentTypeName: DOCUMENT_TYPES.BLOCK_FOLLOW,
-        where: [['$ownerId', '==', userId]],
-        limit: 1
-      })
+  getBlockFollow(userId: string): Promise<BlockFollowData | null> {
+    const existing = this.blockFollowInFlight.get(userId)
+    if (existing) return existing
 
-      const documents = normalizeSDKResponse(response)
-      if (documents.length === 0) return null
+    const promise = this.fetchBlockFollow(userId).finally(() => {
+      this.blockFollowInFlight.delete(userId)
+    })
+    this.blockFollowInFlight.set(userId, promise)
+    return promise
+  }
 
-      const doc = documents[0]
-      const data = (doc.data || doc) as Record<string, unknown>
-      const followedUserIds = this.decodeUserIdArray(data.followedBlockers)
+  /**
+   * Query the block follow document. Returns null only when the document
+   * genuinely doesn't exist; query failures throw so callers don't
+   * mistake a transient error for "no document".
+   */
+  private async fetchBlockFollow(userId: string): Promise<BlockFollowData | null> {
+    if (!this.available) return null
+    const sdk = await getEvoSdk()
+    const response = await sdk.documents.query({
+      dataContractId: this.contractId,
+      documentTypeName: DOCUMENT_TYPES.BLOCK_FOLLOW,
+      where: [['$ownerId', '==', userId]],
+      limit: 1
+    })
 
-      return {
-        $id: (doc.$id || doc.id) as string,
-        $ownerId: (doc.$ownerId || doc.ownerId) as string,
-        $revision: (doc.$revision || doc.revision) as number | undefined,
-        followedUserIds
-      }
-    } catch (error) {
-      logger.error('Error getting block follow:', error)
-      return null
+    const documents = normalizeSDKResponse(response)
+    if (documents.length === 0) return null
+
+    const doc = documents[0]
+    const data = (doc.data || doc) as Record<string, unknown>
+    const followedUserIds = this.decodeUserIdArray(data.followedBlockers)
+
+    return {
+      $id: (doc.$id || doc.id) as string,
+      $ownerId: (doc.$ownerId || doc.ownerId) as string,
+      $revision: (doc.$revision || doc.revision) as number | undefined,
+      followedUserIds
     }
   }
 
   /**
-   * Decode a byte array into an array of base58 user IDs.
-   * Each user ID is 32 bytes.
+   * The followed blockers as stored: v9 keeps a typed list of identifiers,
+   * v2 one byte array of 32-byte ids laid end to end. Reads accept both.
    */
   private decodeUserIdArray(data: unknown): string[] {
-    const bytes = toUint8Array(data)
-    if (!bytes) return []
-
-    const userIds: string[] = []
-    for (let i = 0; i + 32 <= bytes.length; i += 32) {
-      userIds.push(bs58.encode(bytes.slice(i, i + 32)))
-    }
-    return userIds
+    return decodeBlockFollowIds(data)
   }
 
-  /**
-   * Encode an array of base58 user IDs into a byte array.
-   */
-  private encodeUserIdArray(userIds: string[]): Uint8Array {
-    const result = new Uint8Array(userIds.length * 32)
-    for (let index = 0; index < userIds.length; index++) {
-      result.set(identifierStringToDocumentBytes(userIds[index]), index * 32)
-    }
-    return result
+  private encodeUserIdArray(userIds: string[]): Uint8Array | Uint8Array[] {
+    return encodeBlockFollowIds(userIds, blockFollowsAreTyped())
   }
 
   /**
@@ -434,6 +558,7 @@ class BlockService extends BaseDocumentService<BlockDocument> {
     userId: string,
     targetUserId: string
   ): Promise<{ success: boolean; error?: string }> {
+    if (!this.available) return { success: false, error: BLOCKS_UNAVAILABLE }
     try {
       if (userId === targetUserId) {
         return { success: false, error: 'Cannot follow your own blocks' }
@@ -561,18 +686,29 @@ class BlockService extends BaseDocumentService<BlockDocument> {
    * Get list of users whose blocks are being followed.
    */
   async getBlockFollows(userId: string): Promise<string[]> {
-    // Check cache first
+    return this.readBlockFollows(userId).catch((error: unknown) => {
+      logger.error('Error getting block follows:', error)
+      return []
+    })
+  }
+
+  /** As getBlockFollows(), but a failed read rejects: block decisions must not read it as no followed lists. */
+  private async readBlockFollows(userId: string): Promise<string[]> {
+    if (!this.available) return []
+    // Check cache first — null means "never cached", while an empty
+    // array is a valid cached result (the common case) and must not
+    // trigger a refetch.
     const cached = getBlockFollowsFromCache(userId)
-    if (cached.length > 0) {
+    if (cached !== null) {
       return cached
     }
 
     const data = await this.getBlockFollow(userId)
-    if (data) {
-      setBlockFollows(userId, data.followedUserIds)
-      return data.followedUserIds
-    }
-    return []
+    const followedUserIds = data?.followedUserIds ?? []
+    // Cache the result even when empty — only a confirmed answer
+    // reaches here, since query failures throw
+    setBlockFollows(userId, followedUserIds)
+    return followedUserIds
   }
 
   // ============================================================
@@ -585,82 +721,83 @@ class BlockService extends BaseDocumentService<BlockDocument> {
   async isBlocked(targetUserId: string, viewerId: string): Promise<boolean> {
     if (!viewerId || !targetUserId) return false
 
-    // Fast path: check sessionStorage caches first
-    if (isInOwnBlocks(viewerId, targetUserId)) {
-      return true
-    }
-
-    const confirmed = getConfirmedBlock(viewerId, targetUserId)
-    if (confirmed !== undefined) {
-      return confirmed.isBlocked
-    }
-
-    // Check merged bloom filter for quick negative
-    const mergedFilter = getMergedBloomFilter(viewerId)
-    if (mergedFilter && !mergedFilter.mightContain(targetUserId)) {
-      return false
-    }
-
-    // Bloom filter positive or no filter - verify against platform
-    const ownBlock = await this.getBlock(targetUserId, viewerId)
-    if (ownBlock) {
-      addConfirmedBlock(viewerId, targetUserId, viewerId, true, ownBlock.message)
-      return true
-    }
-
-    // Check inherited blocks from followed users
-    const followedBlockers = await this.getBlockFollows(viewerId)
-    if (followedBlockers.length > 0) {
-      const inheritedBlock = await this.checkInheritedBlocks(targetUserId, followedBlockers)
-      if (inheritedBlock) {
-        addConfirmedBlock(viewerId, targetUserId, inheritedBlock.blockedBy, true, inheritedBlock.message)
-        return true
-      }
-    }
-
-    addConfirmedBlock(viewerId, targetUserId, '', false)
-    return false
+    const blocked = (await this.checkBlockedBatch(viewerId, [targetUserId])).get(targetUserId)
+    // Left out of the batch: a followed list could not be read.
+    if (blocked === undefined) throw new Error('Block status could not be read')
+    return blocked
   }
 
   /**
-   * Check if target is blocked by any of the followed blockers.
-   * Note: Must query each blocker individually since the index only supports
-   * queries on ($ownerId, blockedId) with equality on both.
+   * Why the viewer sees `targetUserId` as blocked: their own block document,
+   * a followed block list, or both. Unlike isBlocked(), this always checks
+   * both sources, so callers can offer the right remedy (delete the own block
+   * vs. manage followed block lists). A failed own-list read rejects, and so
+   * does "not blocked" when a followed list could not be read: that is unknown.
    */
-  private async checkInheritedBlocks(
-    targetUserId: string,
-    followedBlockers: string[]
-  ): Promise<{ blockedBy: string; message?: string } | null> {
-    if (followedBlockers.length === 0) return null
-
-    try {
-      // Query each blocker individually in parallel
-      const queries = followedBlockers.map(async (blockerId) => {
-        try {
-          const block = await this.getBlock(targetUserId, blockerId)
-          if (block) {
-            return {
-              blockedBy: blockerId,
-              message: block.message
-            }
-          }
-        } catch (err) {
-          logger.error(`Error checking block from ${blockerId}:`, err)
-        }
-        return null
-      })
-
-      const results = await Promise.all(queries)
-
-      // Return first found block
-      for (const result of results) {
-        if (result) return result
-      }
-    } catch (error) {
-      logger.error('Error checking inherited blocks:', error)
+  async getBlockProvenance(targetUserId: string, viewerId: string): Promise<BlockProvenance> {
+    // No blocks contract (v13 without one): nobody is blocked, whatever a cache recorded.
+    if (!viewerId || !targetUserId || viewerId === targetUserId || !this.available) {
+      return { isBlocked: false, isOwnBlock: false, inheritedFrom: null }
     }
 
-    return null
+    // A block this session just wrote may not be queryable yet; the
+    // confirmed-block cache records it, so it must not be overwritten below.
+    const cached = getConfirmedBlock(viewerId, targetUserId)
+    const cachedOwnBlock = cached?.isBlocked === true && cached.blockedBy === viewerId
+    const [ownBlockedIds, followedBlockers] = await Promise.all([
+      this.getOwnBlockedIds(viewerId),
+      // Unread followed lists leave an inherited block unknown, not absent.
+      this.readBlockFollows(viewerId).catch((error: unknown) => {
+        logger.error('Error getting block follows:', error)
+        return null
+      }),
+    ])
+    const isOwnBlock = cachedOwnBlock || ownBlockedIds.includes(targetUserId)
+    // The merged filter covers followed lists too; a miss rules out an inherited block.
+    const mergedFilter = getMergedBloomFilter(viewerId)
+    const inheritedRead = mergedFilter && !mergedFilter.mightContain(targetUserId)
+      ? { blocks: new Map<string, InheritedBlock>(), complete: true }
+      : await this.queryInheritedBlocksBatch([targetUserId], followedBlockers ?? [])
+    const { blocks } = inheritedRead
+    const complete = inheritedRead.complete && followedBlockers !== null
+    const inherited = blocks.get(targetUserId)
+    const isBlocked = isOwnBlock || inherited !== undefined
+
+    if (!isBlocked && !complete) throw new Error('Block status could not be read')
+
+    // Own block takes precedence in the cache, matching checkBlockedBatch().
+    addConfirmedBlocksBatch(viewerId, new Map([[targetUserId, {
+      isBlocked,
+      blockedBy: isOwnBlock ? viewerId : inherited?.blockedBy ?? '',
+      message: isOwnBlock ? cached?.message : inherited?.message,
+    }]]))
+
+    return {
+      isBlocked,
+      isOwnBlock,
+      inheritedFrom: inherited?.blockedBy ?? null,
+    }
+  }
+
+  /**
+   * Batch variant for surfaces that only label blocked targets: which of
+   * `targetIds` are blocked, and whether by the viewer's own block ('own',
+   * which wins when both apply) or only by a followed block list.
+   */
+  async getBlockSourcesBatch(viewerId: string, targetIds: string[]): Promise<Map<string, BlockSource>> {
+    const sources = new Map<string, BlockSource>()
+    const blocked = await this.checkBlockedBatch(viewerId, targetIds)
+    if (![...blocked.values()].some(Boolean)) return sources
+
+    // checkBlockedBatch just loaded this list, so this is a cache hit.
+    const ownBlockedIds = new Set(await this.getOwnBlockedIds(viewerId))
+    blocked.forEach((isBlocked, targetId) => {
+      if (!isBlocked) return
+      const confirmed = getConfirmedBlock(viewerId, targetId)
+      const isOwn = ownBlockedIds.has(targetId) || confirmed?.blockedBy === viewerId
+      sources.set(targetId, isOwn ? 'own' : 'inherited')
+    })
+    return sources
   }
 
   /**
@@ -675,13 +812,26 @@ class BlockService extends BaseDocumentService<BlockDocument> {
     if (!viewerId || targetIds.length === 0) {
       return result
     }
+    if (!this.available) {
+      for (const targetId of targetIds) result.set(targetId, false)
+      return result
+    }
 
+    // The same read also serves card hooks that mount before enrichment settles.
+    // Let failures reject so neither hooks nor enrichers cache a false negative.
+    const ownBlockedSet = new Set(await this.getOwnBlockedIds(viewerId))
     const uniqueTargetIds = Array.from(new Set(targetIds))
     const unchecked: string[] = []
 
     // Phase 1: Check sessionStorage caches
     for (const targetId of uniqueTargetIds) {
-      if (isInOwnBlocks(viewerId, targetId)) {
+      // Never blocked from their own view, even if a followed list blocks
+      // them; matches getBlockProvenance().
+      if (targetId === viewerId) {
+        result.set(targetId, false)
+        continue
+      }
+      if (ownBlockedSet.has(targetId)) {
         result.set(targetId, true)
         continue
       }
@@ -728,86 +878,29 @@ class BlockService extends BaseDocumentService<BlockDocument> {
 
     // Phase 3: Verify possible positives
     try {
-      // Query own blocks
-      const ownBlocks = await this.queryBlockedIn(viewerId, possiblePositives)
-      const ownBlockedSet = new Set(ownBlocks.map(b => b.blockedId))
-
       const batchResults = new Map<string, { blockedBy: string; isBlocked: boolean; message?: string }>()
-
+      // A failed read of which lists the viewer follows rejects: the possible positives stay unknown.
+      const followedBlockers = await this.readBlockFollows(viewerId)
+      const { blocks: inheritedBlocks, complete } = await this.queryInheritedBlocksBatch(possiblePositives, followedBlockers)
       for (const targetId of possiblePositives) {
-        if (ownBlockedSet.has(targetId)) {
-          result.set(targetId, true)
-          const block = ownBlocks.find(b => b.blockedId === targetId)
-          batchResults.set(targetId, { blockedBy: viewerId, isBlocked: true, message: block?.message })
-        }
-      }
-
-      // Check inherited blocks for remaining
-      const stillUnchecked = possiblePositives.filter(id => !ownBlockedSet.has(id))
-
-      if (stillUnchecked.length > 0) {
-        const followedBlockers = await this.getBlockFollows(viewerId)
-
-        if (followedBlockers.length > 0) {
-          const inheritedBlocks = await this.queryInheritedBlocksBatch(stillUnchecked, followedBlockers)
-
-          for (const targetId of stillUnchecked) {
-            const inherited = inheritedBlocks.get(targetId)
-            if (inherited) {
-              result.set(targetId, true)
-              batchResults.set(targetId, { blockedBy: inherited.blockedBy, isBlocked: true, message: inherited.message })
-            } else {
-              result.set(targetId, false)
-              batchResults.set(targetId, { blockedBy: '', isBlocked: false })
-            }
-          }
-        } else {
-          // No inherited blocks possible
-          for (const targetId of stillUnchecked) {
-            result.set(targetId, false)
-            batchResults.set(targetId, { blockedBy: '', isBlocked: false })
-          }
-        }
+        const inherited = inheritedBlocks.get(targetId)
+        // A failed blocker query leaves the target unknown, neither reported nor cached as "not blocked".
+        if (!inherited && !complete) continue
+        result.set(targetId, Boolean(inherited))
+        batchResults.set(targetId, {
+          blockedBy: inherited?.blockedBy ?? '',
+          isBlocked: Boolean(inherited),
+          message: inherited?.message,
+        })
       }
 
       addConfirmedBlocksBatch(viewerId, batchResults)
     } catch (error) {
+      // The possible positives stay unknown (left out).
       logger.error('Error in batch block check:', error)
-      // On error, assume not blocked for unchecked
-      for (const targetId of possiblePositives) {
-        if (!result.has(targetId)) {
-          result.set(targetId, false)
-        }
-      }
     }
 
     return result
-  }
-
-  /**
-   * Query blocks using 'in' operator for efficient batch lookup.
-   *
-   * TODO: This query uses 'in' clause which doesn't support reliable pagination.
-   * The SDK returns incomplete results when subtrees are empty but still count against the limit.
-   * Once SDK provides better 'in' query support (e.g., a flag indicating result completeness),
-   * implement pagination here to handle cases where results exceed the limit.
-   */
-  private async queryBlockedIn(blockerId: string, targetIds: string[]): Promise<BlockDocument[]> {
-    if (targetIds.length === 0) return []
-
-    const sdk = await getEvoSdk()
-    const response = await sdk.documents.query({
-      dataContractId: this.contractId,
-      documentTypeName: this.documentType,
-      where: [
-        ['$ownerId', '==', blockerId],
-        ['blockedId', 'in', targetIds]
-      ],
-      orderBy: [['blockedId', 'asc']],
-      limit: Math.min(targetIds.length, 100)
-    })
-
-    return normalizeSDKResponse(response).map(doc => this.transformDocument(doc))
   }
 
   /**
@@ -818,13 +911,17 @@ class BlockService extends BaseDocumentService<BlockDocument> {
    * The SDK returns incomplete results when subtrees are empty but still count against the limit.
    * Once SDK provides better 'in' query support (e.g., a flag indicating result completeness),
    * implement pagination here to handle cases where results exceed the limit.
+   *
+   * Per-blocker failures are logged and skipped; `complete` is false when any
+   * blocker could not be read, so callers must not cache misses as negatives.
    */
   private async queryInheritedBlocksBatch(
     targetIds: string[],
     followedBlockers: string[]
-  ): Promise<Map<string, { blockedBy: string; message?: string }>> {
-    const result = new Map<string, { blockedBy: string; message?: string }>()
-    if (targetIds.length === 0 || followedBlockers.length === 0) return result
+  ): Promise<{ blocks: Map<string, InheritedBlock>; complete: boolean }> {
+    const result = new Map<string, InheritedBlock>()
+    if (targetIds.length === 0 || followedBlockers.length === 0 || !this.available) return { blocks: result, complete: true }
+    let complete = true
 
     try {
       const sdk = await getEvoSdk()
@@ -844,6 +941,7 @@ class BlockService extends BaseDocumentService<BlockDocument> {
           return normalizeSDKResponse(response)
         } catch (err) {
           logger.error(`Error querying blocks for blocker ${blockerId}:`, err)
+          complete = false
           return []
         }
       })
@@ -863,9 +961,10 @@ class BlockService extends BaseDocumentService<BlockDocument> {
       }
     } catch (error) {
       logger.error('Error querying inherited blocks batch:', error)
+      complete = false
     }
 
-    return result
+    return { blocks: result, complete }
   }
 
   // ============================================================
@@ -877,21 +976,23 @@ class BlockService extends BaseDocumentService<BlockDocument> {
    * Queries all necessary data and populates sessionStorage cache.
    */
   async initializeBlockData(userId: string): Promise<void> {
+    if (!this.available) return
     // Check if cache already exists and is fresh
     const existingCache = loadBlockCache(userId)
-    if (existingCache) {
-      return // Cache is fresh, skip initialization
+    if (getOwnBlocksFromCache(userId) !== null && existingCache?.blockFollows.timestamp) {
+      return // Both sections are initialized; partial caches must still load.
     }
 
     try {
       // Query all data in parallel
-      const [blockFollowData, ownBlocks] = await Promise.all([
-        this.getBlockFollow(userId),
-        this.getUserBlocks(userId)
+      const [followedUserIds, ownBlockedIds] = await Promise.all([
+        this.getBlockFollow(userId).then(data => {
+          const ids = data?.followedUserIds ?? []
+          setBlockFollows(userId, ids)
+          return ids
+        }),
+        this.getOwnBlockedIds(userId)
       ])
-
-      const followedUserIds = blockFollowData?.followedUserIds ?? []
-      const ownBlockedIds = ownBlocks.map(b => b.blockedId)
 
       // Get bloom filters for self and followed users
       const filterUserIds = [userId, ...followedUserIds]
@@ -903,7 +1004,7 @@ class BlockService extends BaseDocumentService<BlockDocument> {
       // Initialize cache with all data
       initializeBlockCache(
         userId,
-        ownBlockedIds,
+        getOwnBlocksFromCache(userId) ?? ownBlockedIds,
         followedUserIds,
         mergedFilter,
         filterUserIds
@@ -918,13 +1019,6 @@ class BlockService extends BaseDocumentService<BlockDocument> {
     }
   }
 
-  /**
-   * Count blocked users.
-   */
-  async countUserBlocks(userId: string): Promise<number> {
-    const blocks = await this.getUserBlocks(userId)
-    return blocks.length
-  }
 }
 
 // Singleton instance

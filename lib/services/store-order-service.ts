@@ -7,8 +7,13 @@ import { logger } from '@/lib/logger';
  */
 
 import { BaseDocumentService } from './document-service';
-import { YAPPR_STOREFRONT_CONTRACT_ID, STOREFRONT_DOCUMENT_TYPES } from '../constants';
-import { identifierToBase58, identifierStringToDocumentBytes, toUint8Array } from './sdk-helpers';
+import type { CreateOutcome } from './create-outcome';
+import { stateTransitionService, type CreateReceipt, type CreateSettlement } from './state-transition-service';
+import { YAPPR_STOREFRONT_CONTRACT_ID, STOREFRONT_DOCUMENT_TYPES, storefrontIsV6, storefrontIsV8, storefrontOrdersCarryStoreStatus } from '../constants';
+import { isPropertyAgreementError } from '../error-utils';
+import { storeService } from './store-service';
+import { OWN_STORE_ORDER_MESSAGE, orderPayloadSizeError } from '../storefront/storefront-contract';
+import { identifierToBase58, identifierStringToDocumentBytes, normalizeBytes } from './sdk-helpers';
 import { privateFeedCryptoService } from './private-feed-crypto-service';
 import type {
   StoreOrder,
@@ -19,6 +24,15 @@ import type {
   BuyerContact,
   OrderItem
 } from '../../types';
+
+/** What a buyer sees when the store was paused or closed since they opened checkout. */
+const STORE_NOT_TAKING_ORDERS_MESSAGE = "This store isn't taking orders right now.";
+/**
+ * rs-dpp's 40127 for a failed `where` condition names the condition and the
+ * referenced property: `the document's {"const":"active"} does not agree with
+ * the referenced document's status (where on storeId)`.
+ */
+const STATUS_CONDITION = /referenced document's status\b/;
 
 class StoreOrderService extends BaseDocumentService<StoreOrder> {
   constructor() {
@@ -33,8 +47,8 @@ class StoreOrderService extends BaseDocumentService<StoreOrder> {
     const sellerId = identifierToBase58(data.sellerId) || '';
 
     // Convert encrypted payload and nonce to Uint8Array
-    const encryptedPayload = toUint8Array(data.encryptedPayload) || new Uint8Array();
-    const nonce = toUint8Array(data.nonce) || new Uint8Array();
+    const encryptedPayload = normalizeBytes(data.encryptedPayload) || new Uint8Array();
+    const nonce = normalizeBytes(data.nonce) || new Uint8Array();
 
     return {
       id: (doc.$id || doc.id) as string,
@@ -65,12 +79,23 @@ class StoreOrderService extends BaseDocumentService<StoreOrder> {
   }
 
   /**
-   * Get orders for a seller
+   * Get orders for a seller, newest first. Before v6 that is the
+   * `sellerOrders [sellerId, $createdAt]` index; v6 drops it, and a seller has
+   * one store, so it pages that store's `storeOrders [storeId, $createdAt]`
+   * (no store, no orders).
    */
   async getSellerOrders(sellerId: string, options: { limit?: number; startAfter?: string } = {}): Promise<{ orders: StoreOrder[]; nextCursor?: string }> {
+    let field = 'sellerId';
+    let value = sellerId;
+    if (storefrontIsV6()) {
+      const store = await storeService.getByOwner(sellerId);
+      if (!store) return { orders: [] };
+      field = 'storeId';
+      value = store.id;
+    }
     const { documents } = await this.query({
-      where: [['sellerId', '==', sellerId]],
-      orderBy: [['sellerId', 'asc'], ['$createdAt', 'asc']],
+      where: [[field, '==', value]],
+      orderBy: [[field, 'asc'], ['$createdAt', 'desc']],
       limit: options.limit || 20,
       startAfter: options.startAfter
     });
@@ -103,6 +128,10 @@ class StoreOrderService extends BaseDocumentService<StoreOrder> {
    *
    * The encryption should be done by the caller using crypto-helpers
    * following the same pattern as private posts.
+   *
+   * A `pending` outcome was sent and may still land: never build another
+   * order for it, settle its receipt (see `lib/storefront/pending-checkout-order.ts`).
+   * `options` passes `beforeBroadcast` and `replacesNonce` through to the create.
    */
   async createOrder(
     buyerId: string,
@@ -111,20 +140,52 @@ class StoreOrderService extends BaseDocumentService<StoreOrder> {
       sellerId: string;
       encryptedPayload: Uint8Array;
       nonce: Uint8Array;
-    }
-  ): Promise<StoreOrder> {
+    },
+    options?: Pick<NonNullable<Parameters<typeof stateTransitionService.createDocument>[4]>, 'beforeBroadcast' | 'replacesNonce'>
+  ): Promise<CreateOutcome<StoreOrder>> {
+    // v6 refuses both on chain (`sellerId` distinctFrom `$ownerId`; the 5,120 B
+    // payload cap), so refuse them here, before signing. No cut has a use for a self-order.
+    if (buyerId === data.sellerId) return { status: 'failed', error: OWN_STORE_ORDER_MESSAGE };
+    const tooLarge = orderPayloadSizeError(data.encryptedPayload.length);
+    if (tooLarge) return { status: 'failed', error: tooLarge };
     const documentData: Record<string, unknown> = {
       storeId: identifierStringToDocumentBytes(data.storeId),
+      // v2 checks this against the store's own $ownerId, so a wrong value is
+      // refused (40127) rather than quietly filing the order under a stranger.
+      // The buyer needs no property: it is this order's $ownerId, which is what
+      // its reviews and status updates bind to.
       sellerId: identifierStringToDocumentBytes(data.sellerId),
       encryptedPayload: data.encryptedPayload,
-      nonce: data.nonce
+      nonce: data.nonce,
+      // v5-v7 (QA D-25): the order copies its store's status, which consensus
+      // checks against the store (40127) and requires to be active (10422), so
+      // an order to a paused or closed store is refused on chain, not only in
+      // the checkout. Only an active store reaches this write. v8 has no copy:
+      // the `storeId` reference itself requires an active store.
+      ...(storefrontOrdersCarryStoreStatus() ? { storeStatus: 'active' } : {})
     };
 
-    return this.create(buyerId, documentData);
+    const outcome = await this.createOutcome(buyerId, documentData, options);
+    // v8: a 40127 naming the store's `status` (the `{const: "active"}`
+    // condition) means the store stopped taking orders after checkout loaded
+    // it. The reference's other entry, `$ownerId: sellerId`, is a different
+    // fault and keeps its own error.
+    if (outcome.status === 'failed' && storefrontIsV8() && isPropertyAgreementError(outcome.error) && STATUS_CONDITION.test(outcome.error)) {
+      return { status: 'failed', error: STORE_NOT_TAKING_ORDERS_MESSAGE };
+    }
+    return outcome;
+  }
+
+  /** Settles a pending {@link createOrder}: `landed`, `not-recorded` (proved it never will), `stalled` (refused now), or null while unknown. */
+  settleOrder(receipt: CreateReceipt): Promise<CreateSettlement> {
+    return stateTransitionService.settleCreate(receipt);
   }
 
   /**
-   * Helper to build order payload from cart items
+   * The order payload for `cartItems`. Each line keeps the variant id, name
+   * and SKU its cart line took when it was added, as it keeps the price, so
+   * the order reads without the listing and checkout reads nothing more
+   * between its size check and the order.
    */
   buildOrderPayload(
     cartItems: CartItem[],
@@ -139,10 +200,13 @@ class StoreOrderService extends BaseDocumentService<StoreOrder> {
     const orderItems: OrderItem[] = cartItems.map(item => ({
       itemId: item.itemId,
       itemTitle: item.title,
-      variantKey: item.variantKey,
+      ...(item.variantId ? { variantId: item.variantId } : {}),
+      ...(item.variantLabel ? { variantLabel: item.variantLabel } : {}),
+      ...(item.sku ? { sku: item.sku } : {}),
       quantity: item.quantity,
       unitPrice: item.unitPrice,
-      imageUrl: item.imageUrl
+      imageUrl: item.imageUrl,
+      ...(item.fulfillment === 'digital' ? { fulfillment: 'digital' as const } : {})
     }));
 
     const subtotal = cartItems.reduce(
@@ -162,19 +226,6 @@ class StoreOrderService extends BaseDocumentService<StoreOrder> {
       notes,
       refundAddress
     };
-  }
-
-  /**
-   * Update order with payment txid
-   * Note: Orders are immutable, so this creates a new order with the txid.
-   * In practice, the buyer would need to include txid in the initial order
-   * or use a separate mechanism to communicate payment.
-   */
-  getPaymentVerificationUrl(txid: string, network: 'mainnet' | 'testnet' = 'testnet'): string {
-    const baseUrl = network === 'mainnet'
-      ? 'https://insight.dash.org/insight/tx/'
-      : 'https://insight.testnet.networks.dash.org/insight/tx/';
-    return `${baseUrl}${txid}`;
   }
 
   /**

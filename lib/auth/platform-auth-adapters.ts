@@ -1,64 +1,47 @@
 'use client'
 
-import { scopedKey, SESSION_STORAGE_KEY } from '@/lib/storage-scope'
+import { scopedKey, SESSION_PROFILE_KEY, SESSION_STORAGE_KEY } from '@/lib/storage-scope'
 import type {
   AuthSessionSnapshot,
   AuthUser,
-  AuthVaultBundle,
-  AuthVaultStatus,
-  AuthVaultUnlockResult,
-  PasskeyAccess,
   PlatformAuthDependencies,
   PlatformAuthEvent,
+  SecretRemoval,
 } from 'platform-auth'
-import {
-  decodeYapprIdentityId,
-  deriveYapprAuthKeyFromLogin,
-  deriveYapprEncryptionKeyFromLogin,
-} from 'platform-auth'
+import { decodeYapprIdentityId, deriveYapprAuthKeyFromLogin } from 'platform-auth'
 import { logger } from '@/lib/logger'
-import { KEY_EXCHANGE_CONTRACT_ID, YAPPR_CONTRACT_ID } from '@/lib/constants'
+import { KEY_EXCHANGE_CONTRACT_ID, YAPPR_CONTRACT_ID, getConfiguredNetwork, keyNetwork } from '@/lib/constants'
 import { evoSdkService } from '@/lib/services/evo-sdk-service'
 import {
-  clearAuthVaultDek,
   clearEncryptionKey,
   clearEncryptionKeyType,
   clearLoginKey,
   clearPrivateKey,
+  clearTabSecrets,
   clearTransferKey,
-  getAuthVaultDekBytes,
   getEncryptionKey,
   getLoginKeyBytes,
   getPrivateKey,
   getTransferKey,
   hasEncryptionKey,
-  hasPrivateKey,
-  storeAuthVaultDek,
   storeEncryptionKey,
   storeEncryptionKeyType,
   storeLoginKey,
   storePrivateKey,
+  storeSessionOnlyPrivateKey,
   storeTransferKey,
 } from '@/lib/secure-storage'
+import { isAppConnectBuild } from '@/lib/app-connect/config'
+import { appConnectSessions } from '@/lib/app-connect/session-manager'
+import { matchIdentityKey } from '@/lib/crypto/keys'
+import { KeyPurpose, SecurityLevel } from '@/lib/crypto/identity-keys'
 import { identityService } from '@/lib/services/identity-service'
+import { storedKeyBelongsToIdentity } from '@/lib/auth/session-key'
 import { dpnsService } from '@/lib/services/dpns-service'
-import { unifiedProfileService } from '@/lib/services/unified-profile-service'
-import { profileService } from '@/lib/services/profile-service'
-import { authVaultService } from '@/lib/services/auth-vault-service'
-import { authVaultAccessService } from '@/lib/services/auth-vault-access-service'
-import { encryptedKeyService } from '@/lib/services/encrypted-key-service'
-import { vaultService } from '@/lib/services/vault-service'
-import {
-  createPasskeyWithPrf,
-  getDefaultRpId,
-  getPrfAssertionForCredentials,
-  selectDiscoverablePasskey,
-} from '@/lib/webauthn/passkey-prf'
-import { decodeBinaryFromBase64, wrapDekWithPassword, wrapDekWithPrf } from '@/lib/crypto/auth-vault'
-import { deriveEncryptionKey, validateDerivedKeyMatchesIdentity } from '@/lib/crypto/key-derivation'
+import { deriveEncryptionKey, deriveLoginEncryptionKey } from '@/lib/crypto/derive-encryption-key'
+import { validateDerivedKeyMatchesIdentity } from '@/lib/crypto/key-derivation'
 import { hasEncryptionKeyOnIdentity } from '@/lib/crypto/encryption-key-lookup'
 import { parsePrivateKey, privateKeyToWif } from '@/lib/crypto/wif'
-import { getDashPlatformClient } from '@/lib/dash-platform-client'
 import { invalidateBlockCache } from '@/lib/caches/block-cache'
 import { privateFeedKeyStore } from '@/lib/services/private-feed-key-store'
 import { extractErrorMessage } from '@/lib/error-utils'
@@ -68,36 +51,11 @@ import {
   checkKeysRegistered,
 } from '@/lib/services/identity-update-builder'
 
-type LegacyAuthVaultBundle = {
-  version: 1
-  identityId: string
-  network: 'testnet' | 'mainnet'
-  secretKind: 'login-key' | 'auth-key'
-  loginKey?: string
-  authKeyWif?: string
-  encryptionKeyWif?: string
-  transferKeyWif?: string
-  source: 'wallet-derived' | 'direct-key' | 'password-migrated' | 'mixed'
-  updatedAt: number
-}
-
-function getConfiguredNetwork(): 'testnet' | 'mainnet' {
-  return (process.env.NEXT_PUBLIC_NETWORK as 'testnet' | 'mainnet') || 'testnet'
-}
-
 async function ensureSdk(): Promise<void> {
   await evoSdkService.initialize({
     network: getConfiguredNetwork(),
     contractId: YAPPR_CONTRACT_ID,
   })
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (let index = 0; index < bytes.length; index += 1) {
-    binary += String.fromCharCode(bytes[index])
-  }
-  return btoa(binary)
 }
 
 function fromSessionUser(savedUser: Record<string, unknown>): AuthUser | null {
@@ -116,6 +74,121 @@ function fromSessionUser(savedUser: Record<string, unknown>): AuthUser | null {
   }
 }
 
+/**
+ * The session's balance and username as later refreshes saw them. Only a
+ * sign-in writes the session record (with its sign-in mode) and only a
+ * sign-out removes it; a refresh, which another tab may run at any moment,
+ * writes this record instead, so it can never replace or bring back a
+ * sign-in (#732). It counts only for the same identity, saved after the sign-in.
+ */
+
+interface StoredProfile {
+  identityId: string
+  balance?: number
+  /** null: the identity has no username (any saved with the sign-in is stale). */
+  dpnsUsername: string | null
+  timestamp: number
+}
+
+function readStoredProfile(identityId: string, since: number): StoredProfile | null {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SESSION_PROFILE_KEY) ?? 'null') as StoredProfile | null
+    return parsed?.identityId === identityId && typeof parsed.timestamp === 'number' && parsed.timestamp >= since ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function readStoredSession(): AuthSessionSnapshot | null {
+  if (typeof window === 'undefined') return null
+  const savedSession = localStorage.getItem(SESSION_STORAGE_KEY)
+  if (!savedSession) return null
+
+  try {
+    const parsed = JSON.parse(savedSession) as { user?: Record<string, unknown>; timestamp?: number; signIn?: unknown }
+    if (!parsed.user) return null
+    const timestamp = typeof parsed.timestamp === 'number' ? parsed.timestamp : Date.now()
+    const user = fromSessionUser({ ...parsed.user, ...readStoredProfile(String(parsed.user.identityId), timestamp) })
+    if (!user) return null
+    const snapshot = toSessionSnapshot(user, timestamp)
+    return parsed.signIn === 'wallet' || parsed.signIn === 'key' ? { ...snapshot, signIn: parsed.signIn } : snapshot
+  } catch (error) {
+    logger.error('Failed to parse session:', error)
+    return null
+  }
+}
+
+/**
+ * platform-auth calls `secretStore.hasPrivateKey` only to decide whether the
+ * saved session can be restored. A stored key that belongs to another
+ * identity must not restore it either, so the key must also sign for the
+ * session identity. Shared metadata alone never signs this tab in.
+ *
+ * The browser's latest sign-in sets the shared session's mode. A raw-key
+ * session restores on the raw key this tab can read (localStorage, or this
+ * tab's sessionStorage for a CRITICAL key) before any wallet grant another
+ * tab has stored for the identity since (#732). With a grant stored, the key
+ * is checked against the identity as it is now: a key Platform no longer
+ * takes gives way to the grant, and a failed read keeps the key. Without a
+ * usable key the grant may still restore it.
+ */
+async function hasSessionPrivateKey(identityId: string): Promise<boolean> {
+  // A sign-in or sign-out once this restore has begun cancels its grant activation, however late it comes.
+  const began = appConnectSessions.lifecycleMark()
+  const session = readStoredSession()
+  const wif = getPrivateKey(identityId)
+  const keySignIn = wif !== null && session?.user.identityId === identityId && session.signIn === 'key'
+  // An App Connect key ring restores from IndexedDB alone, without the network.
+  const restoreRing = async () => isAppConnectBuild() && await appConnectSessions.restore(identityId, began)
+  if (!keySignIn && await restoreRing()) return true
+  if (!wif) return false
+  const fetchKeys = async () => {
+    await ensureSdk()
+    return (await identityService.getIdentity(identityId, { fresh: true }))?.publicKeys ?? null
+  }
+  const grantStored = keySignIn && isAppConnectBuild() && await appConnectSessions.hasStoredGrant(identityId)
+  // `data` is optional on the session shape and required by the matcher.
+  const sessionKeys = session?.user.identityId === identityId && !grantStored
+    ? session.user.publicKeys.map((key) => ({ ...key, data: key.data }))
+    : []
+  if (await storedKeyBelongsToIdentity(wif, sessionKeys, fetchKeys, keyNetwork())) return true
+  if (grantStored && await restoreRing()) return true
+  logger.warn(`Session restore: the stored key does not belong to ${identityId}; leaving this tab signed out`)
+  return false
+}
+
+/**
+ * On App Connect builds (the release builds) a raw key typed in by hand is a
+ * one-key session, and a CRITICAL one (or one whose level cannot be told) is
+ * kept for this tab only. The session user, with the identity's keys, is saved
+ * just before this runs. The raw key replaces this tab's wallet grant for the
+ * identity, so writes sign with the key the user just entered. Other builds
+ * keep the key as they always have (the mobile engine's secure area relies on it).
+ */
+async function storeRawLoginKey(identityId: string, wif: string): Promise<void> {
+  if (!isAppConnectBuild()) {
+    storePrivateKey(identityId, wif)
+    return
+  }
+  await appConnectSessions.yieldToRawKey(identityId)
+  const session = readStoredSession()
+  const keys = session?.user.identityId === identityId
+    ? session.user.publicKeys.map((key) => ({ ...key, data: key.data }))
+    : []
+  const match = matchIdentityKey(wif, keys, {
+    network: keyNetwork(),
+    purpose: KeyPurpose.AUTHENTICATION,
+    allowedSecurityLevels: [SecurityLevel.HIGH],
+  })
+  if (match.ok) storePrivateKey(identityId, wif)
+  else storeSessionOnlyPrivateKey(identityId, wif)
+}
+
+/** A secret the browser kept despite the removal is reported, not passed over (the controller logs it and goes on). */
+function requireRemoved(removal: SecretRemoval): void {
+  if (!removal.complete) throw new Error('This browser could not remove a saved key')
+}
+
 function toSessionSnapshot(user: AuthUser, timestamp: number): AuthSessionSnapshot {
   return {
     user,
@@ -132,62 +205,7 @@ function toStoredSession(snapshot: AuthSessionSnapshot): Record<string, unknown>
       publicKeys: snapshot.user.publicKeys,
     },
     timestamp: snapshot.timestamp,
-  }
-}
-
-function fromLegacyBundle(bundle: LegacyAuthVaultBundle): AuthVaultBundle {
-  return {
-    version: bundle.version,
-    identityId: bundle.identityId,
-    network: bundle.network,
-    secretKind: bundle.secretKind,
-    loginKey: bundle.loginKey ? decodeBinaryFromBase64(bundle.loginKey) : undefined,
-    authKeyWif: bundle.authKeyWif,
-    encryptionKeyWif: bundle.encryptionKeyWif,
-    transferKeyWif: bundle.transferKeyWif,
-    source: bundle.source,
-    updatedAt: bundle.updatedAt,
-  }
-}
-
-function toLegacyBundle(bundle: AuthVaultBundle): LegacyAuthVaultBundle {
-  return {
-    version: 1,
-    identityId: bundle.identityId,
-    network: bundle.network,
-    secretKind: bundle.secretKind,
-    loginKey: bundle.loginKey ? bytesToBase64(bundle.loginKey) : undefined,
-    authKeyWif: bundle.authKeyWif,
-    encryptionKeyWif: bundle.encryptionKeyWif,
-    transferKeyWif: bundle.transferKeyWif,
-    source: bundle.source,
-    updatedAt: bundle.updatedAt,
-  }
-}
-
-function fromUnlockResult(result: {
-  identityId: string
-  vault: { $id: string }
-  bundle: LegacyAuthVaultBundle
-  dek: Uint8Array
-}): AuthVaultUnlockResult {
-  return {
-    identityId: result.identityId,
-    vault: { $id: result.vault.$id },
-    bundle: fromLegacyBundle(result.bundle),
-    dek: result.dek,
-  }
-}
-
-function toPasskeyAccess(access: Awaited<ReturnType<typeof authVaultAccessService.getPasskeyAccesses>>[number]): PasskeyAccess {
-  return {
-    $id: access.$id,
-    $ownerId: access.$ownerId,
-    label: access.label,
-    credentialId: access.credentialId,
-    credentialIdHash: access.credentialIdHash,
-    prfInput: access.prfInput,
-    rpId: access.rpId,
+    ...(snapshot.signIn ? { signIn: snapshot.signIn } : {}),
   }
 }
 
@@ -195,7 +213,7 @@ async function runPostLogin(identityId: string, context: { delayMs: number; isSe
   void import('@/lib/services/block-service').then(async ({ blockService }) => {
     try {
       await blockService.initializeBlockData(identityId)
-      logger.info('Auth: Block data initialized')
+      logger.debug('Auth: Block data initialized')
     } catch (error) {
       logger.error('Auth: Failed to initialize block data:', error)
     }
@@ -203,20 +221,30 @@ async function runPostLogin(identityId: string, context: { delayMs: number; isSe
 
   void import('@/lib/services/private-feed-follower-service').then(async ({ privateFeedFollowerService }) => {
     if (!context.isSessionActive()) {
-      logger.info('Auth: Skipping private feed sync - session no longer active')
+      logger.debug('Auth: Skipping private feed sync - session no longer active')
       return
     }
 
     try {
-      const result = await privateFeedFollowerService.syncFollowedFeeds()
+      const result = await privateFeedFollowerService.syncFollowedFeeds(identityId)
       if (!context.isSessionActive()) {
-        logger.info('Auth: Private feed sync completed but session ended - clearing keys')
-        privateFeedKeyStore.clearAllKeys()
+        logger.debug('Auth: Private feed sync completed but session ended - fencing pending writes')
+        privateFeedKeyStore.signOutLocally(identityId)
         return
+      }
+      // A follower move this device started and did not finish (a reload or a crash), or one the
+      // chain shows unfinished (another device, an open confirmed late), picks up again (PF4).
+      const { adoptUnfinishedMove, runMove } = await import('@/lib/services/private-feed-move')
+      if (context.isSessionActive() && (await adoptUnfinishedMove(identityId)) > 0) {
+        const { getEncryptionKeyBytes } = await import('@/lib/secure-storage')
+        const moved = await runMove(identityId, getEncryptionKeyBytes(identityId) ?? undefined)
+        if (!moved.success) logger.debug('Auth: Private feed follower move paused:', moved.error)
+        // Signed out while it ran: the sign-out stopped its key writes; this covers a session ended without one.
+        if (!context.isSessionActive()) privateFeedKeyStore.signOutLocally(identityId)
       }
 
       if (result.synced.length > 0 || result.failed.length > 0) {
-        logger.info(`Auth: Private feed sync complete - synced: ${result.synced.length}, failed: ${result.failed.length}, up-to-date: ${result.upToDate.length}`)
+        logger.debug(`Auth: Private feed sync complete - synced: ${result.synced.length}, failed: ${result.failed.length}, up-to-date: ${result.upToDate.length}`)
       }
     } catch (error) {
       logger.error('Auth: Failed to sync private feed keys:', error)
@@ -238,74 +266,96 @@ async function runPostLogin(identityId: string, context: { delayMs: number; isSe
   }, context.delayMs)
 }
 
+async function runLocalLogoutCleanup(identityId: string): Promise<void> {
+  try {
+    sessionStorage.removeItem(scopedKey('yappr_dpns_username'))
+    invalidateBlockCache(identityId)
+  } catch {
+    // Storage can be blocked even when the session's secrets live in memory.
+  }
+  privateFeedKeyStore.signOutLocally(identityId)
+}
+
 async function runLogoutCleanup(identityId: string): Promise<void> {
-  sessionStorage.removeItem(scopedKey('yappr_dpns_username'))
-  sessionStorage.removeItem(scopedKey('yappr_skip_dpns'))
-  sessionStorage.removeItem(scopedKey('yappr_backup_prompt_shown'))
-  invalidateBlockCache(identityId)
-  privateFeedKeyStore.clearAllKeys()
+  await runLocalLogoutCleanup(identityId)
+  privateFeedKeyStore.signOut(identityId)
 }
 
 export function createYapprPlatformAuthDependencies(): PlatformAuthDependencies {
   return {
-    network: getConfiguredNetwork(),
+    // platform-auth uses this only for address/WIF encoding, so devnet maps to testnet.
+    network: keyNetwork(),
+    // A profile is optional: the DPNS name stands in until the user edits one.
+    features: { profileGate: false },
     sessionStore: {
-      getSession() {
-        if (typeof window === 'undefined') return null
-        const savedSession = localStorage.getItem(SESSION_STORAGE_KEY)
-        if (!savedSession) return null
-
-        try {
-          const parsed = JSON.parse(savedSession) as { user?: Record<string, unknown>; timestamp?: number }
-          if (!parsed.user) return null
-          const user = fromSessionUser(parsed.user)
-          if (!user) return null
-          return toSessionSnapshot(user, typeof parsed.timestamp === 'number' ? parsed.timestamp : Date.now())
-        } catch (error) {
-          logger.error('Failed to parse session:', error)
-          return null
-        }
-      },
+      getSession: readStoredSession,
       setSession(snapshot) {
         if (typeof window === 'undefined') return
+        // Every login commits here (post-login work is skipped behind the username prompt): lift a sign-out's key fence.
+        privateFeedKeyStore.signIn(snapshot.user.identityId)
+        localStorage.removeItem(SESSION_PROFILE_KEY)
         localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(toStoredSession(snapshot)))
       },
       clearSession() {
         if (typeof window === 'undefined') return
         localStorage.removeItem(SESSION_STORAGE_KEY)
+        localStorage.removeItem(SESSION_PROFILE_KEY)
+      },
+      updateUser(user, timestamp) {
+        if (typeof window === 'undefined') return false
+        if (readStoredSession()?.user.identityId !== user.identityId) return false
+        const profile: StoredProfile = { identityId: user.identityId, balance: user.balance, dpnsUsername: user.username ?? null, timestamp }
+        localStorage.setItem(SESSION_PROFILE_KEY, JSON.stringify(profile))
+        return true
       },
     },
     secretStore: {
-      storePrivateKey,
-      getPrivateKey,
-      hasPrivateKey,
-      clearPrivateKey: async (identityId) => {
-        clearPrivateKey(identityId)
+      storePrivateKey: storeRawLoginKey,
+      clearTabSecrets: (identityId) => {
+        clearTabSecrets(identityId)
+        appConnectSessions.logoutLocally(identityId)
       },
-      storeEncryptionKey,
+      getPrivateKey,
+      hasPrivateKey: hasSessionPrivateKey,
+      clearPrivateKey: async (identityId) => {
+        const removal = clearPrivateKey(identityId)
+        if (isAppConnectBuild()) {
+          // Logout wipes the key ring too; the connection id stays for the next login.
+          // Only while this tab holds the session: after a revoke this tab has
+          // already dropped its own grant, and must not take a newer one another
+          // tab stored for the same identity with it. Either way a renewal still
+          // being stored is cancelled, so it cannot bring the session back.
+          if (appConnectSessions.current(identityId)) await appConnectSessions.logout(identityId)
+          else appConnectSessions.cancelAdoptions(identityId)
+        }
+        requireRemoved(removal)
+      },
+      storeEncryptionKey: (identityId, encryptionKey) => {
+        storeEncryptionKey(identityId, encryptionKey)
+        // App Connect builds: a stored key counts once it matches the anchor key.
+        if (!isAppConnectBuild()) return
+        import('@/lib/services/messaging-key-service')
+          .then(({ confirmStoredEncryptionKey }) => confirmStoredEncryptionKey(identityId))
+          .catch((error) => logger.warn('Could not check the stored messaging key:', error))
+      },
       getEncryptionKey,
       hasEncryptionKey,
       clearEncryptionKey: async (identityId) => {
-        clearEncryptionKey(identityId)
+        requireRemoved(clearEncryptionKey(identityId))
       },
       storeEncryptionKeyType,
       clearEncryptionKeyType: async (identityId) => {
-        clearEncryptionKeyType(identityId)
+        requireRemoved(clearEncryptionKeyType(identityId))
       },
       storeTransferKey,
       getTransferKey,
       clearTransferKey: async (identityId) => {
-        clearTransferKey(identityId)
+        requireRemoved(clearTransferKey(identityId))
       },
       storeLoginKey,
       getLoginKey: async (identityId) => getLoginKeyBytes(identityId),
       clearLoginKey: async (identityId) => {
-        clearLoginKey(identityId)
-      },
-      storeAuthVaultDek,
-      getAuthVaultDek: async (identityId) => getAuthVaultDekBytes(identityId),
-      clearAuthVaultDek: async (identityId) => {
-        clearAuthVaultDek(identityId)
+        requireRemoved(clearLoginKey(identityId))
       },
     },
     identity: {
@@ -325,7 +375,13 @@ export function createYapprPlatformAuthDependencies(): PlatformAuthDependencies 
     usernames: {
       async resolveUsername(identityId) {
         await ensureSdk()
-        return dpnsService.resolveUsername(identityId)
+        const username = await dpnsService.resolveUsername(identityId)
+        // dpnsService answers null for failed reads too; only a complete read caches the miss.
+        // A name seeded by a concurrent lookup is not proof of absence either.
+        if (username === null && !dpnsService.hasCachedAbsence(identityId)) {
+          throw new Error('DPNS username lookup failed')
+        }
+        return username
       },
       async resolveIdentity(identityOrUsername) {
         await ensureSdk()
@@ -335,23 +391,10 @@ export function createYapprPlatformAuthDependencies(): PlatformAuthDependencies 
         dpnsService.clearCache(username, identityId)
       },
     },
-    profiles: {
-      async hasProfile(identityId, username) {
-        await ensureSdk()
-        const unifiedProfile = await unifiedProfileService.getProfile(identityId, username)
-        if (unifiedProfile) return true
-        const legacyProfile = await profileService.getProfile(identityId, username)
-        return Boolean(legacyProfile)
-      },
-    },
-    clientIdentity: {
-      setIdentity(identityId) {
-        getDashPlatformClient().setIdentity(identityId)
-      },
-    },
     sideEffects: {
       runPostLogin,
       runLogoutCleanup,
+      runLocalLogoutCleanup,
     },
     crypto: {
       parsePrivateKey,
@@ -361,13 +404,17 @@ export function createYapprPlatformAuthDependencies(): PlatformAuthDependencies 
       identityHasEncryptionKey: hasEncryptionKeyOnIdentity,
       decodeIdentityId: decodeYapprIdentityId,
       deriveAuthKeyFromLogin: deriveYapprAuthKeyFromLogin,
-      deriveEncryptionKeyFromLogin: deriveYapprEncryptionKeyFromLogin,
+      // App Connect builds: the anchor key.
+      deriveEncryptionKeyFromLogin: (loginKey, identityIdBytes) => deriveLoginEncryptionKey(loginKey, identityIdBytes),
     },
     yapprKeyExchangeConfig: {
       appContractId: YAPPR_CONTRACT_ID,
       keyExchangeContractId: KEY_EXCHANGE_CONTRACT_ID,
+      // Protocol routing in the dash-key:/dash-st: URIs, which distinguish
+      // devnet ('d') — unlike address/WIF encoding, which keyNetwork() maps
+      // to testnet on devnets.
       network: getConfiguredNetwork(),
-      label: 'Login to Yappr',
+      label: 'Sign in to Yappr',
     },
     yapprKeyExchange: {
       async getResponse(contractIdBytes, appEphemeralPubKeyHash) {
@@ -383,131 +430,16 @@ export function createYapprPlatformAuthDependencies(): PlatformAuthDependencies 
         return checkKeysRegistered(identityId, authPublicKey, encryptionPublicKey)
       },
     },
-    vault: {
-      isConfigured() {
-        return authVaultService.isConfigured()
-      },
-      async getStatus(identityId): Promise<AuthVaultStatus> {
-        await ensureSdk()
-        return authVaultService.getStatus(identityId)
-      },
-      async hasVault(identityId) {
-        await ensureSdk()
-        return authVaultService.hasVault(identityId)
-      },
-      async resolveIdentityId(identityOrUsername) {
-        await ensureSdk()
-        return authVaultService.resolveIdentityId(identityOrUsername)
-      },
-      async createOrUpdateVaultBundle(identityId, bundle, dek) {
-        await ensureSdk()
-        const created = await authVaultService.createOrUpdateVaultBundle(identityId, toLegacyBundle(bundle), dek)
-        return fromUnlockResult(created)
-      },
-      async mergeSecrets(identityId, dek, partialSecrets) {
-        await ensureSdk()
-        const merged = await authVaultService.mergeSecrets(identityId, dek, {
-          loginKey: partialSecrets.loginKey,
-          authKeyWif: partialSecrets.authKeyWif,
-          encryptionKeyWif: partialSecrets.encryptionKeyWif,
-          transferKeyWif: partialSecrets.transferKeyWif,
-          source: partialSecrets.source,
-        })
-        return merged ? fromUnlockResult(merged) : null
-      },
-      async unlockWithPassword(identityOrUsername, password) {
-        await ensureSdk()
-        const unlocked = await authVaultService.unlockWithPassword(identityOrUsername, password)
-        return fromUnlockResult(unlocked)
-      },
-      async unlockWithPrf(identityId, access, prfOutput) {
-        await ensureSdk()
-        const accesses = await authVaultAccessService.getPasskeyAccesses(identityId)
-        const matchingAccess = accesses.find((entry) => entry.$id === access.$id)
-        if (!matchingAccess) {
-          throw new Error('Selected passkey is not registered for this site')
-        }
-        const unlocked = await authVaultService.unlockWithPrf(identityId, matchingAccess, prfOutput)
-        return fromUnlockResult(unlocked)
-      },
-      async getPasskeyAccesses(identityId) {
-        await ensureSdk()
-        const accesses = await authVaultAccessService.getPasskeyAccesses(identityId)
-        return accesses.map(toPasskeyAccess)
-      },
-      async addPasswordAccess(identityId, input) {
-        await ensureSdk()
-        const wrapped = await wrapDekWithPassword(input.dek, input.password, input.iterations, identityId, input.vaultId)
-        await authVaultAccessService.upsertPasswordAccess(identityId, {
-          vaultId: input.vaultId,
-          label: input.label,
-          wrappedDek: wrapped.wrappedDek,
-          iv: wrapped.iv,
-          pbkdf2Salt: wrapped.pbkdf2Salt,
-          pbkdf2Iterations: input.iterations,
-        })
-      },
-      async addPasskeyAccess(identityId, input) {
-        await ensureSdk()
-        const wrapped = await wrapDekWithPrf(input.dek, input.passkey.prfOutput, identityId, input.vaultId, input.passkey.rpId)
-        try {
-          await authVaultAccessService.createPasskeyAccess(identityId, {
-            vaultId: input.vaultId,
-            label: input.passkey.label,
-            wrappedDek: wrapped.wrappedDek,
-            iv: wrapped.iv,
-            credentialId: input.passkey.credentialId,
-            credentialIdHash: input.passkey.credentialIdHash,
-            prfInput: input.passkey.prfInput,
-            rpId: input.passkey.rpId,
-          })
-        } catch (error) {
-          const existing = await authVaultAccessService.getPasskeyAccesses(identityId).catch(() => [])
-          if (existing.some((entry) =>
-            entry.credentialIdHash &&
-            input.passkey.credentialIdHash.length === entry.credentialIdHash.length &&
-            input.passkey.credentialIdHash.every((byte, index) => byte === entry.credentialIdHash?.[index]),
-          )) {
-            return
-          }
-          throw error
-        }
-      },
-    },
-    passkeys: {
-      getDefaultRpId,
-      createPasskeyWithPrf,
-      getPrfAssertionForCredentials,
-      selectDiscoverablePasskey,
-    },
-    legacyPasswordLogins: [
-      {
-        kind: 'vault',
-        isConfigured() {
-          return vaultService.isConfigured()
-        },
-        async loginWithPassword(identityOrUsername, password) {
-          return vaultService.loginWithPassword(identityOrUsername, password)
-        },
-      },
-      {
-        kind: 'encrypted-key-backup',
-        isConfigured() {
-          return encryptedKeyService.isConfigured()
-        },
-        async loginWithPassword(identityOrUsername, password) {
-          const result = await encryptedKeyService.loginWithPassword(identityOrUsername, password)
-          return {
-            identityId: result.identityId,
-            privateKey: result.privateKey,
-          }
-        },
-      },
-    ],
     logger,
     onEvent(event: PlatformAuthEvent) {
       if (event.type === 'background-error') {
         logger.error(`platform-auth background error (${event.operation}):`, extractErrorMessage(event.error))
+        // A key the browser would not remove is the user's to know about, not only the log's.
+        if (event.operation.startsWith('clear')) {
+          import('react-hot-toast')
+            .then(({ default: toast }) => toast.error('This browser kept a saved key. Clear this site\'s data in your browser settings to remove it.', { id: 'saved-key-kept', duration: 15_000 }))
+            .catch((error) => logger.warn('Could not show the saved-key notice:', error))
+        }
       }
     },
   }

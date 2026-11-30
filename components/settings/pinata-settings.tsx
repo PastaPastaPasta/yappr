@@ -1,7 +1,7 @@
 'use client'
 
 import { logger } from '@/lib/logger';
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useId, useState, useEffect, useCallback, useRef } from 'react'
 import { useAuth } from '@/contexts/auth-context'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -31,6 +31,7 @@ interface PinataSettingsProps {
  */
 export function PinataSettings({ disabled, onConnectionChange }: PinataSettingsProps) {
   const { user } = useAuth()
+  const formId = useId()
   const [status, setStatus] = useState<ProviderStatus>('disconnected')
   const [isLoading, setIsLoading] = useState(true)
   const [maskedJwt, setMaskedJwt] = useState<string | null>(null)
@@ -61,7 +62,7 @@ export function PinataSettings({ disabled, onConnectionChange }: PinataSettingsP
 
       // Check if we have stored credentials
       const hasCredentials = provider.hasStoredCredentials()
-      logger.info('[Pinata] Checking credentials for identity:', user.identityId, 'hasCredentials:', hasCredentials)
+      logger.debug('[Pinata] Checking credentials for identity:', user.identityId, 'hasCredentials:', hasCredentials)
 
       if (hasCredentials) {
         try {
@@ -70,14 +71,14 @@ export function PinataSettings({ disabled, onConnectionChange }: PinataSettingsP
           setMaskedJwt(provider.getMaskedJwt())
           setGateway(provider.getConnectedGateway())
           onConnectionChangeRef.current?.(true)
-          logger.info('[Pinata] Successfully connected')
+          logger.debug('[Pinata] Successfully connected')
         } catch (err) {
           logger.error('[Pinata] Failed to connect with stored credentials:', err)
           setStatus('disconnected')
           onConnectionChangeRef.current?.(false)
         }
       } else {
-        logger.info('[Pinata] No stored credentials found')
+        logger.debug('[Pinata] No stored credentials found')
         setStatus('disconnected')
         onConnectionChangeRef.current?.(false)
       }
@@ -262,7 +263,7 @@ export function PinataSettings({ disabled, onConnectionChange }: PinataSettingsP
                 disabled={disabled}
               >
                 <KeyIcon className="h-4 w-4 mr-2" />
-                Connect with JWT
+                Connect with API key
               </Button>
             </>
           ) : (
@@ -289,8 +290,9 @@ export function PinataSettings({ disabled, onConnectionChange }: PinataSettingsP
 
               <div className="space-y-3">
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium">JWT (secret access token)</label>
+                  <label htmlFor={`${formId}-jwt`} className="text-sm font-medium">JWT (secret access token)</label>
                   <Input
+                    id={`${formId}-jwt`}
                     type="password"
                     placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
                     value={jwtInput}
@@ -303,10 +305,11 @@ export function PinataSettings({ disabled, onConnectionChange }: PinataSettingsP
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium">
+                  <label htmlFor={`${formId}-gateway`} className="text-sm font-medium">
                     Gateway Domain <span className="text-gray-400 font-normal">(optional)</span>
                   </label>
                   <Input
+                    id={`${formId}-gateway`}
                     type="text"
                     placeholder="my-gateway.mypinata.cloud"
                     value={gatewayInput}

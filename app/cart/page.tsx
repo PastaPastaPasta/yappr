@@ -8,27 +8,31 @@ import {
   ArrowLeftIcon,
   ShoppingCartIcon
 } from '@heroicons/react/24/outline'
-import { Sidebar } from '@/components/layout/sidebar'
-import { RightSidebar } from '@/components/layout/right-sidebar'
+import { PageShell, PageHeader } from '@/components/layout/page-shell'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { CartStoreSection } from '@/components/store'
 import { useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/contexts/sdk-context'
-import { useSettingsStore } from '@/lib/store'
-import { cartService } from '@/lib/services/cart-service'
+import { cartService, type CartItemAvailability } from '@/lib/services/cart-service'
 import { storeService } from '@/lib/services/store-service'
+import type { BlockSource } from '@/lib/services/block-service'
 import type { Cart, Store } from '@/lib/types'
 
 export default function CartPage() {
   const router = useRouter()
-  useAuth() // For route protection
+  const { user } = useAuth()
+  const viewerId = user?.identityId
   const { isReady: sdkReady } = useSdk()
-  const potatoMode = useSettingsStore((s) => s.potatoMode)
 
   const [cart, setCart] = useState<Cart>({ items: [], updatedAt: new Date() })
   const [stores, setStores] = useState<Map<string, Store>>(new Map())
+  const [ownerBlocks, setOwnerBlocks] = useState<Map<string, BlockSource>>(new Map())
   const [isLoading, setIsLoading] = useState(true)
+  const [availability, setAvailability] = useState<CartItemAvailability[]>([])
+  const [validatedCart, setValidatedCart] = useState<{ items: Cart['items']; refreshCount: number } | null>(null)
+  const [refreshCount, setRefreshCount] = useState(0)
+  const isCheckingAvailability = validatedCart?.items !== cart.items || validatedCart?.refreshCount !== refreshCount
 
   // Subscribe to cart changes
   useEffect(() => {
@@ -41,8 +45,8 @@ export default function CartPage() {
   // Load store info for cart items
   useEffect(() => {
     if (!sdkReady) return
+    let cancelled = false
     const loadStores = async () => {
-      setIsLoading(true)
       const storeIds = cartService.getStoreIds()
       const storeMap = new Map<string, Store>()
 
@@ -59,12 +63,39 @@ export default function CartPage() {
         })
       )
 
-      setStores(storeMap)
-      setIsLoading(false)
+      const currentAvailability = await cartService.getAvailability(cart.items)
+      if (!cancelled) {
+        setStores(storeMap)
+        setAvailability(currentAvailability)
+        setValidatedCart({ items: cart.items, refreshCount })
+        setIsLoading(false)
+      }
     }
 
     loadStores().catch((error) => logger.error(error))
-  }, [sdkReady, cart.items])
+    return () => { cancelled = true }
+  }, [sdkReady, cart.items, refreshCount])
+
+  // loadStores builds a new Map on every cart edit; keying the block check on
+  // the owner set instead keeps quantity changes from re-running it.
+  const ownerIdsKey = Array.from(new Set(Array.from(stores.values(), store => store.ownerId))).sort().join(',')
+
+  // One batched block check for every store owner in the cart
+  useEffect(() => {
+    // Drop the previous viewer's or owner set's warnings before re-checking,
+    // so a failed check cannot leave stale ones on screen.
+    setOwnerBlocks(new Map())
+    const ownerIds = ownerIdsKey ? ownerIdsKey.split(',') : []
+    if (!viewerId || ownerIds.length === 0) return
+    let cancelled = false
+    const checkOwners = async () => {
+      const { blockService } = await import('@/lib/services/block-service')
+      const sources = await blockService.getBlockSourcesBatch(viewerId, ownerIds)
+      if (!cancelled) setOwnerBlocks(sources)
+    }
+    checkOwners().catch((error) => logger.error('Failed to check blocked store owners:', error))
+    return () => { cancelled = true }
+  }, [viewerId, ownerIdsKey])
 
   // Group items by store
   const itemsByStore = new Map<string, typeof cart.items>()
@@ -76,14 +107,11 @@ export default function CartPage() {
   const isEmpty = cart.items.length === 0
 
   return (
-    <div className="min-h-[calc(100vh-40px)] flex">
-      <Sidebar />
-
-      <div className="flex-1 flex justify-center min-w-0">
-        <main className="w-full max-w-[700px] md:border-x border-gray-200 dark:border-gray-800">
-          <header className={`sticky top-[32px] sm:top-[40px] z-40 bg-white/80 dark:bg-neutral-900/80 border-b border-gray-200 dark:border-gray-800 ${potatoMode ? '' : 'backdrop-blur-xl'}`}>
+    <PageShell>
+          <PageHeader>
             <div className="flex items-center gap-4 p-4">
               <button
+                aria-label="Back"
                 onClick={() => router.back()}
                 className="p-2 -ml-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-900"
               >
@@ -94,7 +122,7 @@ export default function CartPage() {
                 Cart ({cartService.getItemCount()})
               </h1>
             </div>
-          </header>
+          </PageHeader>
 
           {isLoading ? (
             <div className="p-8 text-center">
@@ -118,7 +146,11 @@ export default function CartPage() {
                     key={storeId}
                     storeId={storeId}
                     store={stores.get(storeId)}
+                    ownerBlock={ownerBlocks.get(stores.get(storeId)?.ownerId ?? '')}
                     items={storeItems}
+                    availability={availability.filter(result => result.item.storeId === storeId)}
+                    isCheckingAvailability={isCheckingAvailability}
+                    onRefreshAvailability={() => setRefreshCount(count => count + 1)}
                     onRemoveAll={() => cartService.removeStoreItems(storeId)}
                   />
                 ))}
@@ -126,10 +158,6 @@ export default function CartPage() {
 
             </div>
           )}
-        </main>
-      </div>
-
-      <RightSidebar />
-    </div>
+    </PageShell>
   )
 }

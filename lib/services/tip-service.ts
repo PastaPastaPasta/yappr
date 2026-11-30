@@ -1,108 +1,102 @@
 import { logger } from '@/lib/logger';
 import { getEvoSdk } from './evo-sdk-service';
 import { identityService } from './identity-service';
-import { signerService, KeyPurpose } from './signer-service';
-import { wallet } from '@dashevo/evo-sdk';
-import { TipInfo } from '../../types';
-import { findMatchingKeyIndex, type IdentityPublicKeyInfo } from '@/lib/crypto/keys';
+import { signerService } from './signer-service';
+import { matchIdentityKey } from '@/lib/crypto/keys';
+import { KeyPurpose } from '@/lib/crypto/identity-keys';
 import type { IdentityPublicKey as WasmIdentityPublicKey } from '@dashevo/wasm-sdk/compressed';
+import { CREDITS_PER_DASH, keyNetwork, MIN_YAPP_TIP } from '@/lib/constants'
+import { encodeTipNote, type TipTargetKind } from '@/lib/tip-note'
+import { yappIsLocked } from '@/lib/contract-topology'
+import { extractErrorMessage, sentWriteOutcomeUnknown } from '@/lib/error-utils'
+import { tokenService } from './token-service'
+import { tipHistoryService, type SentTipMatch } from './tip-history-service'
 
 export interface TipResult {
   success: boolean;
-  transactionHash?: string;
   error?: string;
-  errorCode?: 'INSUFFICIENT_BALANCE' | 'SELF_TIP' | 'NETWORK_ERROR' | 'INVALID_AMOUNT' | 'INVALID_KEY';
+  errorCode?:
+    | 'INSUFFICIENT_BALANCE'
+    | 'INSUFFICIENT_CREDITS'
+    | 'SELF_TIP'
+    | 'NETWORK_ERROR'
+    | 'NOT_AUTHORIZED'
+    | 'INVALID_AMOUNT'
+    | 'INVALID_KEY'
+    | 'BELOW_MINIMUM'
+    | 'ALREADY_CLAIMED'
+    | 'NEEDS_CRITICAL_KEY'
+    /** The user closed the sheet asking for the highest-security key: nothing was sent. */
+    | 'CANCELLED'
+    /**
+     * The transfer was broadcast, the confirmation wait failed (a timeout, or
+     * a result proof that could not be checked during a quorum rotation), and
+     * the chain did not show it within the confirmation window. The tip may
+     * still land — the UI must offer "check again", never a blind retry, or the
+     * user sends their money twice.
+     */
+    | 'UNCONFIRMED';
 }
 
-// Regex to parse tip content: tip:AMOUNT_CREDITS followed by optional message
-// Format: tip:CREDITS\nmessage (message is optional)
-// Using [\s\S]* instead of .* with 's' flag for cross-line matching
-//
-// TODO: Once the Dash Platform SDK exposes transition IDs from creditTransfer(),
-// update format to: tip:CREDITS@TRANSITION_ID\nmessage
-// This will allow on-chain verification of tip amounts.
-// See: wasm-sdk/src/state_transitions/identity/mod.rs - identity_credit_transfer
-// currently returns { status, senderId, recipientId, amount, message } but no hash.
-const TIP_CONTENT_REGEX = /^tip:(\d+)(?:\n([\s\S]*))?$/;
+/**
+ * A credit tip that was sent but not confirmed. A credit transfer leaves no
+ * record on chain that names it, so nothing here can prove it landed: the
+ * user checks their balance.
+ */
+const CREDIT_TIP_UNCONFIRMED = "Your tip was sent but we couldn't confirm it landed. Check your balance before sending another — it may still be settling."
 
 // Conversion: 1 DASH = 100,000,000,000 credits on Dash Platform
 // (Platform credits are different from core duffs)
-export const CREDITS_PER_DASH = 100_000_000_000;
+export { CREDITS_PER_DASH };
 export const MIN_TIP_CREDITS = 100_000_000; // 0.001 DASH minimum
 
 class TipService {
   /**
-   * Find the transfer key that matches the provided private key
-   *
-   * This verifies that the private key corresponds to one of the identity's
-   * transfer keys, preventing signer/key mismatches.
-   *
-   * @param privateKeyWif - The private key in WIF format
-   * @param wasmPublicKeys - The identity's WASM public keys
-   * @param specificKeyId - Optional specific key ID to use
-   * @returns The matching transfer key or null if not found
+   * The enabled transfer key the private key corresponds to, so signer and key
+   * can never disagree. `specificKeyId` pins the match to one key.
    */
   private findMatchingTransferKey(
     privateKeyWif: string,
     wasmPublicKeys: WasmIdentityPublicKey[],
     specificKeyId?: number
   ): WasmIdentityPublicKey | null {
-    const network = (process.env.NEXT_PUBLIC_NETWORK as 'testnet' | 'mainnet') || 'testnet';
-    const activeKeys = wasmPublicKeys.filter(k => !k.disabledAt);
-    const transferKeys = activeKeys.filter(k => k.purposeNumber === KeyPurpose.TRANSFER);
-
-    if (transferKeys.length === 0) {
-      return null;
-    }
-
-    // Convert transfer keys to format for matching
-    const keyInfos: IdentityPublicKeyInfo[] = transferKeys.map(key => {
-      const dataHex = key.data;
-      const data = new Uint8Array(dataHex.match(/.{1,2}/g)?.map(byte => parseInt(byte, 16)) || []);
-      return {
-        id: key.keyId,
-        type: key.keyTypeNumber,
-        purpose: key.purposeNumber,
-        securityLevel: key.securityLevelNumber,
-        data
-      };
+    const result = matchIdentityKey(privateKeyWif, wasmPublicKeys, {
+      network: keyNetwork(),
+      purpose: KeyPurpose.TRANSFER,
+      keyId: specificKeyId,
     });
-
-    // Find which transfer key matches the provided private key
-    const match = findMatchingKeyIndex(privateKeyWif, keyInfos, network);
-
-    if (!match) {
-      logger.error('Transfer private key does not match any transfer key on this identity');
+    if (!result.ok) {
+      if (result.reason === 'wrong-key-id') {
+        logger.error(`Requested key ID ${specificKeyId} but private key matches key ID ${result.match.keyId}`);
+      } else {
+        logger.error('Transfer private key does not match any transfer key on this identity');
+      }
       return null;
     }
-
-    // If a specific key ID was requested, verify it matches
-    if (specificKeyId !== undefined && match.keyId !== specificKeyId) {
-      logger.error(`Requested key ID ${specificKeyId} but private key matches key ID ${match.keyId}`);
-      return null;
-    }
-
-    logger.info(`Matched transfer key: id=${match.keyId}`);
-    return transferKeys.find(k => k.keyId === match.keyId) || null;
+    logger.debug(`Matched transfer key: id=${result.match.keyId}`);
+    return result.key;
   }
 
   /**
-   * Send a tip (credit transfer) to another user and optionally create a tip post
+   * Send a DASH **credit** tip to another identity.
+   *
+   * A credit transfer leaves no readable document behind — the SDK returns no
+   * transition id and nothing on chain says who was tipped for what — so this
+   * path is unprovable by construction and is kept only as the plain
+   * "send someone DASH" option. Nothing is announced on the user's behalf; a
+   * tip that Yappr can display is a YAPP tip (`sendYappTipLocal`).
+   *
    * @param senderId - The sender's identity ID
-   * @param recipientId - The recipient's identity ID (post author or user being tipped)
-   * @param postId - The post being tipped (optional - when null, no tip post is created)
+   * @param recipientId - The recipient's identity ID
    * @param amountCredits - Amount in credits
    * @param transferKeyWif - The sender's transfer private key in WIF format
-   * @param message - Optional tip message
-   * @param keyId - Optional key ID to use (if identity has multiple keys)
+   * @param keyId - Optional key ID to use (if identity has multiple transfer keys)
    */
   async sendTip(
     senderId: string,
     recipientId: string,
-    postId: string | null,
     amountCredits: number,
     transferKeyWif: string,
-    message?: string,
     keyId?: number
   ): Promise<TipResult> {
     // Validation: prevent self-tipping
@@ -124,75 +118,28 @@ class TipService {
       return { success: false, error: 'Transfer key is required', errorCode: 'INVALID_KEY' };
     }
 
-    let transferAttempted = false;
-
+    // Set once the transfer is handed to the SDK: an error before that sent nothing.
+    let sent = false;
+    let confirmedBalance: number | null = null;
     try {
-      // Check sender balance
-      const balance = await identityService.getBalance(senderId);
-      if (balance.confirmed < amountCredits) {
+      // Check sender balance. If the balance fetch itself fails, don't treat
+      // that as "0 credits" — skip the pre-check and let the transfer be the
+      // authority (the chain rejects underfunded transfers anyway).
+      try {
+        identityService.clearCache(senderId);
+        confirmedBalance = (await identityService.getBalance(senderId)).confirmed;
+      } catch (error) {
+        logger.warn('Could not fetch balance before tip; proceeding without pre-check:', error);
+      }
+      if (confirmedBalance !== null && confirmedBalance < amountCredits) {
         return {
           success: false,
-          error: `Insufficient balance. You have ${this.formatDash(this.creditsToDash(balance.confirmed))}.`,
+          error: `Insufficient balance. You have ${this.formatDash(this.creditsToDash(confirmedBalance))}.`,
           errorCode: 'INSUFFICIENT_BALANCE'
         };
       }
 
       const sdk = await getEvoSdk();
-
-      // Log transfer details for debugging
-      logger.info('=== Credit Transfer Debug ===');
-      logger.info(`Sender ID: ${senderId}`);
-      logger.info(`Recipient ID: ${recipientId}`);
-      logger.info(`Amount: ${amountCredits} credits`);
-      logger.info(`Key ID: ${keyId !== undefined ? keyId : 'auto-detect'}`);
-      logger.info(`Private key length: ${transferKeyWif.trim().length}`);
-      logger.info(`Private key starts with: ${transferKeyWif.trim().substring(0, 4)}...`);
-
-      // Fetch sender identity to see available keys
-      try {
-        const identity = await sdk.identities.fetch(senderId);
-        if (identity) {
-          const identityJson = identity.toJSON();
-          logger.info('Sender identity public keys:', JSON.stringify(identityJson.publicKeys, null, 2));
-
-          // Try to derive public key from the provided private key and compare
-          try {
-            const keyPair = await wallet.keyPairFromWif(transferKeyWif.trim());
-            logger.info('Derived key pair from WIF:', keyPair);
-
-            // Find transfer keys (purpose 3) on the identity
-            interface IdentityPublicKey { id: number; purpose: number; data?: string }
-            const transferKeys = identityJson.publicKeys.filter((k: IdentityPublicKey) => k.purpose === 3);
-            logger.info('Transfer keys on identity:', transferKeys);
-
-            if (keyPair?.publicKey) {
-              // public_key is a hex string, convert to base64 for comparison
-              const hexToBytes = (hex: string) => {
-                const bytes = [];
-                for (let i = 0; i < hex.length; i += 2) {
-                  bytes.push(parseInt(hex.substr(i, 2), 16));
-                }
-                return bytes;
-              };
-              const pubKeyBytes = hexToBytes(keyPair.publicKey);
-              const pubKeyBase64 = btoa(String.fromCharCode.apply(null, pubKeyBytes));
-              logger.info('Derived public key (hex):', keyPair.publicKey);
-              logger.info('Derived public key (base64):', pubKeyBase64);
-
-              // Compare with key 3's public key
-              const key3 = identityJson.publicKeys.find((k: IdentityPublicKey) => k.id === 3);
-              if (key3) {
-                logger.info('Key 3 public key (from identity):', key3.data);
-                logger.info('Keys match:', pubKeyBase64 === key3.data);
-              }
-            }
-          } catch (keyError) {
-            logger.info('Error deriving key pair:', keyError);
-          }
-        }
-      } catch (e) {
-        logger.info('Could not fetch identity for debugging:', e);
-      }
 
       // Fetch sender identity WASM object
       const identity = await sdk.identities.fetch(senderId);
@@ -216,7 +163,7 @@ class TipService {
       }
 
       // Log transfer details
-      logger.info('Transfer args:', JSON.stringify({
+      logger.debug('Transfer args:', JSON.stringify({
         senderId,
         recipientId,
         amount: amountCredits.toString(),
@@ -229,10 +176,10 @@ class TipService {
         transferKey
       );
 
-      logger.info('Calling sdk.identities.creditTransfer...');
+      logger.debug('Calling sdk.identities.creditTransfer...');
       // Cast needed: SDK has duplicate IdentityCreditTransferOptions interfaces that get merged.
       // The high-level facade only needs { identity, recipientId, amount, signer, signingKey? }.
-      transferAttempted = true;
+      sent = true;
       const result = await sdk.identities.creditTransfer({
         identity,
         recipientId,
@@ -244,41 +191,25 @@ class TipService {
       // Clear sender's balance cache so it refreshes
       identityService.clearCache(senderId);
 
-      logger.info('Tip transfer result:', result);
-
-      // Create tip post as a reply to the tipped post (only if postId provided)
-      // TODO: Once SDK returns transition ID, pass it for on-chain verification
-      if (postId) {
-        await this.createTipPost(senderId, postId, recipientId, amountCredits, message);
-      }
+      logger.debug('Tip transfer result:', result);
 
       return {
         success: true,
-        // TODO: Return actual transaction hash once SDK exposes it
-        transactionHash: 'confirmed'
       };
 
     } catch (error) {
       logger.error('Tip transfer error:', error);
-      // Handle both standard Error and WasmSdkError (which has .message but isn't instanceof Error)
-      const errorMessage = (error instanceof Error ? error.message : null) ||
-        ((error as { message?: string })?.message) ||
-        (typeof error === 'string' ? error : 'Unknown error');
+      const errorMessage = extractErrorMessage(error);
 
-      // Only apply optimistic timeout handling after attempting the credit transfer.
-      if (transferAttempted && (errorMessage.includes('504') || errorMessage.includes('timeout') || errorMessage.includes('wait_for_state_transition_result'))) {
-        // Assume success - clear cache and return optimistic result
+      // Sent, and no verdict came back: a DAPI 504 or timeout on the wait, a
+      // result proof that could not be checked (a quorum rotation), a transport
+      // failure. It may well have landed, and nothing here may invite a second
+      // send (or call it a key problem: "quorum key unavailable" mentions a
+      // key). Balances cannot tell this transfer from any other, so it is never
+      // confirmed from them: the user checks.
+      if (sent && sentWriteOutcomeUnknown(error)) {
         identityService.clearCache(senderId);
-
-        // Create tip post (amount is known even if confirmation timed out)
-        if (postId) {
-          await this.createTipPost(senderId, postId, recipientId, amountCredits, message);
-        }
-
-        return {
-          success: true,
-          transactionHash: 'pending-confirmation'
-        };
+        return { success: false, error: CREDIT_TIP_UNCONFIRMED, errorCode: 'UNCONFIRMED' };
       }
 
       // Check for invalid key errors - match various SDK error patterns
@@ -310,34 +241,127 @@ class TipService {
   }
 
   /**
-   * Create a tip post as a reply to the tipped post
+   * Send a **YAPP** tip, signing locally with a CRITICAL key.
    *
-   * TODO: Once SDK exposes transition IDs, include it in content for verification:
-   * Format will become: tip:CREDITS@TRANSITION_ID\nmessage
+   * This is the provable path: Platform records the transfer in the system
+   * token-history contract with the exact amount, the sender and the
+   * recipient, plus the `publicNote` this builds — so the badge Yappr renders
+   * is read back off chain rather than taken on the tipper's word.
+   *
+   * Every batch carrying a token transition needs a CRITICAL authentication
+   * key: a tab that holds none asks for it (lib/auth/critical-key.ts; closing
+   * that sheet answers CANCELLED), or the caller hands
+   * `buildUnsignedYappTipTransition` to the user's wallet instead.
+   *
+   * @param senderId - The tipper
+   * @param recipientId - The tipped author
+   * @param amount - Whole YAPP tokens
+   * @param target - The tipped post/reply the note should name, if any
+   * @param message - Optional text signed with the transfer
    */
-  private async createTipPost(
+  async sendYappTipLocal(
     senderId: string,
-    postId: string,
-    postOwnerId: string,
-    amountCredits: number,
-    tipMessage?: string
-  ): Promise<void> {
-    try {
-      // Format: tip:CREDITS\nmessage (message is optional)
-      // Amount is self-reported until SDK provides transition ID for verification
-      const content = tipMessage
-        ? `tip:${amountCredits}\n${tipMessage}`
-        : `tip:${amountCredits}`;
+    recipientId: string,
+    amount: bigint,
+    target?: { kind: TipTargetKind; id: string },
+    message?: string
+  ): Promise<TipResult> {
+    const invalid = this.validateYappTip(senderId, recipientId, amount);
+    if (invalid) return invalid;
 
-      // Tips are created as replies to the tipped post
-      const { replyService } = await import('./reply-service');
-      await replyService.createReply(senderId, content, postId, postOwnerId);
-
-      logger.info('Tip reply created successfully');
-    } catch (error) {
-      // Log but don't fail the tip - the credit transfer already succeeded
-      logger.error('Failed to create tip post:', error);
+    const result = await tokenService.transfer(senderId, recipientId, amount, this.tipNoteFor(target, message));
+    if (!result.success) {
+      // Sent, and no verdict came back (a timeout, a proof that could not be
+      // checked, a transport failure, "already in mempool"): never a failure to
+      // retry, and never confirmed from history on its own, which cannot tell
+      // this transfer from an identical earlier one. The user checks ("Check
+      // again"). Any other failure was a verdict, or happened before the send
+      // (`tokenService.transfer`), so nothing went out.
+      if (result.errorCode === 'UNCONFIRMED') {
+        return { success: false, error: result.error, errorCode: 'UNCONFIRMED' };
+      }
+      return {
+        success: false,
+        error: result.error ?? 'Tip failed',
+        errorCode: result.errorCode ?? 'NETWORK_ERROR',
+      };
     }
+
+    // The transfer document appears a block or two later; drop the cached
+    // pages so the next read can pick it up instead of serving a stale page.
+    tipHistoryService.clearCache();
+    return { success: true };
+  }
+
+  /**
+   * What the tip just sent should look like on chain. Shared by the local
+   * path's confirmation and the wallet path's landing check so the two can
+   * never disagree about which transfer counts as "this tip".
+   */
+  tipMatch(
+    recipientId: string,
+    amount: bigint,
+    target?: { kind: TipTargetKind; id: string },
+    message?: string,
+    since?: number
+  ): SentTipMatch {
+    return {
+      to: recipientId,
+      amount,
+      postId: target?.id,
+      // A profile tip's note is the bare message, which never parses as a tip
+      // note, so the proved row carries no message to compare against.
+      message: target ? message?.trim() || undefined : undefined,
+      since,
+    };
+  }
+
+  /**
+   * Look for the proof of a tip whose broadcast could not be confirmed.
+   * Success only when the transfer document is actually found.
+   */
+  async confirmYappTip(senderId: string, match: SentTipMatch): Promise<TipResult> {
+    const landed = await tipHistoryService.awaitSentTip(senderId, match);
+    tipHistoryService.clearCache();
+    if (landed) return { success: true };
+    return {
+      success: false,
+      error: "Your tip was sent but we couldn't confirm it landed. Check again before sending another — it may still be settling.",
+      errorCode: 'UNCONFIRMED',
+    };
+  }
+
+  /**
+   * The `publicNote` for a tip: the encoded target when one is known, the bare
+   * message when the tip is aimed at a profile rather than a post, and nothing
+   * at all when there is neither.
+   */
+  tipNoteFor(target?: { kind: TipTargetKind; id: string }, message?: string): string | undefined {
+    if (target) return encodeTipNote(target.kind, target.id, message);
+    const trimmed = message?.trim();
+    return trimmed ? trimmed : undefined;
+  }
+
+  /**
+   * Shared pre-flight for both YAPP tip paths (local signing and wallet
+   * signing). Where YAPP is locked (v10) nothing can be transferred, so every
+   * YAPP tip is refused here and tips go out as credit transfers.
+   */
+  validateYappTip(senderId: string, recipientId: string, amount: bigint): TipResult | null {
+    if (yappIsLocked()) {
+      return { success: false, error: 'YAPP can\'t be sent as a tip. Tip in DASH instead.', errorCode: 'NOT_AUTHORIZED' };
+    }
+    if (senderId === recipientId) {
+      return { success: false, error: 'Cannot tip yourself', errorCode: 'SELF_TIP' };
+    }
+    if (amount < MIN_YAPP_TIP) {
+      return {
+        success: false,
+        error: `Minimum tip is ${MIN_YAPP_TIP} YAPP`,
+        errorCode: 'INVALID_AMOUNT',
+      };
+    }
+    return null;
   }
 
   /**
@@ -364,47 +388,6 @@ class TipService {
     return `${dash.toFixed(4)} DASH`;
   }
 
-  /**
-   * Get minimum tip in DASH
-   */
-  getMinTipDash(): number {
-    return this.creditsToDash(MIN_TIP_CREDITS);
-  }
-
-  /**
-   * Parse tip content from post content
-   * Returns TipInfo if the content is a tip post, null otherwise
-   *
-   * Current format: tip:CREDITS\nmessage
-   * TODO: Future format with verification: tip:CREDITS@TRANSITION_ID\nmessage
-   */
-  parseTipContent(content: string): TipInfo | null {
-    const match = content.match(TIP_CONTENT_REGEX);
-    if (!match) return null;
-
-    return {
-      amount: parseInt(match[1], 10),
-      message: (match[2] || '').trim()
-    };
-  }
-
-  /**
-   * Check if post content is a tip
-   */
-  isTipPost(content: string): boolean {
-    return TIP_CONTENT_REGEX.test(content);
-  }
-
-  /**
-   * Get tip amount from a transition ID
-   * TODO: Implement actual lookup via SDK when available
-   */
-  async getTransitionAmount(transitionId: string): Promise<number | null> {
-    // For now, return null - amount display is optional
-    // In the future, we could look up the transition to get the actual amount
-    logger.info('getTransitionAmount not yet implemented for:', transitionId);
-    return null;
-  }
 }
 
 export const tipService = new TipService();

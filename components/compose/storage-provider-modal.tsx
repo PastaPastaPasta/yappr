@@ -5,7 +5,6 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { CloudArrowUpIcon } from '@heroicons/react/24/outline'
 import { Button } from '@/components/ui/button'
 import Link from 'next/link'
-import { useSettingsStore } from '@/lib/store'
 
 interface StorageProviderModalProps {
   open: boolean
@@ -22,8 +21,6 @@ export function StorageProviderModal({
   onOpenChange,
   onSettingsNavigate,
 }: StorageProviderModalProps) {
-  const potatoMode = useSettingsStore((s) => s.potatoMode)
-
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <AnimatePresence>
@@ -34,7 +31,7 @@ export function StorageProviderModal({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className={`fixed inset-0 bg-black/60 z-[60] flex items-center justify-center px-4 ${potatoMode ? '' : 'backdrop-blur-sm'}`}
+                className="fixed inset-0 bg-black/60 z-[60] flex items-center justify-center px-4"
               >
                 <Dialog.Content asChild>
                   <motion.div
@@ -44,9 +41,9 @@ export function StorageProviderModal({
                     className="w-full max-w-md bg-white dark:bg-neutral-900 rounded-2xl shadow-2xl overflow-hidden"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <Dialog.Title className="sr-only">Connect Storage Provider</Dialog.Title>
+                    <Dialog.Title className="sr-only">Set up image uploads</Dialog.Title>
                     <Dialog.Description className="sr-only">
-                      You need to connect a storage provider to attach images to posts
+                      Connect a photo host once to add images to posts
                     </Dialog.Description>
 
                     <div className="p-6">
@@ -55,11 +52,11 @@ export function StorageProviderModal({
                       </div>
 
                       <h3 className="text-lg font-semibold text-center text-gray-900 dark:text-gray-100 mb-2">
-                        Connect a Storage Provider
+                        Set up image uploads
                       </h3>
 
                       <p className="text-sm text-center text-gray-600 dark:text-gray-400 mb-6">
-                        To attach images to your posts, you need to connect a storage provider like Storacha or Pinata. This allows your images to be stored on IPFS.
+                        Connect a photo host like Pinata or Storacha once, and you can add images to any post.
                       </p>
 
                       <div className="flex flex-col gap-3">
@@ -71,7 +68,7 @@ export function StorageProviderModal({
                               onSettingsNavigate?.()
                             }}
                           >
-                            Go to Settings
+                            Set up
                           </Link>
                         </Button>
                         <Button
@@ -79,7 +76,7 @@ export function StorageProviderModal({
                           className="w-full"
                           onClick={() => onOpenChange(false)}
                         >
-                          Cancel
+                          Not now
                         </Button>
                       </div>
                     </div>

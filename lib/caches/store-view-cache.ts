@@ -6,8 +6,9 @@
  * Follows the same pattern as block-cache.ts.
  */
 
-import type { Store, StoreItem, StoreReview, StoreRatingSummary, StorePolicy } from '../types'
+import type { Store, StoreItem, StoreReview, StoreRatingSummary, StorePolicy, ItemRatingSummary } from '../types'
 import { scopedKey } from '@/lib/storage-scope'
+import { moderationViewAll } from '@/lib/moderation-view'
 
 const CACHE_KEY_PREFIX = scopedKey('yappr_store_view_')
 const CACHE_TTL = 2 * 60 * 1000 // 2 minutes
@@ -17,6 +18,7 @@ export interface StoreViewCacheData {
   items: StoreItem[]
   reviews: StoreReview[]
   ratingSummary: StoreRatingSummary | null
+  itemRatings?: Record<string, ItemRatingSummary>
   storePolicies: StorePolicy[]
   hasMoreItems: boolean
   lastCursor: string | undefined
@@ -26,12 +28,16 @@ export interface StoreViewCacheData {
   activeTab: 'items' | 'reviews' | 'policies'
   searchQuery: string
   categoryFilter: string
-  sortField: 'newest' | 'title' | 'price'
+  sortField: 'newest' | 'title' | 'price' | 'rating'
   timestamp: number
 }
 
+/**
+ * A view saved under the storefront moderator view holds hidden listings and
+ * reviews: it is kept apart, and only restored under that view.
+ */
 function getCacheKey(storeId: string): string {
-  return `${CACHE_KEY_PREFIX}${storeId}`
+  return `${CACHE_KEY_PREFIX}${moderationViewAll('storefront') ? 'all-lanes:' : ''}${storeId}`
 }
 
 /**
@@ -99,11 +105,20 @@ export function loadStoreViewCache(storeId: string): StoreViewCacheData | null {
 }
 
 /**
- * Remove cached store view state.
+ * Forget every saved store view, so the next visit to any store reads it
+ * again: after a moderator removed or restored a store, listing or review,
+ * whose record does not always name the store it belonged to.
  */
-export function invalidateStoreViewCache(storeId: string): void {
+export function clearStoreViewCaches(): void {
   if (typeof window === 'undefined') return
-
-  const key = getCacheKey(storeId)
-  sessionStorage.removeItem(key)
+  try {
+    const keys: string[] = []
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const key = sessionStorage.key(i)
+      if (key?.startsWith(CACHE_KEY_PREFIX)) keys.push(key)
+    }
+    for (const key of keys) sessionStorage.removeItem(key)
+  } catch {
+    // SessionStorage unavailable: nothing was saved either.
+  }
 }

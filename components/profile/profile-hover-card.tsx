@@ -1,18 +1,19 @@
 'use client'
 
 import { logger } from '@/lib/logger';
-import { useState, useEffect, useCallback, ReactNode } from 'react'
+import { useState, useEffect, useCallback, useRef, useId, ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { EnvelopeIcon, UserPlusIcon, UserMinusIcon } from '@heroicons/react/24/outline'
-import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/hover-card'
+import * as Popover from '@radix-ui/react-popover'
 import { UserAvatar } from '@/components/ui/avatar-image'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/contexts/auth-context'
 import { useRequireAuth } from '@/hooks/use-require-auth'
 import { unifiedProfileService } from '@/lib/services/unified-profile-service'
-import { dpnsService } from '@/lib/services/dpns-service'
 import { followService } from '@/lib/services/follow-service'
+import { dpnsService } from '@/lib/services/dpns-service'
+import { loadUserStats } from '@/lib/services/social-stats-service'
 import toast from 'react-hot-toast'
 
 interface ProfileHoverCardProps {
@@ -60,6 +61,44 @@ export function ProfileHoverCard({
   const { requireAuth } = useRequireAuth()
 
   const [isOpen, setIsOpen] = useState(false)
+  const triggerRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const timerRef = useRef<ReturnType<typeof setTimeout>>()
+  const keyboardEntryRef = useRef(false)
+  const previewId = useId()
+  const instructionsId = useId()
+
+  const clearTimer = useCallback(() => {
+    clearTimeout(timerRef.current)
+  }, [])
+
+  const changeOpen = useCallback((open: boolean) => {
+    clearTimer()
+    if (!open) keyboardEntryRef.current = false
+    setIsOpen(open)
+  }, [clearTimer])
+
+  const scheduleClose = () => {
+    clearTimer()
+    timerRef.current = setTimeout(() => {
+      const focused = document.activeElement
+      if (!contentRef.current?.contains(focused) && !triggerRef.current?.contains(focused)) {
+        changeOpen(false)
+      }
+    }, closeDelay)
+  }
+
+  const focusPreview = useCallback(() => {
+    const content = contentRef.current
+    const firstControl = content?.querySelector<HTMLElement>('a[href], button:not([disabled])')
+    const target = firstControl || content
+    target?.focus()
+  }, [])
+
+  useEffect(() => {
+    changeOpen(false)
+    return clearTimer
+  }, [userId, disabled, changeOpen, clearTimer])
   const [profileData, setProfileData] = useState<ProfileData | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [isFollowing, setIsFollowing] = useState(false)
@@ -84,17 +123,17 @@ export function ProfileHoverCard({
 
     setIsLoading(true)
     try {
-      const [profile, username, followerCount, followingCount] = await Promise.all([
-        unifiedProfileService.getProfile(userId),
-        preloadedUsername !== undefined
-          ? Promise.resolve(preloadedUsername)
-          : dpnsService.resolveUsername(userId),
-        followService.countFollowers(userId),
-        followService.countFollowing(userId)
+      const stats = await loadUserStats(userId)
+      const [profiles, usernameResult, avatars] = await Promise.all([
+        unifiedProfileService.getProfilesByIdentityIds([userId]),
+        preloadedUsername === undefined ? dpnsService.resolveUsername(userId) : Promise.resolve(preloadedUsername),
+        unifiedProfileService.getAvatarUrlsBatch([userId]),
       ])
+      const profile = profiles.find(profile => profile.$ownerId === userId)
+      const username = usernameResult
 
       const avatarUrl = preloadedAvatarUrl ||
-        (profile?.avatar) ||
+        avatars.get(userId) ||
         unifiedProfileService.getDefaultAvatarUrl(userId)
 
       setProfileData({
@@ -102,8 +141,8 @@ export function ProfileHoverCard({
         bio: profile?.bio,
         username: username,
         avatarUrl,
-        followerCount,
-        followingCount
+        followerCount: stats.followers,
+        followingCount: stats.following
       })
     } catch (error) {
       logger.error('Failed to load profile data:', error)
@@ -142,11 +181,25 @@ export function ProfileHoverCard({
     }
   }, [isOpen, loadProfileData, loadFollowStatus])
 
+  // ArrowDown can open the preview before the profile has loaded. The loading skeleton
+  // has no focusable control, so the initial focusPreview() (and onOpenAutoFocus) leave
+  // focus on the non-actionable container. Retry once the real controls render, unless
+  // the user has already reached one of them.
+  useEffect(() => {
+    if (!isOpen || !keyboardEntryRef.current || !profileData) return
+    const content = contentRef.current
+    if (!content) return
+    const active = document.activeElement
+    const alreadyOnControl = active instanceof HTMLElement && active !== content && content.contains(active)
+    if (alreadyOnControl) return
+    focusPreview()
+  }, [isOpen, profileData, focusPreview])
+
   const handleFollowToggle = async (e: React.MouseEvent) => {
     e.stopPropagation()
     e.preventDefault()
 
-    const authedUser = requireAuth('follow')
+    const authedUser = requireAuth()
     if (!authedUser || followLoading) return
 
     setFollowLoading(true)
@@ -188,7 +241,7 @@ export function ProfileHoverCard({
     e.stopPropagation()
     e.preventDefault()
 
-    if (!requireAuth('message')) return
+    if (!requireAuth()) return
 
     router.push(`/messages?startConversation=${userId}`)
   }
@@ -203,18 +256,68 @@ export function ProfileHoverCard({
   }
 
   return (
-    <HoverCard openDelay={openDelay} closeDelay={closeDelay} onOpenChange={setIsOpen}>
-      <HoverCardTrigger asChild>
+    <Popover.Root open={isOpen} onOpenChange={changeOpen}>
+      <Popover.Anchor
+        ref={triggerRef}
+        asChild
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        aria-controls={isOpen ? previewId : undefined}
+        aria-describedby={instructionsId}
+        onPointerEnter={(event) => {
+          if (event.pointerType === 'touch') return
+          clearTimer()
+          timerRef.current = setTimeout(() => changeOpen(true), openDelay)
+        }}
+        onPointerLeave={scheduleClose}
+        onBlur={(event) => {
+          if (!contentRef.current?.contains(event.relatedTarget)) changeOpen(false)
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown') return
+          event.preventDefault()
+          event.stopPropagation()
+          keyboardEntryRef.current = true
+          changeOpen(true)
+          focusPreview()
+        }}
+      >
         {children}
-      </HoverCardTrigger>
-      <HoverCardContent
-        className="w-80"
+      </Popover.Anchor>
+      {/* Read only as the trigger's description (aria-describedby), never in
+          the page's reading order, where it would repeat for every author link. */}
+      <span id={instructionsId} hidden>
+        Press Down Arrow to preview this profile. Escape closes the preview.
+      </span>
+      <Popover.Portal>
+      <Popover.Content
+        ref={contentRef}
+        id={previewId}
+        aria-label="Profile preview"
+        className="z-50 w-80 max-w-[calc(100vw-1rem)] rounded-xl border border-gray-200 bg-white p-4 shadow-lg outline-none dark:border-gray-800 dark:bg-neutral-900"
         side="bottom"
         align="start"
+        sideOffset={4}
         onClick={(e) => e.stopPropagation()}
+        onPointerEnter={clearTimer}
+        onPointerLeave={scheduleClose}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          if (keyboardEntryRef.current) focusPreview()
+        }}
+        onCloseAutoFocus={(event) => event.preventDefault()}
+        onInteractOutside={(event) => {
+          if (event.detail.originalEvent.type === 'focusin' && triggerRef.current?.contains(event.target as Node)) {
+            event.preventDefault()
+          }
+        }}
+        onEscapeKeyDown={() => {
+          changeOpen(false)
+          if (!triggerRef.current?.contains(document.activeElement)) triggerRef.current?.focus()
+        }}
       >
         {isLoading && !profileData ? (
-          <div className="space-y-3">
+          <div className="space-y-3" role="status" aria-label="Loading profile">
             <div className="flex items-start gap-3">
               <div className="w-14 h-14 rounded-full bg-gray-200 dark:bg-gray-700 animate-pulse" />
               <div className="flex-1 space-y-2">
@@ -263,7 +366,7 @@ export function ProfileHoverCard({
             {/* Stats */}
             <div className="flex items-center gap-4 text-sm">
               <Link
-                href={`/user?id=${userId}&tab=following`}
+                href={`/following?id=${userId}`}
                 onClick={handleViewProfile}
                 className="hover:underline"
               >
@@ -273,7 +376,7 @@ export function ProfileHoverCard({
                 <span className="text-gray-500 ml-1">Following</span>
               </Link>
               <Link
-                href={`/user?id=${userId}&tab=followers`}
+                href={`/followers?id=${userId}`}
                 onClick={handleViewProfile}
                 className="hover:underline"
               >
@@ -321,7 +424,8 @@ export function ProfileHoverCard({
             )}
           </div>
         ) : null}
-      </HoverCardContent>
-    </HoverCard>
+      </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }

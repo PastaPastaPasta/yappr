@@ -1,180 +1,195 @@
 import { logger } from '@/lib/logger';
+import { isMissingDocumentTypeError } from '@/lib/error-utils';
+import {
+  bookmarkIndexFor,
+  groupByInteractionSurface,
+  ownQuoteIndexFor,
+  repostIndexFor,
+  repostsAreQuotes,
+  type KindedTarget,
+  type TargetKind,
+} from '@/lib/contract-topology';
+import type { OwnQuote } from '@/lib/feed/quote-reposts';
+import type { MarkName } from '@/lib/feed/viewer-marks';
 import type { PostStats } from './post-service';
 
 export interface PostInteractionState {
   liked: boolean;
+  /** v10: true when the viewer has quoted OR reposted it (one slot per target). */
   reposted: boolean;
   bookmarked: boolean;
+  /** v10: the viewer's quote or bare repost of it, when `reposted`. */
+  ownQuote?: OwnQuote;
 }
 
-const STATS_CACHE_TTL_MS = 60_000;
-
-export async function fetchPostStats(
-  postId: string,
-  statsCache: Map<string, { data: PostStats; timestamp: number }>
-): Promise<PostStats> {
-  const cached = statsCache.get(postId);
-  if (cached && Date.now() - cached.timestamp < STATS_CACHE_TTL_MS) {
-    return cached.data;
+/**
+ * The viewer's reposts among `ids`: `repost` documents (v2, v9 posts) or, on
+ * v10, their own quote posts via `ownerAndQuotedPost`/`ownerAndQuotedReply`.
+ * Empty where the kind has neither (v9 replies).
+ */
+async function viewerReposts(currentUserId: string, ids: string[], kind: TargetKind): Promise<Map<string, OwnQuote | null>> {
+  if (ownQuoteIndexFor(kind)) {
+    const { postService } = await import('./post-service');
+    return noneIfTypeMissing(postService.getOwnQuotes(currentUserId, ids, kind), new Map<string, OwnQuote | null>());
   }
-
-  try {
-    const countLikes = async (): Promise<number> => {
-      const { likeService } = await import('./like-service');
-      return likeService.countLikes(postId);
-    };
-
-    const countReposts = async (): Promise<number> => {
-      const { repostService } = await import('./repost-service');
-      return repostService.countReposts(postId);
-    };
-
-    const countReplies = async (): Promise<number> => {
-      const { replyService } = await import('./reply-service');
-      return replyService.countReplies(postId);
-    };
-
-    const [likes, reposts, replies] = await Promise.all([
-      countLikes(),
-      countReposts(),
-      countReplies(),
-    ]);
-
-    const stats: PostStats = {
-      postId,
-      likes,
-      reposts,
-      replies,
-      views: 0,
-    };
-
-    statsCache.set(postId, {
-      data: stats,
-      timestamp: Date.now(),
-    });
-
-    return stats;
-  } catch (error) {
-    logger.error('Error getting post stats:', error);
-    return { postId, likes: 0, reposts: 0, replies: 0, views: 0 };
-  }
+  if (!repostIndexFor(kind)) return new Map();
+  const { repostService } = await import('./repost-service');
+  const reposted = await noneIfTypeMissing(repostService.getUserRepostedPostIds(currentUserId, ids), new Set<string>());
+  return new Map(Array.from(reposted, (id) => [id, null]));
 }
 
-export async function fetchUserInteractions(
-  postId: string,
-  currentUserId: string | null
-): Promise<PostInteractionState> {
-  if (!currentUserId) {
-    return { liked: false, reposted: false, bookmarked: false };
-  }
-
-  try {
-    const [{ likeService }, { repostService }, { bookmarkService }] = await Promise.all([
-      import('./like-service'),
-      import('./repost-service'),
-      import('./bookmark-service'),
-    ]);
-
-    const [liked, reposted, bookmarked] = await Promise.all([
-      likeService.isLiked(postId, currentUserId),
-      repostService.isReposted(postId, currentUserId),
-      bookmarkService.isBookmarked(postId, currentUserId),
-    ]);
-
-    return { liked, reposted, bookmarked };
-  } catch (error) {
-    logger.error('Error getting user interactions:', error);
-    return { liked: false, reposted: false, bookmarked: false };
-  }
+/** Reply-count roots of the reply targets that carry one (v10 pins them). */
+function rootsOf(targets: readonly KindedTarget[]): Map<string, string> {
+  return new Map(targets.flatMap((target) => (target.rootPostId ? [[target.id, target.rootPostId] as const] : [])));
 }
 
+/** A contract without the document type holds none of it; any other failure stays a failure. */
+function noneIfTypeMissing<T>(read: Promise<T>, none: T): Promise<T> {
+  return read.catch((error: unknown) => {
+    if (isMissingDocumentTypeError(error)) return none;
+    throw error;
+  });
+}
+
+/** The viewer's likes among `ids`. */
+async function viewerLikes(currentUserId: string, ids: string[], kind: TargetKind): Promise<Set<string>> {
+  const { likeService } = await import('./like-service');
+  return noneIfTypeMissing(likeService.getUserLikedPostIds(currentUserId, ids, kind), new Set<string>());
+}
+
+/** The viewer's bookmarks among `ids`; none where the kind cannot be bookmarked. */
+async function viewerBookmarks(currentUserId: string, ids: string[], kind: TargetKind): Promise<Set<string>> {
+  if (!bookmarkIndexFor(kind)) return new Set();
+  const { bookmarkService } = await import('./bookmark-service');
+  const bookmarks = await noneIfTypeMissing(bookmarkService.getUserBookmarksForPosts(currentUserId, ids), []);
+  return new Set(bookmarks.map((bookmark) => bookmark.postId));
+}
+
+/**
+ * Just one of the viewer's marks on `target`, for an action whose full read
+ * failed on a mark it does not need. Rejects when that one read fails.
+ */
+export async function fetchUserMark(target: KindedTarget, currentUserId: string, mark: MarkName): Promise<Partial<PostInteractionState>> {
+  const [{ kind }] = groupByInteractionSurface([target]);
+  const ids = [target.id];
+  if (mark === 'liked') return { liked: (await viewerLikes(currentUserId, ids, kind)).has(target.id) };
+  if (mark === 'bookmarked') return { bookmarked: (await viewerBookmarks(currentUserId, ids, kind)).has(target.id) };
+  const ownQuote = (await viewerReposts(currentUserId, ids, kind)).get(target.id);
+  return { reposted: ownQuote !== undefined, ...(ownQuote ? { ownQuote } : {}) };
+}
+
+/**
+ * The viewer's marks on each target. A target whose read failed is left out
+ * rather than given defaults, so callers can tell "not marked" from "not read".
+ */
 export async function fetchBatchUserInteractions(
-  postIds: string[],
+  targets: readonly KindedTarget[],
   currentUserId: string
 ): Promise<Map<string, PostInteractionState>> {
   const result = new Map<string, PostInteractionState>();
-
-  postIds.forEach((id) => {
-    result.set(id, { liked: false, reposted: false, bookmarked: false });
-  });
-
-  if (postIds.length === 0) {
+  if (targets.length === 0) {
     return result;
   }
 
-  try {
-    const [{ likeService }, { repostService }, { bookmarkService }] = await Promise.all([
-      import('./like-service'),
-      import('./repost-service'),
-      import('./bookmark-service'),
-    ]);
+  // One pass per distinct interaction surface. On v2 both kinds share one
+  // surface, so this is a single pass over every id — the same three queries
+  // the pre-topology code issued.
+  await Promise.all(
+    groupByInteractionSurface(targets).map(async ({ kind, ids }) => {
+      try {
+        // Query only the CURRENT user's own likes/reposts (bounded by page size
+        // via the composite indexes) instead of fetching all users' likes capped
+        // at 100 and filtering client-side — which could miss the user's own on
+        // busy pages.
+        const [likedPostIds, reposts, bookmarkedPostIds] = await Promise.all([
+          viewerLikes(currentUserId, ids, kind),
+          viewerReposts(currentUserId, ids, kind),
+          viewerBookmarks(currentUserId, ids, kind),
+        ]);
 
-    const [allLikesForPosts, allRepostsForPosts, userBookmarks] = await Promise.all([
-      likeService.getLikesByPostIds(postIds),
-      repostService.getRepostsByPostIds(postIds),
-      bookmarkService.getUserBookmarksForPosts(currentUserId, postIds),
-    ]);
-
-    const likedPostIds = new Set(
-      allLikesForPosts.filter((like) => like.$ownerId === currentUserId).map((like) => like.postId)
-    );
-    const repostedPostIds = new Set(
-      allRepostsForPosts.filter((repost) => repost.$ownerId === currentUserId).map((repost) => repost.postId)
-    );
-    const bookmarkedPostIds = new Set(userBookmarks.map((bookmark) => bookmark.postId));
-
-    postIds.forEach((postId) => {
-      result.set(postId, {
-        liked: likedPostIds.has(postId),
-        reposted: repostedPostIds.has(postId),
-        bookmarked: bookmarkedPostIds.has(postId),
-      });
-    });
-  } catch (error) {
-    logger.error('Error getting batch user interactions:', error);
-  }
+        ids.forEach((postId) => {
+          const ownQuote = reposts.get(postId);
+          result.set(postId, {
+            liked: likedPostIds.has(postId),
+            reposted: reposts.has(postId),
+            bookmarked: bookmarkedPostIds.has(postId),
+            ...(ownQuote ? { ownQuote } : {}),
+          });
+        });
+      } catch (error) {
+        logger.error('Error getting batch user interactions:', error);
+      }
+    })
+  );
 
   return result;
 }
 
-export async function fetchBatchPostStats(postIds: string[]): Promise<Map<string, PostStats>> {
+/**
+ * The repost total a card shows for `target`, read now: on v10 its quotes
+ * (bare reposts included), otherwise its repost documents. A failed read
+ * throws, so the card keeps its last confirmed total.
+ */
+export async function fetchRepostTotal(target: KindedTarget): Promise<number> {
+  const [{ kind }] = groupByInteractionSurface([target]);
+  if (repostsAreQuotes()) {
+    const { postService } = await import('./post-service');
+    return postService.readQuoteCount(target.id, kind);
+  }
+  if (!repostIndexFor(kind)) return 0;
+  const { repostService } = await import('./repost-service');
+  return repostService.readRepostCount(target.id);
+}
+
+export async function fetchBatchPostStats(targets: readonly KindedTarget[]): Promise<Map<string, PostStats>> {
   const result = new Map<string, PostStats>();
 
-  postIds.forEach((id) => {
-    result.set(id, { postId: id, likes: 0, reposts: 0, replies: 0, views: 0 });
+  targets.forEach(({ id }) => {
+    result.set(id, { postId: id, likes: 0, reposts: 0, replies: 0, quotes: 0, views: 0 });
   });
 
-  if (postIds.length === 0) {
+  if (targets.length === 0) {
     return result;
   }
 
   try {
-    const [{ likeService }, { repostService }, { replyService }] = await Promise.all([
+    const [{ likeService }, { repostService }, { replyService }, { postService }] = await Promise.all([
       import('./like-service'),
       import('./repost-service'),
       import('./reply-service'),
+      import('./post-service'),
     ]);
 
-    const [likes, reposts, replyCounts] = await Promise.all([
-      likeService.getLikesByPostIds(postIds),
-      repostService.getRepostsByPostIds(postIds),
-      replyService.countRepliesByParentIds(postIds),
-    ]);
+    // One grouped count-tree query per stat type (no 100-cap undercount the old
+    // batched `in`-queries had once a page collectively exceeded ~100
+    // engagements) instead of 3xN per-post reads; each transparently falls
+    // back to per-post reads if the grouped response doesn't decode as expected.
+    //
+    // Grouped once per interaction surface: on v2 that is a single group holding
+    // every id, so the query count is unchanged.
+    await Promise.all(
+      groupByInteractionSurface(targets).map(async ({ kind, ids }) => {
+        const [likeCounts, repostCounts, replyCounts, quoteCounts] = await Promise.all([
+          likeService.countLikesForPosts(ids, kind),
+          repostIndexFor(kind)
+            ? repostService.countRepostsForPosts(ids)
+            : Promise.resolve(new Map<string, number>()),
+          // Per-kind count tree: on v9 a post counts its whole thread and a reply its direct children.
+          replyService.countRepliesForPosts(ids, kind, rootsOf(targets)),
+          postService.countQuotesForPosts(ids, kind),
+        ]);
 
-    for (const like of likes) {
-      const stats = result.get(like.postId);
-      if (stats) stats.likes++;
-    }
-
-    for (const repost of reposts) {
-      const stats = result.get(repost.postId);
-      if (stats) stats.reposts++;
-    }
-
-    replyCounts.forEach((count, postId) => {
-      const stats = result.get(postId);
-      if (stats) stats.replies = count;
-    });
+        ids.forEach((id) => {
+          const stats = result.get(id);
+          if (stats) {
+            stats.likes = likeCounts.get(id) ?? 0;
+            stats.reposts = repostCounts.get(id) ?? 0;
+            stats.replies = replyCounts.get(id) ?? 0;
+            stats.quotes = quoteCounts.get(id) ?? 0;
+          }
+        });
+      })
+    );
   } catch (error) {
     logger.error('Error getting batch post stats:', error);
   }

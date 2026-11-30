@@ -1,0 +1,54 @@
+import * as WebBrowser from 'expo-web-browser';
+import { create } from 'zustand';
+import { createJSONStorage, persist } from 'zustand/middleware';
+
+import { config } from '~/config';
+import { appendLog, errorMessage } from '~/engine/logs';
+import { syncStorage } from '~/state/storage';
+
+interface Onboarding {
+  /** This install has been past the Welcome screen (PRD AUTH-01): either choice counts. */
+  welcomed: boolean;
+  /**
+   * The last account signed out since: Welcome at the next launch, whatever
+   * the launch's provisional "who was signed in" still says (D-L1i-006).
+   */
+  welcomeDue: boolean;
+}
+
+/** Whether to show Welcome (PRD AUTH-01): once, and again only after the last account signs out. */
+export const useOnboarding = create<Onboarding>()(
+  persist((): Onboarding => ({ welcomed: false, welcomeDue: false }), {
+    name: 'onboarding',
+    version: 1,
+    storage: createJSONStorage(() => syncStorage),
+    merge: (persisted, current) => {
+      const stored = persisted as Partial<Record<keyof Onboarding, unknown>> | undefined;
+      return { ...current, welcomed: stored?.welcomed === true, welcomeDue: stored?.welcomeDue === true };
+    },
+  }),
+);
+
+/**
+ * `true`: past Welcome (a choice on it, or a sign-in). `false`: the last
+ * account signed out, so Welcome comes back at the next launch.
+ */
+export const setWelcomed = (welcomed: boolean) => useOnboarding.setState({ welcomed, welcomeDue: !welcomed });
+
+export const links = {
+  /** This network's copies (devnet: under `/devnet`), so the notice on them names the network the app is on (D-013). */
+  terms: `${config.webBaseUrl}/terms`,
+  privacy: `${config.webBaseUrl}/privacy`,
+  /** Where to get the Dash wallet (the page web's sign-in links to as well). */
+  getWallet: 'https://www.dash.org/download/',
+};
+
+/** Opens a page in the in-app browser. */
+export function openInApp(url: string): void {
+  WebBrowser.openBrowserAsync(url).catch((error: unknown) => {
+    appendLog('warn', 'host', `Opening ${url} failed: ${errorMessage(error)}`);
+  });
+}
+
+/** "Devnet" / "Testnet" / "Mainnet", for messages that name the network. */
+export const networkName = config.network.charAt(0).toUpperCase() + config.network.slice(1);

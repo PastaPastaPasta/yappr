@@ -1,3 +1,4 @@
+import { isImmutablePropertyChangedError, isPermanentProtocol14Error, isReferenceNotFoundError } from '@/lib/error-utils';
 import { logger } from '@/lib/logger';
 /**
  * Retry utility functions for handling network errors and transient failures
@@ -63,7 +64,7 @@ function calculateDelay(attempt: number, initialDelayMs: number, maxDelayMs: num
 /**
  * Sleep utility
  */
-function sleep(ms: number): Promise<void> {
+export function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
@@ -86,9 +87,9 @@ export async function retryAsync<T>(
   
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      logger.info(`Retry attempt ${attempt}/${maxAttempts}`)
+      logger.debug(`Retry attempt ${attempt}/${maxAttempts}`)
       const result = await operation()
-      logger.info(`Operation succeeded on attempt ${attempt}`)
+      logger.debug(`Operation succeeded on attempt ${attempt}`)
       
       return {
         success: true,
@@ -101,13 +102,13 @@ export async function retryAsync<T>(
       
       // Don't retry if this is the last attempt or if error is not retryable
       if (attempt === maxAttempts || !retryCondition(lastError)) {
-        logger.info(attempt === maxAttempts ? 'Max attempts reached' : 'Error not retryable')
+        logger.debug(attempt === maxAttempts ? 'Max attempts reached' : 'Error not retryable')
         break
       }
       
       // Calculate delay for next attempt
       const delay = calculateDelay(attempt, initialDelayMs, maxDelayMs, backoffMultiplier)
-      logger.info(`Waiting ${Math.round(delay)}ms before retry...`)
+      logger.debug(`Waiting ${Math.round(delay)}ms before retry...`)
       await sleep(delay)
     }
   }
@@ -132,8 +133,32 @@ export async function retryPostCreation<T>(
     maxDelayMs: 8000,
     backoffMultiplier: 2,
     retryCondition: (error) => {
-      // defaultRetryCondition covers network/timeout errors. A retried create gets a fresh
-      // document id, so one whose first attempt landed after a timeout can post twice.
+      // A `refersTo` rejection is permanent: the referenced identity or document
+      // does not exist and will not appear because we asked again. Bail before
+      // the allowlists below, whose 'consensus error' entry would otherwise
+      // burn three attempts on a write that can never succeed.
+      if (isReferenceNotFoundError(error)) return false
+
+      // Same reasoning for a frozen property (40128): the replacement itself is
+      // wrong, so every attempt produces the identical rejection. Defensive —
+      // 40128 is replace-only and this wraps creates — but the 'consensus
+      // error' allowlist below is broad enough that it would retry one if a
+      // replace ever reached here.
+      if (isImmutablePropertyChangedError(error)) return false
+
+      // The protocol-14 family (wrong derived id, moderation ban/suspension,
+      // gas payer, action fee agreement, once-per-identity grant): every one is
+      // refused identically on a rebuild, and several of them still render as
+      // 'consensus error' text that the allowlist below would retry.
+      if (isPermanentProtocol14Error(error)) return false
+
+      // defaultRetryCondition covers network/timeout errors. A timed-out WAIT never
+      // reaches here: createDocument returns optimistic success (`confirmed: false`)
+      // for it, so what is retried is a failure before or at broadcast. A retry
+      // builds a fresh transition under a fresh nonce-derived id (protocol 14), so a
+      // broadcast that landed but then failed the wait for another reason would be
+      // written twice — createDocument no longer probes Platform by id before a
+      // create, because the id does not exist before the nonce does.
       if (defaultRetryCondition(error)) return true
 
       const errorMessage = error instanceof Error ? error.message.toLowerCase() : ''
@@ -151,18 +176,4 @@ export async function retryPostCreation<T>(
     },
     ...options
   })
-}
-
-/**
- * Check if an error appears to be a network error
- */
-export function isNetworkError(error: unknown): boolean {
-  return defaultRetryCondition(error)
-}
-
-/**
- * Check if an error is retryable
- */
-export function isRetryableError(error: unknown): boolean {
-  return defaultRetryCondition(error)
 }

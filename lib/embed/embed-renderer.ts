@@ -1,7 +1,10 @@
 import type { EmbedBlock, EmbedRenderOptions } from './embed-types'
-import { FORBIDDEN_CSS_PATTERN } from '@/lib/blog/theme-types'
+import { isSafeCssValue } from '@/lib/blog/theme-types'
+import { imageSourceFor, isSafeMediaUrl } from '@/lib/media/remote-media'
 
-const DEFAULT_IPFS_GATEWAY = 'https://ipfs.io/ipfs/'
+// Keep in sync with the first path-format entry of IPFS_GATEWAYS
+// (lib/utils/ipfs-gateway.ts) - ipfs.io rate-limits image bursts with 403s.
+const DEFAULT_IPFS_GATEWAY = 'https://gateway.pinata.cloud/ipfs/'
 
 export function escapeHtml(value: string): string {
   return value
@@ -21,11 +24,6 @@ function toRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>
 }
 
-function isSafeCssValue(value: string): boolean {
-  if (/[;{}]/.test(value)) return false
-  return !FORBIDDEN_CSS_PATTERN.test(value)
-}
-
 function sanitizeUrl(value: string, options?: EmbedRenderOptions): string {
   const trimmed = value.trim()
   if (!trimmed) return ''
@@ -41,6 +39,17 @@ function sanitizeUrl(value: string, options?: EmbedRenderOptions): string {
   }
 
   return ''
+}
+
+/**
+ * Where an embedded image may load from (lib/media/remote-media): IPFS via
+ * the gateway, other https via the image proxy, never a malformed, plain-http
+ * or inline one.
+ */
+function imageSrc(value: string, options?: EmbedRenderOptions): string {
+  const source = imageSourceFor(value)
+  if (source.kind === 'ipfs') return sanitizeUrl(source.ipfsUrl, options)
+  return source.kind === 'proxied' ? source.url : ''
 }
 
 function applyTextStyles(text: string, styles: Record<string, unknown> | null): string {
@@ -152,7 +161,7 @@ function renderBlock(block: EmbedBlock, options?: EmbedRenderOptions): string {
   }
 
   if (type === 'image') {
-    const src = sanitizeUrl(ensureString(props?.url) || ensureString(props?.src), options)
+    const src = imageSrc(ensureString(props?.url) || ensureString(props?.src), options)
     if (!src) return ''
     const caption = renderInline(props?.caption || block.content, options)
     const captionText = inlineToText(props?.caption || block.content)
@@ -160,10 +169,36 @@ function renderBlock(block: EmbedBlock, options?: EmbedRenderOptions): string {
   }
 
   if (type === 'codeBlock') {
-    const code = escapeHtml(inlineToText(block.content))
+    const code = escapeHtml(typeof props?.code === 'string' ? props.code : inlineToText(block.content))
     const language = ensureString(props?.language)
     const className = language ? ` class="language-${escapeHtml(language)}"` : ''
     return `<pre><code${className}>${code}</code></pre>`
+  }
+
+  if (type === 'simpleTable') {
+    const rows = Math.floor(Math.min(12, Math.max(1, Number(props?.rows) || 3)))
+    const cols = Math.floor(Math.min(8, Math.max(1, Number(props?.cols) || 3)))
+    let data: unknown = []
+    try {
+      data = JSON.parse(ensureString(props?.data))
+    } catch {
+      // Empty or invalid saved data displays the same blank cells as the reader.
+    }
+    const cells = Array.from({ length: rows }, (_, rowIndex) => {
+      const row: unknown = Array.isArray(data) ? data[rowIndex] : null
+      const columns = Array.from({ length: cols }, (_, colIndex) =>
+        `<td>${escapeHtml(Array.isArray(row) ? ensureString(row[colIndex]) : '')}</td>`
+      )
+      return `<tr>${columns.join('')}</tr>`
+    })
+    return `<div class="yappr-embed-table"><table><tbody>${cells.join('')}</tbody></table></div>`
+  }
+
+  if (type === 'video' || type === 'videoEmbed') {
+    const url = sanitizeUrl(ensureString(props?.url), options)
+    if (!url || !isSafeMediaUrl(ensureString(props?.url))) return ''
+    const label = ensureString(props?.caption) || ensureString(props?.name) || 'Watch video'
+    return `<p><a href="${escapeHtml(url)}" target="_top" rel="noopener noreferrer">${escapeHtml(label)}</a></p>`
   }
 
   if (type === 'quote' || type === 'blockquote') {

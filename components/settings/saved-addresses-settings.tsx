@@ -12,7 +12,11 @@ import { useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/contexts/sdk-context'
 import type { SavedAddress, ShippingAddress, BuyerContact } from '@/lib/types'
 
-export function SavedAddressesSettings() {
+interface SavedAddressesSettingsProps {
+  encryptionKeyVersion?: number
+}
+
+export function SavedAddressesSettings({ encryptionKeyVersion = 0 }: SavedAddressesSettingsProps) {
   const { user } = useAuth()
   const { isReady: sdkReady } = useSdk()
 
@@ -61,7 +65,7 @@ export function SavedAddressesSettings() {
 
   useEffect(() => {
     loadAddresses().catch((error) => logger.error(error))
-  }, [loadAddresses])
+  }, [loadAddresses, encryptionKeyVersion])
 
   const handleAdd = async (address: ShippingAddress, contact: BuyerContact, label: string) => {
     if (!user?.identityId || !userEncryptionPubKey) return
@@ -112,7 +116,14 @@ export function SavedAddressesSettings() {
     if (!privKey) throw new Error('Encryption key not found')
 
     await savedAddressService.removeAddress(user.identityId, id, userEncryptionPubKey, privKey)
-    setAddresses((prev) => prev.filter((a) => a.id !== id))
+    setAddresses((prev) => {
+      const removedDefault = prev.find((address) => address.id === id)?.isDefault
+      const remaining = prev.filter((address) => address.id !== id)
+      // The service promotes the first remaining address when deleting the default.
+      return removedDefault
+        ? remaining.map((address, index) => ({ ...address, isDefault: index === 0 }))
+        : remaining
+    })
   }
 
   const handleSetDefault = async (id: string) => {
@@ -128,7 +139,7 @@ export function SavedAddressesSettings() {
   if (isLoading) {
     return (
       <div>
-        <h3 className="font-semibold mb-4">Saved Shipping Addresses</h3>
+        <h3 className="font-semibold mb-4">Saved addresses</h3>
         <div className="flex items-center justify-center py-6">
           <Spinner size="sm" />
         </div>
@@ -139,17 +150,13 @@ export function SavedAddressesSettings() {
   if (!userHasEncryptionKey) {
     return (
       <div>
-        <h3 className="font-semibold mb-4">Saved Shipping Addresses</h3>
+        <h3 className="font-semibold mb-4">Saved addresses</h3>
         <div className="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-4">
           <div className="flex items-start gap-3">
             <LockClosedIcon className="h-5 w-5 text-gray-400 flex-shrink-0 mt-0.5" />
             <div>
               <p className="text-sm text-gray-600 dark:text-gray-400">
-                To save shipping addresses securely, you need to set up an encryption key.
-                Your addresses will be encrypted so only you can access them.
-              </p>
-              <p className="text-sm text-gray-500 mt-2">
-                You can add an encryption key in the Privacy &amp; Security section above.
+                Add your encryption key above to save shipping addresses. Only you can read them.
               </p>
             </div>
           </div>
@@ -160,7 +167,7 @@ export function SavedAddressesSettings() {
 
   return (
     <div>
-      <h3 className="font-semibold mb-4">Saved Shipping Addresses</h3>
+      <h3 className="font-semibold mb-4">Saved addresses</h3>
       <div className="space-y-3">
         {addresses.length === 0 ? (
           <div className="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-4">
@@ -168,7 +175,7 @@ export function SavedAddressesSettings() {
               <MapPinIcon className="h-5 w-5 text-gray-400 flex-shrink-0 mt-0.5" />
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">
-                  No saved addresses yet. Save an address during checkout for faster ordering.
+                  No saved addresses yet. You can save one at checkout.
                 </p>
               </div>
             </div>
@@ -205,7 +212,7 @@ export function SavedAddressesSettings() {
           onClick={() => setShowModal(true)}
         >
           <MapPinIcon className="h-4 w-4 mr-2" />
-          Manage Saved Addresses
+          Manage addresses
         </Button>
       </div>
 

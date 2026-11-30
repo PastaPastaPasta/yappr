@@ -1,15 +1,40 @@
 'use client'
 
 import { logger } from '@/lib/logger'
-import { scopedKey } from '@/lib/storage-scope'
-import { needsUsernameSetup } from '@/lib/dpns/username-session'
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { bindCurrentIdentity } from '@/lib/auth/active-identity'
+import { observeSignOut } from '@/lib/auth/cross-tab-sign-out'
+import { clearRestrictionsOnIdentityChange } from '@/lib/auth/restriction-standing-reset'
+import { bindCriticalKeySession, forgetCriticalKeysOnIdentityChange, holdCriticalKey } from '@/lib/auth/critical-key'
+import { signInDestination } from '@/lib/auth/intent-destination'
+import { bumpSessionGeneration } from '@/lib/auth/session-generation'
+import { currentPagePath, currentReturnToParam, loginPageDestination, loginRoute, onLoginPage, signInReturnRoute } from '@/lib/auth/return-to'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Spinner } from '@/components/ui/spinner'
 import { useRouter } from 'next/navigation'
-import { PlatformAuthController, type AuthUser as PlatformAuthUser, type PlatformAuthIntent } from 'platform-auth'
+import { PlatformAuthController, SupersededSignInError, type AppConnectGrant, type AuthUser as PlatformAuthUser, type PlatformAuthIntent } from 'platform-auth'
+import type { CarriedPage } from '@/lib/app-connect/login-flow'
 import { createYapprPlatformAuthDependencies } from '@/lib/auth/platform-auth-adapters'
-import { extractErrorMessage, isAlreadyExistsError } from '@/lib/error-utils'
-import { useUsernameModal } from '@/hooks/use-username-modal'
+import { keyNetwork } from '@/lib/constants'
+import { keyValidationService } from '@/lib/services/key-validation-service'
+import { usernamePromptClosed, useUsernameModal } from '@/hooks/use-username-modal'
+import { useLoginModal } from '@/hooks/use-login-modal'
+import { useAppStore } from '@/lib/store'
+import { appConnectSessions, useAppConnectStatus } from '@/lib/app-connect/session-manager'
+import { settleHeldRevoke, type HeldRevoke } from '@/lib/app-connect/held-revoke'
+import { createWalletSignIn, wipeGrant } from '@/lib/app-connect/wallet-sign-in'
+import { rawKeyStoreHooks, unlockWithPasskey, type PasskeyRenewal } from '@/lib/auth/passkey-vault'
+import type { PhraseSession } from '@/lib/auth/recovery-phrase-sign-in'
+import { adoptMessagingKey } from '@/lib/services/messaging-key-service'
+import { usePasskeyPrompts, type SignInMethod } from '@/hooks/use-passkey-prompts'
+
+/**
+ * A sign-in finished (not a restore): the passkey prompts decide whether to
+ * offer one or ask to update them, bound to the session `epoch` it left.
+ */
+function noteSignIn(intent: PlatformAuthIntent, method: SignInMethod, epoch: number): void {
+  // A username prompt still means a signed-in session: the passkey dialogs wait for it to close.
+  if (intent.kind !== 'logged-out') usePasskeyPrompts.getState().noteSignIn(intent.identityId, method, epoch)
+}
 
 export interface AuthUser {
   identityId: string
@@ -32,21 +57,28 @@ interface AuthContextType {
   isLoading: boolean
   isAuthRestoring: boolean
   error: string | null
+  /** Signs in with a typed-in key; refuses one that is not an enabled CRITICAL or HIGH authentication key of the identity. */
   login: (identityId: string, privateKey: string, options?: { skipUsernameCheck?: boolean }) => Promise<void>
-  loginWithPassword: (username: string, password: string) => Promise<void>
-  loginWithPasskey: (identityOrUsername?: string) => Promise<void>
-  loginWithKeyExchange: (identityId: string, loginKey: Uint8Array, keyIndex: number) => Promise<void>
-  createOrUpdateUnifiedVaultFromLoginKey: (identityId: string, loginKey: Uint8Array) => Promise<void>
-  createOrUpdateUnifiedVaultFromAuthKey: (identityId: string, authKeyWif: string) => Promise<void>
-  addPasskeyWrapper: (label?: string) => Promise<void>
-  addPasswordWrapper: (password: string, iterations: number) => Promise<void>
-  mergeSecretsIntoAuthVault: (identityId: string, partialSecrets: {
-    loginKey?: Uint8Array | string
-    authKeyWif?: string
-    encryptionKeyWif?: string
-    transferKeyWif?: string
-    source?: 'wallet-derived' | 'direct-key' | 'password-migrated' | 'mixed'
-  }) => Promise<void>
+  /**
+   * Signs in with a verified App Connect grant (the user already confirmed the identity). Wipes the grant's keys.
+   * `carried`: what the grant's request carried to the wallet's callback tab, applied by this sign-in alone.
+   */
+  loginWithAppConnect: (grant: AppConnectGrant, carried?: CarriedPage) => Promise<PlatformAuthIntent>
+  /**
+   * Signs in with a passkey: the browser's picker, then the session the passkey
+   * holds (docs/PASSKEY_VAULT.md). Resolves null once signed in, or with the
+   * identity whose wallet sign-in needs renewing first. Rejects with a
+   * PasskeyVaultError when the passkey cannot sign in.
+   */
+  loginWithPasskey: () => Promise<PasskeyRenewal | null>
+  /**
+   * Signs in with the keys a recovery phrase derived (lib/auth/recovery-phrase-sign-in.ts):
+   * the session is the one its sign-in key would make typed in, and its messaging key is
+   * kept once that session is stored. `since`: the session epoch the phrase was entered on.
+   */
+  loginWithRecoveryPhrase: (session: PhraseSession, since: number) => Promise<void>
+  /** Replaces the signed-in identity's App Connect keys with a renewed grant from the same identity. */
+  renewWithAppConnect: (grant: AppConnectGrant) => Promise<void>
   logout: () => Promise<void>
   updateDPNSUsername: (username: string) => void
   refreshDpnsUsernames: () => Promise<void>
@@ -74,47 +106,90 @@ function toExternalUser(user: PlatformAuthUser | null): AuthUser | null {
   }
 }
 
-function toFriendlyVaultWriteError(error: unknown, methodLabel: 'passkey' | 'password'): Error {
-  const message = extractErrorMessage(error)
-  const normalized = message.toLowerCase()
-
-  if (isAlreadyExistsError(error)) {
-    if (methodLabel === 'passkey') {
-      return new Error('This passkey is already registered for this account on this site.')
-    }
-    return new Error('A password unlock method is already configured for this account.')
-  }
-
-  if (normalized.includes('unknown contract')) {
-    return new Error('The auth vault contract is still propagating across Dash Platform. Please try again in a moment.')
-  }
-
-  if (
-    normalized.includes('grpc error') ||
-    normalized.includes('transport error') ||
-    normalized.includes('missing response message')
-  ) {
-    return new Error(`Dash Platform could not save your ${methodLabel} unlock method right now. Please try again in a moment.`)
-  }
-
-  return error instanceof Error ? error : new Error(message)
-}
-
-function decodeBase64ToBytes(value: string): Uint8Array {
-  const binary = atob(value)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index)
-  }
-  return bytes
-}
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter()
   const controller = useMemo(() => new PlatformAuthController(createYapprPlatformAuthDependencies()), [])
   const [controllerState, setControllerState] = useState(() => controller.getState())
 
-  useEffect(() => controller.subscribe(setControllerState), [controller])
+  useEffect(() => {
+    const unbind = bindCurrentIdentity(() => controller.getState().user?.identityId ?? null)
+    const unsubscribe = controller.subscribe(setControllerState)
+    // Sign-out by any route, or a switch of account: the next one's restriction standing is read fresh.
+    const unwatchRestrictions = clearRestrictionsOnIdentityChange(controller.getState(), (listener) => controller.subscribe(listener))
+    // ...and no CRITICAL key held for the tab outlives the session it was given in.
+    const unwatchCriticalKeys = forgetCriticalKeysOnIdentityChange(controller.getState(), (listener) => controller.subscribe(listener))
+    const unbindCriticalKeySession = bindCriticalKeySession(() => controller.sessionEpoch())
+    // ...and the session generation moves on, and a post card's hand-off to the thread page, which carries that viewer's marks, is dropped.
+    let sessionIdentity = controller.getState().user?.identityId ?? null
+    const unwatchSession = controller.subscribe((state) => {
+      const next = state.user?.identityId ?? null
+      if (next === sessionIdentity) return
+      sessionIdentity = next
+      bumpSessionGeneration()
+      useAppStore.setState({ pendingPostNavigation: null })
+    })
+    return () => { unbind(); unsubscribe(); unwatchRestrictions(); unwatchCriticalKeys(); unbindCriticalKeySession(); unwatchSession() }
+  }, [controller])
+
+  /** A sign-out caused by a wallet revoke, while it runs: a grant adopted meanwhile waits for it. */
+  const revokeLogout = useRef<Promise<void> | null>(null)
+
+  /** Wallet sign-ins and renewals, one at a time and bound to the session they began on (#734). */
+  const walletSignIn = useMemo(() => createWalletSignIn({
+    controller,
+    sessions: appConnectSessions,
+    settled: async () => {
+      await appConnectSessions.revocationSettled()
+      await revokeLogout.current
+    },
+  }), [controller])
+  /**
+   * A revoke a renewal under way held back, with the session it was found on;
+   * settled once that renewal ends, and dropped if another session replaced that one.
+   */
+  const deferredRevoke = useRef<HeldRevoke | null>(null)
+
+  // The wallet revoked this browser's App Connect keys: end the session here too,
+  // if this tab is still signed in as that identity.
+  const signOutRevoked = useCallback((identityId: string) => {
+    if (controller.getState().user?.identityId !== identityId) return
+    // A newer grant for this identity became active while the old one was
+    // being signed out (another tab renewed, or the renewal here landed): it stands.
+    if (appConnectSessions.current(identityId)) {
+      useAppConnectStatus.getState().dismissSignedOut()
+      return
+    }
+    // The wallet disables the old keys before the renewal's grant arrives, so a
+    // revoke found while this identity renews is that renewal: its outcome decides (#738).
+    if (useAppConnectStatus.getState().renewing === identityId) {
+      deferredRevoke.current = { identityId, epoch: controller.sessionEpoch() }
+      return
+    }
+    // The page stays, as it does for a sign-out in another tab: a page that needs
+    // an account goes on to /login?next=<it> (withAuth), so signing back in returns there.
+    revokeLogout.current = controller.logout()
+      .then(() => undefined)
+      .catch((error) => logger.error('Auth: sign-out after a wallet revoke failed:', error))
+  }, [controller])
+
+  useEffect(() => {
+    appConnectSessions.onSignedOut(signOutRevoked)
+    // The renewal a revoke waited for ended, with a new grant or abandoned: settle the revoke now.
+    const unsubscribe = useAppConnectStatus.subscribe((state, previous) => {
+      const held = deferredRevoke.current
+      if (!held) return
+      const outcome = settleHeldRevoke(held, previous.renewing, state.renewing, controller.sessionEpoch())
+      if (outcome === 'wait') return
+      deferredRevoke.current = null
+      if (outcome === 'sign-out') signOutRevoked(held.identityId)
+      // A sign-in (say, with a typed key) or a sign-out since the revoke: its notice is out of date too.
+      else useAppConnectStatus.getState().dismissSignedOut()
+    })
+    return () => {
+      appConnectSessions.onSignedOut(null)
+      unsubscribe()
+    }
+  }, [controller, signOutRevoked])
 
   useEffect(() => {
     controller.restoreSession().catch((error) => {
@@ -126,89 +201,149 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [controller])
 
-  const applyIntent = useCallback(async (intent: PlatformAuthIntent): Promise<void> => {
-    switch (intent.kind) {
-      case 'username-required':
-        useUsernameModal.getState().open(intent.identityId)
-        return
-      case 'profile-required':
-        router.push('/profile/create')
-        return
-      case 'ready':
-        router.push('/feed')
-        return
-      case 'logged-out':
-        router.push('/login')
-        return
+  // Signed out in another tab: this tab's page stays too (see signOutRevoked).
+  useEffect(() => observeSignOut(() => {
+    controller.logoutLocally().then((signedOut) => {
+      if (!signedOut || controller.getState().user) return
+      useUsernameModal.getState().close()
+      usePasskeyPrompts.getState().reset()
+    })
+      .catch((error: unknown) => logger.error('Auth: cross-tab sign-out failed:', error))
+  }), [controller])
+
+  /** `carried`: what a committing wallet sign-in's request carried to its callback tab; /login's own `next` wins. */
+  const applyIntent = useCallback(async (intent: PlatformAuthIntent, carried?: CarriedPage): Promise<void> => {
+    const next = signInDestination(intent)
+    // Signed out: to sign in again, carrying this page (replaced, so Back doesn't land on a page that needs the account).
+    if (next.kind === 'signed-out') {
+      router.replace(loginRoute(signInReturnRoute() ?? ''))
+      return
     }
-  }, [router])
+    // Signed in on /login: on to the page that sent the visitor there, replacing /login, once
+    // any username prompt is closed. The prompt itself doesn't navigate on /login.
+    if (onLoginPage()) {
+      // The username step only for an account still without one that skipped the prompt; a prompt shown here is that step.
+      const stepPending = intent.kind === 'username-required' && next.kind !== 'username-prompt'
+      const destination = loginPageDestination(currentReturnToParam(), stepPending ? carried : { returnTo: carried?.returnTo })
+      const identityId = controller.getState().user?.identityId
+      const epoch = controller.sessionEpoch()
+      if (next.kind === 'username-prompt') useUsernameModal.getState().open(next.identityId)
+      // Only while this sign-in's session stands: a later sign-in (even as the same account) leaves on its own terms.
+      const leave = () => {
+        if (onLoginPage() && identityId && controller.getState().user?.identityId === identityId && controller.sessionEpoch() === epoch) router.replace(destination)
+      }
+      usernamePromptClosed().then(leave, (error: unknown) => logger.error('Auth: leaving the sign-in page failed:', error))
+      return
+    }
+    // Signed in from the sign-in sheet over any other page: the page stays mounted,
+    // and what it shows for the viewer (marks, blocks, private posts) is read for the new one.
+    if (next.kind === 'username-prompt') useUsernameModal.getState().open(next.identityId)
+  }, [controller, router])
+
+  /**
+   * `since`: the session epoch the sign-in began on; any sign-in or sign-out
+   * after it supersedes this one. Defaults to now.
+   */
+  const signInWithKey = useCallback(async (
+    identityId: string,
+    privateKey: string,
+    options: { skipUsernameCheck?: boolean; since?: number; beforeStore?: () => void; afterStore?: () => void } = {},
+  ): Promise<PlatformAuthIntent> => {
+    // Taken before the key check: a sign-in or sign-out while it runs supersedes this one.
+    const since = options.since ?? controller.sessionEpoch()
+    // The same rule restore and signing apply, on keys read fresh: a disabled or wrong-level key never starts a session.
+    const check = await keyValidationService.validatePrivateKey(privateKey, identityId, keyNetwork(), { fresh: true })
+    if (!check.isValid) throw new Error(check.error ?? 'This key cannot sign in to this account')
+    const result = await controller.loginWithAuthKey(identityId, privateKey, { skipUsernameCheck: options.skipUsernameCheck, since, beforeStore: options.beforeStore, afterStore: options.afterStore })
+    await applyIntent(result.intent)
+    return result.intent
+  }, [applyIntent, controller])
 
   const login = useCallback(async (identityId: string, privateKey: string, options: { skipUsernameCheck?: boolean } = {}) => {
-    const result = await controller.loginWithAuthKey(identityId, privateKey, options)
-    await applyIntent(result.intent)
-  }, [applyIntent, controller])
+    const intent = await signInWithKey(identityId, privateKey, options)
+    noteSignIn(intent, 'key', controller.sessionEpoch())
+  }, [controller, signInWithKey])
 
-  const loginWithPassword = useCallback(async (username: string, password: string) => {
-    const result = await controller.loginWithPassword(username, password)
-    await applyIntent(result.intent)
-  }, [applyIntent, controller])
+  const signInWithGrant = useCallback(async (grant: AppConnectGrant, since?: number, carried?: CarriedPage): Promise<PlatformAuthIntent> => {
+    const result = await walletSignIn.signIn(grant, since)
+    // Signed in again with the wallet: a "your wallet signed you out" notice from before it is out of date.
+    useAppConnectStatus.getState().dismissSignedOut()
+    await applyIntent(result.intent, carried)
+    return result.intent
+  }, [applyIntent, walletSignIn])
 
-  const loginWithPasskey = useCallback(async (identityOrUsername?: string) => {
-    const result = await controller.loginWithPasskey(identityOrUsername)
-    await applyIntent(result.intent)
-  }, [applyIntent, controller])
+  const loginWithAppConnect = useCallback(async (grant: AppConnectGrant, carried?: CarriedPage) => {
+    const intent = await signInWithGrant(grant, undefined, carried)
+    noteSignIn(intent, 'wallet', controller.sessionEpoch())
+    return intent
+  }, [controller, signInWithGrant])
 
-  const loginWithKeyExchange = useCallback(async (identityId: string, loginKey: Uint8Array, keyIndex: number) => {
-    const result = await controller.loginWithLoginKey(identityId, loginKey, keyIndex)
-    await applyIntent(result.intent)
-  }, [applyIntent, controller])
-
-  const createOrUpdateUnifiedVaultFromLoginKey = useCallback(async (identityId: string, loginKey: Uint8Array) => {
-    await controller.createOrUpdateVaultFromLoginKey(identityId, loginKey)
-  }, [controller])
-
-  const createOrUpdateUnifiedVaultFromAuthKey = useCallback(async (identityId: string, authKeyWif: string) => {
-    await controller.createOrUpdateVaultFromAuthKey(identityId, authKeyWif)
-  }, [controller])
-
-  const mergeSecretsIntoAuthVault = useCallback(async (
-    identityId: string,
-    partialSecrets: {
-      loginKey?: Uint8Array | string
-      authKeyWif?: string
-      encryptionKeyWif?: string
-      transferKeyWif?: string
-      source?: 'wallet-derived' | 'direct-key' | 'password-migrated' | 'mixed'
-    },
-  ) => {
-    await controller.mergeSecretsIntoVault(identityId, {
-      loginKey: partialSecrets.loginKey
-        ? partialSecrets.loginKey instanceof Uint8Array
-          ? partialSecrets.loginKey
-          : decodeBase64ToBytes(partialSecrets.loginKey)
-        : undefined,
-      authKeyWif: partialSecrets.authKeyWif,
-      encryptionKeyWif: partialSecrets.encryptionKeyWif,
-      transferKeyWif: partialSecrets.transferKeyWif,
-      source: partialSecrets.source,
-    })
-  }, [controller])
-
-  const addPasswordWrapper = useCallback(async (password: string, iterations: number) => {
-    try {
-      await controller.addPasswordAccess(password, iterations)
-    } catch (error) {
-      throw toFriendlyVaultWriteError(error, 'password')
+  const loginWithPasskey = useCallback(async (): Promise<PasskeyRenewal | null> => {
+    // Taken before the passkey picker: a sign-in or sign-out while the passkey opens supersedes it.
+    const since = controller.sessionEpoch()
+    const unlocked = await unlockWithPasskey()
+    switch (unlocked.kind) {
+      case 'renew':
+        return { identityId: unlocked.identityId, reason: unlocked.reason }
+      case 'key-ring':
+        if (controller.sessionEpoch() !== since) {
+          wipeGrant(unlocked.grant)
+          throw new SupersededSignInError()
+        }
+        noteSignIn(await signInWithGrant(unlocked.grant, since), 'passkey', controller.sessionEpoch())
+        return null
+      case 'raw-key': {
+        // Its keys are stored only inside the commit that stores the sign-in key (rawKeyStoreHooks): a sign-out
+        // or another sign-in meanwhile leaves nothing of this one behind.
+        const intent = await signInWithKey(unlocked.identityId, unlocked.signInWif, { since, ...rawKeyStoreHooks(unlocked) })
+        noteSignIn(intent, 'passkey', controller.sessionEpoch())
+        return null
+      }
     }
-  }, [controller])
+  }, [controller, signInWithGrant, signInWithKey])
 
-  const addPasskeyWrapper = useCallback(async (label = 'Current device') => {
+  const loginWithRecoveryPhrase = useCallback(async (session: PhraseSession, since: number) => {
+    const { messagingKey, criticalWif } = session
     try {
-      await controller.addPasskeyAccess(label)
-    } catch (error) {
-      throw toFriendlyVaultWriteError(error, 'passkey')
+      const intent = await signInWithKey(session.identityId, session.signInWif, {
+        since,
+        // Stored only inside the commit that stores the sign-in key: a sign-out or another sign-in
+        // meanwhile leaves nothing of this one behind.
+        afterStore: () => {
+          // In this tab's memory only, like a CRITICAL key given for an action.
+          if (criticalWif) holdCriticalKey(session.identityId, criticalWif, 'phrase')
+          if (!messagingKey) return
+          // Never throws into the commit, which has already stored the session.
+          try {
+            adoptMessagingKey(messagingKey)
+          } catch (error) {
+            logger.warn('Recovery phrase sign-in: could not keep the messaging key:', error)
+          }
+        },
+      })
+      noteSignIn(intent, 'key', controller.sessionEpoch())
+    } finally {
+      messagingKey?.privateKey.fill(0)
     }
-  }, [controller])
+  }, [controller, signInWithKey])
+
+  const renewWithAppConnect = useCallback(async (grant: AppConnectGrant) => {
+    // A revocation sign-out may still be running: let it finish first, so it
+    // cannot clear the grant adopted here.
+    await revokeLogout.current
+    if (controller.getState().user) {
+      // Only the signed-in identity's own renewal, and only while that session stands.
+      await walletSignIn.renew(grant)
+      useAppConnectStatus.getState().dismissRenewRequired()
+      // The renewal superseded the old wallet keys: passkeys still holding them need updating.
+      usePasskeyPrompts.getState().noteSignIn(grant.identityId, 'renewal', controller.sessionEpoch())
+      return
+    }
+    // Signed out meanwhile: the renewal signs back in, and a sign-in prompt that
+    // sign-out opened has nothing left to ask.
+    await loginWithAppConnect(grant)
+    useLoginModal.getState().close()
+  }, [controller, loginWithAppConnect, walletSignIn])
 
   const logout = useCallback(async () => {
     const result = await controller.logout()
@@ -236,36 +371,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isAuthRestoring: controllerState.isAuthRestoring,
     error: controllerState.error,
     login,
-    loginWithPassword,
+    loginWithAppConnect,
     loginWithPasskey,
-    loginWithKeyExchange,
-    createOrUpdateUnifiedVaultFromLoginKey,
-    createOrUpdateUnifiedVaultFromAuthKey,
-    addPasskeyWrapper,
-    addPasswordWrapper,
-    mergeSecretsIntoAuthVault,
+    loginWithRecoveryPhrase,
+    renewWithAppConnect,
     logout,
     updateDPNSUsername,
     refreshDpnsUsernames,
     refreshBalance,
   }), [
-    addPasskeyWrapper,
-    addPasswordWrapper,
     controller,
     controllerState.error,
     controllerState.isAuthRestoring,
     controllerState.isLoading,
     controllerState.user,
-    createOrUpdateUnifiedVaultFromAuthKey,
-    createOrUpdateUnifiedVaultFromLoginKey,
     login,
-    loginWithKeyExchange,
+    loginWithAppConnect,
     loginWithPasskey,
-    loginWithPassword,
+    loginWithRecoveryPhrase,
     logout,
-    mergeSecretsIntoAuthVault,
     refreshBalance,
     refreshDpnsUsernames,
+    renewWithAppConnect,
     updateDPNSUsername,
   ])
 
@@ -287,8 +414,6 @@ export function useAuth() {
 export function withAuth<P extends object>(
   Component: React.ComponentType<P>,
   options?: {
-    allowWithoutProfile?: boolean
-    allowWithoutDPNS?: boolean
     optional?: boolean
   }
 ): React.ComponentType<P> {
@@ -296,23 +421,12 @@ export function withAuth<P extends object>(
     const { user, isAuthRestoring } = useAuth()
     const router = useRouter()
 
-    const needsDPNS = needsUsernameSetup(user, options, typeof window !== 'undefined' ? sessionStorage : null, scopedKey('yappr_skip_dpns'))
-
+    // A username is optional: pages never send a signed-in user to the username step.
     useEffect(() => {
-      if (isAuthRestoring) return
-
-      if (!user) {
-        if (options?.optional) {
-          return
-        }
-        router.push('/login')
-        return
-      }
-
-      if (needsDPNS) {
-        router.push('/dpns/register')
-      }
-    }, [user, isAuthRestoring, router, needsDPNS, options?.optional])
+      if (isAuthRestoring || user || options?.optional) return
+      // Replace, so Back from the sign-in page doesn't land here and bounce again.
+      router.replace(loginRoute(currentPagePath()))
+    }, [user, isAuthRestoring, router])
 
     if (isAuthRestoring) {
       return <AuthLoadingSpinner />
@@ -322,7 +436,7 @@ export function withAuth<P extends object>(
       return <Component {...props} />
     }
 
-    if (!user || needsDPNS) {
+    if (!user) {
       return <AuthLoadingSpinner />
     }
 

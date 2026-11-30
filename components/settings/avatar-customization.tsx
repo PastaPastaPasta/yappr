@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import { useAuth } from '@/contexts/auth-context'
-import { useAvatarSettings, invalidateAvatarCache } from '@/hooks/use-avatar'
+import { useAvatarSettings } from '@/hooks/use-avatar'
+import { invalidateAvatarImageCache } from '@/components/ui/avatar-image'
 import {
   unifiedProfileService,
   DICEBEAR_STYLES,
@@ -11,8 +12,10 @@ import {
   type DiceBearStyle,
 } from '@/lib/services/unified-profile-service'
 import { Button } from '@/components/ui/button'
+import { avatarSeedMaxLength } from '@/lib/profile/v10-profile'
+import { fieldLimits } from '@/lib/field-limits'
 import { ProfileImageUpload } from '@/components/ui/profile-image-upload'
-import { isIpfsProtocol, ipfsToGatewayUrl } from '@/lib/utils/ipfs-gateway'
+import { IpfsImage } from '@/components/ui/ipfs-image'
 import { ArrowPathIcon, SparklesIcon, PhotoIcon } from '@heroicons/react/24/outline'
 import Image from 'next/image'
 import { Loader2 } from 'lucide-react'
@@ -111,7 +114,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
 
     if (success) {
       // Invalidate cache to refresh avatars across the app
-      invalidateAvatarCache(user.identityId)
+      invalidateAvatarImageCache(user.identityId)
       toast.success('Avatar saved!')
       onSave?.()
     } else {
@@ -169,11 +172,6 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
     ? customUrl
     : previewUrl
 
-  // Check if custom URL is IPFS and convert for display
-  const displayPreviewUrl = currentPreviewUrl && isIpfsProtocol(currentPreviewUrl)
-    ? ipfsToGatewayUrl(currentPreviewUrl)
-    : currentPreviewUrl
-
   return (
     <div className="space-y-6">
       <h3 className="font-semibold">Avatar</h3>
@@ -218,20 +216,17 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
         <>
           {/* Preview */}
           <div className="flex justify-center">
-            {displayPreviewUrl ? (
-              <Image
-                src={displayPreviewUrl}
-                alt="Avatar preview"
-                width={96}
-                height={96}
-                className="w-24 h-24 rounded-full border-4 border-gray-200 dark:border-gray-700"
-                unoptimized
-              />
-            ) : (
-              <div className="w-24 h-24 rounded-full bg-gray-200 dark:bg-gray-800 flex items-center justify-center">
-                <SparklesIcon className="w-8 h-8 text-gray-400" />
-              </div>
-            )}
+            <IpfsImage
+              src={currentPreviewUrl ?? ''}
+              size="avatar"
+              alt="Avatar preview"
+              className="w-24 h-24 rounded-full border-4 border-gray-200 dark:border-gray-700"
+              fallback={
+                <div className="w-24 h-24 rounded-full bg-gray-200 dark:bg-gray-800 flex items-center justify-center">
+                  <SparklesIcon className="w-8 h-8 text-gray-400" />
+                </div>
+              }
+            />
           </div>
 
           {/* Style Selection */}
@@ -278,7 +273,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
                 onChange={(e) => setSeed(e.target.value)}
                 placeholder="Enter custom seed..."
                 className="flex-1 px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-lg bg-transparent focus:outline-none focus:ring-2 focus:ring-yappr-500"
-                maxLength={100}
+                maxLength={avatarSeedMaxLength()}
               />
               <Button
                 variant="outline"
@@ -298,7 +293,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
       ) : (
         /* Custom Image Tab */
         <div className="space-y-4">
-          <ProfileImageUpload
+          <ProfileImageUpload urlLimits={fieldLimits('social', 'yapprProfile', 'avatar')}
             currentUrl={customUrl || undefined}
             onUpload={handleCustomImageUpload}
             onClear={handleClearCustomImage}

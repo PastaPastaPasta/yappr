@@ -3,33 +3,51 @@
 import { forwardRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useRouter } from 'next/navigation'
-import { BuildingStorefrontIcon } from '@heroicons/react/24/outline'
+import { BuildingStorefrontIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline'
 import { CartItemRow } from './cart-item-row'
 import { Button } from '@/components/ui/button'
 import { formatPrice } from '@/lib/utils/format'
-import { cartService } from '@/lib/services/cart-service'
+import { cartLineKey, cartService, getCartCurrency, type CartItemAvailability } from '@/lib/services/cart-service'
+import { NOT_FOR_SALE_YET_MESSAGE, OWN_STORE_ORDER_MESSAGE, isOwnStore, storeTakesPayment } from '@/lib/storefront/storefront-contract'
+import { useAuth } from '@/contexts/auth-context'
+import type { BlockSource } from '@/lib/services/block-service'
 import type { CartItem, Store } from '@/lib/types'
+import { IpfsImage } from '@/components/ui/ipfs-image'
 
 interface CartStoreSectionProps {
   storeId: string
   store?: Store
+  /** Set when the viewer blocks the store owner, and by whom. */
+  ownerBlock?: BlockSource
   items: CartItem[]
+  availability: CartItemAvailability[]
+  isCheckingAvailability: boolean
+  onRefreshAvailability: () => void
   onRemoveAll: () => void
 }
 
 export const CartStoreSection = forwardRef<HTMLDivElement, CartStoreSectionProps>(
-  function CartStoreSection({ storeId, store, items, onRemoveAll }, ref) {
+  function CartStoreSection({ storeId, store, ownerBlock, items, availability, isCheckingAvailability, onRefreshAvailability, onRemoveAll }, ref) {
     const router = useRouter()
+    const { user } = useAuth()
 
     const subtotal = items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
-    const currency = items[0]?.currency || 'USD'
+    // null when this store's lines are priced in different currencies: no single subtotal exists.
+    const currency = getCartCurrency(items)
+    // A seller never checks out from their own store (storefront v6 refuses it
+    // on chain), and a store that is not open takes no orders.
+    let checkoutBlocker: string | null = null
+    if (isOwnStore(store, user?.identityId)) checkoutBlocker = OWN_STORE_ORDER_MESSAGE
+    else if (!storeTakesPayment(store)) checkoutBlocker = `${NOT_FOR_SALE_YET_MESSAGE}.`
+    else if (store !== undefined && store.status !== 'active') checkoutBlocker = 'This store is not accepting orders right now.'
+    const hasAvailabilityIssue = availability.some(result => result.reason)
 
     const handleQuantityChange = (item: CartItem, newQuantity: number) => {
-      cartService.updateQuantity(item.itemId, item.variantKey, newQuantity)
+      cartService.updateQuantity(item, newQuantity)
     }
 
     const handleRemoveItem = (item: CartItem) => {
-      cartService.removeItem(item.itemId, item.variantKey)
+      cartService.removeItem(item)
     }
 
     const handleCheckout = () => {
@@ -51,7 +69,7 @@ export const CartStoreSection = forwardRef<HTMLDivElement, CartStoreSectionProps
           className="flex items-center gap-2 hover:text-yappr-500"
         >
           {store?.logoUrl ? (
-            <img
+            <IpfsImage
               src={store.logoUrl}
               alt={store.name}
               className="w-8 h-8 rounded-lg object-cover"
@@ -71,13 +89,28 @@ export const CartStoreSection = forwardRef<HTMLDivElement, CartStoreSectionProps
         </button>
       </div>
 
+      {ownerBlock && (
+        <div role="alert" className="mx-4 mt-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+          <div className="flex items-center gap-2">
+            <ExclamationTriangleIcon className="h-5 w-5 text-amber-500 flex-shrink-0" aria-hidden="true" />
+            <p className="text-sm text-amber-700 dark:text-amber-400">
+              {ownerBlock === 'own'
+                ? 'You have blocked this store owner. Consider removing these items.'
+                : 'This store owner is blocked by a block list you follow. Consider removing these items.'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Items */}
       <div className="divide-y divide-gray-100 dark:divide-gray-900">
         <AnimatePresence mode="popLayout">
           {items.map((item) => (
             <CartItemRow
-              key={`${item.itemId}-${item.variantKey || ''}`}
+              key={cartLineKey(item)}
               item={item}
+              isCheckingAvailability={isCheckingAvailability}
+              availability={availability.find(result => cartLineKey(result.item) === cartLineKey(item))}
               onQuantityChange={(qty) => handleQuantityChange(item, qty)}
               onRemove={() => handleRemoveItem(item)}
             />
@@ -90,10 +123,28 @@ export const CartStoreSection = forwardRef<HTMLDivElement, CartStoreSectionProps
         <div className="flex items-center justify-between mb-4">
           <span className="font-medium">Subtotal</span>
           <span className="font-bold text-lg">
-            {formatPrice(subtotal, currency)}
+            {currency ? formatPrice(subtotal, currency) : '—'}
           </span>
         </div>
-        <Button className="w-full" onClick={handleCheckout}>
+        {checkoutBlocker && (
+          <p role="alert" className="mb-4 text-sm text-red-600">
+            {checkoutBlocker}
+          </p>
+        )}
+        {!currency && (
+          <p role="alert" className="mb-4 text-sm text-red-600">
+            These items are priced in different currencies and cannot be checked out together. Remove the items in one currency to continue.
+          </p>
+        )}
+        {isCheckingAvailability ? (
+          <p role="status" className="mb-4 text-sm text-gray-500">Checking availability...</p>
+        ) : hasAvailabilityIssue && (
+          <div className="mb-4 text-sm">
+            <p role="alert" className="text-red-600">Review item availability before checkout.</p>
+            <button className="mt-2 text-yappr-600 underline" onClick={onRefreshAvailability}>Check availability again</button>
+          </div>
+        )}
+        <Button className="w-full" onClick={handleCheckout} disabled={isCheckingAvailability || hasAvailabilityIssue || !currency || checkoutBlocker !== null}>
           Checkout from {store?.name || 'Store'}
         </Button>
       </div>

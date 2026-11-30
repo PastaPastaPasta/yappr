@@ -1,30 +1,21 @@
 'use client'
 
-import { logger } from '@/lib/logger';
-import { useState, useEffect } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { Post } from '@/lib/types'
 import { useAuth } from '@/contexts/auth-context'
 import { isPrivatePost } from '@/components/post/private-post-content'
+import { privateFeedKeyStore } from '@/lib/services/private-feed-key-store'
+import { logger } from '@/lib/logger'
+import { targetKindOf } from '@/lib/contract-topology'
 
 /**
- * Hook to check if the current user can reply to a private post.
- *
- * Per PRD §5.5, replies to private posts inherit encryption from the parent.
- * Users can only reply if:
- * 1. They are logged in
- * 2. They are the post owner (or root post owner), OR
- * 3. They have access to decrypt the post (approved follower with valid keys)
- *
- * @param post - The post to check reply permissions for
- * @param rootPostOwnerId - Optional: The root/parent post owner ID. For replies to private posts,
- *                          access should be checked against the root post owner, not the reply author.
- *                          If not provided and the post is a reply, will walk the chain to find it.
- *
- * Returns:
- * - canReply: boolean - Whether the user can reply
- * - isPrivate: boolean - Whether the post is private
- * - isLoading: boolean - Whether we're still checking access
- * - reason: string - Human-readable reason if can't reply
+ * Reply controls follow the local keys available for this post's feed and key generation.
+ * Recovery and normal rekey catch-up update the store, so the UI changes with
+ * the content without a reload. The existing encryption/write checks still
+ * enforce access; this hook only controls the reply affordance.
+ * Whose feed it is comes from the reader (a reply's root decides: see
+ * privateFeedOwnerOf); until that is known, keys for any candidate owner (the
+ * thread's starter, the root owner the reply names, its author) count.
  */
 export function useCanReplyToPrivate(post: Post | null | undefined, rootPostOwnerId?: string): {
   canReply: boolean
@@ -33,87 +24,51 @@ export function useCanReplyToPrivate(post: Post | null | undefined, rootPostOwne
   reason: string | null
 } {
   const { user } = useAuth()
-  const [canDecrypt, setCanDecrypt] = useState<boolean | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
-
-  // Handle null/undefined post (e.g., while loading)
   const isPrivate = post ? isPrivatePost(post) : false
-
+  const postId = post?.id
+  const authorId = post?.author.id
+  const isReply = !!post && targetKindOf(post) === 'reply'
+  const rootPostId = post?.rootPostId
+  const rootOwnerId = post?.rootOwnerId
+  const [resolved, setResolved] = useState<{ postId: string; owner: string; certain: boolean } | null>(null)
   useEffect(() => {
-    // Abort flag to prevent stale async updates when dependencies change
-    let aborted = false
-
-    // If post not loaded yet, stay in loading state
-    if (!post) {
-      setIsLoading(true)
-      return
-    }
-
-    // If not private, always can reply (via public reply)
-    if (!isPrivate) {
-      setCanDecrypt(true)
-      setIsLoading(false)
-      return
-    }
-
-    // If not logged in, can't reply
-    if (!user) {
-      setCanDecrypt(false)
-      setIsLoading(false)
-      return
-    }
-
-    // Check if user can decrypt
-    const checkAccess = async () => {
-      setIsLoading(true)
-      try {
-        // For posts, the feed owner is always the post author
-        // (Replies use inherited encryption but that's handled separately)
-        const feedOwnerId = rootPostOwnerId || post.author.id
-
-        // If current user is the feed owner, can always reply
-        if (user.identityId === feedOwnerId) {
-          if (!aborted) setCanDecrypt(true)
-          return
-        }
-
-        // Check if user has access to decrypt
-        const { privateFeedFollowerService } = await import('@/lib/services')
-        const canDecryptPost = await privateFeedFollowerService.canDecrypt(feedOwnerId)
-        if (!aborted) setCanDecrypt(canDecryptPost)
-      } catch (error) {
-        logger.error('Error checking private post access:', error)
-        if (!aborted) setCanDecrypt(false)
-      } finally {
-        if (!aborted) setIsLoading(false)
-      }
-    }
-
-    checkAccess().catch(error => {
-      logger.error('Error in checkAccess:', error)
-      if (!aborted) {
-        setCanDecrypt(false)
-        setIsLoading(false)
-      }
-    })
-
+    if (!postId || !authorId || !isPrivate || !isReply) return
+    let live = true
+    import('@/lib/services/private-feed-reader')
+      .then(({ privateFeedOwnerOf }) => privateFeedOwnerOf({ author: { id: authorId }, targetKind: 'reply', rootPostId, rootOwnerId }, rootPostOwnerId))
+      .then(({ owner, certain }) => {
+        if (!live) return
+        setResolved((known) => (known?.postId === postId && known.owner === owner && known.certain === certain ? known : { postId, owner, certain }))
+      })
+      .catch((error) => logger.warn('Could not tell whose private feed this is:', error))
     return () => {
-      aborted = true
+      live = false
     }
-  }, [post, isPrivate, user, rootPostOwnerId])
+  }, [postId, authorId, isPrivate, isReply, rootPostId, rootOwnerId, rootPostOwnerId])
+  const settled = !isReply ? { owner: authorId, certain: true } : resolved?.postId === postId ? resolved : null
+  const feedOwnerId = settled?.owner ?? rootPostOwnerId ?? rootOwnerId ?? authorId
+  // A settled owner is the one; until then, or when it is a guess (a deleted root), keys for any candidate count.
+  const candidates = (settled?.certain ? [settled.owner] : [...new Set([settled?.owner, rootPostOwnerId, rootOwnerId, authorId])])
+    .filter((id): id is string => !!id).join(',')
+  const keyGeneration = post?.keyGeneration
+  const feed = post?.feed
+  const viewerId = user?.identityId
+  const subscribe = useCallback((listener: () => void) => {
+    return isPrivate ? privateFeedKeyStore.subscribe(listener) : () => undefined
+  }, [isPrivate])
+  const getSnapshot = useCallback(() => {
+    return isPrivate && !!viewerId && candidates !== '' && keyGeneration !== undefined && feed !== undefined &&
+      candidates.split(',').some((owner) => privateFeedKeyStore.canReadLocally(viewerId, owner, feed, keyGeneration))
+  }, [isPrivate, viewerId, candidates, feed, keyGeneration])
+  const hasKeys = useSyncExternalStore(subscribe, getSnapshot, () => false)
+  const canReply = !isPrivate || (!!user && (user.identityId === feedOwnerId || hasKeys))
 
-  // Determine reason
   let reason: string | null = null
   if (isPrivate && !user) {
-    reason = 'Log in to reply to private posts'
-  } else if (isPrivate && canDecrypt === false) {
+    reason = 'Sign in to reply to private posts'
+  } else if (!canReply) {
     reason = "Can't reply - no access to this private feed"
   }
 
-  return {
-    canReply: !isPrivate || (canDecrypt === true),
-    isPrivate,
-    isLoading,
-    reason
-  }
+  return { canReply, isPrivate, isLoading: !post, reason }
 }

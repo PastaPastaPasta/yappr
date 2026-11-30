@@ -13,9 +13,9 @@
  * confirmation wait times out routinely), and use reloading polls for anything
  * that has to come back out of a chain query.
  */
-import { appUrl } from '../fixtures/app'
+import { appUrl, openBuildDetails } from '../fixtures/app'
 import { expect, hasSeedPhrase, NO_SEED_REASON, test } from '../fixtures/auth'
-import { expectedSocialContractId } from '../fixtures/contracts'
+import { expectedSocialContractId, expectedTopology } from '../fixtures/contracts'
 import { reloadUntilVisible } from '../fixtures/eventual'
 import { uniqueTag } from '../fixtures/run-tag'
 
@@ -30,14 +30,18 @@ test.describe('post lifecycle on the real testnet', () => {
   let postId = ''
 
   test('the build under test targets the test contracts', async ({ page }) => {
-    const expected = await expectedSocialContractId()
-    expect(expected, '.env.testing must define NEXT_PUBLIC_YAPPR_CONTRACT_ID').not.toBe('')
+    const [expected, topology] = await Promise.all([expectedSocialContractId(), expectedTopology()])
+    expect(expected, 'the env file must define NEXT_PUBLIC_YAPPR_CONTRACT_ID').not.toBe('')
 
-    // /about prints the contract id the bundle was compiled with. A plain
-    // `npm run build` would print the production contract here, and every write
-    // below would land on it — so this gates the whole serial group.
-    await page.goto(appUrl('/about/'))
+    // Build details print the contract id and the interaction topology the bundle was
+    // compiled with. A plain `npm run build` would print the production contract
+    // here, and every write below would land on it — so this gates the whole
+    // serial group. The topology assertion catches the other half of the same
+    // mistake: a client compiled for the wrong contract SHAPE queries doctypes
+    // and fields that do not exist on the contract it is pointed at.
+    await openBuildDetails(page)
     await expect(page.getByText(expected, { exact: true })).toBeVisible()
+    await expect(page.getByTestId('build-topology')).toHaveText(topology)
   })
 
   test('the seeded session is restored', async ({ page }) => {
@@ -51,40 +55,29 @@ test.describe('post lifecycle on the real testnet', () => {
   })
 
   test('the bot identity has a profile', async ({ page, bot }) => {
-    // Budget: the two polls below (90s + 90s) plus navigation, with headroom —
-    // a test-level timeout firing mid-poll would report a misleading failure and
-    // cost a full serial-group retry.
-    test.setTimeout(240_000)
+    // Budget: the 90s page load, the 90s save wait and the 5x15s reloading
+    // read-back poll below, with headroom — a test-level timeout firing mid-poll
+    // would report a misleading failure and cost a full serial-group retry.
+    test.setTimeout(300_000)
 
-    // The page self-redirects to /user?id=... when a profile already exists, so
-    // this is idempotent: create on the first ever run, pass on every later one.
-    await page.goto(appUrl('/profile/create/'))
+    // A profile is optional, so the owner edits one into existence on their own
+    // page. Idempotent: create on the first ever run, pass on every later one.
+    const profileUrl = appUrl(`/user/?id=${bot.identityId}`)
+    const name = `yappr-e2e-${bot.index}`
+    await page.goto(profileUrl)
 
-    const submit = page.getByRole('button', { name: 'Create Profile' })
-    await expect
-      .poll(
-        async () => {
-          if (!page.url().includes('/profile/create')) return 'redirected'
-          if ((await submit.count()) > 0) return 'form'
-          return 'checking'
-        },
-        { timeout: 90_000, intervals: [1_000] }
-      )
-      .not.toBe('checking')
+    const heading = page.getByTestId('profile-display-name')
+    await expect(heading).toBeVisible({ timeout: 90_000 })
+    if ((await heading.getAttribute('data-profile-missing')) !== null) {
+      await page.getByRole('button', { name: 'Edit profile', exact: true }).click()
+      await page.getByLabel('Name', { exact: true }).fill(name)
+      await page.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(page.getByText('Profile updated!')).toBeVisible({ timeout: 90_000 })
 
-    if (page.url().includes('/profile/create')) {
-      await page.locator('#displayName').fill(`yappr-e2e-${bot.index}`)
-      await page.locator('#bio').fill('Automated end-to-end test identity for the /testing deployment.')
-      await submit.click()
-
-      await expect
-        .poll(() => page.url(), { timeout: 90_000, intervals: [2_000] })
-        .not.toContain('/profile/create')
+      await reloadUntilVisible(page, profileUrl, (p) => p.getByTestId('profile-display-name').filter({ hasText: name }))
     }
 
-    // Landing anywhere else (notably /login, if the session was dropped) would
-    // make this test pass without a profile ever existing.
-    expect(page.url()).toMatch(/\/(feed|user)\b/)
+    await expect(page.getByTestId('profile-display-name')).not.toHaveAttribute('data-profile-missing')
   })
 
   test('a post carrying the run tag is composed', async ({ page, bot }) => {
@@ -123,6 +116,28 @@ test.describe('post lifecycle on the real testnet', () => {
     const testId = await card.getAttribute('data-testid')
     postId = (testId ?? '').replace('post-card-', '')
     expect(postId, 'the post card should expose the document id').not.toBe('')
+
+    await expect(card.getByTestId(`reply-btn-${postId}`)).toHaveAccessibleName('Reply, 0 replies')
+    await expect(card.getByTestId(`repost-menu-btn-${postId}`)).toHaveAccessibleName('Repost or quote, 0 reposts')
+    await expect(card.getByTestId(`like-btn-${postId}`)).toHaveAccessibleName('Like, 0 likes')
+    await expect(card.getByRole('button', { name: 'Tip', exact: true })).toBeDisabled()
+    await expect(card.getByRole('button', { name: 'Share', exact: true })).toBeVisible()
+    await expect(card.getByTestId(`bookmark-btn-${postId}`)).toHaveAccessibleName('Bookmark')
+    await expect(card.getByTestId(`bookmark-btn-${postId}`)).toHaveAttribute('aria-pressed', 'false')
+
+    await card.getByTestId(`repost-menu-btn-${postId}`).focus()
+    await expect(page.getByRole('tooltip', { name: 'Repost or quote', exact: true })).toBeVisible()
+
+    const options = card.getByTestId(`more-btn-${postId}`)
+    await expect(options).toHaveAccessibleName('Post options')
+    await options.focus()
+    await expect(page.getByRole('tooltip', { name: 'Post options', exact: true })).toBeVisible()
+    await options.press('Enter')
+    await expect(options).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByRole('menuitem', { name: 'View post engagements', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(options).toHaveAttribute('aria-expanded', 'false')
+    await expect(options).toBeFocused()
   })
 
   test('the post can be liked and unliked', async ({ page }) => {
@@ -138,6 +153,7 @@ test.describe('post lifecycle on the real testnet', () => {
     await likeButton.click()
     // Optimistic toggle, then the button re-enables when the write settles.
     await expect(likeButton).toHaveAttribute('aria-pressed', 'true')
+    await expect(likeButton).toHaveAccessibleName('Like, 1 like')
     await expect(likeButton).toBeEnabled({ timeout: 60_000 })
     await expect(likeButton).toHaveAttribute('aria-pressed', 'true')
 
@@ -147,7 +163,7 @@ test.describe('post lifecycle on the real testnet', () => {
     await expect(likeButton).toHaveAttribute('aria-pressed', 'false')
   })
 
-  test('a reply to the post renders', async ({ page }) => {
+  test('a reply to the post renders with its resolved parent author', async ({ page, bot }) => {
     // Budget: 60s to load the post, a 120s broadcast wait, then up to 5x15s of
     // reloading read-back polls.
     test.setTimeout(360_000)
@@ -156,6 +172,11 @@ test.describe('post lifecycle on the real testnet', () => {
 
     await page.goto(appUrl(`/post?id=${postId}`))
     await expect(page.getByTestId(`post-card-${postId}`)).toBeVisible({ timeout: 60_000 })
+    const parentAuthor = page.getByTestId(`post-card-${postId}`)
+      .locator(`a.font-semibold[href*="id=${bot.identityId}"]`)
+    await expect(parentAuthor).toBeVisible()
+    await expect(parentAuthor).not.toHaveText('Unknown User')
+    const expectedAuthor = await parentAuthor.innerText()
 
     await page.getByRole('button', { name: 'Post your reply' }).click()
 
@@ -165,8 +186,16 @@ test.describe('post lifecycle on the real testnet', () => {
     await dialog.getByTestId('compose-submit-btn').click()
     await expect(dialog).toBeHidden({ timeout: 120_000 })
 
-    await reloadUntilVisible(page, appUrl(`/post?id=${postId}`), (p) =>
+    const replyCard = await reloadUntilVisible(page, appUrl(`/post?id=${postId}`), (p) =>
       p.locator('[data-testid^="post-card-"]').filter({ hasText: replyContent })
     )
+    const replyId = (await replyCard.getAttribute('data-testid'))?.replace('post-card-', '')
+    expect(replyId).toBeTruthy()
+
+    // A direct reply-detail load must keep the root's resolved profile, just
+    // like opening the root itself. The old chain path discarded enrichment.
+    await page.goto(appUrl(`/post?id=${replyId}`))
+    await expect(page.getByTestId(`post-card-${postId}`)
+      .locator(`a.font-semibold[href*="id=${bot.identityId}"]`)).toHaveText(expectedAuthor)
   })
 })

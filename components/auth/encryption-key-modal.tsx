@@ -1,10 +1,11 @@
 'use client'
 
 import { logger } from '@/lib/logger';
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useId, useState, useCallback, useEffect, useRef } from 'react'
+import { useRouter } from 'next/navigation'
 import * as Dialog from '@radix-ui/react-dialog'
+import { Modal, ModalTitle } from '@/components/ui/modal'
 import { XMarkIcon, LockClosedIcon, ExclamationTriangleIcon, KeyIcon, PlusIcon, CheckCircleIcon } from '@heroicons/react/24/outline'
-import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Input } from '@/components/ui/input'
@@ -14,6 +15,9 @@ import { AddEncryptionKeyModal } from './add-encryption-key-modal'
 import { LostEncryptionKeyModal } from './lost-encryption-key-modal'
 import { identityService } from '@/lib/services/identity-service'
 import toast from 'react-hot-toast'
+import { keyNetwork } from '@/lib/constants'
+import { WalletEncryptionKeyPrompt, useWalletSession } from './wallet-encryption-key-prompt'
+import { isAppConnectBuild } from '@/lib/app-connect/config'
 
 type AutoRecoveryStatus = 'idle' | 'checking' | 'found' | 'failed'
 
@@ -29,8 +33,17 @@ type AutoRecoveryStatus = 'idle' | 'checking' | 'found' | 'failed'
  * 3. Show manual entry only as last resort
  */
 export function EncryptionKeyModal() {
-  const { user, mergeSecretsIntoAuthVault } = useAuth()
-  const { isOpen, action, onSuccess, close, closeWithSuccess } = useEncryptionKeyModal()
+  const walletSession = useWalletSession()
+  const { isOpen, close, onSuccess } = useEncryptionKeyModal()
+  if (walletSession) return <WalletEncryptionKeyPrompt isOpen={isOpen} onClose={close} onSuccess={onSuccess} />
+  return <KeyEntryEncryptionKeyModal />
+}
+
+function KeyEntryEncryptionKeyModal() {
+  const router = useRouter()
+  const { user } = useAuth()
+  const encryptionKeyId = useId()
+  const { isOpen, action, onSuccess, close } = useEncryptionKeyModal()
   const [encryptionKeyInput, setEncryptionKeyInput] = useState('')
   const [isValidating, setIsValidating] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -71,6 +84,17 @@ export function EncryptionKeyModal() {
         return
       }
 
+      // App Connect builds: a key already stored here (say, entered earlier) may be the anchor key.
+      if (isAppConnectBuild()) {
+        const { confirmStoredEncryptionKey } = await import('@/lib/services/messaging-key-service')
+        if (await confirmStoredEncryptionKey(user.identityId)) {
+          if (!isModalActiveRef.current) return
+          close()
+          onSuccess?.()
+          return
+        }
+      }
+
       // Get auth key from secure storage
       const { getPrivateKey, storeEncryptionKey, storeEncryptionKeyType } = await import('@/lib/secure-storage')
       const authKeyWif = getPrivateKey(user.identityId)
@@ -80,6 +104,7 @@ export function EncryptionKeyModal() {
         if (!isModalActiveRef.current) return
         setAutoRecoveryStatus('failed')
         setAutoRecoveryMessage('')
+        if (isAppConnectBuild()) setShowAddKeyModal(true)
         return
       }
 
@@ -90,7 +115,8 @@ export function EncryptionKeyModal() {
       // Attempt HKDF derivation from auth key
       if (!isModalActiveRef.current) return
       setAutoRecoveryMessage('Attempting key derivation...')
-      const { deriveEncryptionKey, validateDerivedKeyMatchesIdentity } = await import('@/lib/crypto/key-derivation')
+      const { deriveEncryptionKey } = await import('@/lib/crypto/derive-encryption-key')
+      const { validateDerivedKeyMatchesIdentity } = await import('@/lib/crypto/key-derivation')
 
       const derivedKey = deriveEncryptionKey(authPrivateKey, user.identityId)
 
@@ -106,18 +132,17 @@ export function EncryptionKeyModal() {
 
         // Convert to hex for storage
         const { privateKeyToWif } = await import('@/lib/crypto/wif')
-        const network = (process.env.NEXT_PUBLIC_NETWORK as 'testnet' | 'mainnet') || 'testnet'
+        const network = keyNetwork()
         const derivedKeyWif = privateKeyToWif(derivedKey, network, true)
 
         storeEncryptionKey(user.identityId, derivedKeyWif)
         storeEncryptionKeyType(user.identityId, 'derived')
-        await mergeSecretsIntoAuthVault(user.identityId, { encryptionKeyWif: derivedKeyWif })
 
-        // Brief success message, then close (use closeWithSuccess to avoid calling onCancel)
+        // Brief success message, then close
         setTimeout(() => {
           if (!isModalActiveRef.current) return
           toast.success('Encryption key recovered automatically')
-          closeWithSuccess()
+          close()
           if (onSuccess) {
             onSuccess()
           }
@@ -127,6 +152,14 @@ export function EncryptionKeyModal() {
 
       // Step 3: Neither backup nor derivation worked - show manual entry
       if (!isModalActiveRef.current) return
+      // App Connect builds (D38): the messaging key comes from the wallet or its recovery phrase,
+      // and entering one by hand is a developer option of that prompt.
+      if (isAppConnectBuild()) {
+        setAutoRecoveryStatus('failed')
+        setAutoRecoveryMessage('')
+        setShowAddKeyModal(true)
+        return
+      }
       setAutoRecoveryStatus('failed')
       setAutoRecoveryMessage('Auto-recovery not available. Please enter your key manually.')
     } catch (err) {
@@ -134,8 +167,10 @@ export function EncryptionKeyModal() {
       if (!isModalActiveRef.current) return
       setAutoRecoveryStatus('failed')
       setAutoRecoveryMessage('')
+      // App Connect builds: the wallet / recovery-phrase prompt, never the bare key entry (D38).
+      if (isAppConnectBuild()) setShowAddKeyModal(true)
     }
-  }, [closeWithSuccess, mergeSecretsIntoAuthVault, user, onSuccess])
+  }, [close, user, onSuccess])
 
   // Trigger auto-recovery when modal opens
   useEffect(() => {
@@ -183,16 +218,12 @@ export function EncryptionKeyModal() {
       }
 
       // Key is valid - store it (storeEncryptionKey handles conversion to WIF)
-      const { getEncryptionKey, storeEncryptionKey } = await import('@/lib/secure-storage')
+      const { storeEncryptionKey } = await import('@/lib/secure-storage')
       storeEncryptionKey(user.identityId, trimmedKey)
-      const normalizedEncryptionKey = getEncryptionKey(user.identityId)
-      if (normalizedEncryptionKey) {
-        await mergeSecretsIntoAuthVault(user.identityId, { encryptionKeyWif: normalizedEncryptionKey })
-      }
 
       toast.success('Encryption key saved')
       setEncryptionKeyInput('')
-      closeWithSuccess()
+      close()
 
       // Call success callback if provided
       if (onSuccess) {
@@ -204,7 +235,7 @@ export function EncryptionKeyModal() {
     } finally {
       setIsValidating(false)
     }
-  }, [closeWithSuccess, mergeSecretsIntoAuthVault, user, encryptionKeyInput, onSuccess])
+  }, [close, user, encryptionKeyInput, onSuccess])
 
   const handleClose = useCallback(() => {
     // State is reset by the useEffect when isOpen becomes false
@@ -217,14 +248,11 @@ export function EncryptionKeyModal() {
   }, [])
 
   const handleLostKeyResetFeed = useCallback(() => {
-    // User wants to reset their private feed - close both modals and navigate to settings
+    // The owner lost their key: close both modals and open the private feed renewal
     setShowLostKeyModal(false)
     close()
-    // Navigate to private feed settings with reset param
-    if (typeof window !== 'undefined') {
-      window.location.href = '/settings?section=privateFeed&action=reset'
-    }
-  }, [close])
+    router.push('/settings?section=privateFeed&action=renew')
+  }, [close, router])
 
   const handleAddKeySuccess = useCallback(() => {
     setShowAddKeyModal(false)
@@ -233,33 +261,16 @@ export function EncryptionKeyModal() {
     // After adding the key, we still need the user to enter it
     // (unless they just generated it, in which case it was stored)
     // Call onSuccess since the key was added and stored
-    toast.success('You can now use private feed features!')
-    closeWithSuccess()
+    toast.success(isAppConnectBuild() ? 'Messaging is set up' : 'You can now use private feed features!')
+    close()
     if (onSuccess) {
       onSuccess()
     }
-  }, [closeWithSuccess, onSuccess])
+  }, [close, onSuccess])
 
   return (
-    <Dialog.Root open={isOpen} onOpenChange={handleClose}>
-      <AnimatePresence>
-        {isOpen && (
-          <Dialog.Portal forceMount>
-            <Dialog.Overlay asChild>
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center px-4"
-              >
-                <Dialog.Content asChild>
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.95 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.95 }}
-                    className="bg-white dark:bg-neutral-900 rounded-2xl p-6 w-[450px] max-w-[95vw] shadow-xl relative"
-                    onClick={(e) => e.stopPropagation()}
-                  >
+    <>
+    <Modal open={isOpen} onOpenChange={handleClose} className="w-[450px] max-w-[95vw]">
                     <button
                       onClick={handleClose}
                       aria-label="Close"
@@ -271,14 +282,14 @@ export function EncryptionKeyModal() {
                     {/* Auto-recovery checking state */}
                     {(autoRecoveryStatus === 'checking' || autoRecoveryStatus === 'found') && (
                       <>
-                        <Dialog.Title className="text-xl font-bold mb-2 flex items-center gap-2">
+                        <ModalTitle>
                           {autoRecoveryStatus === 'found' ? (
                             <CheckCircleIcon className="h-6 w-6 text-green-500" />
                           ) : (
                             <Spinner size="sm" className="h-6 w-6" />
                           )}
                           {autoRecoveryStatus === 'found' ? 'Key Recovered!' : 'Recovering Key...'}
-                        </Dialog.Title>
+                        </ModalTitle>
 
                         <Dialog.Description className="text-gray-600 dark:text-gray-400 mb-6">
                           {autoRecoveryStatus === 'found'
@@ -305,10 +316,10 @@ export function EncryptionKeyModal() {
                     {/* Manual entry state (idle or failed) */}
                     {(autoRecoveryStatus === 'idle' || autoRecoveryStatus === 'failed') && !showAddKeyModal && (
                       <>
-                        <Dialog.Title className="text-xl font-bold mb-2 flex items-center gap-2">
+                        <ModalTitle>
                           <KeyIcon className="h-6 w-6 text-yappr-500" />
                           Enter Encryption Key
-                        </Dialog.Title>
+                        </ModalTitle>
 
                         <Dialog.Description className="text-gray-600 dark:text-gray-400 mb-4">
                           Enter your encryption private key to {actionDescription}.
@@ -338,10 +349,11 @@ export function EncryptionKeyModal() {
 
                         <div className="space-y-3 mb-4">
                           <div className="space-y-2">
-                            <label className="text-sm font-medium">
+                            <label htmlFor={encryptionKeyId} className="text-sm font-medium">
                               Encryption Private Key
                             </label>
                             <Input
+                              id={encryptionKeyId}
                               type="password"
                               placeholder="WIF (cXyz...) or hex (64 chars)"
                               value={encryptionKeyInput}
@@ -422,18 +434,16 @@ export function EncryptionKeyModal() {
                         </div>
                       </>
                     )}
-                  </motion.div>
-                </Dialog.Content>
-              </motion.div>
-            </Dialog.Overlay>
-          </Dialog.Portal>
-        )}
-      </AnimatePresence>
+    </Modal>
 
       {/* Add Encryption Key Modal */}
       <AddEncryptionKeyModal
         isOpen={showAddKeyModal}
-        onClose={() => setShowAddKeyModal(false)}
+        onClose={() => {
+          setShowAddKeyModal(false)
+          // App Connect builds: the prompt it opened is the whole flow (it may also have handed off to a new sign-in).
+          if (isAppConnectBuild()) close()
+        }}
         onSuccess={handleAddKeySuccess}
       />
 
@@ -444,6 +454,6 @@ export function EncryptionKeyModal() {
         onFoundKey={handleLostKeyFoundKey}
         onResetPrivateFeed={handleLostKeyResetFeed}
       />
-    </Dialog.Root>
+    </>
   )
 }

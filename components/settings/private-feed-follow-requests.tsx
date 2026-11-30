@@ -6,18 +6,22 @@ import { useAuth } from '@/contexts/auth-context'
 import { Button } from '@/components/ui/button'
 import { UserAvatar } from '@/components/ui/avatar-image'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { LockClosedIcon, UserPlusIcon, CheckIcon, XMarkIcon } from '@heroicons/react/24/outline'
+import { UserPlusIcon, CheckIcon, XMarkIcon } from '@heroicons/react/24/outline'
 import { Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import Link from 'next/link'
 import { formatTime } from '@/lib/utils'
 import { usePrivateFeedRefreshStore } from '@/lib/stores/private-feed-refresh-store'
-import { resolveUserDetails, type UserDetails } from '@/lib/utils/resolve-user-details'
+import { resolveUserDetailsBatch, type UserDetails } from '@/lib/utils/resolve-user-details'
+import { normalizeBytes } from '@/lib/bytes'
+import { isAppConnectBuild } from '@/lib/app-connect/config'
 
 interface FollowRequestUser extends UserDetails {
   requestId: string
   requestedAt: Date
   publicKey?: Uint8Array
+  /** A follower asking for a fresh grant (their encryption key changed). */
+  renewal: boolean
 }
 
 export function PrivateFeedFollowRequests() {
@@ -26,6 +30,7 @@ export function PrivateFeedFollowRequests() {
   const [isLoading, setIsLoading] = useState(true)
   const [processingId, setProcessingId] = useState<string | null>(null)
   const [hasPrivateFeed, setHasPrivateFeed] = useState(false)
+  const refreshKey = usePrivateFeedRefreshStore((s) => s.refreshKey)
   const triggerRefresh = usePrivateFeedRefreshStore((s) => s.triggerRefresh)
 
   const loadRequests = useCallback(async () => {
@@ -36,7 +41,7 @@ export function PrivateFeedFollowRequests() {
 
     try {
       setIsLoading(true)
-      const { privateFeedService, privateFeedFollowerService } = await import('@/lib/services')
+      const { privateFeedService } = await import('@/lib/services')
 
       // Check if user has private feed enabled
       const hasFeed = await privateFeedService.hasPrivateFeed(user.identityId)
@@ -47,8 +52,8 @@ export function PrivateFeedFollowRequests() {
         return
       }
 
-      // Get all follow requests targeting this user
-      const followRequests = await privateFeedFollowerService.getFollowRequestsForOwner(user.identityId)
+      // Requests waiting on this owner (requests persist while following, so granted ones are filtered out)
+      const followRequests = await privateFeedService.getPendingRequests(user.identityId)
 
       if (followRequests.length === 0) {
         setRequests([])
@@ -56,17 +61,17 @@ export function PrivateFeedFollowRequests() {
       }
 
       // Resolve usernames and profiles for requesters
-      const requestsWithDetails = await Promise.all(
-        followRequests.map(async (request) => {
-          const details = await resolveUserDetails(request.$ownerId)
+      const users = await resolveUserDetailsBatch(followRequests.map(item => item.$ownerId))
+      const requestsWithDetails = followRequests.map((request) => {
+          const details = users.get(request.$ownerId) ?? { id: request.$ownerId, displayName: `User ${request.$ownerId.slice(-6)}`, hasDpns: false }
           return {
             ...details,
             requestId: request.$id,
             requestedAt: new Date(request.$createdAt),
-            publicKey: request.publicKey
+            publicKey: request.publicKey,
+            renewal: request.renewal,
           }
         })
-      )
 
       setRequests(requestsWithDetails)
     } catch (error) {
@@ -79,7 +84,7 @@ export function PrivateFeedFollowRequests() {
 
   useEffect(() => {
     loadRequests().catch(err => logger.error('Failed to load follow requests:', err))
-  }, [loadRequests])
+  }, [loadRequests, refreshKey])
 
   const handleApprove = async (request: FollowRequestUser) => {
     if (!user?.identityId || processingId) return
@@ -89,39 +94,13 @@ export function PrivateFeedFollowRequests() {
     try {
       const { privateFeedService, identityService } = await import('@/lib/services')
 
-      // Helper to normalize key data to Uint8Array
-      const normalizeKeyData = (data: unknown): Uint8Array | null => {
-        if (!data) return null
-        if (data instanceof Uint8Array) return data
-        if (Array.isArray(data)) return new Uint8Array(data)
-        if (typeof data === 'string') {
-          // Use length to differentiate hex vs base64:
-          // 33-byte key: hex = 66 chars, base64 = 44 chars
-          const isLikelyHex = data.length === 66 && /^[0-9a-fA-F]+$/.test(data)
-          if (isLikelyHex) {
-            const hexPairs = data.match(/.{1,2}/g) || []
-            return new Uint8Array(hexPairs.map(byte => parseInt(byte, 16)))
-          }
-          // Try base64
-          try {
-            const binary = atob(data)
-            const bytes = new Uint8Array(binary.length)
-            for (let i = 0; i < binary.length; i++) {
-              bytes[i] = binary.charCodeAt(i)
-            }
-            return bytes
-          } catch {
-            logger.warn('Invalid base64 encoding for key data')
-            return null
-          }
-        }
-        return null
-      }
-
-      // First normalize the request.publicKey if it exists but isn't a Uint8Array
+      // Legacy builds take the key the request carries (normalized to bytes). On
+      // App Connect builds the requester's current anchor key is read below
+      // instead: they may have renewed since asking, and a grant sealed to the
+      // old key could not be opened.
       let publicKey: Uint8Array | undefined = undefined
-      if (request.publicKey) {
-        const normalized = normalizeKeyData(request.publicKey)
+      if (request.publicKey && !isAppConnectBuild()) {
+        const normalized = normalizeBytes(request.publicKey)
         if (normalized) {
           publicKey = normalized
         }
@@ -129,21 +108,12 @@ export function PrivateFeedFollowRequests() {
 
       // If still no valid public key, try to fetch from identity
       if (!publicKey) {
-        const { findEncryptionKey } = await import('@/lib/crypto/encryption-key-lookup')
-        const identity = await identityService.getIdentity(request.id)
-        if (identity?.publicKeys) {
-          const encryptionKey = findEncryptionKey(identity.publicKeys)
-          if (encryptionKey?.data) {
-            const normalized = normalizeKeyData(encryptionKey.data)
-            if (normalized) {
-              publicKey = normalized
-            }
-          }
-        }
+        const { resolveEncryptionPublicKey } = await import('@/lib/crypto/encryption-key-lookup')
+        publicKey = await resolveEncryptionPublicKey(request.id, async () => (await identityService.getIdentity(request.id))?.publicKeys ?? null) ?? undefined
       }
 
       if (!publicKey) {
-        toast.error('This user needs to set up an encryption key before you can approve their request')
+        toast.error(`${request.username ? `@${request.username}` : 'This person'} hasn't set up messaging yet. You can approve them once they do.`)
         setProcessingId(null)
         return
       }
@@ -160,6 +130,19 @@ export function PrivateFeedFollowRequests() {
         encryptionPrivateKey
       )
 
+      if (!result.success && result.errorCode === 'REQUEST_WITHDRAWN') {
+        // v9: the follower cancelled since this list was read. Nothing to retry.
+        setRequests(prev => prev.filter(r => r.id !== request.id))
+        toast(result.error ?? 'This follower withdrew their request')
+        return
+      }
+
+      if (!result.success && result.errorCode && result.errorCode !== 'SYNC_REQUIRED') {
+        // The owner's feed is off, full, moving, or needs renewing: say which, not "failed".
+        toast.error(result.error ?? 'Could not approve this follower')
+        return
+      }
+
       if (result.success) {
         // Remove from local state
         setRequests(prev => prev.filter(r => r.id !== request.id))
@@ -168,7 +151,7 @@ export function PrivateFeedFollowRequests() {
         triggerRefresh()
       } else {
         // Check if this is a sync required error
-        if (result.error?.startsWith('SYNC_REQUIRED:')) {
+        if (result.errorCode === 'SYNC_REQUIRED') {
           const { useEncryptionKeyModal } = await import('@/hooks/use-encryption-key-modal')
           useEncryptionKeyModal.getState().open('sync_state', () => {
             toast('Please try approving again now that your keys are synced')
@@ -235,29 +218,8 @@ export function PrivateFeedFollowRequests() {
     )
   }
 
-  if (!hasPrivateFeed) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <UserPlusIcon className="h-5 w-5" />
-            Private Feed Requests
-          </CardTitle>
-          <CardDescription>
-            Manage requests to access your private feed
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="bg-gray-50 dark:bg-gray-900 p-4 rounded-lg text-center">
-            <LockClosedIcon className="h-8 w-8 mx-auto text-gray-400 mb-2" />
-            <p className="text-gray-500 text-sm">
-              Enable your private feed to receive access requests
-            </p>
-          </div>
-        </CardContent>
-      </Card>
-    )
-  }
+  // Nothing to manage until the private feed is on; its own card says how to turn it on.
+  if (!hasPrivateFeed) return null
 
   return (
     <Card>
@@ -299,7 +261,7 @@ export function PrivateFeedFollowRequests() {
                       <p className="text-sm text-gray-500 truncate">@{request.username}</p>
                     )}
                     <p className="text-xs text-gray-400">
-                      Requested {formatTime(request.requestedAt)}
+                      {request.renewal ? 'Asked again' : 'Requested'} {formatTime(request.requestedAt)}
                     </p>
                   </div>
                 </Link>

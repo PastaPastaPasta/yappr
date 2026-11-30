@@ -1,18 +1,30 @@
 'use client'
 
+import { LimitedTextarea } from '@/components/ui/limited-text'
+
 import { useCallback, useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { UserAvatar } from '@/components/ui/avatar-image'
 import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
 import { useAuth } from '@/contexts/auth-context'
 import { useRequireAuth } from '@/hooks/use-require-auth'
 import { useRelativeTime } from '@/hooks/use-relative-time'
 import { checkBlockedForAuthors } from '@/hooks/use-block'
-import { truncateId } from '@/lib/utils'
 import { normalizeDpnsUsername } from '@/lib/post-helpers'
+import { logger } from '@/lib/logger'
+import { handleInsufficientYapp } from '@/hooks/use-buy-yapp-modal'
+import { BLOG_YAPP_TOKEN_COSTS, blogCommentsCostYapp } from '@/lib/constants'
+import { blogAuthorHandle, createCommentReads, mergeComments } from '@/lib/blog/content-utils'
 import type { BlogComment } from '@/lib/types'
-import { blogCommentService, dpnsService, unifiedProfileService } from '@/lib/services'
+import { blogCommentService } from '@/lib/services'
+import { COMMENTS_OFF_MESSAGE } from '@/lib/services/blog-comment-service'
+import { ContractReportButton } from '@/components/moderation/contract-report-button'
+import { ModeratorContentMenu } from '@/components/moderation/moderator-content-menu'
+import { ModerationLabel } from '@/components/moderation/moderation-label'
+import { ModerationClosedNotice } from '@/components/moderation/moderation-closed-notice'
+import { reportModerationRefusal } from '@/components/moderation/barred-writer-notice'
+import { documentRemovalTarget } from '@/hooks/use-moderator-remove-modal'
+import { useModeratedTypeOpen } from '@/hooks/use-moderated-type-open'
 
 interface BlogCommentsProps {
   blogPostId: string
@@ -22,6 +34,9 @@ interface BlogCommentsProps {
 }
 
 const MAX_COMMENT_LENGTH = 500
+// On blog v2–v6 a comment carries a YAPP token cost; v1 is free, and v7
+// charges a credit action fee instead, which the signer pays like gas.
+const COMMENT_YAPP_COST = BLOG_YAPP_TOKEN_COSTS.blogComment
 
 function CommentTimestamp({ createdAt }: { createdAt: Date }) {
   const relativeTime = useRelativeTime(createdAt)
@@ -39,17 +54,33 @@ export function BlogComments({ blogPostId, blogPostOwnerId, commentsEnabled, onC
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [content, setContent] = useState('')
+  // Comments posted from here that no read has returned yet. The read after a
+  // write can reach a node that has not applied it; merging these in keeps a
+  // paid comment on screen instead of silently dropping it (and inviting a
+  // second, paid, attempt).
+  const [reads] = useState(() => createCommentReads<BlogComment>())
+  // Testnet registers blogs `notYetUsable`: comments open with the first seated blog team (41200 before).
+  const commentsOpen = useModeratedTypeOpen('blogComment', commentsEnabled, 'blog')
+
+  useEffect(() => {
+    onCommentCountChange?.(comments.length)
+  }, [comments.length, onCommentCountChange])
 
   const loadComments = useCallback(async () => {
+    const read = reads.begin()
     if (!commentsEnabled) {
       setComments([])
       setUsernames(new Map())
       setAvatars(new Map())
+      setIsLoading(false)
       return
     }
 
     setIsLoading(true)
     setError(null)
+    // What is on screen stays up while this read runs (and if it fails), so a
+    // just-posted comment is not hidden; drop anything left from another post.
+    setComments((prev) => prev.filter((comment) => comment.blogPostId === blogPostId))
 
     try {
       const allComments = await blogCommentService.getCommentsByPost(blogPostId, { limit: 100 })
@@ -59,24 +90,23 @@ export function BlogComments({ blogPostId, blogPostOwnerId, commentsEnabled, onC
         ? await checkBlockedForAuthors(user.identityId, authorIds)
         : new Map<string, boolean>()
 
-      const filtered = allComments.filter((comment) => !blockedMap.get(comment.ownerId))
+      const filtered = reads.settle(read, blogPostId, allComments, allComments.filter((comment) => !blockedMap.get(comment.ownerId)))
+      if (!filtered) return
       setComments(filtered)
-      onCommentCountChange?.(filtered.length)
 
       const filteredAuthorIds = Array.from(new Set(filtered.map((comment) => comment.ownerId).filter(Boolean)))
-      const [resolvedUsernames, resolvedAvatars] = await Promise.all([
-        dpnsService.resolveUsernamesBatch(filteredAuthorIds),
-        unifiedProfileService.getAvatarUrlsBatch(filteredAuthorIds),
-      ])
+      const { loadIdentityBatch } = await import('@/lib/services/identity-batch')
+      const { usernames: resolvedUsernames, avatars: resolvedAvatars } = await loadIdentityBatch(filteredAuthorIds)
+      if (!reads.isCurrent(read)) return
 
       setUsernames(resolvedUsernames)
       setAvatars(resolvedAvatars)
     } catch {
-      setError('Failed to load comments')
+      if (reads.isCurrent(read)) setError('Failed to load comments')
     } finally {
-      setIsLoading(false)
+      if (reads.isCurrent(read)) setIsLoading(false)
     }
-  }, [blogPostId, commentsEnabled, user?.identityId])
+  }, [blogPostId, commentsEnabled, reads, user?.identityId])
 
   useEffect(() => {
     loadComments().catch(() => {
@@ -86,20 +116,27 @@ export function BlogComments({ blogPostId, blogPostOwnerId, commentsEnabled, onC
   }, [loadComments])
 
   const trimmedContent = content.trim()
-  const canSubmit = trimmedContent.length > 0 && trimmedContent.length <= MAX_COMMENT_LENGTH && !isSubmitting
+  const canSubmit = commentsOpen && trimmedContent.length > 0 && trimmedContent.length <= MAX_COMMENT_LENGTH && !isSubmitting
 
   const handleSubmit = async () => {
-    const authedUser = requireAuth('reply')
+    const authedUser = requireAuth()
     if (!authedUser || !canSubmit) return
 
     try {
       setIsSubmitting(true)
-      await blogCommentService.createComment(authedUser.identityId, blogPostId, blogPostOwnerId, trimmedContent)
+      const created = await blogCommentService.createComment(authedUser.identityId, blogPostId, blogPostOwnerId, trimmedContent)
+      reads.added(created)
       setContent('')
+      setComments((prev) => mergeComments(prev, [created]))
       await loadComments()
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to post comment'
-      toast.error(message)
+      logger.error('Failed to post blog comment:', error)
+      if (error instanceof Error && error.message === COMMENTS_OFF_MESSAGE) {
+        toast.error(COMMENTS_OFF_MESSAGE)
+      } else if (!reportModerationRefusal(error, authedUser.identityId, 'blog')
+        && (!blogCommentsCostYapp() || !handleInsufficientYapp(error, `A comment costs ${COMMENT_YAPP_COST} YAPP.`))) {
+        toast.error('Failed to post comment. Please try again.')
+      }
     } finally {
       setIsSubmitting(false)
     }
@@ -112,13 +149,14 @@ export function BlogComments({ blogPostId, blogPostOwnerId, commentsEnabled, onC
       setDeletingId(commentId)
       const success = await blogCommentService.deleteComment(commentId, user.identityId)
       if (!success) {
-        throw new Error('You can only delete your own comments')
+        throw new Error('Comment deletion was not confirmed')
       }
 
+      reads.removed(commentId)
       setComments((prev) => prev.filter((comment) => comment.id !== commentId))
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to delete comment'
-      toast.error(message)
+      logger.error('Failed to delete blog comment:', error)
+      toast.error('Failed to delete comment. Please try again.')
     } finally {
       setDeletingId(null)
     }
@@ -143,26 +181,25 @@ export function BlogComments({ blogPostId, blogPostOwnerId, commentsEnabled, onC
         {headingLabel}
       </h3>
 
+      {!commentsOpen && <ModerationClosedNotice product="blog" className="mt-3" />}
       <div className="mt-3 rounded-lg border p-3" style={{ borderColor: 'var(--blog-border)' }}>
-        <Textarea
+        <LimitedTextarea contract="blog" document="blogComment" field="content"
           value={content}
           onChange={(e) => setContent(e.target.value)}
           placeholder="Write a comment..."
-          maxLength={MAX_COMMENT_LENGTH}
           className="min-h-[90px] border-0 bg-transparent p-0 focus-visible:ring-0 dark:bg-transparent"
         />
-        <div className="mt-2 flex items-center justify-between">
-          <p className="text-xs text-[var(--blog-text)]/70">
-            {trimmedContent.length}/{MAX_COMMENT_LENGTH}
-          </p>
+        <div className="mt-2 flex items-center justify-end">
           <Button type="button" size="sm" onClick={handleSubmit} disabled={!canSubmit}>
-            {isSubmitting ? 'Posting...' : 'Post comment'}
+            {isSubmitting ? 'Posting...' : blogCommentsCostYapp() ? `Post comment (${COMMENT_YAPP_COST} YAPP)` : 'Post comment'}
           </Button>
         </div>
       </div>
 
       <div className="mt-4 space-y-3">
-        {isLoading && <p className="text-sm text-[var(--blog-text)]/75">Loading comments...</p>}
+        {isLoading && (
+          <p className="text-sm text-[var(--blog-text)]/75">{comments.length > 0 ? 'Refreshing comments...' : 'Loading comments...'}</p>
+        )}
 
         {!isLoading && error && (
           <div className="flex items-center justify-between rounded-lg border p-3" style={{ borderColor: 'var(--blog-border)' }}>
@@ -177,10 +214,10 @@ export function BlogComments({ blogPostId, blogPostOwnerId, commentsEnabled, onC
           <p className="text-sm text-[var(--blog-text)]/75">No comments yet.</p>
         )}
 
-        {!isLoading && !error && comments.map((comment) => {
+        {comments.map((comment) => {
           const resolvedUsername = usernames.get(comment.ownerId)
           const username = resolvedUsername ? normalizeDpnsUsername(resolvedUsername) : null
-          const displayName = username ? `@${username}` : truncateId(comment.ownerId, 8, 6)
+          const displayName = blogAuthorHandle(username, comment.ownerId)
           const isOwnComment = user?.identityId === comment.ownerId
 
           return (
@@ -192,25 +229,39 @@ export function BlogComments({ blogPostId, blogPostOwnerId, commentsEnabled, onC
               <div className="flex items-start gap-3">
                 <UserAvatar userId={comment.ownerId} preloadedUrl={avatars.get(comment.ownerId)} size="sm" />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-xs text-[var(--blog-text)]/70">
-                    <span className="font-medium text-[var(--blog-heading)]">{displayName}</span>
-                    <span>•</span>
-                    <CommentTimestamp createdAt={comment.createdAt} />
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--blog-text)]/70">
+                      <span className="max-w-full break-words font-medium text-[var(--blog-heading)]">{displayName}</span>
+                      <span className="flex max-w-full items-center gap-2">
+                        <span aria-hidden="true">•</span>
+                        <CommentTimestamp createdAt={comment.createdAt} />
+                      </span>
+                    </div>
+                    {isOwnComment && commentsOpen && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={deletingId === comment.id}
+                        onClick={() => handleDelete(comment.id)}
+                        className="h-auto shrink-0 px-2 py-1 text-xs"
+                      >
+                        {deletingId === comment.id ? 'Deleting...' : 'Delete'}
+                      </Button>
+                    )}
+                    <ContractReportButton contract="blog" docType="blogComment" targetId={comment.id} ownerId={comment.ownerId} />
+                    <ModeratorContentMenu
+                      target={documentRemovalTarget('blog', 'blogComment', 'comment', comment, comment.content)}
+                      ownerId={comment.ownerId}
+                      onRemoved={() => {
+                        reads.removed(comment.id)
+                        setComments((prev) => prev.filter((c) => c.id !== comment.id))
+                      }}
+                    />
                   </div>
+                  <ModerationLabel contract="blog" moderation={comment.moderation} className="mt-1" />
                   <p className="mt-1 whitespace-pre-wrap break-words text-sm text-[var(--blog-text)]">{comment.content}</p>
                 </div>
-                {isOwnComment && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={deletingId === comment.id}
-                    onClick={() => handleDelete(comment.id)}
-                    className="h-auto px-2 py-1 text-xs"
-                  >
-                    {deletingId === comment.id ? 'Deleting...' : 'Delete'}
-                  </Button>
-                )}
               </div>
             </article>
           )

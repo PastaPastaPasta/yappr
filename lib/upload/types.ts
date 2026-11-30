@@ -1,3 +1,5 @@
+import type { MediaHashes } from '@/lib/media/media-fingerprint'
+
 /**
  * Upload Provider System Types
  *
@@ -24,10 +26,18 @@ export interface UploadOptions {
   onProgress?: (progress: number) => void
 }
 
+/** Options for uploading any file: a size cap is required. */
+export type FileUploadOptions = UploadOptions & { maxBytes: number }
+
 /**
  * Result of a successful upload
  */
 export interface UploadResult {
+  /**
+   * The v10 `mediaHash`/`mediaFingerprint` of the uploaded file, set only where
+   * the contract requires them beside `mediaUrl` (see `mediaCarriesHashes()`).
+   */
+  hashes?: MediaHashes
   /** Content Identifier for the uploaded file */
   cid: string
   /** Size of the uploaded file in bytes */
@@ -68,12 +78,20 @@ export interface UploadProvider {
   getStatus(): ProviderStatus
 
   /**
-   * Upload an image file to the provider.
+   * Upload an image file to the provider. Its metadata (Exif, GPS, XMP...) is
+   * stripped first (`cleanImageForUpload`), so the CID is that of the cleaned
+   * bytes; pass an already-cleaned file to digest exactly what is uploaded.
    * @param file The image file to upload
    * @param options Optional upload configuration
    * @returns Promise resolving to upload result with CID and URL
    */
   uploadImage(file: File, options?: UploadOptions): Promise<UploadResult>
+
+  /**
+   * Upload any file (no type check), up to `maxBytes`. Used for the encrypted
+   * files of digital products, which are opaque ciphertext.
+   */
+  uploadFile(file: File, options: FileUploadOptions): Promise<UploadResult>
 }
 
 /**
@@ -86,16 +104,4 @@ export interface StorachaCredentials {
   agentData: string
   /** Space DID used for uploads */
   spaceDid: string
-}
-
-/**
- * Extended backup data structure that includes Storacha credentials
- */
-export interface ExtendedBackupData {
-  /** Backup format version */
-  version: 2
-  /** The encrypted login key (from v1) */
-  loginKey: string
-  /** Optional Storacha credentials */
-  storachaCredentials?: StorachaCredentials
 }

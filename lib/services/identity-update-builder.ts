@@ -5,24 +5,23 @@
  * This service creates the transition bytes that get encoded into a dash-st: URI
  * for the wallet to sign and broadcast.
  *
- * Spec: YAPPR_DET_SIGNER_SPEC.md Section 11.5
+ * Legacy v1 key exchange (the v1 spec, YAPPR_DET_SIGNER_SPEC.md Section 11.5, is
+ * not in this repo). App Connect is the current login: docs/APP_CONNECT_PROFILE.md.
  */
 
+import type { YapprRegisteredKey } from 'platform-auth'
+import type { StateTransition } from '@dashevo/wasm-sdk'
 import { logger } from '@/lib/logger'
 import { getEvoSdk } from './evo-sdk-service'
-import initWasm, * as wasmSdk from '@dashevo/wasm-sdk/compressed'
 import * as secp256k1 from '@noble/secp256k1'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { hash160 } from '../crypto/hash'
+import { getPublicKey } from '../crypto/keys'
+import { bytesEqual, requireBytes } from '@/lib/bytes'
+import { KeyPurpose, KeyType, resolveKeyPurpose } from '@/lib/crypto/identity-keys'
+import { isBoundToContract } from '@/lib/crypto/encryption-key-lookup'
+import { isAppConnectBuild } from '@/lib/app-connect/config'
 
-let wasmInitialized = false
-async function ensureWasmInitialized() {
-  if (!wasmInitialized) {
-    await initWasm()
-    wasmInitialized = true
-  }
-  return wasmSdk
-}
 
 /**
  * Key registration request containing the keys to add
@@ -44,13 +43,11 @@ export interface KeyRegistrationRequest {
  * Result of building an unsigned identity update transition
  */
 export interface UnsignedTransitionResult {
-  /** Serialized transition bytes (for dash-st: URI) */
+  /** Serialized StateTransition bytes, tagged (for dash-st: URI) */
   transitionBytes: Uint8Array
-  /** The auth key ID that will be assigned */
-  authKeyId: number
-  /** The encryption key ID that will be assigned */
-  encryptionKeyId: number
-  /** Current identity revision */
+  /** The keys it adds, in key id order */
+  keys: YapprRegisteredKey[]
+  /** The identity's revision after the update */
   identityRevision: bigint
 }
 
@@ -58,13 +55,17 @@ export interface UnsignedTransitionResult {
 const COMPACT_SIG_BASE = 27
 const COMPACT_SIG_COMPRESSED_FLAG = 4
 
+/** An identity key as the SDK's fetched identity holds it (a wasm IdentityPublicKey). */
 type RegisteredIdentityKey = {
+  keyId: number
   purpose?: string | number
   purposeNumber?: number
   keyType?: string | number
   keyTypeNumber?: number
   type?: number
   data?: string
+  disabledAt?: unknown
+  contractBounds?: unknown
   toJSON: () => { data: string | Uint8Array }
 }
 
@@ -84,6 +85,43 @@ function keyMatchesPurposeAndType(
     keyEnumMatches(key.purpose, key.purposeNumber, expectedPurposeNumber, expectedPurposeName) &&
     keyEnumMatches(key.keyType ?? key.type, key.keyTypeNumber ?? key.type, expectedTypeNumber, expectedTypeName)
   )
+}
+
+/** Whether `publicKeys` hold `data` (a public key, or its hash160) as a key of this purpose and type. */
+function hasKey(
+  publicKeys: RegisteredIdentityKey[],
+  purpose: [number, string],
+  type: [number, string],
+  data: Uint8Array,
+): boolean {
+  return publicKeys.some((key) => keyMatchesPurposeAndType(key, purpose[0], purpose[1], type[0], type[1])
+    // The WASM `.data` getter returns a hex string; `.toJSON().data` may differ.
+    && bytesEqual(requireBytes(key.data ?? key.toJSON().data, 'identity key data'), data))
+}
+
+/** Whether the identity has the auth key a sign-in registers (its hash160, as an ECDSA_HASH160 key). */
+function hasAuthKey(publicKeys: RegisteredIdentityKey[], authPublicKey: Uint8Array): boolean {
+  return hasKey(publicKeys, [KeyPurpose.AUTHENTICATION, 'authentication'], [KeyType.ECDSA_HASH160, 'ecdsa_hash160'], hash160(authPublicKey))
+}
+
+/**
+ * Whether the identity already holds `publicKey` as an encryption key,
+ * disabled ones included: Platform never adds a key twice, nor brings a
+ * disabled one back.
+ */
+function holdsEncryptionKey(publicKeys: RegisteredIdentityKey[], publicKey: Uint8Array): boolean {
+  return hasKey(publicKeys, [KeyPurpose.ENCRYPTION, 'encryption'], [KeyType.ECDSA_SECP256K1, 'ecdsa_secp256k1'], publicKey)
+}
+
+/**
+ * Whether the identity has an enabled ENCRYPTION key (of any type) bound to
+ * `contractId`. The newest such key is the contract's current one, so adding
+ * another would replace it and orphan everything peers encrypted to it.
+ */
+function hasBoundEncryptionKey(publicKeys: RegisteredIdentityKey[], contractId: string): boolean {
+  return publicKeys.some((key) => resolveKeyPurpose(key.purposeNumber ?? key.purpose) === KeyPurpose.ENCRYPTION
+    && !key.disabledAt
+    && isBoundToContract(key.contractBounds, contractId))
 }
 
 /**
@@ -120,206 +158,186 @@ async function signWithKey(privateKey: Uint8Array, data: Uint8Array): Promise<Ui
   result.set(signature.slice(1), 1)
   return result
 }
+/** One key an unsigned IdentityUpdate adds. */
+interface KeyToAdd {
+  purpose: 'authentication' | 'encryption'
+  securityLevel: 'high' | 'medium'
+  keyType: 'ecdsa_hash160' | 'ecdsa_secp256k1'
+  /** The key data on chain: the 33-byte public key, or its hash160. */
+  data: Uint8Array
+  /**
+   * Signs the ownership proof. Omitted for ECDSA_HASH160 keys: their proof
+   * would reveal the full public key.
+   */
+  proofPrivateKey?: Uint8Array
+  /** Binds the key to this contract (`singleContract`). */
+  boundToContract?: string
+}
+
+/** The identity already has an enabled encryption key bound to the contract: adding another would replace it. */
+export class BoundKeyExistsError extends Error {
+  constructor() {
+    super('The identity already has an encryption key bound to this contract')
+  }
+}
+
+/** The identity already holds the key to add, disabled: Platform will not add it again. */
+export class KeyRetiredError extends Error {
+  constructor() {
+    super('The identity already holds this encryption key, disabled')
+  }
+}
 
 /**
- * Build an unsigned IdentityUpdateTransition for key registration.
- *
- * This creates a state transition that adds auth and encryption keys to an identity.
- * Each new key signs the transition's signable bytes to prove ownership.
- * The overall transition is NOT signed by a master key - that's for the wallet to do.
- *
- * @param request - The key registration request
- * @returns The transition bytes (with key signatures) and key IDs
+ * Build an unsigned IdentityUpdateTransition adding the keys `select` picks
+ * from the identity's current keys (ids assigned in order after the
+ * identity's highest); `select` may throw instead. Each key with a
+ * `proofPrivateKey` signs the transition's signable bytes to prove
+ * ownership; the transition itself is NOT signed: the wallet signs it with a
+ * MASTER key.
  */
-export async function buildUnsignedKeyRegistrationTransition(
-  request: KeyRegistrationRequest
+async function buildUnsignedAddKeysTransition(
+  identityId: string,
+  select: (publicKeys: RegisteredIdentityKey[]) => KeyToAdd[],
 ): Promise<UnsignedTransitionResult> {
-  const { identityId, authPrivateKey, authPublicKey, encryptionPrivateKey, encryptionPublicKey } = request
-
-  // Validate inputs
-  if (authPrivateKey.length !== 32) {
-    throw new Error(`Invalid auth private key length: expected 32, got ${authPrivateKey.length}`)
-  }
-  if (authPublicKey.length !== 33) {
-    throw new Error(`Invalid auth public key length: expected 33, got ${authPublicKey.length}`)
-  }
-  if (encryptionPrivateKey.length !== 32) {
-    throw new Error(`Invalid encryption private key length: expected 32, got ${encryptionPrivateKey.length}`)
-  }
-  if (encryptionPublicKey.length !== 33) {
-    throw new Error(`Invalid encryption public key length: expected 33, got ${encryptionPublicKey.length}`)
-  }
-
   const sdk = await getEvoSdk()
-  const wasm = await ensureWasmInitialized()
+  // getEvoSdk initialized this same glue; never compile WASM a second time.
+  const wasm = await import('@dashevo/wasm-sdk')
 
-  // Fetch identity to get current revision and existing keys
-  logger.info('IdentityUpdateBuilder: Fetching identity', identityId)
+  logger.debug('IdentityUpdateBuilder: Fetching identity', identityId)
   const identity = await sdk.identities.fetch(identityId)
   if (!identity) {
     throw new Error(`Identity not found: ${identityId}`)
   }
+  const keys = select(identity.publicKeys as unknown as RegisteredIdentityKey[])
+  if (keys.length === 0) throw new Error('The identity already has every key to add')
+  const newRevision = BigInt(identity.toJSON().revision || 0) + BigInt(1)
+  const maxKeyId = identity.publicKeys.reduce((max: number, key: { keyId: number }) => Math.max(max, key.keyId), 0)
+  const keyIds = keys.map((key, index) => maxKeyId + 1 + index)
 
-  const identityJson = identity.toJSON()
-  const currentRevision = BigInt(identityJson.revision || 0)
-  logger.info('IdentityUpdateBuilder: Current revision:', currentRevision)
-
-  // Get existing keys to calculate next key IDs
-  const existingKeys = identity.publicKeys
-  const maxKeyId = existingKeys.reduce((max: number, key: { keyId: number }) => Math.max(max, key.keyId), 0)
-  const authKeyId = maxKeyId + 1
-  const encryptionKeyId = maxKeyId + 2
-  logger.info('IdentityUpdateBuilder: Key IDs - auth:', authKeyId, ', encryption:', encryptionKeyId)
-
-  // Fetch identity nonce - returns the last used nonce, so we need +1 for the next one
-  logger.info('IdentityUpdateBuilder: Fetching identity nonce')
+  // The identity nonce is the last one used: the update takes the next.
   const currentNonce = await sdk.identities.nonce(identityId)
   if (currentNonce === null || currentNonce === undefined) {
     throw new Error('Failed to fetch identity nonce')
   }
   const nextNonce = currentNonce + BigInt(1)
-  logger.info('IdentityUpdateBuilder: Current nonce:', currentNonce, ', next nonce:', nextNonce)
+  logger.debug('IdentityUpdateBuilder: revision', newRevision, 'nonce', nextNonce, 'key ids', keyIds)
 
-  const newRevision = currentRevision + BigInt(1)
-
-  // Keep the auth key on the existing hash160 workaround, but register the
-  // encryption key as a full secp256k1 public key so encrypted features can
-  // consume the on-chain key material directly.
-  const authKeyType = 'ecdsa_hash160' as const
-  const encryptionKeyType = 'ecdsa_secp256k1' as const
-
-  const authKeyData = hash160(authPublicKey)
-  const encryptionKeyData = encryptionPublicKey
-
-  // NOTE: Contract-bound encryption keys (ContractBounds.SingleContract) are disabled
-  // due to SDK/tooling bugs. We create unbound encryption keys instead.
-  const encryptionContractBounds = undefined
-
-  // Step 1: Create keys with empty signatures initially and get signable bytes
-  const authSignature: Uint8Array = new Uint8Array(0)
-  let encryptionSignature: Uint8Array = new Uint8Array(0)
-
-  logger.info(
-    `IdentityUpdateBuilder: Creating keys (auth=${authKeyType}, encryption=${encryptionKeyType}), unbound encryption key`
-  )
-  const authKey = new wasm.IdentityPublicKeyInCreation({
-    keyId: authKeyId,
-    purpose: 'authentication',
-    securityLevel: 'high',
-    keyType: authKeyType,
-    isReadOnly: false,
-    data: authKeyData,
-    signature: new Uint8Array(0),
-  })
-
-  const encryptionKey = new wasm.IdentityPublicKeyInCreation({
-    keyId: encryptionKeyId,
-    purpose: 'encryption',
-    securityLevel: 'medium',
-    keyType: encryptionKeyType,
-    isReadOnly: false,
-    data: encryptionKeyData,
-    signature: new Uint8Array(0),
-    ...(encryptionContractBounds ? { contractBounds: encryptionContractBounds } : {}),
-  })
-
-  try {
-    // Step 2: Create the transition to get signable bytes
-    logger.info('IdentityUpdateBuilder: Creating transition for signable bytes')
-    const transition = new wasm.IdentityUpdateTransition({
-      identityId,
-      revision: newRevision,
-      nonce: nextNonce,
-      addPublicKeys: [authKey, encryptionKey],
-      disablePublicKeys: [],
-    })
-
+  // Each pass builds (and frees) its own wasm objects.
+  const buildTransitionBytes = (signatures: Uint8Array[], read: (stateTransition: StateTransition) => Uint8Array): Uint8Array => {
+    const created = keys.map((key, index) => new wasm.IdentityPublicKeyInCreation({
+      keyId: keyIds[index],
+      purpose: key.purpose,
+      securityLevel: key.securityLevel,
+      keyType: key.keyType,
+      isReadOnly: false,
+      data: key.data,
+      signature: signatures[index],
+      ...(key.boundToContract ? { contractBounds: wasm.ContractBounds.SingleContract(key.boundToContract) } : {}),
+    }))
     try {
-      // Step 3: Get signable bytes for any full-pubkey additions that need key proofs.
+      const transition = new wasm.IdentityUpdateTransition({
+        identityId,
+        revision: newRevision,
+        nonce: nextNonce,
+        addPublicKeys: created,
+        disablePublicKeys: [],
+      })
       const stateTransition = transition.toStateTransition()
-      const signableBytes = stateTransition.getSignableBytes()
-      logger.info('IdentityUpdateBuilder: Signable bytes length:', signableBytes.length)
-
-      // ECDSA_HASH160 keys must NOT have ownership signatures because the proof
-      // would reveal the full public key. The encryption key is registered as a
-      // full secp256k1 key, so it still needs the ownership signature.
-      logger.info('IdentityUpdateBuilder: Leaving auth key signature empty for hash160 key type')
-
-      logger.info('IdentityUpdateBuilder: Signing with encryption key')
-      encryptionSignature = await signWithKey(encryptionPrivateKey, signableBytes)
-      logger.info('IdentityUpdateBuilder: Encryption signature length:', encryptionSignature.length)
+      try {
+        return read(stateTransition)
+      } finally {
+        stateTransition.free()
+        transition.free()
+      }
     } finally {
-      transition.free()
+      for (const key of created) key.free()
     }
-  } finally {
-    authKey.free()
-    encryptionKey.free()
   }
 
-  // Step 5: Recreate keys with the final signatures.
-  logger.info(
-    `IdentityUpdateBuilder: Recreating keys with auth=${authKeyType} and encryption=${encryptionKeyType} signatures`
-  )
-  const authKeyWithSig = new wasm.IdentityPublicKeyInCreation({
-    keyId: authKeyId,
-    purpose: 'authentication',
-    securityLevel: 'high',
-    keyType: authKeyType,
-    isReadOnly: false,
-    data: authKeyData,
-    signature: authSignature,
-  })
+  // Pass 1: the signable bytes (which exclude every signature), for the ownership proofs.
+  const signableBytes = buildTransitionBytes(keys.map(() => new Uint8Array(0)), (stateTransition) => stateTransition.getSignableBytes())
+  const signatures = await Promise.all(keys.map((key) => key.proofPrivateKey ? signWithKey(key.proofPrivateKey, signableBytes) : Promise.resolve(new Uint8Array(0))))
+  // Pass 2: the same transition carrying the proofs, tagged as a StateTransition like every other `dash-st:` payload (#612).
+  const transitionBytes = buildTransitionBytes(signatures, (stateTransition) => stateTransition.toBytes())
+  logger.debug('IdentityUpdateBuilder: Final transition bytes length:', transitionBytes.length)
+  const added = keys.map((key, index): YapprRegisteredKey => ({ keyId: keyIds[index], purpose: key.purpose, securityLevel: key.securityLevel }))
+  return { transitionBytes, keys: added, identityRevision: newRevision }
+}
 
-  const encryptionKeyWithSig = new wasm.IdentityPublicKeyInCreation({
-    keyId: encryptionKeyId,
-    purpose: 'encryption',
-    securityLevel: 'medium',
-    keyType: encryptionKeyType,
-    isReadOnly: false,
-    data: encryptionKeyData,
-    signature: encryptionSignature,
-    ...(encryptionContractBounds ? { contractBounds: encryptionContractBounds } : {}),
-  })
-
-  let transitionBytes: Uint8Array
-  try {
-    // Step 6: Create final transition with keys
-    logger.info('IdentityUpdateBuilder: Creating final transition')
-    const finalTransition = new wasm.IdentityUpdateTransition({
-      identityId,
-      revision: newRevision,
-      nonce: nextNonce,
-      addPublicKeys: [authKeyWithSig, encryptionKeyWithSig],
-      disablePublicKeys: [],
-    })
-
-    try {
-      // Get the final transition bytes (IdentityUpdateTransition)
-      transitionBytes = finalTransition.toBytes()
-      logger.info('IdentityUpdateBuilder: Final transition bytes length:', transitionBytes.length)
-    } finally {
-      finalTransition.free()
-    }
-  } finally {
-    authKeyWithSig.free()
-    encryptionKeyWithSig.free()
-  }
-
-  return {
-    transitionBytes,
-    authKeyId,
-    encryptionKeyId,
-    identityRevision: newRevision
+function requireKeyLength(bytes: Uint8Array, expected: number, what: string): void {
+  if (bytes.length !== expected) {
+    throw new Error(`Invalid ${what} length: expected ${expected}, got ${bytes.length}`)
   }
 }
 
 /**
- * Check if an identity has the expected keys registered.
+ * Build the unsigned IdentityUpdateTransition of a legacy wallet sign-in's
+ * first-login key registration (the `dash-st:` hand-off): the auth key and
+ * the encryption key, both unbound.
  *
- * @param identityId - The identity ID to check
- * @param authPublicKey - Expected auth public key (33 bytes)
- * @param encryptionPublicKey - Expected encryption public key (33 bytes)
- * @returns True if both keys exist on the identity
+ * The auth key stays on the hash160 workaround (no ownership proof, which
+ * would reveal the full key); the encryption key is a full secp256k1 key with
+ * an ownership proof, so encrypted features can use the on-chain point
+ * directly.
+ *
+ * App Connect builds never register keys this way: the wallet grants them
+ * (bound, with limits), and the messaging key comes with the grant or from
+ * "Set up messaging" (`buildUnsignedBoundEncryptionKeyTransition`). An
+ * unbound encryption key there would read and send messages no peer can
+ * match, so this refuses.
+ */
+export async function buildUnsignedKeyRegistrationTransition(
+  request: KeyRegistrationRequest
+): Promise<UnsignedTransitionResult> {
+  if (isAppConnectBuild()) throw new Error('App Connect builds do not register sign-in keys from the app')
+  const { identityId, authPrivateKey, authPublicKey, encryptionPrivateKey, encryptionPublicKey } = request
+  requireKeyLength(authPrivateKey, 32, 'auth private key')
+  requireKeyLength(authPublicKey, 33, 'auth public key')
+  requireKeyLength(encryptionPrivateKey, 32, 'encryption private key')
+  requireKeyLength(encryptionPublicKey, 33, 'encryption public key')
+
+  return buildUnsignedAddKeysTransition(identityId, () => [
+    { purpose: 'authentication', securityLevel: 'high', keyType: 'ecdsa_hash160', data: hash160(authPublicKey) },
+    { purpose: 'encryption', securityLevel: 'medium', keyType: 'ecdsa_secp256k1', data: encryptionPublicKey, proofPrivateKey: encryptionPrivateKey },
+  ])
+}
+
+/**
+ * Build an unsigned IdentityUpdateTransition that adds one ENCRYPTION/MEDIUM
+ * ECDSA_SECP256K1 key bound `singleContract(contractId)`: the App Connect
+ * messaging key, for a wallet to sign with the identity's MASTER key. Throws
+ * `BoundKeyExistsError` when the identity already has one: the newest bound
+ * key becomes the current one, so adding a second would orphan everything
+ * peers encrypted to the first. `KeyRetiredError` when it holds this key
+ * disabled.
+ */
+export async function buildUnsignedBoundEncryptionKeyTransition(request: {
+  identityId: string
+  /** The new key's private key (32 bytes): signs its ownership proof. */
+  encryptionPrivateKey: Uint8Array
+  contractId: string
+}): Promise<{ transitionBytes: Uint8Array; keyId: number; identityRevision: bigint }> {
+  requireKeyLength(request.encryptionPrivateKey, 32, 'encryption private key')
+  const { transitionBytes, keys: [{ keyId }], identityRevision } = await buildUnsignedAddKeysTransition(request.identityId, (publicKeys) => {
+    if (hasBoundEncryptionKey(publicKeys, request.contractId)) throw new BoundKeyExistsError()
+    const publicKey = getPublicKey(request.encryptionPrivateKey)
+    if (holdsEncryptionKey(publicKeys, publicKey)) throw new KeyRetiredError()
+    return [{
+      purpose: 'encryption',
+      securityLevel: 'medium',
+      keyType: 'ecdsa_secp256k1',
+      data: publicKey,
+      proofPrivateKey: request.encryptionPrivateKey,
+      boundToContract: request.contractId,
+    }]
+  })
+  return { transitionBytes, keyId, identityRevision }
+}
+
+/**
+ * Whether a legacy wallet sign-in can go ahead: the identity has the auth key
+ * and the encryption key its first-login registration adds (a fresh read).
  */
 export async function checkKeysRegistered(
   identityId: string,
@@ -327,67 +345,11 @@ export async function checkKeysRegistered(
   encryptionPublicKey: Uint8Array
 ): Promise<boolean> {
   const sdk = await getEvoSdk()
-
-  // Fetch fresh identity data
   const identity = await sdk.identities.fetch(identityId)
   if (!identity) {
     return false
   }
-
-  const publicKeys = identity.publicKeys
-
-  // Helper to extract key data as Uint8Array from a WASM IdentityPublicKey.
-  // The WASM `.data` getter returns a hex string; `.toJSON().data` may differ.
-  // Try the direct `.data` hex property first, then toJSON as fallback.
-  const getKeyData = (key: RegisteredIdentityKey): Uint8Array => {
-    // Prefer the direct .data hex getter from WASM objects
-    const raw = key.data ?? key.toJSON().data
-    if (raw instanceof Uint8Array) {
-      return raw
-    }
-    // Hex-encoded string (with or without 0x prefix)
-    const hex = raw.startsWith('0x') ? raw.slice(2) : raw
-    if (/^[0-9a-fA-F]+$/.test(hex) && hex.length % 2 === 0) {
-      const bytes = new Uint8Array(hex.length / 2)
-      for (let i = 0; i < bytes.length; i++) {
-        bytes[i] = parseInt(hex.substr(i * 2, 2), 16)
-      }
-      return bytes
-    }
-    // Base64 fallback
-    const binary = atob(raw)
-    const bytes = new Uint8Array(binary.length)
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i)
-    }
-    return bytes
-  }
-
-  const authHash = hash160(authPublicKey)
-
-  // Check for auth key (purpose=AUTHENTICATION, keyType=ECDSA_HASH160)
-  const authKeyExists = publicKeys.some((key: RegisteredIdentityKey) => {
-    if (!keyMatchesPurposeAndType(key, 0, 'authentication', 2, 'ecdsa_hash160')) {
-      return false
-    }
-    const keyData = getKeyData(key)
-    if (keyData.length !== authHash.length) {
-      return false
-    }
-    return keyData.every((b: number, i: number) => b === authHash[i])
-  })
-
-  // Check for encryption key (purpose=ENCRYPTION, keyType=ECDSA_SECP256K1)
-  const encKeyExists = publicKeys.some((key: RegisteredIdentityKey) => {
-    if (!keyMatchesPurposeAndType(key, 1, 'encryption', 0, 'ecdsa_secp256k1')) {
-      return false
-    }
-    const keyData = getKeyData(key)
-    if (keyData.length !== encryptionPublicKey.length) {
-      return false
-    }
-    return keyData.every((b: number, i: number) => b === encryptionPublicKey[i])
-  })
-
-  return authKeyExists && encKeyExists
+  const publicKeys = identity.publicKeys as unknown as RegisteredIdentityKey[]
+  return hasAuthKey(publicKeys, authPublicKey)
+    && hasKey(publicKeys, [KeyPurpose.ENCRYPTION, 'encryption'], [KeyType.ECDSA_SECP256K1, 'ecdsa_secp256k1'], encryptionPublicKey)
 }

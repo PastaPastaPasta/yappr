@@ -4,8 +4,9 @@ import { logger } from '@/lib/logger';
 import { useState, useEffect, useCallback, useRef } from 'react'
 import type { Post } from '@/lib/types'
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar'
-import { getInitials, formatTime, truncateId } from '@/lib/utils'
-import { identifierToBytes } from '@/lib/services/sdk-helpers'
+import { getInitials, formatTimeCompact, truncateId } from '@/lib/utils'
+import { privateContentOf } from '@/lib/services/private-feed-reader'
+import { decryptQuote, useRetryWhenKeysArrive, type QuoteDecryptionState } from '@/hooks/use-quote-decryption'
 import { LockClosedIcon, LockOpenIcon } from '@heroicons/react/24/outline'
 import { Spinner } from '@/components/ui/spinner'
 import { LockClosedIcon as LockClosedIconSolid } from '@heroicons/react/24/solid'
@@ -35,80 +36,51 @@ export function FormatButton({ onClick, title, children, disabled = false }: For
   )
 }
 
-// Character counter with visual progress indicator
+// Character count includes any attachment URL appended to the post.
 interface CharacterCounterProps {
   current: number
   limit: number
+  sizeLimitReached?: boolean
+  tooLong?: boolean
 }
 
-export function CharacterCounter({ current, limit }: CharacterCounterProps) {
+/** Whether the counter shows: from 100 characters left, or once the size cap bites. */
+export function showsCharacterCounter({ current, limit, sizeLimitReached = false, tooLong = false }: CharacterCounterProps): boolean {
+  return limit - current <= 100 || sizeLimitReached || tooLong
+}
+const RING_RADIUS = 8
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
+
+/**
+ * Like X: nothing until the post nears its limit, then a ring that fills and
+ * the characters left, amber in the last 20 and red past the limit.
+ */
+export function CharacterCounter({ current, limit, sizeLimitReached = false, tooLong = false }: CharacterCounterProps) {
   const remaining = limit - current
-  const percentage = Math.min((current / limit) * 100, 100)
-  const isWarning = remaining <= 50 && remaining > 20
-  const isDanger = remaining <= 20
-  const isValid = current > 0 && current <= limit
-
-  const radius = 10
-  const circumference = 2 * Math.PI * radius
-  const offset = circumference * (1 - percentage / 100)
-
-  function getProgressColor(): string {
-    if (isDanger) return 'text-red-500'
-    if (isWarning) return 'text-amber-500'
-    return 'text-yappr-500'
-  }
-
-  if (current === 0) {
-    return <div className="flex items-center gap-2" />
-  }
+  const sizeMessage = tooLong ? 'Too long' : sizeLimitReached && remaining > 0 ? 'Character limit reached' : null
+  const over = remaining < 0 || tooLong
+  const tone = over
+    ? 'text-red-600 dark:text-red-400'
+    : remaining <= 20 || sizeLimitReached
+    ? 'text-amber-600 dark:text-amber-400'
+    : 'text-yappr-500'
+  const filled = over || sizeLimitReached ? 1 : Math.min(current / limit, 1)
 
   return (
-    <div className="flex items-center gap-2">
-      <div className="relative w-6 h-6">
-        <svg className="w-6 h-6 -rotate-90" viewBox="0 0 24 24">
-          {/* Background circle */}
-          <circle
-            cx="12"
-            cy="12"
-            r={radius}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            className="text-gray-200 dark:text-gray-700"
-          />
-          {/* Progress circle */}
-          <circle
-            cx="12"
-            cy="12"
-            r={radius}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeDasharray={circumference}
-            strokeDashoffset={offset}
-            strokeLinecap="round"
-            className={getProgressColor()}
-          />
-        </svg>
-        {/* Checkmark when valid and not in danger zone */}
-        {isValid && !isDanger && !isWarning && (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <svg className="w-3 h-3 text-yappr-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-            </svg>
-          </div>
-        )}
-      </div>
-      {isDanger && (
-        <span
-          className={`text-xs font-medium tabular-nums ${
-            remaining < 0 ? 'text-red-500' : 'text-amber-500'
-          }`}
-        >
-          {remaining}
-        </span>
-      )}
-    </div>
+    <output
+      aria-live="off"
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums ${tone}`}
+      aria-label={sizeMessage ?? `${current} of ${limit} characters${remaining < 0 ? `, ${-remaining} over limit` : ''}`}
+    >
+      <svg aria-hidden="true" viewBox="0 0 20 20" className="h-5 w-5 -rotate-90">
+        <circle cx="10" cy="10" r={RING_RADIUS} fill="none" strokeWidth="2" className="stroke-gray-200 dark:stroke-gray-700" />
+        <circle
+          cx="10" cy="10" r={RING_RADIUS} fill="none" strokeWidth="2" stroke="currentColor" strokeLinecap="round"
+          strokeDasharray={RING_CIRCUMFERENCE} strokeDashoffset={RING_CIRCUMFERENCE * (1 - filled)}
+        />
+      </svg>
+      {sizeMessage ?? remaining}
+    </output>
   )
 }
 
@@ -131,24 +103,6 @@ function RetryIcon({ className }: { className?: string }) {
   )
 }
 
-function ReplyIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      fill="none"
-      viewBox="0 0 24 24"
-      stroke="currentColor"
-      strokeWidth={2}
-    >
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"
-      />
-    </svg>
-  )
-}
-
 function ThreadIcon({ className }: { className?: string }) {
   return (
     <svg
@@ -162,24 +116,6 @@ function ThreadIcon({ className }: { className?: string }) {
         strokeLinecap="round"
         strokeLinejoin="round"
         d="M4 6h16M4 12h16m-7 6h7"
-      />
-    </svg>
-  )
-}
-
-function SendIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      fill="none"
-      viewBox="0 0 24 24"
-      stroke="currentColor"
-      strokeWidth={2}
-    >
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"
       />
     </svg>
   )
@@ -234,13 +170,9 @@ export function PostButtonContent({ state }: PostButtonContentProps) {
         </span>
       )
 
+    // Plain words, as on X and Bluesky: the send glyph read as a warning sign.
     case 'reply':
-      return (
-        <span className="flex items-center gap-1.5">
-          <ReplyIcon className="w-4 h-4" />
-          Reply
-        </span>
-      )
+      return <span>Reply</span>
 
     case 'thread':
       return (
@@ -251,12 +183,7 @@ export function PostButtonContent({ state }: PostButtonContentProps) {
       )
 
     case 'post':
-      return (
-        <span className="flex items-center gap-1.5">
-          <SendIcon className="w-4 h-4" />
-          Post
-        </span>
-      )
+      return <span>Post</span>
   }
 }
 
@@ -271,7 +198,7 @@ export function getPostButtonState(
   isReply: boolean,
   threadPostCount: number
 ): PostButtonState {
-  if (isPosting && postingProgress) {
+  if (isPosting && postingProgress && postingProgress.total > 1) {
     return { type: 'posting-progress', progress: postingProgress }
   }
   if (isPosting) {
@@ -322,13 +249,6 @@ interface QuotedPostPreviewProps {
   post: Post
 }
 
-type DecryptionState =
-  | { status: 'idle' }
-  | { status: 'loading' }
-  | { status: 'decrypted'; content: string }
-  | { status: 'locked' }
-  | { status: 'error' }
-
 // Shared header component for post previews
 interface PostPreviewHeaderProps {
   author: Post['author']
@@ -351,18 +271,18 @@ function PostPreviewHeader({ author, createdAt, showLockIcon, authorDisplayOverr
       : (authorDisplayOverride || '')
 
   return (
-    <div className="flex items-center gap-2 text-sm">
-      <Avatar className="h-5 w-5">
+    <div className="flex items-center gap-1.5 text-sm min-w-0">
+      <Avatar className="h-5 w-5 flex-shrink-0">
         <AvatarImage src={author.avatar} />
         <AvatarFallback>{getInitials(author.displayName)}</AvatarFallback>
       </Avatar>
-      <span className="font-semibold text-gray-900 dark:text-gray-100">
+      <span className="font-semibold text-gray-900 dark:text-gray-100 truncate">
         {author.displayName}
       </span>
-      {usernameDisplay && <span className="text-gray-500">{usernameDisplay}</span>}
-      <span className="text-gray-500">·</span>
-      <span className="text-gray-500">{formatTime(createdAt)}</span>
-      {showLockIcon && <LockClosedIcon className="h-3.5 w-3.5 text-gray-500" />}
+      {usernameDisplay && <span className="text-gray-500 truncate min-w-[4ch] shrink-[4]">{usernameDisplay}</span>}
+      <span className="text-gray-500 flex-shrink-0">·</span>
+      <span className="text-gray-500 flex-shrink-0 whitespace-nowrap">{formatTimeCompact(createdAt)}</span>
+      {showLockIcon && <LockClosedIcon className="h-3.5 w-3.5 text-gray-500 flex-shrink-0" />}
     </div>
   )
 }
@@ -383,7 +303,7 @@ function QuotedPostContainer({ children }: { children: React.ReactNode }) {
  */
 export function QuotedPostPreview({ post }: QuotedPostPreviewProps) {
   const { user } = useAuth()
-  const [state, setState] = useState<DecryptionState>({ status: 'idle' })
+  const [state, setState] = useState<QuoteDecryptionState>({ status: 'idle' })
 
   // Request ID ref to prevent stale async updates
   const requestIdRef = useRef(0)
@@ -398,101 +318,21 @@ export function QuotedPostPreview({ post }: QuotedPostPreviewProps) {
     // Capture request ID to detect stale responses
     const currentRequestId = ++requestIdRef.current
 
-    if (!post.encryptedContent || post.epoch == null || !post.nonce) {
-      if (currentRequestId === requestIdRef.current) {
-        setState({ status: 'error' })
-      }
-      return
-    }
-
-    if (!user) {
-      if (currentRequestId === requestIdRef.current) {
-        setState({ status: 'locked' })
-      }
+    const content = privateContentOf(post)
+    const isCurrent = () => currentRequestId === requestIdRef.current
+    if (!content || !user) {
+      if (isCurrent()) setState({ status: content ? 'locked' : 'error' })
       return
     }
 
     setState({ status: 'loading' })
 
     try {
-      const { privateFeedFollowerService, privateFeedKeyStore, privateFeedCryptoService, MAX_EPOCH } = await import('@/lib/services')
-
-      // Check if this request is stale
-      if (currentRequestId !== requestIdRef.current) return
-
-      // For posts, the encryption source is always the post author
-      // (Replies use inherited encryption but that's handled by reply-service)
-      const encryptionSourceOwnerId = post.author.id
-
-      // Check if this request is stale after async operations
-      if (currentRequestId !== requestIdRef.current) return
-
-      // Check if user is the encryption source owner (can decrypt with their own feed keys)
-      const isEncryptionSourceOwner = user.identityId === encryptionSourceOwnerId
-
-      if (isEncryptionSourceOwner) {
-        const feedSeed = privateFeedKeyStore.getFeedSeed()
-        if (!feedSeed) {
-          if (currentRequestId === requestIdRef.current) {
-            setState({ status: 'locked' })
-          }
-          return
-        }
-
-        const cached = privateFeedKeyStore.getCachedCEK(encryptionSourceOwnerId)
-        let cek: Uint8Array
-
-        if (cached && cached.epoch === post.epoch) {
-          cek = cached.cek
-        } else if (cached && cached.epoch > post.epoch) {
-          cek = privateFeedCryptoService.deriveCEK(cached.cek, cached.epoch, post.epoch)
-        } else {
-          const chain = privateFeedCryptoService.generateEpochChain(feedSeed, MAX_EPOCH)
-          cek = chain[post.epoch]
-        }
-
-        const ownerIdBytes = identifierToBytes(encryptionSourceOwnerId)
-        const decryptedContent = privateFeedCryptoService.decryptPostContent(
-          cek,
-          { ciphertext: post.encryptedContent, nonce: post.nonce, epoch: post.epoch },
-          ownerIdBytes
-        )
-
-        if (currentRequestId === requestIdRef.current) {
-          setState({ status: 'decrypted', content: decryptedContent })
-        }
-        return
-      }
-
-      const canDecrypt = await privateFeedFollowerService.canDecrypt(encryptionSourceOwnerId)
-      if (currentRequestId !== requestIdRef.current) return
-
-      if (!canDecrypt) {
-        if (currentRequestId === requestIdRef.current) {
-          setState({ status: 'locked' })
-        }
-        return
-      }
-
-      const result = await privateFeedFollowerService.decryptPost({
-        encryptedContent: post.encryptedContent,
-        epoch: post.epoch,
-        nonce: post.nonce,
-        $ownerId: encryptionSourceOwnerId,
-      }, user?.identityId)
-
-      if (currentRequestId !== requestIdRef.current) return
-
-      if (result.success && result.content !== undefined) {
-        setState({ status: 'decrypted', content: result.content })
-      } else {
-        setState({ status: 'locked' })
-      }
+      const next = await decryptQuote(post, user.identityId)
+      if (isCurrent()) setState(next)
     } catch (error) {
       logger.error('Error decrypting quoted post preview:', error)
-      if (currentRequestId === requestIdRef.current) {
-        setState({ status: 'error' })
-      }
+      if (isCurrent()) setState({ status: 'error' })
     }
   }, [isPrivate, post, user])
 
@@ -508,6 +348,8 @@ export function QuotedPostPreview({ post }: QuotedPostPreviewProps) {
       attemptDecryption().catch(err => logger.error('Failed to decrypt:', err))
     }
   }, [isPrivate, state.status, attemptDecryption])
+
+  useRetryWhenKeysArrive(state, setState)
 
   // Get author display for private posts (shows truncated ID as fallback)
   const authorDisplay = post.author.username && !post.author.username.startsWith('user_')
@@ -637,20 +479,6 @@ function getAuthorDisplayName(author: Post['author']): string {
 
   // Last resort: truncated identity ID
   return truncateId(author.id)
-}
-
-/**
- * Gets the modal title based on compose mode.
- */
-export function getModalTitle(
-  isReply: boolean,
-  isQuote: boolean,
-  threadCount: number
-): string {
-  if (isReply) return 'Reply'
-  if (isQuote) return 'Quote'
-  if (threadCount > 1) return `Thread (${threadCount} posts)`
-  return 'New Post'
 }
 
 /**

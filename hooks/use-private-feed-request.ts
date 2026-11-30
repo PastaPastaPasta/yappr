@@ -10,6 +10,7 @@ import {
   subscribeToPrivateFeedRequestStatus,
   type PrivateFeedRequestStatus as CacheStatus,
 } from '@/lib/caches/user-status-cache'
+import { getPublicKey } from '@/lib/crypto/keys'
 
 export type PrivateFeedRequestStatus = 'none' | 'pending' | 'loading' | 'error'
 
@@ -37,6 +38,25 @@ export interface UsePrivateFeedRequestReturn {
   onKeyAdded: () => Promise<void>
   /** Dismiss the encryption key requirement */
   dismissKeyModal: () => void
+}
+
+/**
+ * Best-effort auto-follow that never aborts the access request around it.
+ *
+ * `followService.followUser` returns a failed result for ordinary failures but
+ * *throws* for a refersTo reference rejection, so the follow UI can toast the
+ * specific reason. Here the follow is incidental to the access request, and the
+ * long-standing behaviour is "continue anyway — the request might still work",
+ * so both shapes collapse to a warning.
+ */
+async function autoFollow(ownerId: string, currentUserId: string): Promise<void> {
+  const { followService } = await import('@/lib/services/follow-service')
+  try {
+    const result = await followService.followUser(currentUserId, ownerId)
+    if (!result.success) logger.warn('Auto-follow failed:', result.error)
+  } catch (error) {
+    logger.warn('Auto-follow failed:', error)
+  }
 }
 
 /**
@@ -144,7 +164,7 @@ export function usePrivateFeedRequest({
     updateStatus('loading')
 
     try {
-      const { privateFeedFollowerService, privateFeedCryptoService, identityService } = await import('@/lib/services')
+      const { privateFeedFollowerService, identityService } = await import('@/lib/services')
       const { followService } = await import('@/lib/services/follow-service')
       const { getEncryptionKeyBytes } = await import('@/lib/secure-storage')
 
@@ -155,45 +175,11 @@ export function usePrivateFeedRequest({
       const privateKeyBytes = getEncryptionKeyBytes(currentUserId)
       if (privateKeyBytes) {
         // Derive public key from stored private key
-        encryptionPublicKey = privateFeedCryptoService.getPublicKey(privateKeyBytes)
+        encryptionPublicKey = getPublicKey(privateKeyBytes)
       } else {
         // Try to get from identity
-        const { findEncryptionKey } = await import('@/lib/crypto/encryption-key-lookup')
-        const identity = await identityService.getIdentity(currentUserId)
-        if (identity?.publicKeys) {
-          const encryptionKey = findEncryptionKey(identity.publicKeys)
-          if (encryptionKey?.data) {
-            // Convert to Uint8Array
-            if (typeof encryptionKey.data === 'string') {
-              const keyStr = encryptionKey.data
-              // Use length to differentiate hex vs base64:
-              // 33-byte key: hex = 66 chars, base64 = 44 chars
-              const isLikelyHex = keyStr.length === 66 && /^[0-9a-fA-F]+$/.test(keyStr)
-
-              if (isLikelyHex) {
-                const hexPairs = keyStr.match(/.{1,2}/g) || []
-                encryptionPublicKey = new Uint8Array(
-                  hexPairs.map(byte => parseInt(byte, 16))
-                )
-              } else {
-                // Try base64 decode
-                try {
-                  const binary = atob(keyStr)
-                  encryptionPublicKey = new Uint8Array(binary.length)
-                  for (let i = 0; i < binary.length; i++) {
-                    encryptionPublicKey[i] = binary.charCodeAt(i)
-                  }
-                } catch {
-                  logger.error('Failed to decode encryption key as base64:', keyStr.substring(0, 20) + '...')
-                }
-              }
-            } else if (encryptionKey.data instanceof Uint8Array) {
-              encryptionPublicKey = encryptionKey.data
-            } else if (Array.isArray(encryptionKey.data)) {
-              encryptionPublicKey = new Uint8Array(encryptionKey.data)
-            }
-          }
-        }
+        const { resolveEncryptionPublicKey } = await import('@/lib/crypto/encryption-key-lookup')
+        encryptionPublicKey = await resolveEncryptionPublicKey(currentUserId, async () => (await identityService.getIdentity(currentUserId))?.publicKeys ?? null) ?? undefined
       }
 
       if (!encryptionPublicKey) {
@@ -204,14 +190,13 @@ export function usePrivateFeedRequest({
         return
       }
 
-      // Auto-follow the owner if not already following (per plan)
-      const isFollowing = await followService.isFollowing(ownerId, currentUserId)
+      // Auto-follow the owner if not already following (per plan); an unreadable status tries the follow.
+      const isFollowing = await followService.isFollowing(ownerId, currentUserId).catch(() => false)
       if (!isFollowing) {
-        const followResult = await followService.followUser(currentUserId, ownerId)
-        if (!followResult.success) {
-          logger.warn('Auto-follow failed:', followResult.error)
-          // Continue anyway - the request might still work
-        }
+        // Continue anyway - the request might still work. followUser throws for
+        // a refersTo rejection so the follow UI can toast it; here the auto-follow
+        // is incidental, and letting it escape would skip the access request.
+        await autoFollow(ownerId, currentUserId)
       }
 
       // Make the access request
@@ -262,7 +247,7 @@ export function usePrivateFeedRequest({
     updateStatus('loading')
 
     try {
-      const { privateFeedFollowerService, privateFeedCryptoService } = await import('@/lib/services')
+      const { privateFeedFollowerService } = await import('@/lib/services')
       const { followService } = await import('@/lib/services/follow-service')
       const { getEncryptionKeyBytes } = await import('@/lib/secure-storage')
 
@@ -276,15 +261,12 @@ export function usePrivateFeedRequest({
       }
 
       // Derive public key from stored private key
-      const encryptionPublicKey = privateFeedCryptoService.getPublicKey(privateKeyBytes)
+      const encryptionPublicKey = getPublicKey(privateKeyBytes)
 
-      // Auto-follow the owner if not already following
-      const isFollowing = await followService.isFollowing(ownerId, currentUserId)
+      // Auto-follow the owner if not already following; an unreadable status tries the follow.
+      const isFollowing = await followService.isFollowing(ownerId, currentUserId).catch(() => false)
       if (!isFollowing) {
-        const followResult = await followService.followUser(currentUserId, ownerId)
-        if (!followResult.success) {
-          logger.warn('Auto-follow failed:', followResult.error)
-        }
+        await autoFollow(ownerId, currentUserId)
       }
 
       // Now make the access request

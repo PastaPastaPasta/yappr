@@ -1,9 +1,10 @@
+import { queryDocumentBundle } from './document-query-bundle'
+import { chunk, documentCount, mapLimit } from './pagination-utils'
 import { logger } from '@/lib/logger';
 import { getEvoSdk } from './evo-sdk-service'
 import { stateTransitionService } from './state-transition-service'
 import { identityService } from './identity-service'
-import { dpnsService } from './dpns-service'
-import { unifiedProfileService } from './unified-profile-service'
+import { loadIdentityBatch } from './identity-batch'
 import {
   bytesToBase64QueryOperand,
   documentToPlainObject,
@@ -21,9 +22,14 @@ import {
   getPublicKeyFromPrivate
 } from '../message-encryption'
 import { getPrivateKey } from '../secure-storage'
-import { YAPPR_DM_CONTRACT_ID } from '../constants'
+import { YAPPR_DM_CONTRACT_ID, dmIsV4 } from '../constants'
+import { useSettingsStore } from '../store'
 import { promptForAuthKey } from '../auth-utils'
+import { hasAppConnectSession } from '@/lib/auth/signing-keys'
+import { isAppConnectBuild } from '@/lib/app-connect/config'
 import bs58 from 'bs58'
+import { normalizeBytes } from '@/lib/bytes'
+import { KeyPurpose, KeyType, SecurityLevel } from '@/lib/crypto/identity-keys'
 
 /**
  * Direct Message Service for v3 contract
@@ -37,7 +43,21 @@ import bs58 from 'bs58'
  * - readReceipt no longer has lastReadAt field - use $updatedAt instead
  * - readReceipt has single index (userConversation) - query other party directly
  * - encryptedContent max reduced to 5000 bytes
+ *
+ * v4 changes (NEXT_PUBLIC_DM_TOPOLOGY=v4, docs/archive/NON_SOCIAL_CONTRACTS_PRE_RELEASE.md) — READS ONLY, writes
+ * are identical:
+ * - directMessage's conversation index is countable + rangeCountable, so unread
+ *   is `count(conversationId == C, $createdAt > lastReadAt)` and the list fetches
+ *   only each conversation's newest message instead of a 100-message page
+ * - conversationInvite.recipientId refersTo an identity, so an invite to a
+ *   nonexistent identity is rejected at write time (nothing to do client-side;
+ *   the existing create-failure path reports it)
  */
+/** v3's unread scan needs a page of messages to filter; v4 needs one for the preview. */
+const V3_UNREAD_SCAN_PAGE = 100
+/** Parallel unread count queries. Matches the pool size used elsewhere for per-id reads. */
+const UNREAD_COUNT_CONCURRENCY = 6
+
 class DirectMessageService {
   private contractId = YAPPR_DM_CONTRACT_ID
   private publicKeyCache = new Map<string, Uint8Array>()
@@ -50,15 +70,20 @@ class DirectMessageService {
     recipientId: string,
     content: string
   ): Promise<{ success: boolean; message?: DirectMessage; error?: string }> {
+    // Legacy (v3/v4) messages encrypt to the peer's authentication key. On App
+    // Connect builds only the anchor-bound key may be encrypted to (DM v5).
+    if (isAppConnectBuild()) {
+      return { success: false, error: 'These older conversations are read-only here.' }
+    }
     try {
       // 1. Generate 10-byte conversation ID (10 bytes >= platform's byte detection threshold)
       const conversationIdBytes = await generateConversationId(senderId, recipientId)
-      const conversationId = bs58.encode(Buffer.from(conversationIdBytes))
+      const conversationId = bs58.encode(conversationIdBytes)
 
       // 2. Get sender's private key
       const privateKey = getPrivateKey(senderId)
       if (!privateKey) {
-        promptForAuthKey()
+        if (!hasAppConnectSession(senderId)) promptForAuthKey()
         throw new Error('Private key not found. Please re-enter your key.')
       }
 
@@ -71,10 +96,12 @@ class DirectMessageService {
         }
       }
 
-      // 4. Check if we need to create a conversation invite
+      // 4. Create the conversation invite if this is the first message that way.
+      // An unknown answer (lookup failed) skips creation: a missing invite
+      // costs one inbox hint, a duplicate costs credits every time.
       const existingInvite = await this.getMyInviteToRecipient(senderId, recipientId)
 
-      if (!existingInvite) {
+      if (existingInvite === null) {
         // Create conversation invite
         const senderPubKey = getPublicKeyFromPrivate(privateKey)
 
@@ -139,116 +166,258 @@ class DirectMessageService {
   }
 
   /**
+   * The user's conversations, keyed by conversation id, from their invites.
+   *
+   * Two queries: the inbox (invites naming me) and my own sent invites. A
+   * conversation can be represented by either or both.
+   */
+  private async loadConversationIndex(
+    userId: string
+  ): Promise<Map<string, { participantId: string; invites: Record<string, unknown>[] }>> {
+    const sdk = await getEvoSdk()
+
+    // 1. Get invites where I'm the recipient (inbox)
+    // Uses 'inbox' index: [recipientId, $createdAt]
+    const receivedInvitesResponse = await sdk.documents.query({
+      dataContractId: this.contractId,
+      documentTypeName: 'conversationInvite',
+      where: [['recipientId', '==', userId]],
+      orderBy: [['$createdAt', 'desc']],
+      limit: 100
+    })
+
+    // 2. Get invites I sent
+    // Uses 'senderAndRecipient' index: [$ownerId, recipientId]
+    const sentInvitesResponse = await sdk.documents.query({
+      dataContractId: this.contractId,
+      documentTypeName: 'conversationInvite',
+      where: [['$ownerId', '==', userId]],
+      orderBy: [['recipientId', 'asc']],
+      limit: 100
+    })
+
+    // 3. Build conversation map from invites. The other party is the invite's
+    // sender on an invite I received and its recipient on one I sent; the first
+    // invite seen for a conversation names the participant, later ones only add
+    // to its invite list.
+    const conversationMap = new Map<string, {
+      participantId: string
+      invites: Record<string, unknown>[]
+    }>()
+
+    const sources: Array<[Record<string, unknown>[], (invite: Record<string, unknown>) => string]> = [
+      [this.extractDocuments(receivedInvitesResponse), (invite) => invite.$ownerId as string],
+      [this.extractDocuments(sentInvitesResponse), (invite) => {
+        const inviteData = invite.data as Record<string, unknown> | undefined
+        return bs58.encode(this.extractByteArray(invite.recipientId || inviteData?.recipientId))
+      }],
+    ]
+
+    for (const [invites, participantOf] of sources) {
+      for (const invite of invites) {
+        const inviteData = invite.data as Record<string, unknown> | undefined
+        const convId = bs58.encode(this.extractByteArray(invite.conversationId || inviteData?.conversationId))
+        const existing = conversationMap.get(convId)
+        if (existing) {
+          existing.invites.push(invite)
+        } else {
+          conversationMap.set(convId, { participantId: participantOf(invite), invites: [invite] })
+        }
+      }
+    }
+
+    return conversationMap
+  }
+
+  /**
+   * Each conversation's newest messages plus the viewer's read receipts, in one
+   * bundle.
+   *
+   * `messageLimit` is the whole v3/v4 difference on the read path: v3 must pull
+   * a 100-message page because it counts unread in JS, while v4 needs only the
+   * newest message for the preview and gets unread from the count tree.
+   *
+   * `tolerateFailures` (default true) lets the conversation LIST keep every
+   * conversation whose page did load and show the failed one without a
+   * preview. The global badge passes false: a failed page comes back as an
+   * empty one, which reads as "no messages, 0 unread", and a total built on
+   * that would be wrong in the one direction a badge must never be.
+   */
+  private async loadMessagePagesAndReceipts(
+    userId: string,
+    conversationIds: string[],
+    messageLimit: number,
+    tolerateFailures = true
+  ): Promise<{ messagesByConversation: Map<string, Record<string, unknown>[]>; lastReadByConversation: Map<string, number> }> {
+    // Preserve each conversation's own page. A global IN page could let one busy
+    // conversation hide every other conversation.
+    const messageQueries = conversationIds.map(conversationId => ({
+      dataContractId: this.contractId, documentTypeName: 'directMessage',
+      where: [['conversationId', '==', bytesToBase64QueryOperand(bs58.decode(conversationId))], ['$createdAt', '>', 0]] as DocumentWhereClause[],
+      orderBy: [['$createdAt', 'desc']] as Array<['$createdAt', 'desc']>, limit: messageLimit,
+    }))
+    // Receipts are keyed by conversation, so their order is free: walk them in
+    // the message pages' (descending) direction, which a composite sibling
+    // must share with its page or the node refuses the whole bundle.
+    const receiptQueries = chunk(conversationIds, 100).map(ids => ({
+      dataContractId: this.contractId, documentTypeName: 'readReceipt',
+      where: [['$ownerId', '==', userId], ['conversationId', 'in', ids.map(id => bytesToBase64QueryOperand(bs58.decode(id)))]] as DocumentWhereClause[],
+      orderBy: [['conversationId', 'desc']] as Array<['conversationId', 'desc']>, limit: ids.length,
+    }))
+    const pages = await queryDocumentBundle([...messageQueries, ...receiptQueries], tolerateFailures)
+    return {
+      messagesByConversation: new Map(conversationIds.map((id, index) => [id, pages[index]])),
+      // v3 and v4 both use the receipt's $updatedAt as the last-read timestamp.
+      lastReadByConversation: new Map(pages.slice(conversationIds.length).flat().map(doc => {
+        const data = (doc.data || doc) as Record<string, unknown>
+        return [bs58.encode(this.extractByteArray(data.conversationId)), (doc.$updatedAt as number) || 0]
+      })),
+    }
+  }
+
+  /**
+   * v4 unread counts, one count-tree query per conversation (bounded
+   * concurrency), replacing v3's download-and-filter.
+   *
+   * The `conversation` index is [conversationId, $createdAt] with `countable` +
+   * `rangeCountable`, so `count(conversationId == C, $createdAt > lastReadAt)`
+   * is answered by the tree without reading a single ciphertext.
+   *
+   * ACCURACY NOTE. That index carries no `$ownerId`, so the count cannot exclude
+   * the viewer's OWN messages the way v3's JS filter did. Two things keep it
+   * honest: a conversation whose newest message is the viewer's own is reported
+   * as 0 unread (they are the last speaker, so there is nothing newer to read)
+   * and that query is skipped entirely; otherwise the count can exceed the true
+   * unread by the number of messages the viewer sent since their last read
+   * receipt — which the app writes on opening a conversation, i.e. immediately
+   * before any message they send from it. Adding an `$ownerId` axis would mean a
+   * second index on every message write, and DMs are deliberately cheap.
+   *
+   * A grouped `conversationId in [...]` count would answer all conversations in
+   * one call, but only WITHOUT a range clause; adding `$createdAt >` makes
+   * Platform return an empty map rather than an error (verified in
+   * scripts/verify-dm.mjs case d6b), so per-conversation counts it is.
+   */
+  private async countUnreadByConversation(
+    userId: string,
+    conversationIds: string[],
+    pages: { messagesByConversation: Map<string, Record<string, unknown>[]>; lastReadByConversation: Map<string, number> }
+  ): Promise<Map<string, number | null>> {
+    const sdk = await getEvoSdk()
+    const counts = await mapLimit(conversationIds, UNREAD_COUNT_CONCURRENCY, async (conversationId) => {
+      const latest = pages.messagesByConversation.get(conversationId)?.[0]
+      if (!latest || latest.$ownerId === userId) return 0
+      try {
+        return await documentCount(sdk, {
+          dataContractId: this.contractId,
+          documentTypeName: 'directMessage',
+          where: [
+            ['conversationId', '==', bytesToBase64QueryOperand(bs58.decode(conversationId))],
+            ['$createdAt', '>', pages.lastReadByConversation.get(conversationId) ?? 0],
+          ],
+        })
+      } catch (error) {
+        // `null` is "could not tell", not "nothing unread". The list renders it
+        // as 0, but the global badge refuses to publish a total built on it —
+        // a wrong 0 there would look exactly like "all caught up".
+        //
+        // NOTE: this is also what a MISCONFIGURED deployment looks like. Point
+        // NEXT_PUBLIC_DM_TOPOLOGY=v4 at a contract without the count flags (the
+        // id and the switch are separate env vars) and every count fails here.
+        // Debug level per conversation: this runs on the 30 s badge poll, and
+        // the caller reports the misconfiguration once per pass instead.
+        logger.debug(`Unread count failed for conversation ${conversationId}:`, error)
+        return null
+      }
+    })
+    return new Map(conversationIds.map((conversationId, index) => [conversationId, counts[index]]))
+  }
+
+  /**
+   * Total unread messages across every conversation, for the Messages nav badge.
+   * `null` means "could not tell" — the caller should leave the badge as it is
+   * rather than publishing a 0 that reads as "all caught up".
+   *
+   * v4 only. On v3 this would mean downloading a 100-message page per
+   * conversation on every poll, so it reports 0 and the badge stays hidden.
+   * Never decrypts and never resolves participant identities — it runs on the
+   * background notification cadence, where prompting for a private key or
+   * fetching profiles would be wrong.
+   */
+  async getUnreadTotal(userId: string): Promise<number | null> {
+    // Everything is inside the try: the sidebar runs this alongside the
+    // notification fetch in one Promise.all, so a rejection here would throw
+    // away a notification page that had already loaded.
+    try {
+      if (!dmIsV4()) return 0
+      // With read receipts switched off the app never writes a readReceipt, so
+      // every conversation's lastReadAt is 0 and the count is its ENTIRE
+      // history — a badge that is permanently non-zero and that no amount of
+      // reading can clear. v3 had no global badge at all; keep it hidden
+      // rather than wrong. (The per-conversation numbers on /messages are
+      // unaffected and match v3's own behaviour with receipts disabled.)
+      if (!useSettingsStore.getState().sendReadReceipts) return 0
+      const conversationIds = Array.from((await this.loadConversationIndex(userId)).keys())
+      if (conversationIds.length === 0) return 0
+      // No tolerated failures here (see loadMessagePagesAndReceipts): a
+      // conversation whose page could not be read must fail the whole total.
+      const pages = await this.loadMessagePagesAndReceipts(userId, conversationIds, 1, false)
+      const unread = await this.countUnreadByConversation(userId, conversationIds, pages)
+      const counts = Array.from(unread.values())
+      // A partial total is not a total.
+      if (counts.some(count => count === null)) {
+        logger.warn('Unread total unavailable: a per-conversation count failed. If every count fails, NEXT_PUBLIC_DM_TOPOLOGY=v4 is pointed at a contract without the countable flags.')
+        return null
+      }
+      return counts.reduce((total: number, count) => total + (count ?? 0), 0)
+    } catch (error) {
+      logger.error('Error getting unread total:', error)
+      return null
+    }
+  }
+
+  /**
    * Get all conversations for a user
    */
   async getConversations(
     userId: string,
     options?: { includeParticipantInfo?: boolean }
   ): Promise<Conversation[]> {
+    if (!YAPPR_DM_CONTRACT_ID) return []
     try {
       const includeParticipantInfo = options?.includeParticipantInfo ?? true
-      const sdk = await getEvoSdk()
+      const conversationMap = await this.loadConversationIndex(userId)
 
-      // 1. Get invites where I'm the recipient (inbox)
-      // Uses 'inbox' index: [recipientId, $createdAt]
-      const receivedInvitesResponse = await sdk.documents.query({
-        dataContractId: this.contractId,
-        documentTypeName: 'conversationInvite',
-        where: [['recipientId', '==', userId]],
-        orderBy: [['$createdAt', 'desc']],
-        limit: 100
-      })
+      const conversationIds = Array.from(conversationMap.keys())
+      const pages = await this.loadMessagePagesAndReceipts(userId, conversationIds, dmIsV4() ? 1 : V3_UNREAD_SCAN_PAGE)
+      const { messagesByConversation, lastReadByConversation } = pages
+      // v4 asks the count tree; v3 counts the page it just downloaded.
+      const unreadByConversation = dmIsV4()
+        ? await this.countUnreadByConversation(userId, conversationIds, pages)
+        : null
+      const participantIds = Array.from(new Set(Array.from(conversationMap.values()).map(data => data.participantId)))
+      const { usernames, profiles } = includeParticipantInfo
+        ? await loadIdentityBatch(participantIds)
+        : { usernames: new Map<string, string | null>(), profiles: [] }
+      const profilesByOwner = new Map(profiles.map(profile => [profile.$ownerId, profile]))
 
-      // 2. Get invites I sent
-      // Uses 'senderAndRecipient' index: [$ownerId, recipientId]
-      const sentInvitesResponse = await sdk.documents.query({
-        dataContractId: this.contractId,
-        documentTypeName: 'conversationInvite',
-        where: [['$ownerId', '==', userId]],
-        orderBy: [['recipientId', 'asc']],
-        limit: 100
-      })
-
-      const receivedInvites = this.extractDocuments(receivedInvitesResponse)
-      const sentInvites = this.extractDocuments(sentInvitesResponse)
-
-      // 3. Build conversation map from invites
-      const conversationMap = new Map<string, {
-        participantId: string
-        invites: Record<string, unknown>[]
-      }>()
-
-      // Process received invites (they sent to me)
-      for (const invite of receivedInvites) {
-        const inviteData = invite.data as Record<string, unknown> | undefined
-        const convIdBytes = this.extractByteArray(invite.conversationId || inviteData?.conversationId)
-        const convId = bs58.encode(Buffer.from(convIdBytes))
-        const senderId = invite.$ownerId
-
-        const existingConv = conversationMap.get(convId)
-        if (!existingConv) {
-          conversationMap.set(convId, {
-            participantId: senderId as string,
-            invites: [invite]
-          })
-        } else {
-          existingConv.invites.push(invite)
-        }
-      }
-
-      // Process sent invites (I sent to them)
-      for (const invite of sentInvites) {
-        const inviteData = invite.data as Record<string, unknown> | undefined
-        const convIdBytes = this.extractByteArray(invite.conversationId || inviteData?.conversationId)
-        const convId = bs58.encode(Buffer.from(convIdBytes))
-        const recipientIdBytes = this.extractByteArray(invite.recipientId || inviteData?.recipientId)
-        const recipientId = bs58.encode(Buffer.from(recipientIdBytes))
-
-        const existingSentConv = conversationMap.get(convId)
-        if (!existingSentConv) {
-          conversationMap.set(convId, {
-            participantId: recipientId,
-            invites: [invite]
-          })
-        } else {
-          existingSentConv.invites.push(invite)
-        }
-      }
-
-      // 4. For each conversation, get latest message and read receipt
+      // 4. Decode previews using the messages and viewer receipts proved above.
       const conversations: Conversation[] = []
 
       for (const [convId, data] of Array.from(conversationMap.entries())) {
         try {
-          // Get messages (fetch once, use for both latest and unread count)
-          const allMessages = await this.getConversationMessagesRaw(convId, 100)
-          const latestDoc = allMessages[allMessages.length - 1] // Messages are ordered asc
-
-          // Get my read receipt
-          const myReceipt = await this.getMyReadReceipt(userId, convId)
-
-          // Count unread messages (v3: use $updatedAt as last-read timestamp)
-          const lastReadAt = (myReceipt?.$updatedAt as number) || 0
-          const unreadCount = allMessages.filter(
-            m => m.$ownerId !== userId && (m.$createdAt as number) > lastReadAt
-          ).length
+          const allMessages = messagesByConversation.get(convId) ?? []
+          const latestDoc = allMessages[0] // The preview page is newest-first
+          const lastReadAt = lastReadByConversation.get(convId) ?? 0
+          const unreadCount = unreadByConversation
+            ? unreadByConversation.get(convId) ?? 0
+            : allMessages.filter(
+                m => m.$ownerId !== userId && (m.$createdAt as number) > lastReadAt
+              ).length
 
           // Get participant username and display name
-          let participantUsername: string | undefined
-          let participantDisplayName: string | undefined
-          if (includeParticipantInfo) {
-            const [usernameResult, profileResult] = await Promise.allSettled([
-              dpnsService.resolveUsername(data.participantId),
-              unifiedProfileService.getProfile(data.participantId)
-            ])
-
-            if (usernameResult.status === 'fulfilled') {
-              participantUsername = usernameResult.value || undefined
-            }
-            if (profileResult.status === 'fulfilled') {
-              participantDisplayName = profileResult.value?.displayName
-            }
-          }
+          const participantUsername = usernames.get(data.participantId) ?? undefined
+          const participantDisplayName = profilesByOwner.get(data.participantId)?.displayName
 
           // Decrypt latest message for preview
           let lastMessage: DirectMessage | null = null
@@ -337,19 +506,18 @@ class DirectMessageService {
   }
 
   /**
-   * Poll for new messages - queries only messages newer than sinceTimestamp
-   * Returns only the NEW messages (already decrypted)
+   * Continue after a server-read document. A document cursor also includes
+   * messages sharing a block timestamp and is independent of the device clock.
    */
   async pollNewMessages(
     conversationId: string,
-    sinceTimestamp: number,
+    startAfter: string | undefined,
     userId: string,
     participantId: string
-  ): Promise<DirectMessage[]> {
+  ): Promise<{ messages: DirectMessage[]; cursor?: string }> {
     try {
-      // Query only messages newer than sinceTimestamp (uses index efficiently)
-      const newDocs = await this.getConversationMessagesRaw(conversationId, 100, sinceTimestamp)
-      if (newDocs.length === 0) return []
+      const newDocs = await this.getConversationMessagesRaw(conversationId, 100, startAfter)
+      if (newDocs.length === 0) return { messages: [], cursor: startAfter }
 
       // Decrypt the new messages (public key is cached after first call)
       const messages: DirectMessage[] = []
@@ -361,21 +529,21 @@ class DirectMessageService {
           // Skip failed decryption
         }
       }
-      return messages
+      return { messages, cursor: newDocs.at(-1)?.$id as string | undefined }
     } catch (error) {
       logger.error('Error polling messages:', error)
-      return []
+      return { messages: [], cursor: startAfter }
     }
   }
 
   /**
    * Get raw message documents for a conversation
-   * @param sinceTimestamp - If provided, only fetch messages with $createdAt > sinceTimestamp
+   * @param startAfter - Last server-read document, in ascending creation order.
    */
   private async getConversationMessagesRaw(
     conversationId: string,
     limit: number = 100,
-    sinceTimestamp?: number
+    startAfter?: string
   ): Promise<Record<string, unknown>[]> {
     try {
       const sdk = await getEvoSdk()
@@ -384,18 +552,15 @@ class DirectMessageService {
       const convIdBytes = bs58.decode(conversationId)
       const convIdBase64 = bytesToBase64QueryOperand(convIdBytes)
 
-      // Build where clause - add timestamp filter if provided
       const where: DocumentWhereClause[] = [['conversationId', '==', convIdBase64]]
-      if (sinceTimestamp) {
-        where.push(['$createdAt', '>', sinceTimestamp])
-      }
 
       const response = await sdk.documents.query({
         dataContractId: this.contractId,
         documentTypeName: 'directMessage',
         where,
         orderBy: [['$createdAt', 'asc']],
-        limit
+        limit,
+        startAfter,
       })
 
       return this.extractDocuments(response)
@@ -446,7 +611,7 @@ class DirectMessageService {
     participantId: string
   ): Promise<{ conversationId: string; isNew: boolean }> {
     const conversationIdBytes = await generateConversationId(userId, participantId)
-    const conversationId = bs58.encode(Buffer.from(conversationIdBytes))
+    const conversationId = bs58.encode(conversationIdBytes)
 
     // Check if conversation exists by looking for invites
     const invite = await this.getMyInviteToRecipient(userId, participantId)
@@ -470,7 +635,8 @@ class DirectMessageService {
   ): Promise<DirectMessage | null> {
     const privateKey = getPrivateKey(currentUserId)
     if (!privateKey) {
-      promptForAuthKey()
+      // Wallet sign-ins hold no raw key; old (v4) conversations can't be opened with one.
+      if (!hasAppConnectSession(currentUserId)) promptForAuthKey()
       throw new Error('Private key not found. Please re-enter your key.')
     }
 
@@ -496,7 +662,7 @@ class DirectMessageService {
     const convIdBytes = this.extractByteArray(
       doc.conversationId || docData?.conversationId
     )
-    const conversationId = bs58.encode(Buffer.from(convIdBytes))
+    const conversationId = bs58.encode(convIdBytes)
 
     // Decrypt
     const content = await decryptFromBinary(
@@ -559,14 +725,12 @@ class DirectMessageService {
       const publicKeys = identity.publicKeys
       if (!publicKeys || publicKeys.length === 0) return null
 
-      // Find the authentication HIGH key (type 0, securityLevel 2, purpose 0)
-      interface PublicKeyInfo { type: number; securityLevel: number; purpose: number }
-      const authHighKey = publicKeys.find((pk: PublicKeyInfo) =>
-        pk.type === 0 && pk.securityLevel === 2 && pk.purpose === 0
-      )
-      const fallbackKey = !authHighKey ? publicKeys.find((pk: PublicKeyInfo) =>
-        pk.type === 0 && pk.securityLevel === 2
-      ) : null
+      // DMs use the HIGH authentication key (full secp256k1 point) for ECDH,
+      // falling back to any HIGH secp256k1 key.
+      const isHighSecp = (pk: { type: number; securityLevel: number }) =>
+        pk.type === KeyType.ECDSA_SECP256K1 && pk.securityLevel === SecurityLevel.HIGH
+      const authHighKey = publicKeys.find((pk) => isHighSecp(pk) && pk.purpose === KeyPurpose.AUTHENTICATION)
+      const fallbackKey = !authHighKey ? publicKeys.find(isHighSecp) : null
 
       const ecdsaKey = authHighKey || fallbackKey
       if (!ecdsaKey) return null
@@ -589,10 +753,9 @@ class DirectMessageService {
       const publicKeys = identity.publicKeys
       if (!publicKeys || publicKeys.length === 0) return false
 
-      // Check if all HIGH security keys are type 2 (ECDSA_HASH160)
-      interface PublicKeySecInfo { type: number; securityLevel: number }
-      const highKeys = publicKeys.filter((pk: PublicKeySecInfo) => pk.securityLevel === 2)
-      const hasType0 = highKeys.some((pk: PublicKeySecInfo) => pk.type === 0)
+      // Uses hash160 if no HIGH key carries a full secp256k1 point
+      const highKeys = publicKeys.filter((pk) => pk.securityLevel === SecurityLevel.HIGH)
+      const hasType0 = highKeys.some((pk) => pk.type === KeyType.ECDSA_SECP256K1)
 
       return !hasType0  // Uses hash160 if no type 0 keys at HIGH security level
     } catch {
@@ -600,13 +763,11 @@ class DirectMessageService {
     }
   }
 
-  /**
-   * Get my invite to a recipient
-   */
+  /** The sender's invite to the recipient; `null` when there is none, `undefined` when the lookup failed. */
   private async getMyInviteToRecipient(
     senderId: string,
     recipientId: string
-  ): Promise<Record<string, unknown> | null> {
+  ): Promise<Record<string, unknown> | null | undefined> {
     try {
       const sdk = await getEvoSdk()
 
@@ -623,8 +784,9 @@ class DirectMessageService {
 
       const docs = this.extractDocuments(response)
       return docs[0] || null
-    } catch {
-      return null
+    } catch (error) {
+      logger.warn('Could not check for an existing conversation invite:', error)
+      return undefined
     }
   }
 
@@ -635,7 +797,7 @@ class DirectMessageService {
     senderId: string,
     recipientId: string
   ): Promise<Record<string, unknown> | null> {
-    return this.getMyInviteToRecipient(senderId, recipientId)
+    return (await this.getMyInviteToRecipient(senderId, recipientId)) ?? null
   }
 
   /**
@@ -751,81 +913,41 @@ class DirectMessageService {
   }
 
   /**
-   * Extract byte array from various formats
+   * Bytes of a document field. Platform hands identifier-typed fields back as
+   * base58 while plain byte arrays come as base64/number[]/Uint8Array, so
+   * base58 is tried first and the generic codec covers the rest. Absent or
+   * undecodable values yield an empty array, matching the field being unset.
    */
   private extractByteArray(value: unknown): Uint8Array {
     if (!value) return new Uint8Array(0)
-    if (value instanceof Uint8Array) return value
-    if (Array.isArray(value)) return new Uint8Array(value)
     if (typeof value === 'string') {
       try {
         return bs58.decode(value)
       } catch {
-        return new Uint8Array(Buffer.from(value, 'base64'))
+        return normalizeBytes(value) ?? new Uint8Array(0)
       }
     }
-    const typedValue = value as { buffer?: ArrayBuffer; byteOffset?: number; byteLength?: number }
-    if (typedValue.buffer && typedValue.byteLength !== undefined) {
-      return new Uint8Array(typedValue.buffer, typedValue.byteOffset ?? 0, typedValue.byteLength)
-    }
-    return new Uint8Array(0)
+    return normalizeBytes(value) ?? new Uint8Array(0)
   }
 
   /**
-   * Extract public key bytes from identity public key object
+   * Public-key bytes from an identity key object, whichever of the field names
+   * the SDK surface used (`data`, `publicKey`, `key`) or the raw value itself.
    */
   private extractPublicKeyBytes(publicKey: unknown): Uint8Array {
-    if (publicKey instanceof Uint8Array) return publicKey
-    if (Array.isArray(publicKey)) return new Uint8Array(publicKey)
-
-    if (publicKey && typeof publicKey === 'object') {
+    const isBytesLike = (v: unknown) => v instanceof Uint8Array || Array.isArray(v) || typeof v === 'string'
+    const candidates: unknown[] = []
+    if (publicKey && typeof publicKey === 'object' && !isBytesLike(publicKey)) {
       const pkObj = publicKey as Record<string, unknown>
-      // Try 'data' field (common in Dash Platform)
-      if (pkObj.data) {
-        if (Array.isArray(pkObj.data)) return new Uint8Array(pkObj.data)
-        if (typeof pkObj.data === 'string') {
-          try {
-            return bs58.decode(pkObj.data)
-          } catch {
-            return new Uint8Array(Buffer.from(pkObj.data, 'base64'))
-          }
-        }
-        if (pkObj.data instanceof Uint8Array) return pkObj.data
-      }
-
-      // Try 'publicKey' field
-      if (pkObj.publicKey) {
-        if (Array.isArray(pkObj.publicKey)) return new Uint8Array(pkObj.publicKey)
-        if (typeof pkObj.publicKey === 'string') {
-          try {
-            return bs58.decode(pkObj.publicKey)
-          } catch {
-            return new Uint8Array(Buffer.from(pkObj.publicKey, 'base64'))
-          }
-        }
-      }
-
-      // Try 'key' field
-      if (pkObj.key) {
-        if (Array.isArray(pkObj.key)) return new Uint8Array(pkObj.key)
-        if (typeof pkObj.key === 'string') {
-          try {
-            return bs58.decode(pkObj.key)
-          } catch {
-            return new Uint8Array(Buffer.from(pkObj.key, 'base64'))
-          }
-        }
-      }
+      candidates.push(pkObj.data, pkObj.publicKey, pkObj.key)
+    } else {
+      candidates.push(publicKey)
     }
-
-    if (typeof publicKey === 'string') {
-      try {
-        return bs58.decode(publicKey)
-      } catch {
-        return new Uint8Array(Buffer.from(publicKey, 'base64'))
-      }
+    for (const candidate of candidates) {
+      if (!isBytesLike(candidate)) continue
+      const bytes = this.extractByteArray(candidate)
+      if (bytes.length > 0) return bytes
     }
-
     throw new Error('Unknown public key format: ' + JSON.stringify(publicKey))
   }
 }

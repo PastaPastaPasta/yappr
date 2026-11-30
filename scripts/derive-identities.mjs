@@ -10,9 +10,19 @@
  * NOT derivable (they come from the asset-lock outpoint), which is why they are
  * recorded in `.env.testing` as `E2E_IDENTITY_IDS`.
  *
+ * Two key layouts:
+ * - `legacy` (the default): the app-specific path the /testing e2e pool and the
+ *   testnet staging personas were registered under. Not a wallet path: a
+ *   wallet restoring the phrase finds none of these identities.
+ * - `dip13`: DIP-13 identity authentication keys,
+ *   `m/9'/1'/5'/0'/0'/<identity index>'/<key index>'`, the path a Dash wallet
+ *   (rs-platform-wallet `identity_auth_derivation_path`) registers and
+ *   discovers identities under, so the phrase also signs in to Yappr's
+ *   recovery-phrase sign-in and restores in a wallet. New personas use it.
+ *
  * Nothing here ever prints private key material unless `--reveal` is passed.
  *
- * Run:  node scripts/derive-identities.mjs <identityIndex> [--reveal]
+ * Run:  node scripts/derive-identities.mjs <identityIndex> [--dip13] [--reveal]
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -68,25 +78,38 @@ export function readEnvFile(path) {
 }
 
 /**
- * Reads the BIP39 mnemonic from `E2E_SEED_PHRASE`, falling back to `.env.local`.
+ * Reads the BIP39 mnemonic from `variable` (default `E2E_SEED_PHRASE`; the
+ * devnet spec pool's is `E2E_DEVNET_SEED_PHRASE`), falling back to `.env.local`.
  * Throws if it is missing or fails the checksum — never echoes the value.
  */
-export function loadMnemonic() {
-  const fromEnv = process.env.E2E_SEED_PHRASE ?? readEnvFile(join(REPO_ROOT, '.env.local')).E2E_SEED_PHRASE;
+export function loadMnemonic(variable = 'E2E_SEED_PHRASE') {
+  const fromEnv = process.env[variable] ?? readEnvFile(join(REPO_ROOT, '.env.local'))[variable];
   const mnemonic = (fromEnv ?? '').trim().replace(/\s+/g, ' ');
   if (!mnemonic) {
-    throw new Error('E2E_SEED_PHRASE is not set (checked the environment and .env.local)');
+    throw new Error(`${variable} is not set (checked the environment and .env.local)`);
   }
   if (!validateMnemonic(mnemonic, wordlist)) {
-    throw new Error('E2E_SEED_PHRASE is not a valid BIP39 mnemonic (checksum failed)');
+    throw new Error(`${variable} is not a valid BIP39 mnemonic (checksum failed)`);
   }
   return mnemonic;
 }
 
-/** App-specific, hardened derivation path. Stable by fiat — no wallet compatibility requirement. */
+/** App-specific, hardened derivation path of the legacy layout. Stable by fiat — no wallet compatibility requirement. */
 export function derivationPath(identityIndex, keyIndex) {
   return `m/9'/1'/5'/0'/${identityIndex}'/${keyIndex}'`;
 }
+
+/** DIP-13 identity authentication key path on testnet (ECDSA key type `0'`), the one wallets use. */
+export function dip13DerivationPath(identityIndex, keyIndex) {
+  return `m/9'/1'/5'/0'/0'/${identityIndex}'/${keyIndex}'`;
+}
+
+/** Key layouts: their paths, and the key roles each registers. */
+export const KEY_LAYOUTS = {
+  legacy: { path: derivationPath, roles: KEY_ROLES },
+  // A wallet adds no unbound ENCRYPTION key: App Connect builds use the anchor-bound DIP-13 7' key instead.
+  dip13: { path: dip13DerivationPath, roles: KEY_ROLES.filter((role) => role.purpose !== 'ENCRYPTION') },
+};
 
 /** Encodes a raw 32-byte private key as a compressed testnet WIF. */
 export function privateKeyToWif(privateKeyBytes) {
@@ -101,17 +124,19 @@ export function privateKeyToWif(privateKeyBytes) {
 }
 
 /**
- * Derives the full key set for one bot identity.
+ * Derives the full key set for one bot identity, in `layout` (default `legacy`).
  *
  * @returns Array of `{keyIndex, path, purpose, securityLevel, keyType, wif, publicKeyHex, publicKey}`.
  */
-export function deriveIdentityKeys(identityIndex, mnemonic = loadMnemonic()) {
+export function deriveIdentityKeys(identityIndex, mnemonic = loadMnemonic(), { layout = 'legacy' } = {}) {
   if (!Number.isInteger(identityIndex) || identityIndex < 0) {
     throw new Error(`identityIndex must be a non-negative integer, got ${identityIndex}`);
   }
+  const keyLayout = KEY_LAYOUTS[layout];
+  if (!keyLayout) throw new Error(`Unknown key layout ${layout}`);
   const master = HDKey.fromMasterSeed(mnemonicToSeedSync(mnemonic));
-  return KEY_ROLES.map((role) => {
-    const path = derivationPath(identityIndex, role.keyIndex);
+  return keyLayout.roles.map((role) => {
+    const path = keyLayout.path(identityIndex, role.keyIndex);
     const node = master.derive(path);
     if (!node.privateKey || !node.publicKey) {
       throw new Error(`Derivation produced no key material for ${path}`);
@@ -134,9 +159,21 @@ export function criticalAuthKey(keys) {
   return key;
 }
 
-/** Reads `E2E_IDENTITY_IDS` from `.env.testing` (falling back to the environment). */
+/**
+ * Reads `E2E_IDENTITY_IDS` for the target network (the environment variable
+ * always wins). `E2E_ENV_FILE` pins the pool to the deployment under test;
+ * without it, `.env.devnet` under `NETWORK=devnet`, `.env.testing` otherwise.
+ * Identity ids are per-chain (they come from the asset-lock outpoint), so a
+ * devnet run must never fall back to the testnet pool — an e2e run whose
+ * `E2E_ENV_FILE` and identity pool disagree signs with identities that do not
+ * exist on the target chain, and every write fails in ways that look like
+ * deployed-site bugs.
+ */
 export function loadIdentityIds() {
-  const raw = process.env.E2E_IDENTITY_IDS ?? readEnvFile(join(REPO_ROOT, '.env.testing')).E2E_IDENTITY_IDS ?? '';
+  const envFile =
+    process.env.E2E_ENV_FILE?.trim() ||
+    ((process.env.NETWORK ?? '').trim() === 'devnet' ? '.env.devnet' : '.env.testing');
+  const raw = process.env.E2E_IDENTITY_IDS ?? readEnvFile(join(REPO_ROOT, envFile)).E2E_IDENTITY_IDS ?? '';
   return raw.split(',').map((id) => id.trim()).filter(Boolean);
 }
 
@@ -144,16 +181,17 @@ export function loadIdentityIds() {
 
 function main(argv) {
   const reveal = argv.includes('--reveal');
+  const layout = argv.includes('--dip13') ? 'dip13' : 'legacy';
   const positional = argv.filter((arg) => !arg.startsWith('--'));
-  const unknownFlags = argv.filter((arg) => arg.startsWith('--') && arg !== '--reveal');
+  const unknownFlags = argv.filter((arg) => arg.startsWith('--') && arg !== '--reveal' && arg !== '--dip13');
   const identityIndex = Number(positional[0]);
   if (unknownFlags.length > 0 || positional.length !== 1 || !Number.isInteger(identityIndex) || identityIndex < 0) {
     if (unknownFlags.length > 0) console.error(`Unknown flag: ${unknownFlags[0]}`);
-    console.error('Usage: node scripts/derive-identities.mjs <identityIndex> [--reveal]');
+    console.error('Usage: node scripts/derive-identities.mjs <identityIndex> [--dip13] [--reveal]');
     process.exit(1);
   }
 
-  const keys = deriveIdentityKeys(identityIndex);
+  const keys = deriveIdentityKeys(identityIndex, loadMnemonic(), { layout });
   console.log(`identityIndex: ${identityIndex}`);
   for (const key of keys) {
     console.log(

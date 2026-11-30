@@ -32,6 +32,8 @@ hljs.registerLanguage('go', go)
 
 interface BlogViewerProps {
   blocks: unknown[]
+  /** The post's reading theme, not the app's. */
+  theme: 'light' | 'dark'
 }
 
 function collectFootnotes(blocks: unknown[]): Array<{ key: string; text: string; noteId?: string }> {
@@ -49,16 +51,23 @@ function collectFootnotes(blocks: unknown[]): Array<{ key: string; text: string;
     .filter((entry) => Boolean(entry.text))
 }
 
-function BlogViewerContent({ blocks }: BlogViewerProps) {
+function BlogViewerContent({ blocks, theme }: BlogViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const editor = useCreateBlockNote({
     schema: blogBlockNoteSchema,
+    domAttributes: { editor: { role: 'document', 'aria-label': 'Blog post' } },
     initialContent: blocks as never,
   })
 
   useEffect(() => {
     const root = containerRef.current
     if (!root) return
+
+    // BlockNote's suggestion extension installs editing-only ARIA attributes even in read-only mode.
+    const prose = root.querySelector('.bn-editor')
+    for (const attribute of ['aria-autocomplete', 'aria-haspopup', 'aria-expanded', 'aria-controls', 'tabindex']) {
+      prose?.removeAttribute(attribute)
+    }
 
     const headings = root.querySelectorAll('h1, h2, h3, h4, h5, h6')
     headings.forEach((heading, index) => {
@@ -78,16 +87,20 @@ function BlogViewerContent({ blocks }: BlogViewerProps) {
       <BlockNoteView
         editor={editor}
         editable={false}
-        theme="dark"
+        slashMenu={false}
+        sideMenu={false}
+        formattingToolbar={false}
+        linkToolbar={false}
+        theme={theme}
       />
       {footnotes.length > 0 && (
         <section className="mt-6 border-t pt-6" style={{ borderColor: 'var(--blog-border)' }}>
-          <h3 className="text-sm font-semibold uppercase tracking-wider text-[var(--blog-text)]/70">Footnotes</h3>
-          <ol className="mt-2 list-decimal space-y-2 pl-6 text-sm text-[var(--blog-text)]/85">
+          <h3 className="text-sm font-semibold uppercase tracking-wider text-[var(--blog-muted)]">Footnotes</h3>
+          <ol className="mt-2 list-decimal space-y-2 pl-6 text-sm text-[var(--blog-muted)]">
             {footnotes.map((footnote, index) => (
               <li key={footnote.key} id={`footnote-item-${index + 1}`}>
                 {footnote.text}
-                {footnote.noteId && <span className="ml-2 text-xs text-[var(--blog-text)]/60">({footnote.noteId})</span>}
+                {footnote.noteId && <span className="ml-2 text-xs text-[var(--blog-muted)]">({footnote.noteId})</span>}
               </li>
             ))}
           </ol>
@@ -97,7 +110,7 @@ function BlogViewerContent({ blocks }: BlogViewerProps) {
   )
 }
 
-export function BlogViewer({ blocks }: BlogViewerProps) {
+export function BlogViewer({ blocks, theme }: BlogViewerProps) {
   const prevBlocksRef = useRef(blocks)
   const revisionRef = useRef(0)
   if (prevBlocksRef.current !== blocks) {
@@ -105,5 +118,5 @@ export function BlogViewer({ blocks }: BlogViewerProps) {
     revisionRef.current += 1
   }
 
-  return <BlogViewerContent key={revisionRef.current} blocks={blocks} />
+  return <BlogViewerContent key={revisionRef.current} blocks={blocks} theme={theme} />
 }

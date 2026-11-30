@@ -2,14 +2,57 @@
 @tailwind components;
 @tailwind utilities;
 
+:root:has([data-testid="network-pill"]) {
+  --network-pill-height: 24px;
+}
+
+/* The election banner already clears the network pill; a page below it need not. */
+:root:has([data-testid="election-banner"]) {
+  --page-pill-clearance: 0px;
+}
+
+/*
+ * Always reserve the page scrollbar's width. With classic (non-overlay)
+ * scrollbars (Linux, Windows, macOS with a mouse or "Show scroll bars:
+ * Always") a page that briefly fits the window used to drop its scrollbar and
+ * the centred layout jumped sideways and back; a reserved gutter never
+ * changes width.
+ *
+ * While a dialog locks scrolling, its scroll lock hides the scrollbar and pads
+ * the body by the scrollbar's width itself, so the gutter is released then;
+ * otherwise a browser that keeps the gutter under overflow:hidden would count
+ * the width twice.
+ */
+html {
+  scrollbar-gutter: stable;
+}
+
+html:has(> body[data-scroll-locked]) {
+  scrollbar-gutter: auto;
+}
+
 @layer base {
-  :root {
+  :root,
+  .theme-light {
     --background: 0 0% 100%;
+    --accent-text: 3 105 161;
+    --accent-text-hover: 7 89 133;
+    --text-muted: 99 109 123;
+    --text-secondary: 83 93 107;
+    --status-positive: 21 128 61;
+    --status-negative: 185 28 28;
+    --status-positive-fill: 21 128 61;
     --foreground: 222.2 84% 4.9%;
   }
 
   .dark {
     --background: 0 0% 7%;
+    --accent-text: 56 189 248;
+    --accent-text-hover: 125 211 252;
+    --text-muted: 189 189 189;
+    --text-secondary: 163 163 163;
+    --status-positive: 134 239 172;
+    --status-negative: 252 165 165;
     --foreground: 210 40% 98%;
   }
 }
@@ -26,10 +69,6 @@
 
   .scrollbar-hide::-webkit-scrollbar {
     display: none;
-  }
-
-  .glass-effect {
-    @apply backdrop-blur-xl bg-white/80 dark:bg-neutral-900/80;
   }
 
   .glass-border {
@@ -68,17 +107,24 @@
   --mantine-color-body: transparent;
 }
 
-/* Ensure BlockNote editor text stays light */
+/* Preserve the dark editor text and let the light composer use its own palette. */
 .bn-container [class*="bn-block-content"] {
-  color: #e5e7eb;
+  color: var(--bn-colors-editor-text);
 }
 
-/* Fix Mantine tooltip and dropdown dark mode */
-.bn-container .mantine-Menu-dropdown,
-.bn-container .mantine-Tooltip-tooltip {
+.compose-canvas .bn-container[data-color-scheme="light"] [class*="bn-block-content"] {
+  color: var(--bn-colors-editor-text);
+}
+
+.bn-container[data-color-scheme="dark"] .mantine-Menu-dropdown,
+.bn-container[data-color-scheme="dark"] .mantine-Tooltip-tooltip {
   background-color: #1a1a2e;
   border-color: #374151;
   color: #e5e7eb;
+}
+
+.compose-canvas .bn-container[data-color-scheme="light"] {
+  --bn-colors-editor-background: transparent;
 }
 
 /* Compose canvas – comfortable writing typography */
@@ -126,4 +172,19 @@
 .bn-editor[contenteditable="false"] [class*="bn-drag-handle"],
 .bn-editor[contenteditable="false"] [class*="bn-add-block"] {
   display: none !important;
+}
+
+/* Read-only viewers should not show BlockNote's node-selection outline. */
+.blog-theme-prose .bn-editor[contenteditable="false"] .bn-block-content.ProseMirror-selectednode > *,
+.blog-theme-prose .bn-editor[contenteditable="false"] .ProseMirror-selectednode > .bn-block-content > * {
+  outline: none;
+}
+/* Metadata follows the author's (or reader override's) full-contrast text. */
+.blog-theme-scope {
+  --blog-muted: var(--blog-text);
+}
+
+/* BlockNote gives quotes a fixed grey that ignores the blog's background. */
+.blog-theme-prose [data-content-type="quote"] blockquote {
+  color: var(--blog-text);
 }

@@ -3,8 +3,9 @@ import { BaseDocumentService } from './document-service';
 import { stateTransitionService } from './state-transition-service';
 import { identifierStringToDocumentBytes, RequestDeduplicator, transformDocumentWithField } from './sdk-helpers';
 import { getEvoSdk } from './evo-sdk-service';
-import { YAPPR_BLOG_CONTRACT_ID } from '../constants';
-import { paginateCount, paginateFetchAll } from './pagination-utils';
+import { YAPPR_BLOG_CONTRACT_ID, blogIsV2, blogIsV7 } from '../constants';
+import { blogStatsService } from './blog-stats-service';
+import { documentCount, paginateCount, paginateFetchAll } from './pagination-utils';
 import type { BlogFollow } from '@/lib/types';
 
 interface BlogFollowDocument {
@@ -39,16 +40,21 @@ class BlogFollowService extends BaseDocumentService<BlogFollowDocument> {
     try {
       const existing = await this.getFollow(userId, blogId);
       if (existing) {
-        logger.info('Already following blog');
+        logger.debug('Already following blog');
         return { success: true };
       }
 
-      return await stateTransitionService.createDocument(
+      const result = await stateTransitionService.createDocument(
         this.contractId,
         this.documentType,
         userId,
         { blogId: identifierStringToDocumentBytes(blogId) }
       );
+      // A landed follow/unfollow changes the follower count and the ranked pages
+      // built on it. The count itself is not cached (RequestDeduplicator only
+      // collapses in-flight calls), so nothing else needs clearing.
+      if (result.success) blogStatsService.invalidate();
+      return result;
     } catch (error) {
       logger.error('Error following blog:', error);
       return {
@@ -62,16 +68,18 @@ class BlogFollowService extends BaseDocumentService<BlogFollowDocument> {
     try {
       const follow = await this.getFollow(userId, blogId);
       if (!follow) {
-        logger.info('Not following blog');
+        logger.debug('Not following blog');
         return { success: true };
       }
 
-      return await stateTransitionService.deleteDocument(
+      const result = await stateTransitionService.deleteDocument(
         this.contractId,
         this.documentType,
         follow.$id,
         userId
       );
+      if (result.success) blogStatsService.invalidate();
+      return result;
     } catch (error) {
       logger.error('Error unfollowing blog:', error);
       return {
@@ -104,29 +112,28 @@ class BlogFollowService extends BaseDocumentService<BlogFollowDocument> {
     }
   }
 
+  /**
+   * Every blog `userId` follows. Rejects when the read fails, rather than
+   * answering "none": blog post notifications must know their read failed
+   * (getFollowStatusBatch, the other reader, catches it itself).
+   *
+   * Up to v6 this walks `following [$ownerId, $createdAt]`, oldest first. v7
+   * drops that index: the follows ride `ownerAndBlog [$ownerId, blogId]`, the
+   * unique index every cut keeps, in blog id order (callers want the set).
+   */
   async getFollowedBlogs(userId: string): Promise<BlogFollow[]> {
-    try {
-      const sdk = await getEvoSdk();
+    const sdk = await getEvoSdk();
+    const index = blogIsV7()
+      ? { where: [['$ownerId', '==', userId]], orderBy: [['$ownerId', 'asc'], ['blogId', 'asc']] }
+      : { where: [['$ownerId', '==', userId], ['$createdAt', '>', 0]], orderBy: [['$ownerId', 'asc'], ['$createdAt', 'asc']] };
 
-      const { documents } = await paginateFetchAll(
-        sdk,
-        () => ({
-          dataContractId: this.contractId,
-          documentTypeName: this.documentType,
-          where: [
-            ['$ownerId', '==', userId],
-            ['$createdAt', '>', 0]
-          ],
-          orderBy: [['$ownerId', 'asc'], ['$createdAt', 'asc']]
-        }),
-        (doc) => toBlogFollow(this.transformDocument(doc))
-      );
+    const { documents } = await paginateFetchAll(
+      sdk,
+      () => ({ dataContractId: this.contractId, documentTypeName: this.documentType, ...index }),
+      (doc) => toBlogFollow(this.transformDocument(doc))
+    );
 
-      return documents;
-    } catch (error) {
-      logger.error('Error getting followed blogs:', error);
-      return [];
-    }
+    return documents;
   }
 
   async getFollowedBlogIds(userId: string): Promise<string[]> {
@@ -163,10 +170,23 @@ class BlogFollowService extends BaseDocumentService<BlogFollowDocument> {
     }
   }
 
+  /**
+   * One proved count: v2–v6 read the `followerCount [blogId]` tree, v7 the
+   * merged `followers [blogId, $createdAt]` (rangeCountable, so a `blogId ==`
+   * pin is its prefix total; same query). A cursor scan on v1.
+   */
   async countBlogFollowers(blogId: string): Promise<number> {
     return this.countFollowersDeduplicator.dedupe(blogId, async () => {
       try {
         const sdk = await getEvoSdk();
+
+        if (blogIsV2()) {
+          return await documentCount(sdk, {
+            dataContractId: this.contractId,
+            documentTypeName: this.documentType,
+            where: [['blogId', '==', blogId]],
+          });
+        }
 
         const { count } = await paginateCount(
           sdk,

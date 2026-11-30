@@ -6,13 +6,117 @@
  */
 
 import { BaseDocumentService } from './document-service';
-import { YAPPR_STOREFRONT_CONTRACT_ID, STOREFRONT_DOCUMENT_TYPES } from '../constants';
+import {
+  YAPPR_STOREFRONT_CONTRACT_ID,
+  STOREFRONT_DOCUMENT_TYPES,
+  storefrontIsV2,
+  storefrontIsV6,
+  storefrontStatusIsSealed
+} from '../constants';
+import {
+  STATUS_NOTE_CIPHERTEXT_OVERHEAD,
+  buyerOrderDeliveryKey,
+  decodeOrderStatusNote,
+  decryptOrderStatusNote,
+  encodeOrderStatusNote,
+  encryptOrderStatusNote,
+  sellerOrderDeliveryKey,
+  type OrderKeyMaterial
+} from '../crypto/digital-delivery';
+import { normalizeBytes } from '../bytes';
+import { STATUS_NOTE_MAX_BYTES } from '../storefront/storefront-contract';
+import { chunk, MAX_IN_CLAUSE_VALUES } from './pagination-utils';
 import { identifierToBase58, identifierStringToDocumentBytes } from './sdk-helpers';
 import type {
   OrderStatusUpdate,
   OrderStatusUpdateDocument,
   OrderStatus
 } from '../../types';
+
+/** A status note the seller can fix (unlock the key, shorten the text): its message is written to be shown as is. */
+export class StatusNoteError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StatusNoteError';
+  }
+}
+
+/**
+ * The note fields of a stored status. From v10 they are one sealed note and
+ * the plaintext fields are gone; below it they are plaintext as written.
+ */
+function sealedFields(data: OrderStatusUpdateDocument): Partial<OrderStatusUpdate> {
+  if (!storefrontStatusIsSealed()) {
+    return { trackingNumber: data.trackingNumber, trackingCarrier: data.trackingCarrier, message: data.message };
+  }
+  const encryptedPayload = normalizeBytes(data.encryptedPayload);
+  const nonce = normalizeBytes(data.nonce);
+  return encryptedPayload && nonce ? { sealedNote: { encryptedPayload, nonce } } : {};
+}
+
+/**
+ * `update` with its tracking number, carrier and message filled in from its
+ * sealed note (storefront v10). An update with no note, or one that does not
+ * open under `orderKey`, comes back unchanged. Never throws.
+ */
+export function openStatusNote(update: OrderStatusUpdate, orderKey: Uint8Array): OrderStatusUpdate {
+  if (!update.sealedNote) return update;
+  try {
+    const { encryptedPayload, nonce } = update.sealedNote;
+    const note = decodeOrderStatusNote(decryptOrderStatusNote(encryptedPayload, nonce, orderKey, update.orderId));
+    return { ...update, ...note };
+  } catch {
+    return update;
+  }
+}
+
+/** Open each update's sealed note with the key `keyFor` derives for its order (null: leave it sealed). */
+function openStatusNotes(
+  updates: ReadonlyMap<string, OrderStatusUpdate>,
+  keyFor: (orderId: string) => Uint8Array | null
+): Map<string, OrderStatusUpdate> {
+  const opened = new Map<string, OrderStatusUpdate>();
+  for (const [orderId, update] of updates) {
+    let key: Uint8Array | null = null;
+    if (update.sealedNote) {
+      try {
+        key = keyFor(update.orderId);
+      } catch {
+        key = null;
+      }
+    }
+    opened.set(orderId, key ? openStatusNote(update, key) : update);
+  }
+  return opened;
+}
+
+/** The seller's view of `updates`: sealed notes opened with the key from each order's own ECDH secret. */
+export function openStatusNotesAsSeller(
+  updates: ReadonlyMap<string, OrderStatusUpdate>,
+  orders: readonly OrderKeyMaterial[],
+  sellerPrivateKey: Uint8Array
+): Map<string, OrderStatusUpdate> {
+  const byId = new Map(orders.map((order) => [order.id, order]));
+  return openStatusNotes(updates, (orderId) => {
+    const order = byId.get(orderId);
+    return order ? sellerOrderDeliveryKey(order, sellerPrivateKey) : null;
+  });
+}
+
+/** The buyer's view of `updates`: the same key, re-derived from the buyer's key and each order's seller public key. */
+export function openStatusNotesAsBuyer(
+  updates: ReadonlyMap<string, OrderStatusUpdate>,
+  orders: ReadonlyArray<OrderKeyMaterial & { sellerId: string }>,
+  buyerPrivateKey: Uint8Array,
+  sellerPublicKeys: ReadonlyMap<string, Uint8Array>
+): Map<string, OrderStatusUpdate> {
+  const byId = new Map(orders.map((order) => [order.id, order]));
+  return openStatusNotes(updates, (orderId) => {
+    const order = byId.get(orderId);
+    const sellerKey = order ? sellerPublicKeys.get(order.sellerId) : undefined;
+    return order && sellerKey ? buyerOrderDeliveryKey(order, buyerPrivateKey, sellerKey) : null;
+  });
+}
 
 class OrderStatusService extends BaseDocumentService<OrderStatusUpdate> {
   constructor() {
@@ -29,60 +133,78 @@ class OrderStatusService extends BaseDocumentService<OrderStatusUpdate> {
       id: (doc.$id || doc.id) as string,
       ownerId: (doc.$ownerId || doc.ownerId) as string,
       orderId,
+      buyerId: identifierToBase58(data.buyerId) || undefined,
       createdAt: new Date((doc.$createdAt || doc.createdAt) as number),
       status: data.status,
-      trackingNumber: data.trackingNumber,
-      trackingCarrier: data.trackingCarrier,
-      message: data.message
+      ...sealedFields(data)
     };
   }
 
   /**
-   * Get status history for an order
+   * Newest update per order from an unordered list of updates.
+   *
+   * Every update here is the seller's: v2 gates the writer against the order's
+   * `sellerId` (`{$ownerId: sellerId}`), so an update by anyone else is refused
+   * at write time and there is nothing to filter out. v1 carried no seller
+   * attestation at all, so it never filtered either.
    */
-  async getOrderHistory(orderId: string): Promise<OrderStatusUpdate[]> {
-    const { documents } = await this.query({
-      where: [['orderId', '==', orderId]],
-      orderBy: [['orderId', 'asc'], ['$createdAt', 'asc']],
-      limit: 100
-    });
-
-    return documents;
+  latestPerOrder(updates: OrderStatusUpdate[]): Map<string, OrderStatusUpdate> {
+    const latest = new Map<string, OrderStatusUpdate>();
+    for (const update of updates) {
+      const current = latest.get(update.orderId);
+      if (
+        !current ||
+        update.createdAt > current.createdAt ||
+        (update.createdAt.getTime() === current.createdAt.getTime() && update.id > current.id)
+      ) {
+        latest.set(update.orderId, update);
+      }
+    }
+    return latest;
   }
 
   /**
-   * Get the latest status for an order
+   * Latest status for many orders. Status history is append-only, so
+   * an `in` page is walked with a cursor until it runs short — a single
+   * 100-row page would silently drop the orders that sort last.
+   */
+  async getLatestStatuses(orderIds: string[]): Promise<Map<string, OrderStatusUpdate>> {
+    const all: OrderStatusUpdate[] = [];
+    // Small batches keep each cursor walk short: ~10 updates per order fit
+    // in one page for a batch of ten.
+    for (const batch of chunk(orderIds, Math.min(MAX_IN_CLAUSE_VALUES, 10))) {
+      let startAfter: string | undefined;
+      for (;;) {
+        const { documents } = await this.query({
+          where: [['orderId', 'in', batch]],
+          orderBy: [['orderId', 'asc'], ['$createdAt', 'asc']],
+          limit: 100,
+          startAfter,
+        });
+        all.push(...documents);
+        if (documents.length < 100) break;
+        startAfter = documents[documents.length - 1].id;
+      }
+    }
+    return this.latestPerOrder(all);
+  }
+
+  /**
+   * Get the latest status for an order.
+   *
+   * One row: only the order's seller can write an update (the writer gate), so
+   * the newest one IS the status. This used to walk newest-first through pages
+   * of spoofs, which were cheap and unbounded before consensus refused them.
    */
   async getLatestStatus(orderId: string): Promise<OrderStatusUpdate | null> {
     const { documents } = await this.query({
       where: [['orderId', '==', orderId]],
       orderBy: [['orderId', 'asc'], ['$createdAt', 'desc']],
-      limit: 1
+      limit: 1,
     });
-
-    return documents[0] || null;
+    return documents[0] ?? null;
   }
 
-  /**
-   * Get all status updates by a seller
-   */
-  async getSellerStatusUpdates(sellerId: string, options: { limit?: number; startAfter?: string } = {}): Promise<{ updates: OrderStatusUpdate[]; nextCursor?: string }> {
-    const { documents } = await this.query({
-      where: [['$ownerId', '==', sellerId]],
-      orderBy: [['$ownerId', 'asc'], ['$createdAt', 'desc']],
-      limit: options.limit || 50,
-      startAfter: options.startAfter
-    });
-
-    return {
-      updates: documents,
-      nextCursor: documents.length > 0 ? documents[documents.length - 1].id : undefined
-    };
-  }
-
-  /**
-   * Create a status update (seller only)
-   */
   async createStatusUpdate(
     sellerId: string,
     orderId: string,
@@ -91,12 +213,25 @@ class OrderStatusService extends BaseDocumentService<OrderStatusUpdate> {
       trackingNumber?: string;
       trackingCarrier?: string;
       message?: string;
+      /** The order's buyer (v2–v5 propertyAgreement against the order's $ownerId; v6 stores none). */
+      buyerId: string;
+      /** v10: the order's key (`sellerOrderDeliveryKey`), which tracking and message are sealed under. */
+      orderKey?: Uint8Array;
     }
   ): Promise<OrderStatusUpdate> {
     const documentData: Record<string, unknown> = {
       orderId: identifierStringToDocumentBytes(orderId),
+      // No sellerId copy: v2 gates the writer to the order's seller, so the
+      // signer IS the seller. v2–v5 copy buyerId because `buyerStatusUpdates`
+      // indexes it for the buyer's own feed; v6 derives that feed through the
+      // order (`buyerFeed [orderId.$ownerId, $createdAt]`) and refuses the copy.
+      ...(storefrontIsV2() && !storefrontIsV6() ? { buyerId: identifierStringToDocumentBytes(data.buyerId) } : {}),
       status: data.status
     };
+
+    if (storefrontStatusIsSealed()) {
+      return this.createSealed(sellerId, orderId, documentData, data);
+    }
 
     if (data.trackingNumber) documentData.trackingNumber = data.trackingNumber;
     if (data.trackingCarrier) documentData.trackingCarrier = data.trackingCarrier;
@@ -105,9 +240,36 @@ class OrderStatusService extends BaseDocumentService<OrderStatusUpdate> {
     return this.create(sellerId, documentData);
   }
 
-  /**
-   * Get tracking URL for a carrier
-   */
+  /** v10: tracking and message travel only as a note sealed to the order; a status without either carries no payload. */
+  private async createSealed(
+    sellerId: string,
+    orderId: string,
+    documentData: Record<string, unknown>,
+    data: { trackingNumber?: string; trackingCarrier?: string; message?: string; orderKey?: Uint8Array }
+  ): Promise<OrderStatusUpdate> {
+    const note = {
+      trackingNumber: data.trackingNumber || undefined,
+      trackingCarrier: data.trackingCarrier || undefined,
+      message: data.message || undefined
+    };
+    if (!note.trackingNumber && !note.trackingCarrier && !note.message) {
+      return this.create(sellerId, documentData);
+    }
+    if (!data.orderKey) {
+      throw new StatusNoteError('Tracking details are sent privately to the buyer. Unlock private messaging on this device to send them.');
+    }
+
+    const plaintext = encodeOrderStatusNote(note);
+    const sealedBytes = plaintext.length + STATUS_NOTE_CIPHERTEXT_OVERHEAD;
+    if (sealedBytes > STATUS_NOTE_MAX_BYTES) {
+      throw new StatusNoteError(`That note is too long to send. Shorten the tracking details or message.`);
+    }
+    const sealed = encryptOrderStatusNote(plaintext, data.orderKey, orderId);
+    const created = await this.create(sellerId, { ...documentData, ...sealed });
+    // Hand back what was sent, readable by the seller who just wrote it.
+    return { ...created, ...note, sealedNote: sealed };
+  }
+
   getTrackingUrl(carrier: string, trackingNumber: string): string | null {
     const carrierUrls: Record<string, string> = {
       'usps': `https://tools.usps.com/go/TrackConfirmAction?tLabels=${trackingNumber}`,
@@ -123,9 +285,6 @@ class OrderStatusService extends BaseDocumentService<OrderStatusUpdate> {
     return carrierUrls[normalizedCarrier] || null;
   }
 
-  /**
-   * Get human-readable status label
-   */
   getStatusLabel(status: OrderStatus): string {
     const labels: Record<OrderStatus, string> = {
       'pending': 'Pending',
@@ -140,9 +299,6 @@ class OrderStatusService extends BaseDocumentService<OrderStatusUpdate> {
     return labels[status] || status;
   }
 
-  /**
-   * Get status color for UI
-   */
   getStatusColor(status: OrderStatus): string {
     const colors: Record<OrderStatus, string> = {
       'pending': 'text-yellow-600',
@@ -155,13 +311,6 @@ class OrderStatusService extends BaseDocumentService<OrderStatusUpdate> {
       'disputed': 'text-red-600'
     };
     return colors[status] || 'text-gray-600';
-  }
-
-  /**
-   * Check if order is in a terminal state
-   */
-  isTerminalStatus(status: OrderStatus): boolean {
-    return ['delivered', 'cancelled', 'refunded'].includes(status);
   }
 }
 

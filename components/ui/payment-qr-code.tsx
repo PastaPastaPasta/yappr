@@ -1,9 +1,11 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { parsePaymentUri } from '@/lib/utils/payment-uri'
+import { getDashPaymentNetwork, isDashScheme } from '@/lib/services/insight-api-service'
+import { useState, useMemo, type ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { ClipboardIcon, CheckIcon, ArrowLeftIcon, ArrowPathIcon } from '@heroicons/react/24/outline'
-import { PaymentSchemeIcon, getPaymentLabel, PAYMENT_SCHEME_LABELS } from './payment-icons'
+import { PaymentSchemeIcon, getPaymentLabel, PAYMENT_SCHEME_LABELS, TDASH_NETWORK_LABEL } from './payment-icons'
 import { DashPaymentWatcher } from './dash-payment-watcher'
 import { useCryptoPrice } from '@/hooks/use-crypto-price'
 import { formatCryptoAmount, getCryptoSymbol, fromSmallestUnit } from '@/lib/utils/format'
@@ -37,6 +39,8 @@ interface PaymentQRCodeProps {
   onTransactionDetected?: (txid: string, amountDash: number) => void
   onWatchTimeout?: () => void
   onDone?: () => void
+  /** What to offer once a payment is detected, in place of the Done button. */
+  detectedAction?: ReactNode
   orderTotal?: number
   orderCurrency?: string
 }
@@ -50,7 +54,14 @@ function buildUriWithAmount(uri: string, amount: number | null): string {
   return `${uri}${separator}amount=${amount.toFixed(8)}`
 }
 
-export function PaymentQRCode({
+/** Revalidate at the QR/navigation boundary, including records restored from caches. */
+export function PaymentQRCode(props: PaymentQRCodeProps) {
+  const paymentUri = parsePaymentUri(props.paymentUri)
+  if (!paymentUri) return null
+  return <ValidPaymentQRCode {...props} paymentUri={paymentUri} />
+}
+
+function ValidPaymentQRCode({
   paymentUri,
   onBack,
   size = 200,
@@ -58,6 +69,7 @@ export function PaymentQRCode({
   onTransactionDetected,
   onWatchTimeout,
   onDone,
+  detectedAction,
   orderTotal,
   orderCurrency
 }: PaymentQRCodeProps) {
@@ -94,8 +106,8 @@ export function PaymentQRCode({
     return buildUriWithAmount(paymentUri.uri, cryptoAmount)
   }, [paymentUri.uri, cryptoAmount])
 
-  // Check if this is a testnet scheme
-  const isTestnet = paymentUri.scheme.toLowerCase() === 'tdash:'
+  // Test coins: tdash:, or dash: with a testnet address (the wallets' scheme on every network).
+  const isTestCurrency = isDashScheme(paymentUri.scheme) && getDashPaymentNetwork(paymentUri.scheme, address) !== 'mainnet'
 
   // Format the crypto symbol
   const cryptoSymbol = getCryptoSymbol(paymentUri.scheme)
@@ -120,7 +132,8 @@ export function PaymentQRCode({
   }
 
   const handleOpenWallet = () => {
-    window.open(uriWithAmount, '_blank', 'noopener,noreferrer')
+    const validated = parsePaymentUri(uriWithAmount)
+    if (validated) window.open(validated.uri, '_blank', 'noopener,noreferrer')
   }
 
   return (
@@ -159,7 +172,7 @@ export function PaymentQRCode({
                 <p className="text-lg font-semibold">
                   Send: {formatCryptoAmount(cryptoAmount, paymentUri.scheme)} {cryptoSymbol}
                 </p>
-                <p className="text-sm text-gray-500">
+                {orderCurrency?.toUpperCase() !== cryptoSymbol && <p className="text-sm text-gray-500">
                   (~{(() => {
                     try {
                       return new Intl.NumberFormat('en-US', { style: 'currency', currency: orderCurrency || 'USD' }).format(cryptoPrice)
@@ -167,7 +180,7 @@ export function PaymentQRCode({
                       return `${cryptoPrice.toFixed(2)} ${orderCurrency || 'USD'}`
                     }
                   })()} per {cryptoSymbol})
-                </p>
+                </p>}
               </div>
               {priceSources.length > 0 && (
                 <div className="flex items-center justify-center gap-1 text-xs text-gray-400">
@@ -181,9 +194,9 @@ export function PaymentQRCode({
                   </button>
                 </div>
               )}
-              {isTestnet && (
+              {isTestCurrency && (
                 <p className="text-xs text-amber-600 dark:text-amber-400 text-center">
-                  Note: Testnet coins have no real value
+                  Note: {TDASH_NETWORK_LABEL} coins have no real value
                 </p>
               )}
             </>
@@ -204,6 +217,7 @@ export function PaymentQRCode({
         >
           <QRCodeSVG
             value={uriWithAmount}
+            title="Payment QR code to scan with your wallet"
             size={size}
             level="M"
             includeMargin={false}
@@ -230,6 +244,7 @@ export function PaymentQRCode({
           onDetected={onTransactionDetected}
           onTimeout={onWatchTimeout}
           onDone={onDone}
+          detectedAction={detectedAction}
         />
       )}
 

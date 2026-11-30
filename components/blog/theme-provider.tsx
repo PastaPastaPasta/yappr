@@ -11,6 +11,8 @@ import {
   sanitizeCustomCSS,
   type BlogThemeConfig,
 } from '@/lib/blog/theme-types'
+import { formatLabels } from '@/lib/blog/content-utils'
+import { OwnerHandle } from './blog-view-skeleton'
 
 // Module-level ref counts for shared Google Font <link> elements.
 // Multiple BlogThemeProvider instances may share the same font — only remove from
@@ -22,8 +24,10 @@ interface BlogThemeProviderProps {
   blogName: string
   blogDescription?: string
   username?: string
+  /** The owner's username is still being looked up: the header shows a placeholder, not "Blog". */
+  usernamePending?: boolean
   headerImage?: string
-  labels?: string
+  labels?: string[]
   title?: string
   subtitle?: string
   meta?: ReactNode
@@ -63,6 +67,7 @@ function ThemeHeader({
   blogName,
   blogDescription,
   username,
+  usernamePending,
   headerImage,
   title,
   subtitle,
@@ -73,6 +78,7 @@ function ThemeHeader({
   blogName: string
   blogDescription?: string
   username?: string
+  usernamePending?: boolean
   headerImage?: string
   title?: string
   subtitle?: string
@@ -87,12 +93,12 @@ function ThemeHeader({
       <header className="relative mb-4 overflow-hidden rounded-xl border border-[var(--blog-border)] bg-[var(--blog-surface)] p-4">
         <div className="absolute inset-0" style={{ background: gradientCSS, opacity: 0.15 }} />
         <div className="relative">
-          <p className="text-xs uppercase tracking-wider text-[var(--blog-accent)]">{username ? `@${username}` : 'Blog'}</p>
+          <p className="text-xs uppercase tracking-wider text-[var(--blog-accent)]"><OwnerHandle username={username} pending={usernamePending} fallback="Blog" /></p>
           <h1 className="mt-1 text-3xl font-semibold leading-tight text-[var(--blog-heading)]" style={{ fontFamily: 'var(--blog-heading-font)' }}>
             {headline}
           </h1>
-          {subline && <p className="mt-2 text-sm text-[var(--blog-text)]/80">{subline}</p>}
-          {meta && <div className="mt-3 text-sm text-[var(--blog-text)]/75">{meta}</div>}
+          {subline && <p className="mt-2 text-sm text-[var(--blog-muted)]">{subline}</p>}
+          {meta && <div className="mt-3 text-sm text-[var(--blog-muted)]">{meta}</div>}
         </div>
       </header>
     )
@@ -102,13 +108,13 @@ function ThemeHeader({
     return (
       <header className="mb-4 overflow-hidden rounded-xl border border-[var(--blog-border)]">
         <div className="relative p-4" style={{ background: gradientCSS }}>
-          <p className="text-xs uppercase tracking-wider text-[var(--blog-heading)]/85">{username ? `@${username}` : 'Blog'}</p>
+          <p className="text-xs uppercase tracking-wider text-[var(--blog-heading)]/85"><OwnerHandle username={username} pending={usernamePending} fallback="Blog" /></p>
           <h1 className="mt-1 text-2xl font-semibold text-[var(--blog-heading)]" style={{ fontFamily: 'var(--blog-heading-font)' }}>
             {headline}
           </h1>
-          {subline && <p className="mt-1 text-sm text-[var(--blog-text)]/90">{subline}</p>}
+          {subline && <p className="mt-1 text-sm text-[var(--blog-muted)]">{subline}</p>}
         </div>
-        {meta && <div className="border-t border-[var(--blog-border)] bg-[var(--blog-surface)] px-4 py-2 text-sm text-[var(--blog-text)]/80">{meta}</div>}
+        {meta && <div className="border-t border-[var(--blog-border)] bg-[var(--blog-surface)] px-4 py-2 text-sm text-[var(--blog-muted)]">{meta}</div>}
       </header>
     )
   }
@@ -121,12 +127,12 @@ function ThemeHeader({
         <div className="h-56 w-full" style={{ background: gradientCSS }} />
       )}
       <div className="bg-[var(--blog-surface)] p-5">
-        <p className="text-xs uppercase tracking-wider text-[var(--blog-accent)]">{username ? `@${username}` : 'Blog'}</p>
+        <p className="text-xs uppercase tracking-wider text-[var(--blog-accent)]"><OwnerHandle username={username} pending={usernamePending} fallback="Blog" /></p>
         <h1 className="mt-1 text-3xl font-semibold text-[var(--blog-heading)]" style={{ fontFamily: 'var(--blog-heading-font)' }}>
           {headline}
         </h1>
-        {subline && <p className="mt-2 max-w-3xl text-sm text-[var(--blog-text)]/85">{subline}</p>}
-        {meta && <div className="mt-3 text-sm text-[var(--blog-text)]/75">{meta}</div>}
+        {subline && <p className="mt-2 max-w-3xl text-sm text-[var(--blog-muted)]">{subline}</p>}
+        {meta && <div className="mt-3 text-sm text-[var(--blog-muted)]">{meta}</div>}
       </div>
     </header>
   )
@@ -137,6 +143,7 @@ export function BlogThemeProvider({
   blogName,
   blogDescription,
   username,
+  usernamePending,
   headerImage,
   labels,
   title,
@@ -206,6 +213,7 @@ export function BlogThemeProvider({
             blogName={blogName}
             blogDescription={blogDescription}
             username={username}
+            usernamePending={usernamePending}
             headerImage={headerImage}
             title={title}
             subtitle={subtitle}
@@ -217,15 +225,15 @@ export function BlogThemeProvider({
         {theme.layout === 'magazine' ? (
           <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             <div className="blog-theme-prose min-w-0" style={contentFontSize ? { fontSize: contentFontSize } : undefined}>{children}</div>
-            <aside className="h-fit rounded-xl border border-[var(--blog-border)] bg-[var(--blog-surface)] p-4 text-sm text-[var(--blog-text)]/85">
+            <aside className="h-fit rounded-xl border border-[var(--blog-border)] bg-[var(--blog-surface)] p-4 text-sm text-[var(--blog-muted)]">
               <h3 className="text-base font-semibold text-[var(--blog-heading)]" style={{ fontFamily: 'var(--blog-heading-font)' }}>
                 About this blog
               </h3>
               {blogDescription && <p className="mt-2">{blogDescription}</p>}
-              {labels && (
+              {labels && labels.length > 0 && (
                 <div className="mt-3">
                   <p className="text-xs uppercase tracking-wider text-[var(--blog-accent)]">Topics</p>
-                  <p className="mt-1">{labels}</p>
+                  <p className="mt-1">{formatLabels(labels)}</p>
                 </div>
               )}
             </aside>

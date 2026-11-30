@@ -2,7 +2,7 @@ import { logger } from '@/lib/logger';
 import { BaseDocumentService } from './document-service';
 import { stateTransitionService } from './state-transition-service';
 import { transformDocumentWithField, identifierStringToDocumentBytes } from './sdk-helpers';
-import { paginateFetchAll } from './pagination-utils';
+import { paginateFetchAll, chunk, mapLimit, MAX_IN_CLAUSE_VALUES } from './pagination-utils';
 
 export interface BookmarkDocument {
   $id: string;
@@ -26,9 +26,9 @@ class BookmarkService extends BaseDocumentService<BookmarkDocument> {
   async bookmarkPost(postId: string, ownerId: string): Promise<boolean> {
     try {
       // Check if already bookmarked
-      const existing = await this.getBookmark(postId, ownerId);
+      const existing = await this.getBookmark(postId, ownerId, { throwOnError: true });
       if (existing) {
-        logger.info('Post already bookmarked');
+        logger.debug('Post already bookmarked');
         return true;
       }
 
@@ -52,23 +52,31 @@ class BookmarkService extends BaseDocumentService<BookmarkDocument> {
    */
   async removeBookmark(postId: string, ownerId: string): Promise<boolean> {
     try {
-      const bookmark = await this.getBookmark(postId, ownerId);
+      const bookmark = await this.getBookmark(postId, ownerId, { throwOnError: true });
       if (!bookmark) {
-        logger.info('Post not bookmarked');
+        logger.debug('Post not bookmarked');
         return true;
       }
 
-      // Use state transition service for deletion
+      return await this.deleteBookmark(bookmark.$id, ownerId);
+    } catch (error) {
+      logger.error('Error removing bookmark:', error);
+      return false;
+    }
+  }
+
+  /** Delete one of the owner's bookmark documents by its id (no lookup first). */
+  async deleteBookmark(bookmarkId: string, ownerId: string): Promise<boolean> {
+    try {
       const result = await stateTransitionService.deleteDocument(
         this.contractId,
         this.documentType,
-        bookmark.$id,
+        bookmarkId,
         ownerId
       );
-
       return result.success;
     } catch (error) {
-      logger.error('Error removing bookmark:', error);
+      logger.error('Error deleting bookmark:', error);
       return false;
     }
   }
@@ -84,7 +92,7 @@ class BookmarkService extends BaseDocumentService<BookmarkDocument> {
   /**
    * Get bookmark by post and owner
    */
-  async getBookmark(postId: string, ownerId: string): Promise<BookmarkDocument | null> {
+  async getBookmark(postId: string, ownerId: string, options: { throwOnError?: boolean } = {}): Promise<BookmarkDocument | null> {
     try {
       const result = await this.query({
         where: [
@@ -97,19 +105,21 @@ class BookmarkService extends BaseDocumentService<BookmarkDocument> {
       return result.documents.length > 0 ? result.documents[0] : null;
     } catch (error) {
       logger.error('Error getting bookmark:', error);
+      if (options.throwOnError) throw error;
       return null;
     }
   }
 
   /**
-   * Get user's bookmarks.
-   * Paginates through all results to return complete list.
+   * Every bookmark a user made, newest first, read to the end (no cap): the
+   * bookmarks page searches, sorts and clears the whole set, and pages only
+   * the hydration of the posts. Rejects when the read fails, so a failure
+   * never passes for "no bookmarks".
    */
   async getUserBookmarks(userId: string): Promise<BookmarkDocument[]> {
-    try {
-      const sdk = await import('../services/evo-sdk-service').then(m => m.getEvoSdk());
+    const sdk = await import('../services/evo-sdk-service').then(m => m.getEvoSdk());
 
-      const { documents } = await paginateFetchAll(
+    const { documents } = await paginateFetchAll(
         sdk,
         () => ({
           dataContractId: this.contractId,
@@ -120,22 +130,11 @@ class BookmarkService extends BaseDocumentService<BookmarkDocument> {
           ],
           orderBy: [['$createdAt', 'desc']]
         }),
-        (doc) => this.transformDocument(doc)
+        (doc) => this.transformDocument(doc),
+        { maxResults: Infinity }
       );
 
-      return documents;
-    } catch (error) {
-      logger.error('Error getting user bookmarks:', error);
-      return [];
-    }
-  }
-
-  /**
-   * Count bookmarks for a user
-   */
-  async countUserBookmarks(userId: string): Promise<number> {
-    const bookmarks = await this.getUserBookmarks(userId);
-    return bookmarks.length;
+    return documents;
   }
 
   /**
@@ -151,19 +150,24 @@ class BookmarkService extends BaseDocumentService<BookmarkDocument> {
     if (postIds.length === 0) return [];
 
     try {
-      const result = await this.query({
-        where: [
-          ['$ownerId', '==', userId],
-          ['postId', 'in', postIds]
-        ],
-        orderBy: [['$ownerId', 'asc'], ['postId', 'asc']],
-        limit: postIds.length
-      });
+      // Platform caps `in` clauses (and query limits) at 100 values, so
+      // oversized pages must be batched.
+      const batches = await mapLimit(chunk(postIds, MAX_IN_CLAUSE_VALUES), 2, (batch) =>
+        this.query({
+          where: [
+            ['$ownerId', '==', userId],
+            ['postId', 'in', batch]
+          ],
+          orderBy: [['$ownerId', 'asc'], ['postId', 'asc']],
+          limit: batch.length
+        })
+      );
 
-      return result.documents;
+      return batches.flatMap((result) => result.documents);
     } catch (error) {
+      // Thrown, not empty: an unread bookmark must not read as "not bookmarked".
       logger.error('Error getting user bookmarks for posts:', error);
-      return [];
+      throw error;
     }
   }
 }

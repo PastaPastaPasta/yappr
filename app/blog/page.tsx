@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeftIcon } from '@heroicons/react/24/outline'
 import { Sidebar } from '@/components/layout/sidebar'
+import { ElectionBannerSlot } from '@/components/moderation/election-banner'
 import { RightSidebar } from '@/components/layout/right-sidebar'
 import { withAuth, useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/contexts/sdk-context'
@@ -18,12 +19,32 @@ import { BlogSettings } from '@/components/blog/blog-settings'
 import { ComposePost } from '@/components/blog/compose-post'
 import { BlogHome } from '@/components/blog/blog-home'
 import { BlogPostView } from '@/components/blog/blog-post-view'
+import { BlogHomeSkeleton, BlogPostSkeleton } from '@/components/blog/blog-view-skeleton'
 import { ThemeEditor } from '@/components/blog/theme-editor'
+import { DeletedBlogPost } from '@/components/blog/deleted-blog-post'
 import { Button } from '@/components/ui/button'
+import { BetaPill } from '@/components/ui/beta-pill'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { blogIsV7 } from '@/lib/constants'
+import { logger } from '@/lib/logger'
 import { cn } from '@/lib/utils'
-import { getBlogPostUrl } from '@/lib/blog/content-utils'
-import type { BlogThemeConfig } from '@/lib/blog/theme-types'
+import { blogPostDate, formatLabels, getBlogPostUrl, isBlogPostTombstone, isPublishedBlogPost } from '@/lib/blog/content-utils'
+import { normalizeBlogThemeConfig, type BlogThemeConfig } from '@/lib/blog/theme-types'
 import toast from 'react-hot-toast'
+import { ModerationClosedBanner } from '@/components/moderation/moderation-closed-notice'
+import { reportModerationRefusal } from '@/components/moderation/barred-writer-notice'
+
+/** How the author's dashboard badges a post. */
+const POST_STATUS = {
+  published: { label: 'Published', className: 'bg-green-500/10 text-green-700 dark:text-green-400' },
+  draft: { label: 'Draft', className: 'bg-amber-500/10 text-amber-700 dark:text-amber-400' },
+  deleted: { label: 'Deleted', className: 'bg-gray-500/10 text-gray-600 dark:text-gray-400' },
+} as const
+
+function postStatus(post: BlogPost): keyof typeof POST_STATUS {
+  if (isBlogPostTombstone(post)) return 'deleted'
+  return isPublishedBlogPost(post) ? 'published' : 'draft'
+}
 
 function BlogPageContent() {
   const router = useRouter()
@@ -38,11 +59,17 @@ function BlogPageContent() {
   const [ownerPosts, setOwnerPosts] = useState<BlogPost[]>([])
   const [editingPost, setEditingPost] = useState<BlogPost | null>(null)
   const [activeTab, setActiveTab] = useState<'posts' | 'compose' | 'settings' | 'theme'>('posts')
+  const [deletingPost, setDeletingPost] = useState<BlogPost | null>(null)
+  const [isDeletingPost, setIsDeletingPost] = useState(false)
 
   const [viewBlog, setViewBlog] = useState<Blog | null>(null)
   const [viewPost, setViewPost] = useState<BlogPost | null>(null)
-  const [viewUsername, setViewUsername] = useState<string | null>(null)
+  // The owner's username, tagged with whose it is so another blog's name never shows.
+  // Until the lookup for this blog's owner settles, handles show a placeholder rather than a fallback.
+  const [ownerName, setOwnerName] = useState<{ ownerId: string; username: string | null } | null>(null)
   const [loading, setLoading] = useState(Boolean(blogIdParam))
+  // The post (on a post's page) loads beside the blog, not after it.
+  const [postLoading, setPostLoading] = useState(Boolean(postSlugParam))
   const [error, setError] = useState<string | null>(null)
 
   const isViewMode = Boolean(blogIdParam)
@@ -57,50 +84,63 @@ function BlogPageContent() {
         if (cancelled) return
         setViewBlog(null)
         setViewPost(null)
-        setViewUsername(null)
+        setOwnerName(null)
         setError(null)
         return
       }
 
       setLoading(true)
+      setPostLoading(Boolean(postSlugParam))
+      setViewPost(null)
       setError(null)
       try {
+        // Each part shows as it arrives: the blog (its home renders straight
+        // away), the post (looked up by the blog id in the URL, so it need not
+        // wait for the blog), and the owner's username last of all.
+        const postRead = postSlugParam ? blogPostService.getPostBySlug(blogIdParam, postSlugParam) : Promise.resolve(null)
+        postRead.catch(() => undefined)
         const blog = await blogService.getBlog(blogIdParam)
-        if (!blog) {
-          if (cancelled) return
-          setError('Blog not found')
-          return
-        }
-
-        // Resolve username and post in parallel — both depend only on the blog
-        const [resolved, post] = await Promise.all([
-          dpnsService.resolveUsername(blog.ownerId).catch(() => null),
-          postSlugParam
-            ? blogPostService.getPostBySlug(blog.id, postSlugParam)
-            : Promise.resolve(null),
-        ])
-
         if (cancelled) return
-        setViewBlog(blog)
-        setViewUsername(resolved ? normalizeDpnsUsername(resolved) : null)
-
-        if (postSlugParam && !post) {
-          setError('Post not found')
-          setViewPost(null)
+        if (!blog) {
+          setViewBlog(null)
+          setError('This blog is no longer available')
           return
         }
-        setViewPost(post)
+        setViewBlog(blog)
+        setLoading(false)
+        // A failed lookup settles too: the handle then falls back instead of waiting forever.
+        const settleOwnerName = (username: string | null) => { if (!cancelled) setOwnerName({ ownerId: blog.ownerId, username }) }
+        dpnsService.resolveUsername(blog.ownerId).then(
+          (resolved) => settleOwnerName(resolved ? normalizeDpnsUsername(resolved) : null),
+          () => settleOwnerName(null),
+        )
+
+        if (!postSlugParam) return
+        const post = await postRead
+        if (cancelled) return
+        // A draft is only readable by its owner (from the dashboard, as a preview).
+        // A deleted post's link still resolves, to say it was deleted.
+        const visible = post && post.blogId === blog.id && (isPublishedBlogPost(post) || isBlogPostTombstone(post) || post.ownerId === user?.identityId) ? post : null
+        if (!visible) {
+          setError('Post not found')
+          return
+        }
+        setViewPost(visible)
       } catch {
         if (cancelled) return
         setError('Failed to load blog')
       } finally {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) {
+          setLoading(false)
+          setPostLoading(false)
+        }
       }
     }
 
     load().catch(() => {
       if (!cancelled) {
         setLoading(false)
+        setPostLoading(false)
         setError('Failed to load blog')
       }
     })
@@ -108,7 +148,7 @@ function BlogPageContent() {
     return () => {
       cancelled = true
     }
-  }, [sdkReady, blogIdParam, postSlugParam])
+  }, [sdkReady, blogIdParam, postSlugParam, user?.identityId])
 
   useEffect(() => {
     let cancelled = false
@@ -133,6 +173,7 @@ function BlogPageContent() {
   }, [selectedBlog, user?.identityId])
 
   const deselectBlog = () => {
+    setOwnerPosts([])
     setSelectedBlog(null)
     setEditingPost(null)
     setActiveTab('posts')
@@ -149,6 +190,24 @@ function BlogPageContent() {
     setOwnerPosts(posts)
   }
 
+  /** The author's delete (blog v7): the post becomes a tombstone, which cannot be undone. */
+  const confirmDeletePost = async () => {
+    if (!deletingPost || !user?.identityId) return
+    setIsDeletingPost(true)
+    try {
+      const deleted = await blogPostService.deletePost(deletingPost.id, user.identityId)
+      if (!deleted) throw new Error('The delete was not accepted')
+      toast.success('Post deleted')
+      setDeletingPost(null)
+      await refreshPosts()
+    } catch (error) {
+      logger.error('Failed to delete blog post:', error)
+      if (!reportModerationRefusal(error, user.identityId, 'blog')) toast.error('Failed to delete the post. Please try again.')
+    } finally {
+      setIsDeletingPost(false)
+    }
+  }
+
   const handleThemeSave = async (themeConfig: BlogThemeConfig) => {
     if (!selectedBlog || !user?.identityId) return
     try {
@@ -157,8 +216,8 @@ function BlogPageContent() {
       })
       toast.success('Theme updated')
       setSelectedBlog(updated)
-    } catch {
-      toast.error('Failed to update theme')
+    } catch (error) {
+      if (!reportModerationRefusal(error, user.identityId, 'blog')) toast.error('Failed to update theme')
     }
   }
 
@@ -166,28 +225,32 @@ function BlogPageContent() {
   const isWideMode = !isViewMode && selectedBlog !== null && (activeTab === 'theme' || isComposeMode)
 
   const renderCenter = () => {
-    if (loading) {
-      return <p className="p-6 text-sm text-gray-500">Loading blog...</p>
-    }
-
     if (isViewMode) {
       if (error) {
         return <p className="p-6 text-sm text-gray-500">{error}</p>
       }
+      // Shaped like the page that replaces it, so the blog and post fill in without a jump.
+      if (loading) return postSlugParam ? <BlogPostSkeleton /> : <BlogHomeSkeleton />
       if (!viewBlog) {
         return <p className="p-6 text-sm text-gray-500">Blog not found.</p>
       }
-
+      // Once the blog is known, the post's skeleton takes its theme's column width.
+      if (postSlugParam && (postLoading || !viewPost)) return <BlogPostSkeleton narrow={normalizeBlogThemeConfig(viewBlog.themeConfig).layout === 'narrow'} />
+      const nameKnown = ownerName?.ownerId === viewBlog.ownerId
+      const username = (nameKnown && ownerName.username) || ''
+      const usernamePending = !nameKnown
       if (viewPost) {
-        return <BlogPostView blog={viewBlog} post={viewPost} username={viewUsername || ''} />
+        if (isBlogPostTombstone(viewPost)) return <DeletedBlogPost blog={viewBlog} />
+        return <BlogPostView blog={viewBlog} post={viewPost} username={username} usernamePending={usernamePending} />
       }
 
-      return <BlogHome blog={viewBlog} username={viewUsername || ''} />
+      return <BlogHome blog={viewBlog} username={username} usernamePending={usernamePending} />
     }
 
     if (!selectedBlog) {
       return (
         <div className="p-4">
+          <ModerationClosedBanner product="blog" docType="blog" className="mb-4" />
           {user && (
             <MyBlogsList
               ownerId={user?.identityId}
@@ -198,7 +261,7 @@ function BlogPageContent() {
               }}
             />
           )}
-          <BlogDiscovery sdkReady={sdkReady} showHeader={!user} />
+          <BlogDiscovery sdkReady={sdkReady} showHeader={!user} initialView={searchParams.get('view') === 'posts' ? 'posts' : 'blogs'} />
         </div>
       )
     }
@@ -216,24 +279,24 @@ function BlogPageContent() {
       <div>
         {/* Blog dashboard header — hidden during focused compose */}
         {!isComposeMode && (
-          <div className="border-b border-gray-800/60 px-5 pb-0 pt-5">
+          <div className="border-b border-gray-200 dark:border-gray-800/60 px-5 pb-0 pt-5">
             <div className="mb-4 flex items-center justify-between">
               <div className="min-w-0">
-                <h1 className="truncate text-lg font-semibold text-white">{selectedBlog.name}</h1>
+                <h1 className="truncate text-lg font-semibold text-gray-900 dark:text-white">{selectedBlog.name}</h1>
                 {selectedBlog.description && (
                   <p className="mt-0.5 truncate text-sm text-gray-500">{selectedBlog.description}</p>
                 )}
               </div>
               <button
                 type="button"
-                className="shrink-0 rounded-full bg-gray-800/60 px-3 py-1.5 text-xs text-gray-400 transition-colors hover:bg-gray-800 hover:text-gray-300"
+                className="shrink-0 rounded-full bg-gray-100 dark:bg-gray-800/60 px-3 py-1.5 text-xs text-gray-600 dark:text-gray-400 transition-colors hover:bg-gray-200 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-gray-300"
                 onClick={deselectBlog}
               >
                 All Blogs
               </button>
             </div>
 
-            <nav className="flex gap-1" role="tablist">
+            <nav className="grid grid-cols-4 gap-1" role="tablist">
               {tabs.map((tab) => (
                 <button
                   key={tab.key}
@@ -242,10 +305,10 @@ function BlogPageContent() {
                   aria-selected={activeTab === tab.key}
                   onClick={() => setActiveTab(tab.key)}
                   className={cn(
-                    'relative px-4 py-2.5 text-sm font-medium transition-colors',
+                    'relative min-w-0 break-words px-1 py-2.5 text-sm font-medium transition-colors',
                     activeTab === tab.key
-                      ? 'text-white'
-                      : 'text-gray-500 hover:text-gray-300'
+                      ? 'text-gray-900 dark:text-white'
+                      : 'text-gray-500 hover:text-gray-900 dark:hover:text-gray-300'
                   )}
                 >
                   {tab.label}
@@ -278,11 +341,11 @@ function BlogPageContent() {
               </div>
 
               {ownerPosts.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-gray-800 py-12 text-center">
+                <div className="rounded-xl border border-dashed border-gray-200 dark:border-gray-800 py-12 text-center">
                   <p className="text-sm text-gray-500">Start writing your first post.</p>
                   <button
                     type="button"
-                    className="mt-3 text-sm font-medium text-yappr-400 transition-colors hover:text-yappr-300"
+                    className="mt-3 text-sm font-medium text-yappr-700 dark:text-yappr-400 transition-colors hover:text-yappr-800 dark:hover:text-yappr-300"
                     onClick={() => {
                       setEditingPost(null)
                       setActiveTab('compose')
@@ -292,9 +355,10 @@ function BlogPageContent() {
                   </button>
                 </div>
               ) : (
-                <div className="divide-y divide-gray-800/60">
+                <div className="divide-y divide-gray-200 dark:divide-gray-800/60">
                   {ownerPosts.map((post) => {
-                    const isPublished = post.publishedAt !== undefined
+                    const status = postStatus(post)
+                    const isDeleted = status === 'deleted'
                     return (
                       <div key={post.id} className="group flex items-start gap-3 py-3.5 first:pt-0 last:pb-0">
                         <button
@@ -303,33 +367,41 @@ function BlogPageContent() {
                           onClick={() => router.push(getBlogPostUrl(post.blogId, post.slug))}
                         >
                           <div className="flex items-center gap-2">
-                            <p className="truncate font-medium text-gray-100 group-hover:text-white transition-colors">{post.title}</p>
-                            <span className={cn(
-                              'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium',
-                              isPublished
-                                ? 'bg-green-500/10 text-green-400'
-                                : 'bg-amber-500/10 text-amber-400'
-                            )}>
-                              {isPublished ? 'Published' : 'Draft'}
+                            <p className="truncate font-medium text-gray-900 dark:text-gray-100 group-hover:text-black dark:group-hover:text-white transition-colors">{isDeleted ? post.slug : post.title}</p>
+                            <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium', POST_STATUS[status].className)}>
+                              {POST_STATUS[status].label}
                             </span>
                           </div>
                           <div className="mt-1 flex items-center gap-2">
-                            <span className="text-xs text-gray-500">{post.createdAt.toLocaleDateString()}</span>
+                            <span className="text-xs text-gray-500">{blogPostDate(post).toLocaleDateString()}</span>
                             {post.labels && (
-                              <span className="text-xs text-gray-600">{post.labels}</span>
+                              <span className="text-xs text-gray-600">{formatLabels(post.labels)}</span>
                             )}
                           </div>
                         </button>
-                        <button
-                          type="button"
-                          className="shrink-0 rounded-full px-3 py-1 text-xs text-gray-500 transition-all group-hover:bg-gray-800/60 group-hover:text-gray-300"
-                          onClick={() => {
-                            setEditingPost(post)
-                            setActiveTab('compose')
-                          }}
-                        >
-                          Edit
-                        </button>
+                        {!isDeleted && (
+                          <>
+                            <button
+                              type="button"
+                              className="shrink-0 rounded-full px-3 py-1 text-xs text-gray-500 transition-all group-hover:bg-gray-100 dark:group-hover:bg-gray-800/60 group-hover:text-gray-900 dark:group-hover:text-gray-300"
+                              onClick={() => {
+                                setEditingPost(post)
+                                setActiveTab('compose')
+                              }}
+                            >
+                              Edit
+                            </button>
+                            {blogIsV7() && (
+                              <button
+                                type="button"
+                                className="shrink-0 rounded-full px-3 py-1 text-xs text-gray-500 transition-all hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
+                                onClick={() => setDeletingPost(post)}
+                              >
+                                Delete
+                              </button>
+                            )}
+                          </>
+                        )}
                       </div>
                     )
                   })}
@@ -337,6 +409,17 @@ function BlogPageContent() {
               )}
             </section>
           )}
+
+          <ConfirmDialog
+            isOpen={deletingPost !== null}
+            onClose={() => { if (!isDeletingPost) setDeletingPost(null) }}
+            onConfirm={() => { confirmDeletePost().catch(() => {}) }}
+            title="Delete post"
+            message={`"${deletingPost?.title ?? ''}" will be deleted: its text is removed, its comments close, and its link will say it was deleted. This cannot be undone.`}
+            confirmText="Delete post"
+            variant="danger"
+            isLoading={isDeletingPost}
+          />
 
           {activeTab === 'compose' && (
             <ComposePost
@@ -362,6 +445,7 @@ function BlogPageContent() {
               blog={selectedBlog}
               ownerId={user.identityId}
               onUpdated={(updated) => setSelectedBlog(updated)}
+              onDeleted={deselectBlog}
             />
           )}
 
@@ -382,7 +466,7 @@ function BlogPageContent() {
   if (isViewMode) {
     return (
       <div className="min-h-screen bg-white dark:bg-neutral-950 transition-colors">
-        <nav className="sticky top-0 z-50 border-b border-gray-200 bg-white/80 backdrop-blur-xl dark:border-gray-800 dark:bg-neutral-950/80">
+        <nav className="sticky top-0 z-50 border-b border-gray-200 bg-white dark:border-gray-800 dark:bg-neutral-950">
           <div className="mx-auto flex items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
             <button onClick={() => router.push(postSlugParam && blogIdParam ? `/blog?blog=${blogIdParam}` : '/blog')} className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white transition-colors">
               <ArrowLeftIcon className="h-4 w-4" />
@@ -401,16 +485,20 @@ function BlogPageContent() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-40px)] flex">
+    <div className="min-h-screen flex">
       <Sidebar />
       <div className="flex-1 flex justify-center min-w-0">
         <main className={cn(
           "w-full border-gray-200 dark:border-gray-800",
           isWideMode ? "max-w-[1100px]" : "max-w-[700px] md:border-x"
         )}>
+          <ElectionBannerSlot />
           {!isComposeMode && (
-            <header className="sticky top-[32px] sm:top-[40px] z-40 border-b border-gray-200 bg-white/80 p-4 backdrop-blur-xl dark:border-gray-800 dark:bg-neutral-900/80">
-              <h1 className="text-xl font-bold">Blog</h1>
+            <header className="sticky top-0 z-40 border-b border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-neutral-900">
+              <h1 className="flex items-center gap-2 text-xl font-bold">
+                Blog
+                <BetaPill product="blog" />
+              </h1>
             </header>
           )}
           {renderCenter()}

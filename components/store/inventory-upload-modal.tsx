@@ -1,8 +1,9 @@
 'use client'
 
 import { logger } from '@/lib/logger';
-import { useState, useRef, useCallback } from 'react'
+import { useState, useRef, useCallback, useMemo } from 'react'
 import { motion } from 'framer-motion'
+import * as Dialog from '@radix-ui/react-dialog'
 import {
   XMarkIcon,
   ArrowUpTrayIcon,
@@ -13,15 +14,24 @@ import {
   ArrowDownTrayIcon
 } from '@heroicons/react/24/outline'
 import { Button } from '@/components/ui/button'
-import { formatPrice } from '@/lib/utils/format'
+import { formatPrice, formatPriceRange } from '@/lib/utils/format'
 import {
   parseInventoryCSV,
   toStoreItemData,
-  generateCSVTemplate,
   type GroupedInventoryItem,
   type InventoryParseError
 } from '@/lib/upload/inventory-parser'
 import { storeItemService } from '@/lib/services/store-item-service'
+import { shippingZoneService } from '@/lib/services/shipping-zone-service'
+import { storefrontListingsCarryModLane, storefrontSupportsItemZones } from '@/lib/constants'
+import { formatCreditsAsDash } from '@/lib/services/dpns-service'
+import { storefrontCreateFeeCredits } from '@/lib/storefront/storefront-contract'
+import { inventoryCsvTemplate, optionTypesSummary } from '@/lib/storefront/inventory-csv'
+import { priceRange, tracksStock } from '@/lib/storefront/variant-codec'
+import { ListLimitError } from '@/lib/typed-array-codecs'
+import { isBarredFromContractError, moderationClosedCopy } from '@/lib/error-utils'
+import { ModerationClosedNotice } from '@/components/moderation/moderation-closed-notice'
+import { useModeratedTypeOpen } from '@/hooks/use-moderated-type-open'
 
 interface InventoryUploadModalProps {
   isOpen: boolean
@@ -34,6 +44,29 @@ interface InventoryUploadModalProps {
 
 type UploadStep = 'select' | 'preview' | 'uploading' | 'complete'
 
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
+
+/** A product's message without the leading product name, which its row already shows. */
+function messageFor(item: GroupedInventoryItem, message: string): string {
+  const prefix = `"${item.title}": `
+  if (!message.startsWith(prefix)) return message
+  const rest = message.slice(prefix.length)
+  return rest.charAt(0).toUpperCase() + rest.slice(1)
+}
+
+/** The price a product preview shows: one price, or the lowest to the highest. */
+function previewPrice(item: GroupedInventoryItem): string {
+  if (!item.variants) return formatPrice(item.basePrice, item.currency)
+  return formatPriceRange(priceRange(item.variants), item.currency)
+}
+
+/** The stock a product preview shows: the units in all, or "Not tracked". */
+function previewStock(item: GroupedInventoryItem): string {
+  if (!item.variants) return item.stockQuantity === undefined ? 'Not tracked' : String(item.stockQuantity)
+  if (!tracksStock(item.variants)) return 'Not tracked'
+  return String(item.variants.combinations.reduce((sum, combination) => sum + (combination.stock ?? 0), 0))
+}
+
 export function InventoryUploadModal({
   isOpen,
   onClose,
@@ -43,7 +76,12 @@ export function InventoryUploadModal({
   currency = 'USD'
 }: InventoryUploadModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
   const isUploadingRef = useRef(false)
+  /** What one new listing pays into the fee pots on storefront v6 (null before v6): the registered contract's, read at render, not at module load before the SDK has recorded it. */
+  const listingFeeCredits = storefrontCreateFeeCredits('storeItem')
+  // Testnet registers the storefront `notYetUsable`: listings open with its first seated team (41200 before).
+  const listingsOpen = useModeratedTypeOpen('storeItem', isOpen, 'storefront')
   const [step, setStep] = useState<UploadStep>('select')
   const [fileName, setFileName] = useState('')
   const [items, setItems] = useState<GroupedInventoryItem[]>([])
@@ -52,6 +90,9 @@ export function InventoryUploadModal({
   const [uploadProgress, setUploadProgress] = useState(0)
   const [uploadedCount, setUploadedCount] = useState(0)
   const [uploadErrors, setUploadErrors] = useState<string[]>([])
+  // Products with problems are left out; the rest upload.
+  const readyItems = useMemo(() => items.filter((item) => item.errors.length === 0), [items])
+  const blockedCount = items.length - readyItems.length
 
   const resetState = useCallback(() => {
     setStep('select')
@@ -78,7 +119,14 @@ export function InventoryUploadModal({
 
     try {
       const content = await file.text()
-      const result = parseInventoryCSV(content, currency)
+      // v9: a Shipping Zones column names the store's zones (null: unreadable, which holds only a file with the column).
+      const zones = storefrontSupportsItemZones()
+        ? await shippingZoneService.getByStore(storeId).catch((zoneError: unknown) => {
+            logger.error('Failed to load shipping zones:', zoneError)
+            return null
+          })
+        : []
+      const result = parseInventoryCSV(content, currency, zones)
 
       setItems(result.items)
       setErrors(result.errors)
@@ -97,12 +145,12 @@ export function InventoryUploadModal({
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
     }
-  }, [currency])
+  }, [currency, storeId])
 
   const handleUpload = useCallback(async () => {
     // Re-entry guard to prevent concurrent uploads
     if (isUploadingRef.current) return
-    if (items.length === 0) return
+    if (readyItems.length === 0) return
 
     isUploadingRef.current = true
 
@@ -115,18 +163,27 @@ export function InventoryUploadModal({
       const newErrors: string[] = []
       let successCount = 0
 
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i]
+      for (let i = 0; i < readyItems.length; i++) {
+        const item = readyItems[i]
         try {
           const data = toStoreItemData(item)
           await storeItemService.createItem(ownerId, storeId, data)
           successCount++
         } catch (err) {
           logger.error(`Failed to upload item ${item.title}:`, err)
-          newErrors.push(`${item.title}: ${err instanceof Error ? err.message : 'Upload failed'}`)
+          // Closed until the storefront's moderators are elected, or (before
+          // storefront v11, which keeps no ban or suspension list) the seller
+          // banned: every later listing would be refused the same way, and each
+          // refusal is paid, so the upload stops at the first.
+          const refusal = moderationClosedCopy(err, 'storefront')
+            ?? (!storefrontListingsCarryModLane() && isBarredFromContractError(err) ? 'Moderators have barred your account from Yappr stores.' : null)
+          // A listing too large to save says why, in words for the seller.
+          const reason = refusal ?? (err instanceof ListLimitError ? err.message : 'It could not be saved. Please try again.')
+          newErrors.push(`${item.title}: ${reason}`)
+          if (refusal) break
         }
 
-        setUploadProgress(Math.round(((i + 1) / items.length) * 100))
+        setUploadProgress(Math.round(((i + 1) / readyItems.length) * 100))
         setUploadedCount(successCount)
       }
 
@@ -136,10 +193,10 @@ export function InventoryUploadModal({
     } finally {
       isUploadingRef.current = false
     }
-  }, [items, ownerId, storeId, onComplete])
+  }, [readyItems, ownerId, storeId, onComplete])
 
   const handleDownloadTemplate = useCallback(() => {
-    const csv = generateCSVTemplate()
+    const csv = inventoryCsvTemplate()
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
@@ -151,27 +208,38 @@ export function InventoryUploadModal({
     URL.revokeObjectURL(url)
   }, [])
 
-  const handleBackdropClick = useCallback(() => {
-    if (step === 'uploading') return
+  const handleDismiss = useCallback(() => {
+    if (isUploadingRef.current) return
     handleClose()
-  }, [step, handleClose])
+  }, [handleClose])
 
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div
-        className={`absolute inset-0 bg-black/50 ${step === 'uploading' ? 'cursor-not-allowed' : ''}`}
-        onClick={handleBackdropClick}
-      />
+    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && handleDismiss()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
+        <Dialog.Content
+          asChild
+          aria-busy={step === 'uploading'}
+          onOpenAutoFocus={() => {
+            openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            openerRef.current?.focus()
+          }}
+        >
       <motion.div
         initial={{ opacity: 0, scale: 0.95 }}
         animate={{ opacity: 1, scale: 1 }}
-        className="relative w-full max-w-2xl bg-white dark:bg-gray-900 rounded-xl shadow-xl max-h-[90vh] overflow-hidden flex flex-col"
+        className="relative w-full max-w-2xl bg-white dark:bg-gray-900 rounded-xl shadow-xl max-h-[90vh] overflow-hidden flex flex-col pointer-events-auto"
       >
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-800">
-          <h2 className="text-lg font-bold">Upload Inventory</h2>
+          <Dialog.Title className="text-lg font-bold">Upload Inventory</Dialog.Title>
+          <Dialog.Description className="sr-only">Choose a CSV file, review its products, and upload them to your inventory.</Dialog.Description>
           <button
             onClick={step === 'uploading' ? undefined : handleClose}
             disabled={step === 'uploading'}
@@ -192,15 +260,17 @@ export function InventoryUploadModal({
           {step === 'select' && (
             <div className="space-y-6">
               {/* File Upload Area */}
-              <div
+              <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="border-2 border-dashed border-gray-300 dark:border-gray-700 rounded-xl p-8 text-center cursor-pointer hover:border-yappr-500 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
+                className="w-full border-2 border-dashed border-gray-300 dark:border-gray-700 rounded-xl p-8 text-center cursor-pointer hover:border-yappr-500 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yappr-500"
               >
                 <ArrowUpTrayIcon className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                <p className="text-lg font-medium mb-2">Click to select a CSV file</p>
-                <p className="text-sm text-gray-500">
+                <span className="block text-lg font-medium mb-2">Click to select a CSV file</span>
+                <span className="block text-sm text-gray-500">
                   Supported format: .csv
-                </p>
+                </span>
+              </button>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -208,7 +278,6 @@ export function InventoryUploadModal({
                   onChange={handleFileSelect}
                   className="hidden"
                 />
-              </div>
 
               {/* Template Download */}
               <div className="bg-gray-50 dark:bg-gray-800 rounded-lg p-4">
@@ -233,11 +302,12 @@ export function InventoryUploadModal({
                 <p>Your CSV should include these columns:</p>
                 <ul className="list-disc list-inside space-y-1 pl-2">
                   <li><strong>Item Name</strong> (required) - Product title</li>
-                  <li><strong>Price</strong> (required) - Price in dollars (e.g., 9.99)</li>
-                  <li><strong>Group</strong> - Group ID to link variants together</li>
-                  <li><strong>Variant / Sub Variant</strong> - Variant options (e.g., Color, Size)</li>
-                  <li><strong>Quantity</strong> - Stock count or formula (e.g., &quot;(SKU-NAME)*5&quot;)</li>
-                  <li><strong>SKU, Category, Tags, Images</strong> - Optional fields</li>
+                  <li><strong>Price</strong> (required) - Price in the row’s Currency, or {currency} when blank (e.g., 9.99)</li>
+                  <li><strong>Group</strong> - Rows with the same group become one product, one row per combination of options</li>
+                  <li><strong>Option1 Name / Option1 Value</strong> (up to Option5) - Option types and their options (e.g., Color: Red, Size: Large). A Variant column works too, such as &quot;Color: Red · Size: Large&quot;</li>
+                  <li><strong>Quantity</strong> - Stock count or formula (e.g., &quot;(SKU-NAME)*5&quot;). Leave it empty on every row to not track stock</li>
+                  <li><strong>SKU</strong> - SKU for this combination; <strong>Item SKU</strong> identifies the whole product</li>
+                  <li><strong>Currency, Category, Tags, Weight, Image1, Image URL</strong> - Optional fields</li>
                 </ul>
               </div>
             </div>
@@ -251,7 +321,7 @@ export function InventoryUploadModal({
                 <div className="flex-1 min-w-0">
                   <p className="font-medium truncate">{fileName}</p>
                   <p className="text-sm text-gray-500">
-                    {items.length} item{items.length !== 1 ? 's' : ''} found
+                    {plural(items.length, 'product')} found
                   </p>
                 </div>
                 <Button
@@ -275,7 +345,7 @@ export function InventoryUploadModal({
                   <ul className="text-sm text-red-700 dark:text-red-300 space-y-1">
                     {errors.slice(0, 5).map((error, i) => (
                       <li key={i}>
-                        Row {error.row}: {error.message}
+                        {error.row > 0 ? `Row ${error.row}: ` : ''}{error.message}
                       </li>
                     ))}
                     {errors.length > 5 && (
@@ -297,7 +367,7 @@ export function InventoryUploadModal({
                   <ul className="text-sm text-yellow-700 dark:text-yellow-300 space-y-1">
                     {warnings.slice(0, 3).map((warning, i) => (
                       <li key={i}>
-                        Row {warning.row}: {warning.message}
+                        {warning.row > 0 ? `Row ${warning.row}: ` : ''}{warning.message}
                       </li>
                     ))}
                     {warnings.length > 3 && (
@@ -310,54 +380,49 @@ export function InventoryUploadModal({
               {/* Items Preview */}
               {items.length > 0 && (
                 <div>
-                  <h3 className="font-medium mb-3">Items to Upload</h3>
+                  <h3 className="font-medium mb-3">Products to Upload</h3>
+                  {blockedCount > 0 && (
+                    <p className="text-sm text-red-700 dark:text-red-300 mb-2">
+                      {blockedCount === 1 ? '1 product has a problem and will be skipped.' : `${blockedCount} products have problems and will be skipped.`}
+                      {' '}Fix the file and upload it again to add {blockedCount === 1 ? 'it' : 'them'}.
+                    </p>
+                  )}
                   <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
-                    <div className="max-h-64 overflow-y-auto">
+                    <div className="max-h-80 overflow-y-auto">
                       <table className="w-full text-sm">
                         <thead className="bg-gray-50 dark:bg-gray-800 sticky top-0">
                           <tr>
-                            <th className="text-left px-3 py-2 font-medium">Item</th>
-                            <th className="text-left px-3 py-2 font-medium">Variants</th>
+                            <th className="text-left px-3 py-2 font-medium">Product</th>
                             <th className="text-right px-3 py-2 font-medium">Price</th>
                             <th className="text-right px-3 py-2 font-medium">Stock</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                           {items.map((item, i) => (
-                            <tr key={i} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
+                            <tr key={i} className="align-top hover:bg-gray-50 dark:hover:bg-gray-800/50">
                               <td className="px-3 py-2">
-                                <div className="font-medium truncate max-w-[200px]">{item.title}</div>
+                                <div className="font-medium truncate max-w-[280px]">{item.title}</div>
                                 {item.category && (
                                   <div className="text-xs text-gray-500">{item.category}</div>
                                 )}
-                              </td>
-                              <td className="px-3 py-2 text-gray-500">
-                                {item.variants ? (
-                                  <span>{item.variants.combinations.length} variants</span>
-                                ) : (
-                                  <span>-</span>
+                                {item.variants && (
+                                  <div className="text-xs text-gray-600 dark:text-gray-400">{optionTypesSummary(item.variants)}</div>
                                 )}
+                                {item.errors.map((message, j) => (
+                                  <div key={`error-${j}`} className="flex items-start gap-1 mt-1 text-xs text-red-700 dark:text-red-300">
+                                    <ExclamationCircleIcon className="h-4 w-4 flex-shrink-0" />
+                                    <span>{messageFor(item, message)}</span>
+                                  </div>
+                                ))}
+                                {item.warnings.map((message, j) => (
+                                  <div key={`warning-${j}`} className="flex items-start gap-1 mt-1 text-xs text-yellow-700 dark:text-yellow-300">
+                                    <ExclamationTriangleIcon className="h-4 w-4 flex-shrink-0" />
+                                    <span>{messageFor(item, message)}</span>
+                                  </div>
+                                ))}
                               </td>
-                              <td className="px-3 py-2 text-right">
-                                {item.variants ? (
-                                  <span>
-                                    {formatPrice(Math.min(...item.variants.combinations.map(c => c.price)), currency)}
-                                    {' - '}
-                                    {formatPrice(Math.max(...item.variants.combinations.map(c => c.price)), currency)}
-                                  </span>
-                                ) : (
-                                  formatPrice(item.basePrice, currency)
-                                )}
-                              </td>
-                              <td className="px-3 py-2 text-right">
-                                {item.variants ? (
-                                  <span>
-                                    {item.variants.combinations.reduce((sum, c) => sum + (c.stock ?? 0), 0)}
-                                  </span>
-                                ) : (
-                                  item.stockQuantity ?? '-'
-                                )}
-                              </td>
+                              <td className="px-3 py-2 text-right whitespace-nowrap">{previewPrice(item)}</td>
+                              <td className="px-3 py-2 text-right whitespace-nowrap">{previewStock(item)}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -399,9 +464,9 @@ export function InventoryUploadModal({
                   <span className="text-2xl font-bold">{uploadProgress}%</span>
                 </div>
               </div>
-              <p className="text-lg font-medium mb-2">Uploading Items...</p>
+              <p className="text-lg font-medium mb-2">Uploading Products...</p>
               <p className="text-gray-500">
-                {uploadedCount} of {items.length} items uploaded
+                {uploadedCount} of {plural(readyItems.length, 'product')} uploaded
               </p>
             </div>
           )}
@@ -411,13 +476,13 @@ export function InventoryUploadModal({
               <CheckCircleIcon className="h-16 w-16 text-green-500 mx-auto mb-4" />
               <h3 className="text-xl font-bold mb-2">Upload Complete</h3>
               <p className="text-gray-500 mb-4">
-                Successfully uploaded {uploadedCount} of {items.length} items
+                Uploaded {uploadedCount} of {plural(readyItems.length, 'product')}
               </p>
 
               {uploadErrors.length > 0 && (
                 <div className="p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-left mb-4">
                   <p className="font-medium text-red-800 dark:text-red-200 mb-2">
-                    {uploadErrors.length} item{uploadErrors.length !== 1 ? 's' : ''} failed to upload:
+                    {uploadErrors.length === 1 ? '1 product was' : `${uploadErrors.length} products were`} not uploaded:
                   </p>
                   <ul className="text-sm text-red-700 dark:text-red-300 space-y-1">
                     {uploadErrors.slice(0, 5).map((error, i) => (
@@ -432,6 +497,15 @@ export function InventoryUploadModal({
             </div>
           )}
         </div>
+
+        {step === 'preview' && !listingsOpen && <ModerationClosedNotice product="storefront" className="mx-4 mb-2" />}
+
+        {/* v6 charges an action fee on every new listing. */}
+        {step === 'preview' && readyItems.length > 0 && listingFeeCredits !== null && (
+          <p className="px-4 pb-2 text-xs text-gray-500">
+            {readyItems.length} new listing{readyItems.length !== 1 ? 's' : ''} cost about {formatCreditsAsDash(listingFeeCredits * BigInt(readyItems.length))} DASH.
+          </p>
+        )}
 
         {/* Footer */}
         <div className="flex gap-3 p-4 border-t border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
@@ -457,9 +531,9 @@ export function InventoryUploadModal({
               <Button
                 className="flex-1"
                 onClick={handleUpload}
-                disabled={items.length === 0 || errors.length > 0}
+                disabled={readyItems.length === 0 || errors.length > 0 || !listingsOpen}
               >
-                Upload {items.length} Item{items.length !== 1 ? 's' : ''}
+                Upload {plural(readyItems.length, 'Product')}
               </Button>
             </>
           )}
@@ -484,6 +558,9 @@ export function InventoryUploadModal({
           )}
         </div>
       </motion.div>
-    </div>
+        </Dialog.Content>
+        </div>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }

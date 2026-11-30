@@ -32,6 +32,8 @@ yarn-error.log*
 
 # local env files
 .env*.local
+# scratch space for local scripts and logs (never committed)
+.local/
 .env
 .env.contract
 
@@ -71,6 +73,10 @@ tmp/
 # Test identity files (contain private keys)
 testing-identity-*.json
 
+# One-shot asset-lock private keys recorded by scripts/provision-test-identity.mjs
+.devnet-locks.local
+.devnet-lock-*.key
+
 # Rust build artifacts
 target/
 Cargo.lock
@@ -80,4 +86,22 @@ lib/wasm-sdk/
 
 # Keep only the necessary WASM files in dash-wasm
 # (the actual SDK files we need are in lib/dash-wasm/)
-.gitignore worktrees
+worktrees/
+
+# devnet seeding ledgers (private keys + checkpoints) — never commit
+.seed-treasury.local.key
+.seed-identities.local*
+.seed-progress.local*
+.seed-report.local*
+.seed-faucet.local*
+.seed-storefront.local*
+.seed-tips.local*
+.seed-pollr.local*
+.seed-blog.local*
+.seed-dm.local*
+
+# battery test contracts recorded per network (ids + schema sha256)
+.test-contracts.local*
+
+# generated seed corpora + claude-authored text banks (150 MB at 1M ops) — never commit
+.seed-corpus.local*

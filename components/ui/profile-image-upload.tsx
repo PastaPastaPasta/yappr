@@ -1,12 +1,13 @@
 'use client'
 
+import { LimitedInput } from '@/components/ui/limited-text'
+import type { TextLimits } from '@/lib/text-limits'
+
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { useImageUpload } from '@/hooks/use-image-upload'
 import { useFileDrop } from '@/hooks/use-file-drop'
-import { isIpfsProtocol } from '@/lib/utils/ipfs-gateway'
 import { validateHttpUrl } from '@/lib/utils'
 import { IpfsImage } from './ipfs-image'
-import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
 import { PhotoIcon, XMarkIcon, LinkIcon } from '@heroicons/react/24/outline'
 import { Loader2 } from 'lucide-react'
@@ -26,7 +27,14 @@ export interface ProfileImageUploadProps {
   label?: string
   /** Placeholder text when no image */
   placeholder?: string
+  /** Limits of the field that stores this image address. */
+  urlLimits?: TextLimits
+  /** Sizes the image area alone (e.g. a small logo), leaving the paste-URL row the full width. */
+  previewClassName?: string
 }
+
+/** Shown when an upload finds no storage provider; "Paste image URL" names the link below the uploader. */
+const NO_STORAGE_MESSAGE = 'To upload images, connect storage in Settings → Storage, or use Paste image URL.'
 
 /**
  * Profile image upload component for avatars and banners.
@@ -40,8 +48,9 @@ export function ProfileImageUpload({
   maxSizeMB = 5,
   label = 'Upload Image',
   placeholder = 'Click or drag to upload',
+  urlLimits = { maxLength: 512, maxBytes: 512 },
+  previewClassName = '',
 }: ProfileImageUploadProps) {
-  const router = useRouter()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const { upload, isUploading, progress, error, isProviderConnected, checkProvider, clearError } = useImageUpload()
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
@@ -58,7 +67,7 @@ export function ProfileImageUpload({
   }, [checkProvider])
 
   useEffect(() => {
-    setImageLoading(Boolean(currentUrl && isIpfsProtocol(currentUrl)))
+    setImageLoading(Boolean(currentUrl))
   }, [currentUrl])
 
   const processFile = useCallback(async (file: File) => {
@@ -90,7 +99,7 @@ export function ProfileImageUpload({
       setPreviewUrl(null)
       const msg = err instanceof Error ? err.message : 'Image upload failed'
       if (msg.toLowerCase().includes('provider')) {
-        toast.error('No storage provider connected. Set one up in Settings to upload images.')
+        toast.error(NO_STORAGE_MESSAGE)
       } else {
         toast.error(msg)
       }
@@ -123,14 +132,14 @@ export function ProfileImageUpload({
   const handleClick = useCallback(() => {
     if (isUploading) return
     if (!isProviderConnected) {
-      toast.error('No storage provider connected. Set one up in Settings to upload images.', {
+      // Say where to set it up, but stay here: leaving would throw away the rest of the form.
+      toast.error(NO_STORAGE_MESSAGE, {
         duration: 5000,
       })
-      router.push('/settings')
       return
     }
     fileInputRef.current?.click()
-  }, [isUploading, isProviderConnected, router])
+  }, [isUploading, isProviderConnected])
 
   const handleUrlSubmit = useCallback(() => {
     const validated = validateHttpUrl(urlInput)
@@ -154,34 +163,34 @@ export function ProfileImageUpload({
 
   function renderImage(): React.ReactNode {
     if (previewUrl) {
-      // eslint-disable-next-line @next/next/no-img-element
       return <img src={previewUrl} alt="Preview" className={imageClass} />
     }
 
     if (!currentUrl) return null
 
-    if (isIpfsProtocol(currentUrl)) {
-      return (
-        <>
-          {imageLoading && (
+    // IPFS through the gateways, any other https image through the image proxy.
+    return (
+      <>
+        {imageLoading && (
+          <div className="absolute inset-0 flex items-center justify-center bg-gray-100 dark:bg-gray-800">
+            <Loader2 className="h-6 w-6 text-gray-400 animate-spin" />
+          </div>
+        )}
+        <IpfsImage
+          src={currentUrl}
+          size={aspectRatio === 'square' ? 'avatar' : 'full'}
+          alt="Preview"
+          className={imageClass}
+          onLoad={() => setImageLoading(false)}
+          onError={() => setImageLoading(false)}
+          fallback={
             <div className="absolute inset-0 flex items-center justify-center bg-gray-100 dark:bg-gray-800">
-              <Loader2 className="h-6 w-6 text-gray-400 animate-spin" />
+              <PhotoIcon className="h-8 w-8 text-gray-400" />
             </div>
-          )}
-          <IpfsImage
-            src={currentUrl}
-            alt="Preview"
-            className={imageClass}
-            onLoad={() => setImageLoading(false)}
-            onError={() => setImageLoading(false)}
-          />
-        </>
-      )
-    }
-
-    // Regular http(s) URL
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img src={currentUrl} alt="Preview" className={imageClass} />
+          }
+        />
+      </>
+    )
   }
 
   return (
@@ -201,66 +210,65 @@ export function ProfileImageUpload({
         disabled={isUploading}
       />
 
-      <div
-        role="button"
-        tabIndex={isUploading ? -1 : 0}
-        aria-disabled={isUploading}
-        onClick={handleClick}
-        onKeyDown={(e) => {
-          if ((e.key === 'Enter' || e.key === ' ') && !isUploading) {
-            e.preventDefault()
-            handleClick()
-          }
-        }}
-        {...dropZoneProps}
-        className={`relative ${aspectClass} bg-gray-50 dark:bg-gray-900/60 border border-dashed transition-colors overflow-hidden ${
-          isDragging
-            ? 'border-yappr-500 bg-yappr-500/10 dark:bg-yappr-500/10'
-            : 'border-gray-200 dark:border-gray-800 hover:border-yappr-500/60 dark:hover:border-yappr-500/40'
-        } focus:outline-none focus:ring-2 focus:ring-yappr-500 focus:ring-offset-2 ${
-          isUploading ? 'cursor-wait' : 'cursor-pointer'
-        }`}
-      >
-        {/* Current or preview image */}
-        {(previewUrl || currentUrl) && (
-          <>
-            {renderImage()}
-            {!isUploading && onClear && !imageLoading && (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleClear()
-                }}
-                className="absolute top-2 right-2 p-1.5 bg-black/50 hover:bg-black/70 rounded-full transition-colors"
-                title="Remove image"
-              >
-                <XMarkIcon className="h-4 w-4 text-white" />
-              </button>
-            )}
-          </>
-        )}
+      <div className={`relative ${previewClassName}`}>
+        <div
+          role="button"
+          tabIndex={isUploading ? -1 : 0}
+          aria-disabled={isUploading}
+          onClick={handleClick}
+          onKeyDown={(e) => {
+            if ((e.key === 'Enter' || e.key === ' ') && !isUploading) {
+              e.preventDefault()
+              handleClick()
+            }
+          }}
+          {...dropZoneProps}
+          className={`relative ${aspectClass} bg-gray-50 dark:bg-gray-900/60 border border-dashed transition-colors overflow-hidden ${
+            isDragging
+              ? 'border-yappr-500 bg-yappr-500/10 dark:bg-yappr-500/10'
+              : 'border-gray-200 dark:border-gray-800 hover:border-yappr-500/60 dark:hover:border-yappr-500/40'
+          } focus:outline-none focus:ring-2 focus:ring-yappr-500 focus:ring-offset-2 ${
+            isUploading ? 'cursor-wait' : 'cursor-pointer'
+          }`}
+        >
+          {/* Current or preview image */}
+          {(previewUrl || currentUrl) && renderImage()}
 
-        {/* Upload progress overlay */}
-        {isUploading && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/30">
-            <Loader2 className="h-8 w-8 text-white animate-spin mb-2" />
-            <span className="text-white text-sm font-medium">{progress}%</span>
-          </div>
-        )}
+          {/* Upload progress overlay */}
+          {isUploading && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/30">
+              <Loader2 className="h-8 w-8 text-white animate-spin mb-2" />
+              <span className="text-white text-sm font-medium">{progress}%</span>
+            </div>
+          )}
 
-        {/* Empty state */}
-        {!previewUrl && !currentUrl && !isUploading && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <PhotoIcon className={`h-10 w-10 mb-2 ${isDragging ? 'text-yappr-500' : 'text-gray-400'}`} />
-            <span className={`text-sm ${isDragging ? 'text-yappr-500' : 'text-gray-500 dark:text-gray-400'}`}>
-              {isDragging ? 'Drop image here' : isProviderConnected ? placeholder : 'Paste a URL below'}
-            </span>
-            {isProviderConnected && (
-              <span className="text-xs text-gray-400 mt-1">
-                Max {maxSizeMB}MB
+          {/* Empty state */}
+          {!previewUrl && !currentUrl && !isUploading && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center px-2 text-center">
+              <PhotoIcon className={`h-10 w-10 mb-2 ${isDragging ? 'text-yappr-500' : 'text-gray-400'}`} />
+              <span className={`text-sm ${isDragging ? 'text-yappr-500' : 'text-gray-500 dark:text-gray-400'}`}>
+                {isDragging ? 'Drop image here' : placeholder}
               </span>
-            )}
-          </div>
+              {isProviderConnected && (
+                <span className="text-xs text-gray-400 mt-1">
+                  Max {maxSizeMB}MB
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Keep removal outside the clipped image and its upload target. */}
+        {(previewUrl || currentUrl) && !isUploading && onClear && !imageLoading && (
+          <button
+            type="button"
+            onClick={handleClear}
+            className="absolute top-2 right-2 p-1.5 bg-black/50 hover:bg-black/70 rounded-full transition-colors"
+            title="Remove image"
+            aria-label="Remove image"
+          >
+            <XMarkIcon className="h-4 w-4 text-white" />
+          </button>
         )}
       </div>
 
@@ -268,7 +276,7 @@ export function ProfileImageUpload({
       {!currentUrl && !previewUrl && (
         showUrlInput ? (
           <div className="flex gap-1.5">
-            <input
+            <LimitedInput limits={urlLimits}
               type="url"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}

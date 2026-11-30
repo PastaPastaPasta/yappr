@@ -1,15 +1,20 @@
 name: CI
 
 on:
+  # Staging pushes run CI too: two PRs that each pass on their own can break
+  # staging once both merge (#1003 made a field required that #1005's fixture
+  # left out), and only a run on the merged tip catches that.
   push:
-    branches: [master]
+    branches: [master, staging]
   # No base-branch filter: every PR gets lint/typecheck/build regardless of its
   # target (previously PRs into staging or feature branches ran no CI at all).
   pull_request:
 
+# Pushes keep one run per commit, so a failing run names the merge that broke
+# the branch; superseded PR runs are cancelled.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -22,7 +27,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -41,7 +46,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -49,6 +54,106 @@ jobs:
 
       - name: Run TypeScript compiler
         run: npx tsc --noEmit
+
+      # The root tsconfig excludes e2e/, so the browser component fixtures and
+      # the QA specs are checked against the app's types here.
+      - name: Type check component fixtures
+        run: |
+          npx tsc --noEmit -p e2e/components/tsconfig.json
+          npx tsc --noEmit -p e2e/components-qa-round1/tsconfig.json
+          npx tsc --noEmit -p e2e/components-staging/tsconfig.json
+          npx tsc --noEmit -p e2e/qa/tsconfig.json
+
+  unit:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Vitest
+        run: npm run test
+
+      # Offline: the App Connect set's file pins, the anchor's shape, the group id
+      # derivation and the publisher's refusal decisions (docs/APP_CONNECT_CONTRACTS.md).
+      - name: App Connect self-test
+        run: node scripts/verify-appconnect.mjs --self-test
+
+  browser-components:
+    name: Browser Component Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      # Isolated component fixtures simulate service failures; no live network
+      # credentials or Platform writes are involved in these browser checks.
+      - name: Run browser component regressions
+        run: |
+          npm run test:components
+          npm run test:release-qa
+
+  dead-code:
+    name: Dead Code (knip)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Everything knip reports fails the job: unused files, dependencies,
+      # exports, types and class members. Exports that are only used inside
+      # their own file are exempt (knip.json: ignoreExportsUsedInFile).
+      - name: Run knip
+        run: npx knip
+
+  # Blocks on any high or critical advisory in shipped (production)
+  # dependencies. Dev-only tooling is omitted because it never reaches the
+  # static export.
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
 
   build:
     name: Build
@@ -60,7 +165,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -69,14 +174,47 @@ jobs:
       - name: Build application
         run: npm run build
 
+      # Cloudflare Pages rejects any file over 25 MiB, which only surfaced on its
+      # own preview check. Fail here, with the largest files listed, instead.
+      - name: Check export file sizes
+        run: node scripts/check-export-sizes.mjs
+
+      - name: Build /staging (same release set, D20)
+        run: |
+          rm -rf .next out
+          npm run build:staging
+          node scripts/check-export-sizes.mjs
+
+      # The deploy builds /staging-old with continue-on-error; catch a broken
+      # rehearsal build (env, snapshot or substitution) here instead.
+      - name: Build /staging-old (D36 rehearsal set)
+        run: |
+          rm -rf .next out
+          npm run build:staging-old
+          node scripts/check-export-sizes.mjs
+
+      # The same for /beta, the rehearsal group's v18 members.
+      - name: Build /beta (rehearsal v18 set)
+        run: |
+          rm -rf .next out
+          npm run build:beta
+          node scripts/check-export-sizes.mjs
+
   e2e:
     name: End-to-End
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Only for master-bound changes: the suite runs against the test contracts
-    # registered from master's schemas (.env.testing), so a PR into staging or
-    # another branch could pair diverged app code with mismatched contracts.
-    if: github.event_name != 'pull_request' || github.base_ref == 'master'
+    # Only for master and master-bound changes: the suite runs against the test
+    # contracts registered from master's schemas (.env.testing), so a staging
+    # push or a PR into staging or another branch could pair diverged app code
+    # with mismatched contracts.
+    if: >-
+      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master')
+          || (github.event_name == 'pull_request' && github.base_ref == 'master') }}
+    # The scripts/ tooling has no default network (scripts/sdk-env.mjs): this
+    # job runs against the /testing contracts on testnet (.env.testing).
+    env:
+      NETWORK: testnet
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -84,7 +222,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies

@@ -1,112 +1,62 @@
 'use client'
 
-import Image from 'next/image'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { motion } from 'framer-motion'
+import { useRouter } from 'next/navigation'
 import { ArrowRightIcon } from '@heroicons/react/24/outline'
-import { Sidebar } from '@/components/layout/sidebar'
+import { PoweredByDash, Wordmark } from '@/components/brand/brand'
+import { PageShell } from '@/components/layout/page-shell'
+import { LegalLinks } from '@/components/layout/legal-links'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/contexts/auth-context'
 import { useHomepageData } from '@/hooks/use-homepage-data'
-import { PlatformStats, FeaturedPosts, TopUsersSection } from '@/components/home'
+import { PlatformStats, FeaturedPosts, TopCreators } from '@/components/home'
 import { useLoginModal } from '@/hooks/use-login-modal'
 
-export function WelcomePageContent() {
+interface WelcomePageContentProps {
+  /** Send a logged-in viewer to their feed instead of showing the landing page. */
+  redirectAuthenticated?: boolean
+}
+
+/**
+ * The landing page: hero, a row of platform counts, top creators and popular
+ * posts, all in the centre column; the right rail is the app's usual search
+ * and trending. Everything on it reads without an account. Rendered at `/`
+ * (bouncing logged-in viewers to `/feed`) and at `/welcome` (never bouncing,
+ * so the sidebar logo can always reach it).
+ */
+export function WelcomePageContent({ redirectAuthenticated = false }: WelcomePageContentProps) {
+  const router = useRouter()
   const { user } = useAuth()
   const openLoginModal = useLoginModal((s) => s.open)
-  const { platformStats, featuredPosts, topUsers, refresh } = useHomepageData()
+  const { platformStats, featuredPosts, topUsers, refresh } = useHomepageData({ skipSignedIn: redirectAuthenticated })
+
+  // Auth state comes from local storage, so the first client render can
+  // differ from the static HTML; hold the sign-in button's place until hydrated.
+  const [isHydrated, setIsHydrated] = useState(false)
+  useEffect(() => setIsHydrated(true), [])
+
+  useEffect(() => {
+    if (redirectAuthenticated && user) router.replace('/feed')
+  }, [redirectAuthenticated, user, router])
 
   return (
-    <div className="min-h-[calc(100vh-40px)] flex">
-      <Sidebar />
+    <PageShell reserveElectionBannerSlot>
+      <section className="px-4 pb-8 pt-10 text-center md:pb-10 md:pt-14">
+        <h1 className="mb-4 text-3xl font-bold md:text-5xl">
+          Welcome to <Wordmark />
+        </h1>
+        <div className="mb-4 flex justify-center">
+          <PoweredByDash />
+        </div>
+        <p className="mx-auto mb-6 max-w-xl px-2 text-base text-gray-600 dark:text-gray-400 md:mb-8 md:text-xl">
+          Social media you own. Your name and your posts belong to you.
+        </p>
 
-      <main className="flex-1 md:max-w-[1200px] mx-auto px-4 md:px-8 overflow-x-hidden">
-        {/* Hero Section */}
-        <section className="py-8 md:py-16 text-center">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-          >
-            <h1 className="text-3xl md:text-5xl font-bold mb-4">
-              Welcome to <span className="text-gradient">Yappr</span>
-            </h1>
-            <div className="flex justify-center mb-4">
-              <Image
-                src="/pbde-light.png"
-                alt="Powered by Dash Evolution"
-                width={240}
-                height={80}
-                className="dark:hidden"
-              />
-              <Image
-                src="/pbde-dark.png"
-                alt="Powered by Dash Evolution"
-                width={240}
-                height={80}
-                className="hidden dark:block"
-              />
-            </div>
-            <p className="text-base md:text-xl text-gray-600 dark:text-gray-400 mb-6 md:mb-8 max-w-2xl mx-auto px-2">
-              The decentralized social platform where you own your data, your identity, and your voice.
-              Built on Dash Platform.
-            </p>
-
-            <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center px-4 sm:px-0">
-              {user ? (
-                <Button size="lg" className="shadow-yappr-lg" asChild>
-                  <Link href="/feed">
-                    Go to Feed
-                    <ArrowRightIcon className="ml-2 h-5 w-5" />
-                  </Link>
-                </Button>
-              ) : (
-                <Button size="lg" className="shadow-yappr-lg" onClick={openLoginModal}>
-                  Get Started
-                  <ArrowRightIcon className="ml-2 h-5 w-5" />
-                </Button>
-              )}
-              <Button size="lg" variant="outline" asChild>
-                <Link href="/feed">
-                  Explore Public Posts
-                </Link>
-              </Button>
-            </div>
-          </motion.div>
-        </section>
-
-        {/* Platform Stats Section */}
-        <PlatformStats
-          totalPosts={platformStats.totalPosts}
-          totalUsers={platformStats.totalUsers}
-          loading={platformStats.loading}
-          error={platformStats.error}
-          onRetry={refresh}
-        />
-
-        {/* Top Contributors Section */}
-        <TopUsersSection
-          users={topUsers.users}
-          loading={topUsers.loading}
-          error={topUsers.error}
-          onRetry={refresh}
-        />
-
-        {/* Featured Posts Section */}
-        <FeaturedPosts
-          posts={featuredPosts.posts}
-          loading={featuredPosts.loading}
-          error={featuredPosts.error}
-          onRetry={refresh}
-        />
-
-        {/* CTA Section */}
-        <section className="py-16 text-center border-t border-gray-200 dark:border-gray-800">
-          <h2 className="text-3xl font-bold mb-4">Ready to join the conversation?</h2>
-          <p className="text-lg text-gray-600 dark:text-gray-400 mb-8">
-            Create your decentralized identity and start sharing your thoughts.
-          </p>
-          {user ? (
+        <div className="flex flex-col justify-center gap-3 px-4 sm:flex-row sm:gap-4 sm:px-0">
+          {!isHydrated ? (
+            <div className="h-12 w-full rounded-full bg-gray-200 dark:bg-gray-800 sm:w-40" aria-hidden="true" />
+          ) : user ? (
             <Button size="lg" className="shadow-yappr-lg" asChild>
               <Link href="/feed">
                 Go to Feed
@@ -115,12 +65,42 @@ export function WelcomePageContent() {
             </Button>
           ) : (
             <Button size="lg" className="shadow-yappr-lg" onClick={openLoginModal}>
-              Create Account
+              Get Started
               <ArrowRightIcon className="ml-2 h-5 w-5" />
             </Button>
           )}
-        </section>
-      </main>
-    </div>
+          <Button size="lg" variant="outline" asChild>
+            <Link href="/feed">Browse Posts</Link>
+          </Button>
+        </div>
+      </section>
+
+      <div className="px-4">
+        <PlatformStats
+          totalPosts={platformStats.totalPosts}
+          authorCount={platformStats.authorCount}
+          authorCountCapped={platformStats.authorCountCapped}
+          postsToday={platformStats.postsToday}
+          loading={platformStats.loading}
+          error={platformStats.error}
+        />
+      </div>
+
+      <TopCreators users={topUsers.users} loading={topUsers.loading} error={topUsers.error} />
+
+      <div className="pb-12">
+        <FeaturedPosts
+          posts={featuredPosts.posts}
+          loading={featuredPosts.loading}
+          error={featuredPosts.error}
+          onRetry={refresh}
+        />
+      </div>
+
+      {/* From tablet width up the sidebar carries these links. */}
+      <footer className="px-4 pb-8 md:hidden">
+        <LegalLinks />
+      </footer>
+    </PageShell>
   )
 }

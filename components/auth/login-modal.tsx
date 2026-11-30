@@ -1,601 +1,372 @@
 'use client'
 
-import { logger } from '@/lib/logger';
-import { scopedKey } from '@/lib/storage-scope';
-import { useState, useEffect, useRef } from 'react'
-import { useRouter } from 'next/navigation'
-import { motion, AnimatePresence } from 'framer-motion'
-import { X, Eye, EyeOff, KeyRound, QrCode } from 'lucide-react'
-import { Spinner } from '@/components/ui/spinner'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { useState, useEffect, useCallback, useId, useRef } from 'react'
+import Link from 'next/link'
+import * as Dialog from '@radix-ui/react-dialog'
+import { usePathname, useRouter } from 'next/navigation'
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
+import { X, ArrowLeft, ChevronDown, Wallet, ScrollText, KeyRound } from 'lucide-react'
+import type { AppConnectGrant } from 'platform-auth'
+import type { CarriedPage } from '@/lib/app-connect/login-flow'
+import { Wordmark } from '@/components/brand/brand'
 import { useAuth } from '@/contexts/auth-context'
-import { useSettingsStore } from '@/lib/store'
+import { currentIdentityId } from '@/lib/auth/active-identity'
 import { useLoginModal } from '@/hooks/use-login-modal'
+import { getConfiguredNetwork } from '@/lib/constants'
+import { COMMUNITY_RULES_HREF } from '@/lib/legal'
 import { Button } from '@/components/ui/button'
-import { identityService } from '@/lib/services/identity-service'
-import { dpnsService } from '@/lib/services/dpns-service'
-import { keyValidationService, type KeyValidationResult } from '@/lib/services/key-validation-service'
-import { encryptedKeyService } from '@/lib/services/encrypted-key-service'
-import { authVaultService } from '@/lib/services/auth-vault-service'
-import { isLikelyWif } from '@/lib/crypto/wif'
-import { useKeyBackupModal } from '@/hooks/use-key-backup-modal'
-import { useKeyExchangeModal } from '@/hooks/use-key-exchange-modal'
-import { getPasskeyPrfSupport } from '@/lib/webauthn/passkey-support'
+import { AppConnectLoginPanel } from './app-connect-login-panel'
+import { appConnectPins, isAppConnectBuild } from '@/lib/app-connect/config'
+import { KeyLoginForm } from './key-login-form'
+import { PasskeySignIn } from './passkey-sign-in'
+import { RecoveryPhraseForm } from './recovery-phrase-form'
+import { recoveryPhraseOffered } from '@/lib/auth/recovery-phrase'
 
-// Check if input looks like an Identity ID (base58, ~44 chars)
-function isLikelyIdentityId(input: string): boolean {
-  return /^[1-9A-HJ-NP-Za-km-z]{42,46}$/.test(input)
+/** Where newcomers go: an account starts in the Dash wallet. */
+const DASH_WALLET_DOWNLOAD_URL = 'https://www.dash.org/download/'
+/** Creates a testnet identity and username from the browser; offered on testnet only. */
+const DASH_BRIDGE_URL = 'https://bridge.dashhq.org/'
+
+/** A legal page opened in a new tab, so the sign-in under way is not lost. */
+function ConsentLink({ href, children }: { href: string; children: string }) {
+  return (
+    <Link href={href} target="_blank" rel="noopener noreferrer" className="whitespace-nowrap underline underline-offset-2 hover:text-gray-700 dark:hover:text-gray-200">
+      {children}
+      <span className="sr-only"> (opens in new tab)</span>
+    </Link>
+  )
 }
 
-interface IdentityPublicKey {
-  id: number
-  type: number
-  purpose: number
-  securityLevel: number
-  data: string | Uint8Array
+/** Wallet sign-in is offered only where App Connect is set up on this build. */
+function walletSignInAvailable(): boolean {
+  return isAppConnectBuild() && appConnectPins() !== null
 }
 
-interface ResolvedIdentity {
+/** One collapsible option; its content mounts only while open. */
+function Disclosure({
+  id,
+  open,
+  onToggle,
+  icon,
+  label,
+  centered = false,
+  disabled = false,
+  children,
+}: {
   id: string
-  balance: number
-  publicKeys: IdentityPublicKey[]
-  dpnsUsername?: string
+  open: boolean
+  onToggle: () => void
+  icon?: React.ReactNode
+  label: string
+  centered?: boolean
+  /** Locks the section as it is: it can't be opened or closed. */
+  disabled?: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={onToggle}
+        disabled={disabled}
+        className={`w-full flex items-center ${centered ? 'justify-center gap-1' : 'justify-between'} text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 transition-colors rounded-md py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yappr-500 disabled:opacity-50 disabled:hover:text-gray-600 dark:disabled:hover:text-gray-400`}
+      >
+        <span className="flex items-center gap-2">
+          {icon}
+          {label}
+        </span>
+        <ChevronDown aria-hidden="true" className={`w-4 h-4 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
+      </button>
+      <AnimatePresence initial={false}>
+        {open && <DisclosurePanel id={id}>{children}</DisclosurePanel>}
+      </AnimatePresence>
+    </div>
+  )
 }
 
-type CredentialType = 'key' | 'password' | null
+/**
+ * A disclosure's content. It clips only while it opens or closes: once open,
+ * focus rings and button shadows reach past its edges and must show.
+ */
+function DisclosurePanel({ id, children }: { id: string; children: React.ReactNode }) {
+  const reduceMotion = useReducedMotion()
+  const [moving, setMoving] = useState(true)
+  return (
+    <motion.div
+      id={id}
+      variants={{
+        closed: reduceMotion ? { opacity: 0 } : { opacity: 0, height: 0 },
+        open: { opacity: 1, height: 'auto' },
+      }}
+      initial="closed"
+      animate="open"
+      exit="closed"
+      transition={{ duration: 0.2 }}
+      onAnimationStart={() => setMoving(true)}
+      onAnimationComplete={(definition) => setMoving(definition !== 'open')}
+      className={moving ? 'overflow-hidden' : undefined}
+    >
+      <div className="pt-4">{children}</div>
+    </motion.div>
+  )
+}
 
+type AdvancedSection = 'phrase' | 'key'
+
+/**
+ * Global sign-in dialog.
+ *
+ * App Connect builds: the Dash wallet is the main way in, a passkey added on
+ * an earlier sign-in comes second, and the recovery phrase and private key
+ * sit under "Other ways to sign in". The wallet request is only made once the wallet
+ * option is chosen.
+ *
+ * Other builds: a passkey where one exists, then private-key sign-in.
+ */
 export function LoginModal() {
   const router = useRouter()
+  const pathname = usePathname()
   const { isOpen, close } = useLoginModal()
-  const potatoMode = useSettingsStore((s) => s.potatoMode)
+  const { loginWithAppConnect } = useAuth()
+  const reduceMotion = useReducedMotion()
+  const sectionId = useId()
+  const opener = useRef<HTMLElement | null>(null)
+  const content = useRef<HTMLDivElement>(null)
 
-  // Identity lookup states
-  const [identityInput, setIdentityInput] = useState('')
-  const [isLookingUp, setIsLookingUp] = useState(false)
-  const [lookupError, setLookupError] = useState<string | null>(null)
-  const [resolvedIdentity, setResolvedIdentity] = useState<ResolvedIdentity | null>(null)
-
-  // Unified credential field (password OR private key)
-  const [credential, setCredential] = useState('')
-  const [showCredential, setShowCredential] = useState(false)
-  const [detectedCredentialType, setDetectedCredentialType] = useState<CredentialType>(null)
-  const [hasOnchainBackup, setHasOnchainBackup] = useState<boolean | null>(null)
-  const [hasPasskeyAccess, setHasPasskeyAccess] = useState(false)
-  const [passkeySupportMessage, setPasskeySupportMessage] = useState<string | null>(null)
-
-  // Key validation states
-  const [keyValidationStatus, setKeyValidationStatus] = useState<'idle' | 'validating' | 'valid' | 'invalid'>('idle')
-  const [keyValidationResult, setKeyValidationResult] = useState<KeyValidationResult | null>(null)
-
-  // Form states
-  const [isLoading, setIsLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [isShaking, setIsShaking] = useState(false)
-
-  const shakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const setErrorWithShake = (msg: string | null) => {
-    setError(msg)
-    if (msg) {
-      if (shakeTimerRef.current) clearTimeout(shakeTimerRef.current)
-      setIsShaking(true)
-      shakeTimerRef.current = setTimeout(() => setIsShaking(false), 500)
-    }
-  }
-
-  useEffect(() => {
-    return () => {
-      if (shakeTimerRef.current) clearTimeout(shakeTimerRef.current)
-    }
+  const walletAvailable = walletSignInAvailable()
+  const phraseAvailable = walletAvailable && recoveryPhraseOffered(getConfiguredNetwork())
+  const [showWallet, setShowWallet] = useState(false)
+  /** A passkey whose wallet sign-in ran out shows its own wallet renewal: the main wallet button steps aside. */
+  const [renewing, setRenewing] = useState(false)
+  const walletButton = useRef<HTMLButtonElement>(null)
+  const backButton = useRef<HTMLButtonElement>(null)
+  const switchedView = useRef(false)
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [advanced, setAdvanced] = useState<AdvancedSection | null>(null)
+  /** The recovery phrase or private key form is signing in: the other options wait, so it isn't unmounted mid-flight. */
+  const [signingIn, setSigningIn] = useState(false)
+  const toggleAdvanced = (section: AdvancedSection) => setAdvanced((current) => (current === section ? null : section))
+  /** The recovery phrase sign-in under way: aborted by Close at once, so one waiting for the identity update lock sends nothing. */
+  const phraseAttempt = useRef<AbortController | null>(null)
+  const beginPhraseAttempt = useCallback(() => {
+    phraseAttempt.current?.abort()
+    phraseAttempt.current = new AbortController()
+    return phraseAttempt.current.signal
   }, [])
 
-  const { login, loginWithPassword, loginWithPasskey } = useAuth()
-  const openBackupModal = useKeyBackupModal((state) => state.open)
-  const openKeyExchangeModal = useKeyExchangeModal((state) => state.open)
-
-  // Reset form when modal closes
+  // Reset to the first view whenever the dialog closes.
   useEffect(() => {
-    if (!isOpen) {
-      setIdentityInput('')
-      setCredential('')
-      setShowCredential(false)
-      setIsLookingUp(false)
-      setResolvedIdentity(null)
-      setLookupError(null)
-      setError(null)
-      setKeyValidationStatus('idle')
-      setKeyValidationResult(null)
-      setDetectedCredentialType(null)
-      setHasOnchainBackup(null)
-      setHasPasskeyAccess(false)
-      setPasskeySupportMessage(null)
-    }
+    if (isOpen) return
+    phraseAttempt.current?.abort()
+    setShowWallet(false)
+    setRenewing(false)
+    setShowAdvanced(false)
+    setAdvanced(null)
+    switchedView.current = false
   }, [isOpen])
 
-  // Debounced identity lookup
+  // Switching between the options and the wallet view keeps keyboard focus on the matching control.
   useEffect(() => {
-    if (!identityInput || identityInput.length < 3) {
-      setResolvedIdentity(null)
-      setLookupError(null)
-      setHasOnchainBackup(null)
-      return
-    }
+    if (!switchedView.current) return
+    const target = showWallet ? backButton.current : walletButton.current
+    target?.focus()
+  }, [showWallet])
 
-    const timeoutId = setTimeout(async () => {
-      setIsLookingUp(true)
-      setLookupError(null)
-      setResolvedIdentity(null)
-      setHasOnchainBackup(null)
-      setHasPasskeyAccess(false)
-      setPasskeySupportMessage(null)
-      setKeyValidationStatus('idle')
-      setKeyValidationResult(null)
-
-      try {
-        let identityId = identityInput.trim()
-
-        if (!isLikelyIdentityId(identityId)) {
-          const resolved = await dpnsService.resolveIdentity(identityId)
-          if (!resolved) {
-            setLookupError('Username not found')
-            setIsLookingUp(false)
-            return
-          }
-          identityId = resolved
-        }
-
-        const identity = await identityService.getIdentity(identityId)
-        if (!identity) {
-          setLookupError('Identity not found')
-          setIsLookingUp(false)
-          return
-        }
-
-        let dpnsUsername: string | undefined
-        if (isLikelyIdentityId(identityInput.trim())) {
-          dpnsUsername = await dpnsService.resolveUsername(identityId) || undefined
-        } else {
-          dpnsUsername = identityInput.trim().toLowerCase().replace(/\.dash$/, '') + '.dash'
-        }
-
-        setResolvedIdentity({
-          id: identity.id,
-          balance: identity.balance,
-          publicKeys: identity.publicKeys,
-          dpnsUsername
-        })
-
-        // Check unified auth vault first.
-        try {
-          if (authVaultService.isConfigured()) {
-            const status = await authVaultService.getStatus(identityId)
-            setHasOnchainBackup(status.hasPasswordAccess)
-            setHasPasskeyAccess(status.passkeyCount > 0)
-
-            if (status.passkeyCount > 0) {
-              const support = await getPasskeyPrfSupport()
-              if (!support.likelyPrfCapable && support.blockedReason) {
-                setPasskeySupportMessage(support.blockedReason)
-              } else if (support.platformHint === 'apple') {
-                setPasskeySupportMessage('Platform passkeys are preferred here. External security-key PRF may not work on iPhone or iPad.')
-              } else {
-                setPasskeySupportMessage(null)
-              }
-            }
-
-            if (status.hasPasswordAccess || status.passkeyCount > 0) {
-              return
-            }
-          }
-        } catch (err) {
-          logger.error('Auth vault lookup failed during login identity resolution:', err)
-          if (authVaultService.isConfigured()) {
-            setHasOnchainBackup(false)
-            return
-          }
-        }
-
-        // Check legacy vault contract next.
-        try {
-          const { vaultService } = await import('@/lib/services/vault-service')
-          if (vaultService.isConfigured()) {
-            const hasVaultBackup = await vaultService.hasPasswordBackup(identityId)
-            if (hasVaultBackup) {
-              setHasOnchainBackup(true)
-              return
-            }
-          }
-        } catch {
-          // Vault check failed — continue to legacy fallback
-        }
-        try {
-          if (encryptedKeyService.isConfigured()) {
-            const hasBackup = await encryptedKeyService.hasBackup(identityId)
-            setHasOnchainBackup(hasBackup)
-          } else {
-            setHasOnchainBackup(false)
-          }
-        } catch {
-          setHasOnchainBackup(false)
-        }
-      } catch (err) {
-        logger.error('Identity lookup error:', err)
-        setLookupError('Failed to lookup identity')
-      } finally {
-        setIsLookingUp(false)
-      }
-    }, 500)
-
-    return () => clearTimeout(timeoutId)
-  }, [identityInput])
-
-  // Credential type detection and key validation
-  useEffect(() => {
-    if (!credential) {
-      setKeyValidationStatus('idle')
-      setKeyValidationResult(null)
-      setDetectedCredentialType(null)
-      return
-    }
-
-    const isKey = isLikelyWif(credential)
-    setDetectedCredentialType(isKey ? 'key' : 'password')
-
-    if (!isKey) {
-      setKeyValidationStatus('idle')
-      setKeyValidationResult(null)
-      return
-    }
-
-    if (!resolvedIdentity) {
-      setKeyValidationStatus('idle')
-      setKeyValidationResult(null)
-      return
-    }
-
-    const timeoutId = setTimeout(async () => {
-      setKeyValidationStatus('validating')
-
-      try {
-        const result = await keyValidationService.validatePrivateKey(
-          credential,
-          resolvedIdentity.id,
-          'testnet'
-        )
-        setKeyValidationResult(result)
-        setKeyValidationStatus(result.isValid ? 'valid' : 'invalid')
-      } catch (err) {
-        logger.error('Key validation error:', err)
-        setKeyValidationStatus('invalid')
-        setKeyValidationResult({
-          isValid: false,
-          error: 'Failed to validate key',
-          errorType: 'INVALID_WIF'
-        })
-      }
-    }, 300)
-
-    return () => clearTimeout(timeoutId)
-  }, [credential, resolvedIdentity])
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-
-    // Guard against submit when form is not ready (e.g., Enter key bypass)
-    if (isLoading || !credential || !resolvedIdentity) {
-      return
-    }
-
-    setError(null)
-    setIsLoading(true)
-
-    try {
-      const identityId = resolvedIdentity.id
-
-      if (detectedCredentialType === 'key') {
-        if (keyValidationStatus !== 'valid') {
-          setErrorWithShake('Private key does not match this identity')
-          setIsLoading(false)
-          return
-        }
-
-        await login(identityId, credential)
-
-        if (!sessionStorage.getItem(scopedKey('yappr_backup_prompt_shown'))) {
-          let unifiedStatus = null
-          let authVaultUnavailable = false
-
-          if (authVaultService.isConfigured()) {
-            try {
-              unifiedStatus = await authVaultService.getStatus(identityId)
-            } catch (statusError) {
-              logger.error('Auth vault status lookup failed after key login:', statusError)
-              authVaultUnavailable = true
-            }
-          }
-
-          const hasBackup = authVaultUnavailable
-            ? false
-            : unifiedStatus
-              ? (unifiedStatus.hasPasswordAccess || unifiedStatus.passkeyCount > 0)
-              : (encryptedKeyService.isConfigured() ? await encryptedKeyService.hasBackup(identityId) : false)
-          if (!authVaultUnavailable && !hasBackup) {
-            sessionStorage.setItem(scopedKey('yappr_backup_prompt_shown'), 'true')
-            openBackupModal(identityId, resolvedIdentity?.dpnsUsername || '', false)
-          }
-        }
-      } else {
-        const username = resolvedIdentity?.dpnsUsername || identityInput
-        await loginWithPassword(username, credential)
-      }
-
-      close()
-    } catch (err) {
-      setErrorWithShake(err instanceof Error ? err.message : 'Failed to login')
-    } finally {
-      setIsLoading(false)
-    }
+  const switchView = (wallet: boolean) => {
+    switchedView.current = true
+    setShowWallet(wallet)
   }
 
-  const handlePasskeySignIn = async () => {
-    setError(null)
-    setIsLoading(true)
-
-    try {
-      const passkeyLoginTarget = identityInput.trim() || undefined
-      await loginWithPasskey(passkeyLoginTarget)
-      close()
-    } catch (err) {
-      setErrorWithShake(err instanceof Error ? err.message : 'Failed to login with passkey')
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
+    phraseAttempt.current?.abort()
     close()
-    // If we're on /login, navigate away
-    if (typeof window !== 'undefined' && window.location.pathname === '/login') {
+    // Cancelling on /login leaves it. Once signed in, closing only dismisses the sheet: /login is already going on.
+    // Next's pathname omits the deployment base path; exports add a trailing slash.
+    if (!currentIdentityId() && pathname.replace(/\/+$/, '') === '/login') {
       router.push('/')
     }
-  }
+  }, [close, pathname, router])
 
-  const canSubmit = (() => {
-    if (!resolvedIdentity || isLoading || !credential) return false
+  const signInWithGrant = useCallback(async (grant: AppConnectGrant, carried?: CarriedPage) => {
+    await loginWithAppConnect(grant, carried)
+  }, [loginWithAppConnect])
 
-    if (detectedCredentialType === 'key') {
-      return keyValidationStatus === 'valid'
-    } else if (detectedCredentialType === 'password') {
-      return hasOnchainBackup && credential.length >= 16
-    }
+  const walletOptions = (
+    <div data-testid="sign-in-options">
+      <div className="flex flex-col gap-3">
+        {!renewing && (
+          <Button ref={walletButton} type="button" size="lg" className="w-full gap-2" disabled={signingIn} onClick={() => switchView(true)}>
+            <Wallet aria-hidden="true" className="w-5 h-5" />
+            Sign in with Dash Wallet
+          </Button>
+        )}
+        <PasskeySignIn onComplete={close} onRenewalChange={setRenewing} disabled={signingIn} secondary />
+      </div>
 
-    return false
-  })()
+      <div className="mt-4">
+        <Disclosure
+          id={`${sectionId}-advanced`}
+          open={showAdvanced}
+          onToggle={() => setShowAdvanced((value) => !value)}
+          label="Other ways to sign in"
+          centered
+          disabled={signingIn}
+        >
+          <div className="space-y-4 rounded-xl border border-gray-100 dark:border-gray-800 p-4">
+            {phraseAvailable && (
+              <Disclosure
+                id={`${sectionId}-phrase`}
+                open={advanced === 'phrase'}
+                onToggle={() => toggleAdvanced('phrase')}
+                icon={<ScrollText aria-hidden="true" className="w-4 h-4" />}
+                label="Sign in with your recovery phrase"
+                disabled={signingIn}
+              >
+                <RecoveryPhraseForm onComplete={close} onBusyChange={setSigningIn} beginAttempt={beginPhraseAttempt} />
+              </Disclosure>
+            )}
+            <Disclosure
+              id={`${sectionId}-key`}
+              open={advanced === 'key'}
+              onToggle={() => toggleAdvanced('key')}
+              icon={<KeyRound aria-hidden="true" className="w-4 h-4" />}
+              label="Sign in with a private key"
+              disabled={signingIn}
+            >
+              <p className="mb-4 text-xs text-gray-500 dark:text-gray-400">
+                {phraseAvailable
+                  ? 'Messages, orders and private feeds need your Dash wallet or recovery phrase.'
+                  : 'Messages, orders and private feeds need your Dash wallet.'}
+              </p>
+              <KeyLoginForm onComplete={close} onBusyChange={setSigningIn} />
+            </Disclosure>
+          </div>
+        </Disclosure>
+      </div>
+    </div>
+  )
 
-  const passkeyDisabledForIdentity = Boolean(resolvedIdentity && !hasPasskeyAccess)
-  const passkeyHint = passkeyDisabledForIdentity
-    ? (passkeySupportMessage
-        ? `${passkeySupportMessage} No passkey is enrolled for this identity yet.`
-        : 'No passkey is enrolled for this identity yet.')
-    : passkeySupportMessage
+  const walletView = (
+    <div>
+      <button
+        ref={backButton}
+        type="button"
+        onClick={() => switchView(false)}
+        aria-label="Back"
+        className="absolute top-3 left-3 z-10 p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yappr-500"
+      >
+        <ArrowLeft aria-hidden="true" className="w-5 h-5" />
+      </button>
+      <AppConnectLoginPanel onGrant={signInWithGrant} onComplete={close} />
+    </div>
+  )
+
+  const keyOptions = (
+    <>
+      <PasskeySignIn onComplete={close} />
+      <KeyLoginForm onComplete={close} />
+    </>
+  )
 
   return (
+    <Dialog.Root open={isOpen} onOpenChange={(open) => { if (!open) handleClose() }}>
     <AnimatePresence>
       {isOpen && (
-        <>
-          {/* Modal container - handles backdrop click for dismissal */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={handleClose}
-            className={`fixed inset-0 z-50 flex items-center justify-center px-4 bg-black/60 ${potatoMode ? '' : 'backdrop-blur-sm'}`}
+        <Dialog.Portal forceMount>
+        <Dialog.Overlay asChild>
+        {/* A plain dim, no backdrop blur: Chromium drops a backdrop blur while its layer's opacity animates, so it popped in after the fade and off before it. */}
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          className="fixed inset-0 z-50 flex items-center justify-center px-4 bg-black/60"
+        >
+          <Dialog.Content
+            asChild
+            onOpenAutoFocus={(event) => {
+              opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+              // Focus the dialog itself rather than ringing the close button on open.
+              event.preventDefault()
+              content.current?.focus({ preventScroll: true })
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              if (opener.current?.getClientRects().length) opener.current.focus()
+            }}
           >
-            {/* Modal content - stop propagation to prevent dismiss when clicking inside */}
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={{ duration: 0.2 }}
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white dark:bg-neutral-900 rounded-2xl shadow-xl w-full max-w-md relative max-h-[90vh] overflow-y-auto"
+          <motion.div
+            ref={content}
+            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97 }}
+            transition={{ duration: 0.2 }}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-neutral-900 rounded-2xl shadow-xl w-full max-w-md relative max-h-[90vh] overflow-y-auto outline-none"
+          >
+            <button
+              type="button"
+              onClick={handleClose}
+              aria-label="Close"
+              className="absolute top-3 right-3 z-10 p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yappr-500"
             >
-              {/* Header */}
-              <div className="sticky top-0 bg-white dark:bg-neutral-900 px-6 pt-6 pb-4 border-b border-gray-100 dark:border-gray-800">
-                <button
-                  onClick={handleClose}
-                  aria-label="Close"
-                  className="absolute top-4 left-4 p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors rounded-full hover:bg-gray-100 dark:hover:bg-gray-800"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-                <div className="text-center">
-                  <h1 className="text-2xl font-bold text-gradient">Yappr</h1>
-                  <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">Your decentralized social feed — powered by Dash</p>
-                </div>
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="px-6 pt-7 pb-6">
+              <div className="text-center mb-6">
+                <Dialog.Title asChild>
+                <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
+                  Sign in to <Wordmark />
+                </h1>
+                </Dialog.Title>
+                <Dialog.Description className="sr-only">
+                  Choose how to sign in.
+                </Dialog.Description>
               </div>
 
-              {/* Form */}
-              <form onSubmit={handleSubmit} className="p-6 space-y-5">
-                {/* Identity ID / DPNS Input */}
-                <div>
-                  <label htmlFor="loginIdentityInput" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Dash Username or Identity ID
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="loginIdentityInput"
-                      type="text"
-                      value={identityInput}
-                      onChange={(e) => setIdentityInput(e.target.value)}
-                      placeholder="e.g., john.dash or 5DbLwAxGBzUzo..."
-                      className="w-full px-3 py-2 pr-10 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded-lg text-gray-900 dark:text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-yappr-500 focus:border-transparent transition-colors"
-                      required
-                    />
-                    <div className="absolute inset-y-0 right-0 flex items-center pr-3">
-                      {isLookingUp && (
-                        <Spinner size="sm" className="text-gray-400" />
-                      )}
-                      {!isLookingUp && resolvedIdentity && (
-                        <svg className="h-5 w-5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                        </svg>
-                      )}
-                      {!isLookingUp && lookupError && (
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <button type="button" aria-label={lookupError} className="flex items-center text-red-500 cursor-help">
-                                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                </svg>
-                              </button>
-                            </TooltipTrigger>
-                            <TooltipContent>{lookupError}</TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      )}
-                    </div>
-                  </div>
-                </div>
+              {!walletAvailable ? keyOptions : showWallet ? walletView : walletOptions}
 
-                {/* Password or Private Key Input */}
-                <div>
-                  <label htmlFor="loginCredential" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    {hasOnchainBackup ? 'Password or Private Key' : 'Private Key (High or Critical)'}
-                  </label>
-                  <motion.div
-                    className="relative"
-                    animate={isShaking ? { x: [0, -8, 8, -5, 5, -2, 2, 0] } : { x: 0 }}
-                    transition={{ duration: 0.4 }}
-                  >
-                    <input
-                      id="loginCredential"
-                      type={showCredential ? 'text' : 'password'}
-                      value={credential}
-                      onChange={(e) => setCredential(e.target.value)}
-                      placeholder="Enter your password or private key..."
-                      className={`w-full px-3 py-2 pr-20 bg-gray-50 dark:bg-gray-950 border rounded-lg text-gray-900 dark:text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-yappr-500 focus:border-transparent transition-colors ${
-                        error
-                          ? 'border-red-400 dark:border-red-500'
-                          : isLoading
-                          ? 'border-yappr-400 dark:border-yappr-500'
-                          : 'border-gray-200 dark:border-gray-800'
-                      }`}
-                      required
-                    />
-                    <div className="absolute inset-y-0 right-0 flex items-center pr-3 gap-2">
-                      {isLoading ? (
-                        <Spinner size="sm" className="text-yappr-400" />
-                      ) : (
-                        <>
-                          {detectedCredentialType === 'key' && keyValidationStatus === 'validating' && (
-                            <Spinner size="sm" className="text-gray-400" />
-                          )}
-                          {detectedCredentialType === 'key' && keyValidationStatus === 'valid' && (
-                            <svg className="h-5 w-5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                            </svg>
-                          )}
-                          {detectedCredentialType === 'key' && keyValidationStatus === 'invalid' && (
-                            <TooltipProvider>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <button type="button" aria-label={keyValidationResult?.error ?? 'Invalid private key'} className="flex items-center text-red-500 cursor-help">
-                                    <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                    </svg>
-                                  </button>
-                                </TooltipTrigger>
-                                <TooltipContent>
-                                  {keyValidationResult?.error || 'Invalid private key'}
-                                </TooltipContent>
-                              </Tooltip>
-                            </TooltipProvider>
-                          )}
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setShowCredential(!showCredential)}
-                        className="text-gray-400 hover:text-gray-600"
-                        tabIndex={-1}
-                      >
-                        {showCredential ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                      </button>
-                    </div>
-                  </motion.div>
-                  <p className={`mt-2 text-xs transition-colors ${error ? 'text-red-500 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`}>
-                    {error ? `⚠ ${error}` : '🔒 Your keys never leave this device. All signing happens locally.'}
-                  </p>
-                </div>
+              <p className="mt-5 text-xs text-center text-gray-500 dark:text-gray-400">
+                By continuing you agree to the <ConsentLink href="/terms">Terms</ConsentLink> and{' '}
+                <ConsentLink href={COMMUNITY_RULES_HREF}>Community Rules</ConsentLink>.
+              </p>
 
-                <Button
-                  type="submit"
-                  disabled={!canSubmit}
-                  className="w-full shadow-yappr-lg"
-                  size="lg"
+              <p className="mt-4 border-t border-gray-100 dark:border-gray-800 pt-4 text-sm text-center text-gray-600 dark:text-gray-400">
+                New to Dash?{' '}
+                <a
+                  href={DASH_WALLET_DOWNLOAD_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-yappr-600 dark:text-yappr-400 hover:underline underline-offset-4"
                 >
-                  {isLoading ? (
-                    <span className="flex items-center justify-center">
-                      <Spinner size="sm" className="-ml-1 mr-3 border-white" />
-                      Signing in...
-                    </span>
-                  ) : (
-                    'Sign In'
-                  )}
-                </Button>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={isLoading || passkeyDisabledForIdentity}
-                  className="w-full"
-                  size="lg"
-                  onClick={handlePasskeySignIn}
-                >
-                  <KeyRound className="w-4 h-4 mr-2" />
-                  Sign In with Passkey
-                </Button>
-
-                {passkeyHint && (
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    {passkeyHint}
-                  </p>
-                )}
-
-                {/* Wallet Login Option - available immediately without identity */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    close()
-                    openKeyExchangeModal()
-                  }}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors border border-gray-200 dark:border-gray-700 rounded-lg hover:bg-gray-50 dark:hover:bg-neutral-800"
-                >
-                  <QrCode className="w-4 h-4" />
-                  Login with Wallet (QR)
-                </button>
-
-                {/* Onboarding Gateway */}
-                <div className="mt-4 pt-4 border-t border-gray-100 dark:border-gray-800">
-                  <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">
-                    Don&apos;t have an identity yet? Create one to start posting on Yappr.
-                  </p>
+                  Get Dash Wallet
+                  <span className="sr-only"> (opens in new tab)</span>
+                </a>
+              </p>
+              {getConfiguredNetwork() === 'testnet' && (
+                <p className="mt-2 text-sm text-center text-gray-600 dark:text-gray-400">
+                  Easy setup:{' '}
                   <a
-                    href="https://bridge.thepasta.org"
+                    href={DASH_BRIDGE_URL}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center justify-center w-full px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg transition-colors text-sm"
+                    className="font-semibold text-yappr-600 dark:text-yappr-400 hover:underline underline-offset-4"
                   >
-                    Create Identity
+                    bridge.dashhq.org
+                    <span className="sr-only"> (opens in new tab)</span>
                   </a>
-                </div>
-              </form>
-            </motion.div>
+                </p>
+              )}
+            </div>
           </motion.div>
-        </>
+          </Dialog.Content>
+        </motion.div>
+        </Dialog.Overlay>
+        </Dialog.Portal>
       )}
     </AnimatePresence>
+    </Dialog.Root>
   )
 }

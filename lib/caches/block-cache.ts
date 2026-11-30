@@ -7,6 +7,7 @@
  */
 
 import { BloomFilter, bloomFilterToBase64, bloomFilterFromBase64 } from '../bloom-filter'
+import { blocksContractId } from '@/lib/contract-topology'
 import { scopedKey } from '@/lib/storage-scope'
 
 const CACHE_KEY_PREFIX = scopedKey('yappr_block_cache_')
@@ -24,6 +25,8 @@ export interface BlockCacheData {
   ownBlocks: {
     blockedIds: string[]
     timestamp: number
+    // Older caches and individual mutations do not prove the list is complete.
+    complete?: boolean
   }
 
   // Block follows - users whose blocks we inherit
@@ -44,8 +47,13 @@ export interface BlockCacheData {
   confirmedBlocks: Record<string, ConfirmedBlock>
 }
 
+/**
+ * Per viewer and per contract holding the blocks (the social contract up to
+ * v12, the blocks contract on v13): a cache written against one contract
+ * never answers for another.
+ */
 function getCacheKey(userId: string): string {
-  return `${CACHE_KEY_PREFIX}${userId}`
+  return `${CACHE_KEY_PREFIX}${blocksContractId() ?? 'none'}:${userId}`
 }
 
 function getEmptyCache(): BlockCacheData {
@@ -71,9 +79,12 @@ export function loadBlockCache(userId: string): BlockCacheData | null {
 
     const data = JSON.parse(raw) as BlockCacheData
 
-    // Check if cache is stale
+    // Check if cache is stale. Judge by the newest section write so a cache
+    // seeded by a single section (e.g. setBlockFollows before full
+    // initialization) isn't immediately discarded as stale.
     const now = Date.now()
-    if (now - data.ownBlocks.timestamp > CACHE_TTL) {
+    const newestWrite = Math.max(data.ownBlocks.timestamp, data.blockFollows.timestamp)
+    if (now - newestWrite > CACHE_TTL) {
       return null // Force refresh
     }
 
@@ -107,15 +118,29 @@ export function invalidateBlockCache(userId: string): void {
   sessionStorage.removeItem(key)
 }
 
+/** A complete, fresh list can answer both positive and negative own-block checks. */
+export function getOwnBlocksFromCache(userId: string): string[] | null {
+  const ownBlocks = loadBlockCache(userId)?.ownBlocks
+  if (!ownBlocks?.complete || Date.now() - ownBlocks.timestamp >= CACHE_TTL) return null
+  return ownBlocks.blockedIds
+}
+
 /**
- * Update own blocks in the cache.
+ * Every own block this session recorded, complete or not and however old,
+ * including blocks just broadcast (`addOwnBlock`) that a fresh read may not
+ * show yet. Only for writers that must not lose a block (the bloom filter
+ * rebuild); an extra id there costs a confirmation query, a missing one hides
+ * nothing.
  */
+export function getRecordedOwnBlocks(userId: string): string[] {
+  return loadBlockCache(userId)?.ownBlocks.blockedIds ?? []
+}
+
 export function setOwnBlocks(userId: string, blockedIds: string[]): void {
   const cache = loadBlockCache(userId) || getEmptyCache()
-  cache.ownBlocks = {
-    blockedIds,
-    timestamp: Date.now()
-  }
+  cache.ownBlocks = { blockedIds, timestamp: Date.now(), complete: true }
+  // A refreshed list supersedes confirmations from the previous snapshot.
+  cache.confirmedBlocks = {}
   saveBlockCache(userId, cache)
 }
 
@@ -193,26 +218,6 @@ export function getMergedBloomFilter(userId: string): BloomFilter | null {
 }
 
 /**
- * Add a confirmed block result from bloom filter verification.
- */
-export function addConfirmedBlock(
-  userId: string,
-  targetId: string,
-  blockedBy: string,
-  isBlocked: boolean,
-  message?: string
-): void {
-  const cache = loadBlockCache(userId) || getEmptyCache()
-  cache.confirmedBlocks[targetId] = {
-    isBlocked,
-    blockedBy,
-    message,
-    timestamp: Date.now()
-  }
-  saveBlockCache(userId, cache)
-}
-
-/**
  * Get confirmed block status from cache.
  * Returns undefined if not in cache.
  */
@@ -244,19 +249,15 @@ export function addConfirmedBlocksBatch(
 }
 
 /**
- * Check if a user is in own blocks (from cache).
- */
-export function isInOwnBlocks(userId: string, targetId: string): boolean {
-  const cache = loadBlockCache(userId)
-  return cache?.ownBlocks.blockedIds.includes(targetId) ?? false
-}
-
-/**
  * Get all block follows from cache.
+ * Returns null when the value has never been cached (or expired) —
+ * distinct from a cached empty list, which is the common case and
+ * must not trigger a refetch.
  */
-export function getBlockFollowsFromCache(userId: string): string[] {
+export function getBlockFollowsFromCache(userId: string): string[] | null {
   const cache = loadBlockCache(userId)
-  return cache?.blockFollows.followedUserIds ?? []
+  if (!cache || cache.blockFollows.timestamp === 0) return null
+  return cache.blockFollows.followedUserIds
 }
 
 /**
@@ -274,7 +275,8 @@ export function initializeBlockCache(
   const cache: BlockCacheData = {
     ownBlocks: {
       blockedIds: ownBlockedIds,
-      timestamp: now
+      timestamp: now,
+      complete: true
     },
     blockFollows: {
       followedUserIds,

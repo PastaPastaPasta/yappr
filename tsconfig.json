@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "target": "es5",
+    "target": "es2020",
     "lib": [
       "dom",
       "dom.iterable",
@@ -16,7 +16,7 @@
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "jsx": "preserve",
+    "jsx": "react-jsx",
     "incremental": true,
     "baseUrl": ".",
     "paths": {
@@ -34,14 +34,18 @@
     "next-env.d.ts",
     "**/*.ts",
     "**/*.tsx",
+    "lib/**/*.mjs",
     ".next/types/**/*.ts",
-    "types/**/*.d.ts"
+    "types/**/*.d.ts",
+    ".next/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
     "worktrees",
+    "mobile",
     "vendor/platform-auth",
     "e2e",
-    "playwright.config.ts"
+    "playwright.config.ts",
+    "mobile"
   ]
 }

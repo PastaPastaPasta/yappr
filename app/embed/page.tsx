@@ -2,12 +2,14 @@
 
 import { Suspense, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
+import Link from 'next/link'
 import { useSdk } from '@/contexts/sdk-context'
 import { blogPostService } from '@/lib/services'
 import { dpnsService } from '@/lib/services/dpns-service'
 import type { BlogPost } from '@/lib/types'
 import { EMBED_STYLES } from '@/lib/embed/embed-styles'
 import { renderEmbedHtml } from '@/lib/embed/embed-renderer'
+import { blogPostDate, isBlogPostTombstone, isPublishedBlogPost } from '@/lib/blog/content-utils'
 import type { EmbedTheme } from '@/lib/embed/embed-types'
 
 interface EmbedState {
@@ -48,9 +50,12 @@ function EmbedPageContent() {
 
       try {
         const post = await blogPostService.getPost(postId)
-        if (!post) {
+        // A draft is not public: it embeds no more than it lists. A deleted
+        // post (a v7 tombstone) says so rather than that it never existed.
+        if (!post || !isPublishedBlogPost(post)) {
           if (!cancelled) {
-            setState({ post: null, author: 'unknown', loading: false, error: 'Post not found.' })
+            const error = post && isBlogPostTombstone(post) ? 'This post was deleted by its author.' : 'Post not found.'
+            setState({ post: null, author: 'unknown', loading: false, error })
           }
           return
         }
@@ -96,17 +101,24 @@ function EmbedPageContent() {
     return `/blog?blog=${encodeURIComponent(state.post.blogId)}&post=${encodeURIComponent(state.post.slug)}`
   }, [state.post])
 
-  const createdLabel = state.post?.createdAt.toLocaleDateString() || ''
+  const createdLabel = state.post ? blogPostDate(state.post).toLocaleDateString() : ''
+  const error = postId ? state.error : 'This embed link is missing its post.'
 
   return (
     <>
       <style dangerouslySetInnerHTML={{ __html: EMBED_STYLES }} />
       <div className="yappr-embed" data-yappr-theme={theme}>
         <article className="yappr-embed-article">
-          {state.loading ? (
+          {postId && state.loading ? (
             <p className="yappr-embed-meta">Loading post...</p>
-          ) : state.error ? (
-            <p className="yappr-embed-meta">{state.error}</p>
+          ) : error ? (
+            <div role="alert">
+              <h1 className="yappr-embed-title">Post unavailable</h1>
+              <p className="yappr-embed-meta">{error}</p>
+              <footer className="yappr-embed-footer">
+                <Link href="/blog" target="_top" rel="noopener noreferrer">Browse blogs on Yappr</Link>
+              </footer>
+            </div>
           ) : state.post ? (
             <>
               <header className="yappr-embed-header">
@@ -119,7 +131,7 @@ function EmbedPageContent() {
               <div className="yappr-embed-content" dangerouslySetInnerHTML={{ __html: contentHtml }} />
 
               <footer className="yappr-embed-footer">
-                <a href={viewPath} target="_top" rel="noopener noreferrer">View on Yappr</a>
+                <Link href={viewPath} target="_top" rel="noopener noreferrer" prefetch={false}>View on Yappr</Link>
               </footer>
             </>
           ) : (

@@ -2,11 +2,15 @@
 
 import { useState, useCallback } from 'react'
 import { useAuth } from '@/contexts/auth-context'
-import { getStorachaProvider, getPinataProvider, isUploadException, getUploadErrorMessage } from '@/lib/upload'
-import type { UploadResult, UploadProvider } from '@/lib/upload'
+import { isUploadException, getUploadErrorMessage, cacheLocalImage, getUploadProvider } from '@/lib/upload'
+import type { UploadResult } from '@/lib/upload'
+import { cleanImageForUpload } from '@/lib/upload/clean-image'
+
+/** The largest image any provider accepts (each provider still applies its own limit). */
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024
 
 export interface UseImageUploadResult {
-  /** Upload a file and return the result with CID and URL */
+  /** Upload an image with its metadata stripped and return the result with CID and URL */
   upload: (file: File) => Promise<UploadResult>
   /** Whether an upload is currently in progress */
   isUploading: boolean
@@ -23,58 +27,6 @@ export interface UseImageUploadResult {
 }
 
 /**
- * Get connected provider (Storacha or Pinata) for the given identity
- */
-function getConnectedProvider(identityId: string): UploadProvider | null {
-  // Check Storacha first
-  const storacha = getStorachaProvider()
-  storacha.setIdentityId(identityId)
-  if (storacha.isConnected()) {
-    return storacha
-  }
-
-  // Check Pinata
-  const pinata = getPinataProvider()
-  pinata.setIdentityId(identityId)
-  if (pinata.isConnected()) {
-    return pinata
-  }
-
-  return null
-}
-
-/**
- * Try to connect a provider using stored credentials
- */
-async function tryConnectProvider(identityId: string): Promise<UploadProvider | null> {
-  // Try Storacha
-  const storacha = getStorachaProvider()
-  storacha.setIdentityId(identityId)
-  if (storacha.hasStoredCredentials()) {
-    try {
-      await storacha.connect()
-      return storacha
-    } catch {
-      // Credentials invalid or expired
-    }
-  }
-
-  // Try Pinata
-  const pinata = getPinataProvider()
-  pinata.setIdentityId(identityId)
-  if (pinata.hasStoredCredentials()) {
-    try {
-      await pinata.connect()
-      return pinata
-    } catch {
-      // Credentials invalid or expired
-    }
-  }
-
-  return null
-}
-
-/**
  * Hook for handling image uploads to IPFS via Storacha or Pinata.
  *
  * Usage:
@@ -84,7 +36,7 @@ async function tryConnectProvider(identityId: string): Promise<UploadProvider | 
  * const handleUpload = async (file: File) => {
  *   try {
  *     const result = await upload(file)
- *     // Use result.url (ipfs://CID) here, e.g. logger.info('Uploaded:', result.url)
+ *     // Use result.url (ipfs://CID) here, e.g. logger.debug('Uploaded:', result.url)
  *   } catch (err) {
  *     // Error is also available in error state
  *   }
@@ -108,22 +60,10 @@ export function useImageUpload(): UseImageUploadResult {
     }
 
     try {
-      // Check if already connected
-      const connectedProvider = getConnectedProvider(user.identityId)
-      if (connectedProvider) {
-        setIsProviderConnected(true)
-        return true
-      }
-
-      // Try to connect with stored credentials
-      const provider = await tryConnectProvider(user.identityId)
-      if (provider) {
-        setIsProviderConnected(true)
-        return true
-      }
-
-      setIsProviderConnected(false)
-      return false
+      // Already connected, or connected now from stored credentials
+      const connected = (await getUploadProvider(user.identityId)) !== null
+      setIsProviderConnected(connected)
+      return connected
     } catch {
       setIsProviderConnected(false)
       return false
@@ -146,18 +86,22 @@ export function useImageUpload(): UseImageUploadResult {
 
     try {
       // Get connected provider or try to connect
-      let provider = getConnectedProvider(user.identityId)
-      if (!provider) {
-        provider = await tryConnectProvider(user.identityId)
-      }
+      const provider = await getUploadProvider(user.identityId)
 
       if (!provider) {
         throw new Error('No storage provider connected. Please connect a provider in Settings.')
       }
 
-      const result = await provider.uploadImage(file, {
+      // Cleaned here so the cached bytes are the uploaded ones; the provider's
+      // own pass returns this same file.
+      const cleaned = await cleanImageForUpload(file, MAX_IMAGE_BYTES)
+      const result = await provider.uploadImage(cleaned, {
         onProgress: (p) => setProgress(p)
       })
+
+      // Public gateways can take minutes to serve a fresh CID; keep the local
+      // bytes (the uploaded ones) around so the uploader sees the image immediately.
+      cacheLocalImage(result.cid, cleaned)
 
       setProgress(100)
       setIsProviderConnected(true)

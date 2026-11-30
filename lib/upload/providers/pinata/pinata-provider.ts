@@ -8,9 +8,10 @@ import { logger } from '@/lib/logger';
  * Unlike Storacha, Pinata uses API key (JWT) authentication - no email verification needed.
  */
 
-import type { UploadProvider, ProviderStatus, UploadOptions, UploadResult } from '../../types'
+import type { UploadProvider, ProviderStatus, UploadOptions, FileUploadOptions, UploadResult } from '../../types'
 import type { PinataCredentials } from './types'
 import { UploadException, UploadErrorCode } from '../../errors'
+import { cleanImageForUpload } from '../../clean-image'
 import {
   storePinataCredentials,
   getPinataCredentials,
@@ -80,10 +81,10 @@ export class PinataProvider implements UploadProvider {
       })
 
       // Validate credentials by testing the connection
-      logger.info('[Pinata] Testing connection...')
+      logger.debug('[Pinata] Testing connection...')
       try {
         await this.client.testAuthentication()
-        logger.info('[Pinata] Authentication successful')
+        logger.debug('[Pinata] Authentication successful')
       } catch (error) {
         logger.error('[Pinata] Authentication failed:', error)
         throw new UploadException(
@@ -100,7 +101,7 @@ export class PinataProvider implements UploadProvider {
       this.connectedJwt = jwt
       this.connectedGateway = gateway || null
       this.status = 'connected'
-      logger.info('[Pinata] Setup complete, status:', this.status)
+      logger.debug('[Pinata] Setup complete, status:', this.status)
     } catch (error) {
       this.status = 'error'
       this.client = null
@@ -215,38 +216,45 @@ export class PinataProvider implements UploadProvider {
   }
 
   /**
-   * Upload an image file
+   * Upload an image file with its metadata (Exif, GPS, XMP...) stripped.
    */
   async uploadImage(file: File, options?: UploadOptions): Promise<UploadResult> {
     if (!this.client || this.status !== 'connected') {
       throw new UploadException(UploadErrorCode.NOT_CONNECTED, 'Not connected to Pinata')
     }
 
-    // Validate file type
-    if (!file.type.startsWith('image/')) {
-      throw new UploadException(UploadErrorCode.INVALID_FILE, 'Only image files are supported')
+    // 15MB limit for safety, well under Pinata's limits
+    const MAX_SIZE = 15 * 1024 * 1024
+    const cleaned = await cleanImageForUpload(file, MAX_SIZE)
+    return this.uploadFile(cleaned, { ...options, maxBytes: MAX_SIZE })
+  }
+
+  /**
+   * Upload any file up to `maxBytes`
+   */
+  async uploadFile(file: File, options: FileUploadOptions): Promise<UploadResult> {
+    if (!this.client || this.status !== 'connected') {
+      throw new UploadException(UploadErrorCode.NOT_CONNECTED, 'Not connected to Pinata')
     }
 
-    // Validate file size (15MB limit for safety, well under Pinata's limits)
-    const MAX_SIZE = 15 * 1024 * 1024
-    if (file.size > MAX_SIZE) {
-      throw new UploadException(UploadErrorCode.INVALID_FILE, 'Image must be under 15MB')
+    if (file.size > options.maxBytes) {
+      throw new UploadException(UploadErrorCode.INVALID_FILE, `File must be under ${Math.floor(options.maxBytes / (1024 * 1024))}MB`)
     }
 
     try {
       // Report initial progress
-      options?.onProgress?.(0)
+      options.onProgress?.(0)
 
       // Upload the file using public upload
-      logger.info('[Pinata] Uploading file:', file.name, file.size)
-      options?.onProgress?.(25)
+      logger.debug('[Pinata] Uploading file:', file.name, file.size)
+      options.onProgress?.(25)
 
       const result = await this.client.upload.public.file(file)
 
       // Report completion
-      options?.onProgress?.(100)
+      options.onProgress?.(100)
 
-      logger.info('[Pinata] Upload complete:', result.cid)
+      logger.debug('[Pinata] Upload complete:', result.cid)
 
       return {
         cid: result.cid,

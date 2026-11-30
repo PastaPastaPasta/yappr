@@ -48,7 +48,7 @@ export function fromSmallestUnit(price: number, currency: string): number {
  */
 export function formatPrice(price: number, currency: string = 'USD'): string {
   if (currency === 'DASH') {
-    return `${(price / 100000000).toFixed(4)} DASH`
+    return `${(price / 100000000).toFixed(8)} DASH`
   }
   if (currency === 'BTC') {
     return `${(price / 100000000).toFixed(8)} BTC`
@@ -59,12 +59,32 @@ export function formatPrice(price: number, currency: string = 'USD'): string {
   }).format(price / 100)
 }
 
+/** One price, or the lowest to the highest when they differ. */
+export function formatPriceRange({ min, max }: { min: number; max: number }, currency?: string): string {
+  return min === max ? formatPrice(min, currency) : `${formatPrice(min, currency)} – ${formatPrice(max, currency)}`
+}
+
 /**
  * Format a date for display
  */
 export function formatDate(date: Date | string): string {
   const d = typeof date === 'string' ? new Date(date) : date
   return d.toLocaleDateString()
+}
+
+/**
+ * A length of time in seconds in its largest whole unit: "a day", "7 days",
+ * "36 hours", "an hour", "90 seconds". `adjective` gives the hyphenated form
+ * ("1-day window"). For a contract's windows, which are whole numbers of
+ * seconds.
+ */
+export function formatDuration(seconds: number, { adjective = false }: { adjective?: boolean } = {}): string {
+  const units: ReadonlyArray<readonly [string, number]> = [['day', 86_400], ['hour', 3_600], ['minute', 60]]
+  const [unit, size] = units.find(([, length]) => seconds >= length && seconds % length === 0) ?? ['second', 1]
+  const count = seconds / size
+  if (adjective) return `${count}-${unit}`
+  if (count === 1) return unit === 'hour' ? 'an hour' : `a ${unit}`
+  return `${count} ${unit}s`
 }
 
 /**
@@ -140,13 +160,4 @@ export function getCryptoSymbol(scheme: string): string {
 export function formatCryptoAmount(amount: number, scheme: string): string {
   const decimals = getCryptoDisplayDecimals(scheme)
   return amount.toFixed(decimals)
-}
-
-/**
- * Format a crypto amount with symbol
- */
-export function formatCryptoWithSymbol(amount: number, scheme: string): string {
-  const formatted = formatCryptoAmount(amount, scheme)
-  const symbol = getCryptoSymbol(scheme)
-  return `${formatted} ${symbol}`
 }

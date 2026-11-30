@@ -2,18 +2,16 @@
 
 import { logger } from '@/lib/logger';
 import { useState, useCallback, useEffect } from 'react'
-import * as Dialog from '@radix-ui/react-dialog'
+import { Modal, ModalTitle } from '@/components/ui/modal'
 import {
   XMarkIcon,
   KeyIcon,
   ExclamationTriangleIcon,
   LockClosedIcon,
-  ArrowPathIcon,
   ShieldCheckIcon,
   DocumentTextIcon,
   UserGroupIcon,
 } from '@heroicons/react/24/outline'
-import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/contexts/auth-context'
 
@@ -54,9 +52,9 @@ export function LostEncryptionKeyModal({
         const hasFeed = await privateFeedService.hasPrivateFeed(user.identityId)
         setHasPrivateFeed(hasFeed)
 
-        // Check what feeds the user follows privately (by checking local keys)
-        const followedOwners = privateFeedKeyStore.getFollowedFeedOwners()
-        setFollowedPrivateFeeds(followedOwners)
+        // The private feeds this account holds keys for on this device
+        const followedOwners = privateFeedKeyStore.memberFeeds(user.identityId).map((entry) => entry.ownerId)
+        setFollowedPrivateFeeds([...new Set(followedOwners)])
       } catch (error) {
         logger.error('Error checking private feed status:', error)
         setHasPrivateFeed(false)
@@ -74,29 +72,11 @@ export function LostEncryptionKeyModal({
   }, [onClose])
 
   return (
-    <Dialog.Root open={isOpen} onOpenChange={handleClose}>
-      <AnimatePresence>
-        {isOpen && (
-          <Dialog.Portal forceMount>
-            <Dialog.Overlay asChild>
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center px-4"
-              >
-                <Dialog.Content asChild>
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.95 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.95 }}
-                    className="bg-white dark:bg-neutral-900 rounded-2xl p-6 w-[500px] max-w-[95vw] max-h-[90vh] overflow-y-auto shadow-xl relative"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <Dialog.Title className="text-xl font-bold mb-2 flex items-center gap-2">
+    <Modal open={isOpen} onOpenChange={handleClose} className="w-[500px] max-w-[95vw] max-h-[90vh] overflow-y-auto">
+                    <ModalTitle>
                       <ExclamationTriangleIcon className="h-6 w-6 text-amber-500" />
                       Lost Your Encryption Key?
-                    </Dialog.Title>
+                    </ModalTitle>
 
                     <button
                       onClick={handleClose}
@@ -154,29 +134,25 @@ export function LostEncryptionKeyModal({
                           <div className="p-4 border border-red-200 dark:border-red-800 bg-red-50/50 dark:bg-red-950/20 rounded-lg">
                             <div className="flex gap-3">
                               <div className="p-2 bg-red-100 dark:bg-red-950 rounded-lg h-fit">
-                                <ArrowPathIcon className="h-5 w-5 text-red-600 dark:text-red-400" />
+                                <KeyIcon className="h-5 w-5 text-red-600 dark:text-red-400" />
                               </div>
                               <div className="flex-1">
                                 <h3 className="font-semibold text-gray-900 dark:text-white">
-                                  Reset Your Private Feed
+                                  Renew Your Private Feed
                                 </h3>
                                 <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                                  As a feed owner, you can reset your private feed with a new encryption key.
-                                  This is a destructive action:
+                                  Add a new encryption key to your identity, then renew your private feed. Your
+                                  followers are moved over automatically. Posts from before this change stay visible
+                                  only to people who already follow you.
                                 </p>
-                                <ul className="text-sm text-red-600 dark:text-red-400 mt-2 space-y-1 list-disc list-inside">
-                                  <li>All current private followers will lose access</li>
-                                  <li>All existing private posts become unreadable</li>
-                                  <li>Followers must request access again</li>
-                                </ul>
                                 <Button
                                   onClick={onResetPrivateFeed}
                                   variant="outline"
                                   size="sm"
                                   className="mt-3 text-red-600 border-red-300 hover:bg-red-50 dark:text-red-400 dark:border-red-700 dark:hover:bg-red-950"
                                 >
-                                  <ArrowPathIcon className="h-4 w-4 mr-2" />
-                                  Reset Private Feed
+                                  <KeyIcon className="h-4 w-4 mr-2" />
+                                  Renew Private Feed
                                 </Button>
                               </div>
                             </div>
@@ -203,10 +179,10 @@ export function LostEncryptionKeyModal({
                                 </p>
                                 <ol className="text-sm text-amber-700 dark:text-amber-300 mt-1 space-y-1 list-decimal list-inside">
                                   <li>Add a new encryption key to your identity</li>
-                                  <li>Ask each feed owner to revoke and re-approve you</li>
+                                  <li>Ask each person for access again from their profile</li>
                                 </ol>
                                 <p className="text-xs text-gray-500 dark:text-gray-500 mt-2">
-                                  This requires the feed owner&apos;s cooperation.
+                                  Each person approves you again when they next check their requests.
                                 </p>
                               </div>
                             </div>
@@ -242,13 +218,6 @@ export function LostEncryptionKeyModal({
                         Close
                       </Button>
                     </div>
-                  </motion.div>
-                </Dialog.Content>
-              </motion.div>
-            </Dialog.Overlay>
-          </Dialog.Portal>
-        )}
-      </AnimatePresence>
-    </Dialog.Root>
+    </Modal>
   )
 }

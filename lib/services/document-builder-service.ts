@@ -8,21 +8,31 @@
  * Binary properties on this path should stay as `Uint8Array`; this layer does not convert them
  * into JSON-style `number[]`.
  *
- * IMPORTANT: We import the Document class from @dashevo/evo-sdk which re-exports
- * from the shared @dashevo/wasm-sdk module. By calling getEvoSdk() first, we ensure
+ * IMPORTANT: The Document class and evo-sdk share the @dashevo/wasm-sdk glue module. By calling getEvoSdk() first, we ensure
  * the WASM module is initialized before creating any Document objects.
+ *
+ * BINARY FIELDS: documents are assembled with `Document.fromObject`, never with
+ * `new Document({ properties })`. The constructor converts its `properties` through JSON
+ * (`Uint8Array` → array of numbers), and since wasm-sdk 4.1 those arrays stay
+ * `Value::Array` of `Value::U64` instead of collapsing back into `Value::Bytes`. Drive then
+ * rejects the write with "structure error: not an array of bytes", which breaks every
+ * document type with a byteArray/identifier field. `fromObject` uses the byte-preserving
+ * converter, so `Uint8Array` properties survive as `Value::Bytes`.
  */
 import { getEvoSdk } from './evo-sdk-service';
 import { documentToPlainObject, requireDocumentIdentifierBytes } from './sdk-helpers';
-import { Document, PlatformVersion } from '@dashevo/evo-sdk';
+import { documentIdForCreate } from '@/lib/document-id';
+import { Document, PlatformVersion } from '@dashevo/wasm-sdk';
+import { networkPlatformVersion } from '@/lib/platform-version.mjs';
 import type { DocumentObject } from '@dashevo/evo-sdk';
-import { networkPlatformVersion } from '@/lib/platform-version';
-import bs58 from 'bs58';
 
 /**
- * The tagged object `Document.fromObject` takes. The `Document` constructor
- * turns `Uint8Array` properties into integer arrays on wasm-sdk 4.1+, which
- * Platform refuses ("not a byte"), so writes build through `fromObject`.
+ * Assemble the canonical tagged object shape `Document.fromObject` expects.
+ *
+ * `$formatVersion` is mandatory on wasm-sdk 4.1+ and ignored by 4.0, and the identifier
+ * fields are passed as raw bytes because that is the one form both accept — 4.0 rejects
+ * base58 strings, and every version rejects `Identifier` instances even though the
+ * generated `DocumentObject` type asks for them (hence the cast below).
  */
 function toCanonicalDocumentObject(fields: {
   id: string;
@@ -31,9 +41,10 @@ function toCanonicalDocumentObject(fields: {
   documentTypeName: string;
   revision: number;
   entropy?: Uint8Array;
+  createdAtMs?: number;
   data: Record<string, unknown>;
 }): DocumentObject {
-  return {
+  const canonical: Record<string, unknown> = {
     $formatVersion: '0',
     $id: requireDocumentIdentifierBytes(fields.id, 'document id'),
     $ownerId: requireDocumentIdentifierBytes(fields.ownerId, 'ownerId'),
@@ -41,39 +52,39 @@ function toCanonicalDocumentObject(fields: {
     $type: fields.documentTypeName,
     $revision: BigInt(fields.revision),
     ...(fields.entropy ? { $entropy: fields.entropy } : {}),
+    ...(fields.createdAtMs !== undefined ? { $createdAt: BigInt(fields.createdAtMs) } : {}),
     ...fields.data,
-  } as unknown as DocumentObject;
+  };
+
+  return canonical as unknown as DocumentObject;
+}
+
+/**
+ * Connect the SDK (which initializes the shared WASM module) and return the
+ * protocol version of the network it is connected to.
+ */
+async function networkVersion(): Promise<PlatformVersion> {
+  return networkPlatformVersion(PlatformVersion, await getEvoSdk());
 }
 
 class DocumentBuilderService {
   /**
-   * The id a create transition signed with `identityContractNonce` will carry. From
-   * protocol 14 it commits to that nonce, so derive it before building the payload.
-   */
-  async documentIdForCreate(
-    contractId: string,
-    documentTypeName: string,
-    ownerId: string,
-    entropy: Uint8Array,
-    identityContractNonce: bigint
-  ): Promise<string> {
-    const platformVersion = networkPlatformVersion(PlatformVersion, await getEvoSdk());
-    return bs58.encode(
-      Document.generateId(documentTypeName, ownerId, contractId, entropy, identityContractNonce, platformVersion)
-    );
-  }
-
-  /**
-   * Build a Document object for document creation
+   * Build a Document object for document creation.
    *
-   * Creates a new WASM Document with the provided data under the id
-   * `documentIdForCreate` derived for the transition's nonce.
+   * From protocol 14 a new document's id commits to the identity contract
+   * nonce of its create transition, so the document carries the id wasm-dpp2
+   * derives for the nonce the caller is about to sign with
+   * (`documentIdForCreate`, beta.4+). `new DocumentCreateTransition({ document,
+   * identityContractNonce })` re-derives the same id from the same entropy and
+   * nonce, so what is built here and what the transition carries agree.
    *
    * @param contractId - The data contract ID
    * @param documentTypeName - The document type name (e.g., 'post', 'profile')
    * @param ownerId - The identity ID that owns this document
    * @param data - The document data fields (`Uint8Array` for binary fields on typed writes)
-   * @returns A WASM Document object ready for creation
+   * @param identity.entropy - The 32 bytes of entropy the create transition will carry
+   * @param identity.identityContractNonce - The nonce the create transition will carry
+   * @returns A WASM Document carrying the derived id, ready for creation
    */
   async buildDocumentForCreate(
     contractId: string,
@@ -81,13 +92,31 @@ class DocumentBuilderService {
     ownerId: string,
     data: Record<string, unknown>,
     identity: {
-      id: string;
       entropy: Uint8Array;
+      identityContractNonce: bigint;
     }
   ): Promise<InstanceType<typeof Document>> {
-    const platformVersion = networkPlatformVersion(PlatformVersion, await getEvoSdk());
+    const platformVersion = await networkVersion();
+
+    const id = documentIdForCreate({
+      contractId,
+      ownerId,
+      documentTypeName,
+      entropy: identity.entropy,
+      identityContractNonce: identity.identityContractNonce,
+      platformVersion,
+    });
+
     return Document.fromObject(
-      toCanonicalDocumentObject({ id: identity.id, ownerId, contractId, documentTypeName, revision: 1, entropy: identity.entropy, data }),
+      toCanonicalDocumentObject({
+        id,
+        ownerId,
+        contractId,
+        documentTypeName,
+        revision: 1,
+        entropy: identity.entropy,
+        data,
+      }),
       platformVersion
     );
   }
@@ -114,10 +143,59 @@ class DocumentBuilderService {
     data: Record<string, unknown>,
     newRevision: number
   ): Promise<InstanceType<typeof Document>> {
-    const platformVersion = networkPlatformVersion(PlatformVersion, await getEvoSdk());
+    const platformVersion = await networkVersion();
+
+    // Replacements keep the existing id and carry no entropy — only creates need it.
+    return Document.fromObject(
+      toCanonicalDocumentObject({
+        id: documentId,
+        ownerId,
+        contractId,
+        documentTypeName,
+        revision: newRevision,
+        data,
+      }),
+      platformVersion
+    );
+  }
+
+  /**
+   * Build a fully-populated Document for an indexOnly delete-by-values.
+   *
+   * An indexOnly doctype has no id-addressable stored row: its index entries
+   * ARE the document, and a delete transition must therefore carry every
+   * property value plus the consensus `$createdAt` so Drive can locate and
+   * remove each entry. Passing this Document into the delete path (rather than
+   * the identifier-only shape below) is what selects the from_document /
+   * index-only-delete route in the SDK.
+   *
+   * @param createdAtMs - The like's consensus `$createdAt` (ms). Not knowable
+   *   client-side at create time — recovered from a `$createdAt`-carrying index
+   *   projection (v9 `byAuthorTimePost`, v10 `byAuthorPostTime`). Omitted (and
+   *   left off the document) where the row does not commit to it: v11 likes,
+   *   whose `$createdAt` indexes all outlive deletes.
+   */
+  async buildDocumentForValuesDelete(
+    contractId: string,
+    documentTypeName: string,
+    documentId: string,
+    ownerId: string,
+    data: Record<string, unknown>,
+    createdAtMs?: number
+  ): Promise<InstanceType<typeof Document>> {
+    const platformVersion = await networkVersion();
 
     return Document.fromObject(
-      toCanonicalDocumentObject({ id: documentId, ownerId, contractId, documentTypeName, revision: newRevision, data }),
+      toCanonicalDocumentObject({
+        id: documentId,
+        ownerId,
+        contractId,
+        documentTypeName,
+        // indexOnly doctypes are documentsMutable: false — revision stays 1.
+        revision: 1,
+        createdAtMs,
+        data,
+      }),
       platformVersion
     );
   }
@@ -187,7 +265,6 @@ class DocumentBuilderService {
       ),
     };
   }
-
 }
 
 // Singleton instance

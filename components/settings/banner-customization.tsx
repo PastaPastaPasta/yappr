@@ -4,13 +4,12 @@ import { logger } from '@/lib/logger';
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useAuth } from '@/contexts/auth-context'
 import { useImageUpload } from '@/hooks/use-image-upload'
-import { isIpfsProtocol, ipfsToGatewayUrl } from '@/lib/utils/ipfs-gateway'
 import { IpfsImage } from '@/components/ui/ipfs-image'
 import { Button } from '@/components/ui/button'
 import { invalidateBannerCache } from '@/components/ui/banner-image'
+import { ProfileImageUpload } from '@/components/ui/profile-image-upload'
+import { fieldLimits } from '@/lib/field-limits'
 import { Loader2, ImagePlus, Trash2 } from 'lucide-react'
-import { Cog6ToothIcon } from '@heroicons/react/24/outline'
-import Link from 'next/link'
 import toast from 'react-hot-toast'
 
 interface BannerCustomizationProps {
@@ -72,13 +71,9 @@ export function BannerCustomization({ onSave, initialBannerUrl }: BannerCustomiz
     loadBanner().catch((error) => logger.error(error))
   }, [user?.identityId, initialBannerUrl])
 
-  // Track image loading for IPFS URLs
+  // Track image loading for the saved banner
   useEffect(() => {
-    if (bannerUrl && isIpfsProtocol(bannerUrl)) {
-      setImageLoading(true)
-    } else {
-      setImageLoading(false)
-    }
+    setImageLoading(Boolean(bannerUrl))
   }, [bannerUrl])
 
   const hasChanges = bannerUrl !== originalUrl
@@ -152,12 +147,24 @@ export function BannerCustomization({ onSave, initialBannerUrl }: BannerCustomiz
     }
   }
 
-  // Convert IPFS URL to gateway URL for display
-  const displayUrl = bannerUrl && isIpfsProtocol(bannerUrl)
-    ? ipfsToGatewayUrl(bannerUrl)
-    : bannerUrl
+  const hasImage = previewUrl || bannerUrl
 
-  const hasImage = previewUrl || displayUrl
+  const saveButton = hasChanges && (
+    <Button
+      onClick={handleSave}
+      disabled={saving}
+      className="w-full"
+    >
+      {saving ? (
+        <>
+          <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+          Saving...
+        </>
+      ) : (
+        'Save Banner'
+      )}
+    </Button>
+  )
 
   if (loading) {
     return (
@@ -169,23 +176,18 @@ export function BannerCustomization({ onSave, initialBannerUrl }: BannerCustomiz
     )
   }
 
-  // Provider not connected state
+  // Without storage an image link still works; leaving for Settings would drop the profile edit.
   if (!isProviderConnected) {
     return (
       <div className="space-y-4">
-        <div className="aspect-[3/1] rounded-xl bg-gray-100 dark:bg-gray-800 border-2 border-dashed border-gray-300 dark:border-gray-700 flex items-center justify-center">
-          <div className="text-center p-4">
-            <Cog6ToothIcon className="h-10 w-10 mx-auto text-gray-400 mb-3" />
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-3">
-              Connect a storage provider to upload images
-            </p>
-            <Link href="/settings">
-              <Button size="sm" variant="outline">
-                Go to Settings
-              </Button>
-            </Link>
-          </div>
-        </div>
+        <ProfileImageUpload
+          aspectRatio="banner"
+          currentUrl={bannerUrl || undefined}
+          onUpload={setBannerUrl}
+          onClear={handleClear}
+          urlLimits={fieldLimits('social', 'yapprProfile', 'bannerUri')}
+        />
+        {saveButton}
       </div>
     )
   }
@@ -203,8 +205,8 @@ export function BannerCustomization({ onSave, initialBannerUrl }: BannerCustomiz
 
       {/* Main banner area - shows image or upload prompt */}
       <div className="relative aspect-[3/1] rounded-xl overflow-hidden bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-900">
-        {/* IPFS image - render when we have an IPFS URL so it can load */}
-        {bannerUrl && isIpfsProtocol(bannerUrl) && (
+        {/* Saved banner: IPFS through the gateways, other https through the image proxy */}
+        {bannerUrl && (
           <IpfsImage
             src={bannerUrl}
             alt="Banner"
@@ -217,19 +219,8 @@ export function BannerCustomization({ onSave, initialBannerUrl }: BannerCustomiz
           />
         )}
 
-        {/* Regular URL image */}
-        {displayUrl && !isIpfsProtocol(bannerUrl || '') && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={displayUrl}
-            alt="Banner"
-            className={`absolute inset-0 w-full h-full object-cover ${isUploading ? 'opacity-50' : ''}`}
-          />
-        )}
-
         {/* Preview overlay - shown on top while IPFS image loads */}
         {previewUrl && (
-          // eslint-disable-next-line @next/next/no-img-element
           <img
             src={previewUrl}
             alt="Banner preview"
@@ -263,7 +254,7 @@ export function BannerCustomization({ onSave, initialBannerUrl }: BannerCustomiz
 
         {/* Upload progress overlay */}
         {isUploading && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/40 backdrop-blur-sm">
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/60">
             <Loader2 className="h-10 w-10 text-white animate-spin mb-3" />
             <span className="text-white text-sm font-medium">Uploading... {progress}%</span>
           </div>
@@ -298,22 +289,7 @@ export function BannerCustomization({ onSave, initialBannerUrl }: BannerCustomiz
       )}
 
       {/* Save button - only show when there are changes */}
-      {hasChanges && (
-        <Button
-          onClick={handleSave}
-          disabled={saving}
-          className="w-full"
-        >
-          {saving ? (
-            <>
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-              Saving...
-            </>
-          ) : (
-            'Save Banner'
-          )}
-        </Button>
-      )}
+      {saveButton}
     </div>
   )
 }

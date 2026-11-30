@@ -1,17 +1,24 @@
 'use client'
 
 import { logger } from '@/lib/logger';
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useId, useState, useCallback, useEffect, useRef } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
+import { Modal, ModalTitle } from '@/components/ui/modal'
 import { XMarkIcon, KeyIcon, ExclamationTriangleIcon, CheckCircleIcon, ClipboardIcon, EyeIcon, EyeSlashIcon, ShieldCheckIcon, CheckIcon } from '@heroicons/react/24/outline'
-import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/contexts/auth-context'
 import toast from 'react-hot-toast'
-import { YAPPR_CONTRACT_ID } from '@/lib/constants'
+import { YAPPR_CONTRACT_ID, keyNetwork } from '@/lib/constants'
+import { WalletEncryptionKeyPrompt, useWalletSession } from './wallet-encryption-key-prompt'
+import { SetUpMessaging, type MessagingSetupContext } from './set-up-messaging'
+import { MessagingSignInPrompt } from './messaging-sign-in-prompt'
+import { isAppConnectBuild } from '@/lib/app-connect/config'
+import { useLoginModal } from '@/hooks/use-login-modal'
+import { criticalKeySession, sessionIsLive } from '@/lib/auth/critical-key'
+import { crossTabLocks } from '@/lib/identity-write-lock'
 
-type EncryptionKeyContext = 'private-feed' | 'store' | 'generic'
+type EncryptionKeyContext = MessagingSetupContext
 
 interface AddEncryptionKeyModalProps {
   isOpen: boolean
@@ -21,7 +28,7 @@ interface AddEncryptionKeyModalProps {
   context?: EncryptionKeyContext
 }
 
-type Step = 'checking' | 'existing-key' | 'enter-existing' | 'intro' | 'generate' | 'critical-key' | 'adding' | 'success' | 'error'
+type Step = 'checking' | 'existing-key' | 'enter-existing' | 'intro' | 'developer-setup' | 'generate' | 'critical-key' | 'adding' | 'success' | 'error'
 
 /**
  * AddEncryptionKeyModal Component
@@ -30,23 +37,39 @@ type Step = 'checking' | 'existing-key' | 'enter-existing' | 'intro' | 'generate
  * Uses HKDF derivation from auth key for zero-friction setup.
  * Implements PRD §6.2 - Key Addition Flow
  *
+ * App Connect builds (D38): the messaging key is the wallet's, so a
+ * private-key session is sent to sign in with the wallet or its recovery
+ * phrase; setting messaging up from the sign-in key, or entering a key, are
+ * developer options (MessagingSignInPrompt).
+ *
  * NOTE: Adding an encryption key to an identity requires a MASTER
  * security level key for signing. The typical HIGH security level login key
  * is insufficient for identity modifications on Dash Platform (SDK dev.11+).
  */
-export function AddEncryptionKeyModal({
+export function AddEncryptionKeyModal(props: AddEncryptionKeyModalProps) {
+  // A wallet sign-in gets its encryption key from the wallet, never from here.
+  const walletSession = useWalletSession()
+  if (walletSession) return <WalletEncryptionKeyPrompt isOpen={props.isOpen} onClose={props.onClose} onSuccess={props.onSuccess} />
+  return <KeyEntryAddEncryptionKeyModal {...props} />
+}
+
+function KeyEntryAddEncryptionKeyModal({
   isOpen,
   onClose,
   onSuccess,
   context = 'generic',
 }: AddEncryptionKeyModalProps) {
-  const { user, mergeSecretsIntoAuthVault } = useAuth()
+  const { user } = useAuth()
+  const userId = user?.identityId
+  // App Connect builds: the messaging key is bound to the anchor, set up with a MASTER signature, and never replaced here.
+  const appConnect = isAppConnectBuild()
+  const masterKeyInputId = useId()
 
   // Context-specific messaging
   const contextMessages = {
     'private-feed': {
-      description: 'To use private feeds, you need an encryption key on your identity. This key is automatically recreated from your login key — unless your login key changes.',
-      backupReason: 'If your login key ever changes, this backup is the only way to recover your private feed content.',
+      description: 'To use private feeds, you need an encryption key on your identity. This key is automatically recreated from your sign-in key — unless your sign-in key changes.',
+      backupReason: 'If your sign-in key ever changes, this backup is the only way to recover your private feed content.',
       benefits: [
         'Keeps your private posts private',
         'Lets you read private feeds you follow',
@@ -60,7 +83,7 @@ export function AddEncryptionKeyModal({
     },
     'store': {
       description: 'To receive orders, you need an encryption key on your identity. This allows buyers to securely send you their shipping details and order information.',
-      backupReason: 'If your login key ever changes, this backup is the only way to decrypt past order messages.',
+      backupReason: 'If your sign-in key ever changes, this backup is the only way to decrypt past order messages.',
       benefits: [
         'Receive encrypted shipping addresses from buyers',
         'Securely communicate order details',
@@ -73,8 +96,8 @@ export function AddEncryptionKeyModal({
       ],
     },
     'generic': {
-      description: 'An encryption key allows you to send and receive encrypted messages on Dash Platform. This key is automatically recreated from your login key — unless your login key changes.',
-      backupReason: 'If your login key ever changes, this backup is the only way to decrypt past encrypted content.',
+      description: 'An encryption key allows you to send and receive encrypted messages on Dash Platform. This key is automatically recreated from your sign-in key — unless your sign-in key changes.',
+      backupReason: 'If your sign-in key ever changes, this backup is the only way to decrypt past encrypted content.',
       benefits: [
         'Send and receive encrypted messages',
         'Access encrypted content',
@@ -115,24 +138,38 @@ export function AddEncryptionKeyModal({
     isOpenRef.current = isOpen
   }, [isOpen])
 
-  const mergeEncryptionKeyIntoVault = useCallback(async (encryptionKeyWif: string) => {
-    if (!user) return
+  /**
+   * The key update in progress, taken when it is submitted: aborted by Close (at once, not after the exit
+   * animation), by a newer submission and on unmount, so an update still waiting for the identity update
+   * lock sends nothing.
+   */
+  const attemptRef = useRef<AbortController | null>(null)
+  const beginAttempt = useCallback(() => {
+    attemptRef.current?.abort()
+    const attempt = new AbortController()
+    attemptRef.current = attempt
+    return attempt.signal
+  }, [])
+  useEffect(() => () => attemptRef.current?.abort(), [])
 
-    try {
-      await mergeSecretsIntoAuthVault(user.identityId, { encryptionKeyWif })
-    } catch (err) {
-      logger.error('Failed to merge encryption key into auth vault:', err)
-    }
-  }, [mergeSecretsIntoAuthVault, user])
+  // App Connect setup finished: the key is the anchor's current one and stored for this session.
+  const handleMessagingReady = useCallback((identityId: string) => {
+    // A switch of account mid-setup must not report another identity's setup as done.
+    if (user?.identityId !== identityId) return
+    setStep('success')
+    onSuccess?.()
+  }, [onSuccess, user])
 
   // On modal open: check if user already has an encryption key on their identity.
   // If so, redirect to the enter-existing path instead of the create-new path.
+  // Keyed on the identity, not the user object: that is replaced on every balance refresh, and
+  // restarting here would drop a wallet hand-off in progress.
   useEffect(() => {
-    if (!isOpen || !user) return
+    if (!isOpen || !userId) return
     let cancelled = false
     setStep('checking')
     import('@/lib/services/identity-service').then(({ identityService }) =>
-      identityService.hasEncryptionKey(user.identityId)
+      identityService.hasEncryptionKey(userId)
     ).then(hasKey => {
       if (!cancelled) setStep(hasKey ? 'existing-key' : 'intro')
     }).catch(() => {
@@ -140,7 +177,7 @@ export function AddEncryptionKeyModal({
       if (!cancelled) setStep('intro')
     })
     return () => { cancelled = true }
-  }, [isOpen, user])
+  }, [isOpen, userId])
 
   // Attempt auto-derivation then fall back to manual entry for an existing on-chain key
   const enterExistingKey = useCallback(async () => {
@@ -156,7 +193,8 @@ export function AddEncryptionKeyModal({
       if (authKeyWif) {
         try {
           const { parsePrivateKey, privateKeyToWif } = await import('@/lib/crypto/wif')
-          const { deriveEncryptionKey, validateDerivedKeyMatchesIdentity } = await import('@/lib/crypto/key-derivation')
+          const { deriveEncryptionKey } = await import('@/lib/crypto/derive-encryption-key')
+          const { validateDerivedKeyMatchesIdentity } = await import('@/lib/crypto/key-derivation')
 
           const parsed = parsePrivateKey(authKeyWif)
           const derivedKey = deriveEncryptionKey(parsed.privateKey, user.identityId)
@@ -166,12 +204,11 @@ export function AddEncryptionKeyModal({
           if (!isOpenRef.current) return
 
           if (matches) {
-            const network = (process.env.NEXT_PUBLIC_NETWORK as 'testnet' | 'mainnet') || 'testnet'
+            const network = keyNetwork()
             const derivedKeyWif = privateKeyToWif(derivedKey, network, true)
             const { storeEncryptionKey, storeEncryptionKeyType } = await import('@/lib/secure-storage')
             storeEncryptionKey(user.identityId, derivedKeyWif)
             storeEncryptionKeyType(user.identityId, 'derived')
-            await mergeEncryptionKeyIntoVault(derivedKeyWif)
             setIsEnterExistingPath(true)
             setIsValidatingExistingKey(false)
             setStep('success')
@@ -189,7 +226,7 @@ export function AddEncryptionKeyModal({
     // Auto-derivation unavailable or failed — show manual entry form
     setIsValidatingExistingKey(false)
     setStep('enter-existing')
-  }, [mergeEncryptionKeyIntoVault, user, onSuccess])
+  }, [user, onSuccess])
 
   // Validate a manually entered existing key and store it
   const validateAndStoreExistingKey = useCallback(async () => {
@@ -211,13 +248,9 @@ export function AddEncryptionKeyModal({
         return
       }
 
-      const { getEncryptionKey, storeEncryptionKey, storeEncryptionKeyType } = await import('@/lib/secure-storage')
+      const { storeEncryptionKey, storeEncryptionKeyType } = await import('@/lib/secure-storage')
       storeEncryptionKey(user.identityId, existingKeyInput.trim())
       storeEncryptionKeyType(user.identityId, 'external')
-      const normalizedEncryptionKey = getEncryptionKey(user.identityId)
-      if (normalizedEncryptionKey) {
-        await mergeEncryptionKeyIntoVault(normalizedEncryptionKey)
-      }
       setIsEnterExistingPath(true)
       setIsValidatingExistingKey(false)
       setStep('success')
@@ -227,7 +260,7 @@ export function AddEncryptionKeyModal({
       setExistingKeyError(err instanceof Error ? err.message : 'Failed to validate key')
       setIsValidatingExistingKey(false)
     }
-  }, [mergeEncryptionKeyIntoVault, user, existingKeyInput, onSuccess])
+  }, [user, existingKeyInput, onSuccess])
 
   // Derive encryption key from auth key using HKDF
   const deriveKey = useCallback(async () => {
@@ -246,9 +279,9 @@ export function AddEncryptionKeyModal({
       const authPrivateKey = parsed.privateKey
 
       // Derive encryption key using HKDF
-      const { deriveEncryptionKey } = await import('@/lib/crypto/key-derivation')
+      const { deriveEncryptionKey } = await import('@/lib/crypto/derive-encryption-key')
       const encryptionKeyBytes = deriveEncryptionKey(authPrivateKey, user.identityId)
-      const network = (process.env.NEXT_PUBLIC_NETWORK as 'testnet' | 'mainnet') || 'testnet'
+      const network = keyNetwork()
       const encryptionKeyWif = privateKeyToWif(encryptionKeyBytes, network, true)
 
       setPrivateKeyBytes(encryptionKeyBytes)
@@ -274,7 +307,7 @@ export function AddEncryptionKeyModal({
   }, [privateKeyWif])
 
   // Add the encryption key to identity
-  const addKeyToIdentity = useCallback(async () => {
+  const addKeyToIdentity = useCallback(async (cancelled: () => boolean) => {
     if (!user || !privateKeyWif || !privateKeyBytes || !criticalKeyWif.trim()) return
 
     setStep('adding')
@@ -289,18 +322,25 @@ export function AddEncryptionKeyModal({
         user.identityId,
         privateKeyBytes,
         criticalKeyWif.trim(),
-        YAPPR_CONTRACT_ID // Contract-bound to Yappr
+        YAPPR_CONTRACT_ID, // Contract-bound to Yappr
+        { cancelled }
       )
+      if (result.cancelled || cancelled()) return
 
       if (result.success) {
-        // Store the encryption key in session (WIF format)
-        storeEncryptionKey(user.identityId, privateKeyWif)
-        // Mark as derived since we derived it from auth key
-        storeEncryptionKeyType(user.identityId, 'derived')
-        await mergeEncryptionKeyIntoVault(privateKeyWif)
+        try {
+          // Store the encryption key in session (WIF format)
+          storeEncryptionKey(user.identityId, privateKeyWif)
+          // Mark as derived since we derived it from auth key
+          storeEncryptionKeyType(user.identityId, 'derived')
+          toast.success('Encryption key added to your identity!')
+        } catch (saveError) {
+          // The identity has the key now: adding it again would fail, so this is still a success.
+          logger.error('Could not save the added encryption key:', saveError)
+          toast.error('Encryption key added, but this browser couldn\'t save it. Keep the key you copied: you\'ll need it to unlock encrypted features here.')
+        }
 
         setStep('success')
-        toast.success('Encryption key added to your identity!')
 
         if (onSuccess) {
           onSuccess()
@@ -314,7 +354,7 @@ export function AddEncryptionKeyModal({
       setError(err instanceof Error ? err.message : 'Unknown error occurred')
       setStep('error')
     }
-  }, [mergeEncryptionKeyIntoVault, user, privateKeyWif, privateKeyBytes, criticalKeyWif, onSuccess])
+  }, [user, privateKeyWif, privateKeyBytes, criticalKeyWif, onSuccess])
 
   // Validate the CRITICAL key before proceeding
   const validateCriticalKey = useCallback(async () => {
@@ -323,6 +363,10 @@ export function AddEncryptionKeyModal({
       return
     }
 
+    const signal = beginAttempt()
+    const session = criticalKeySession()
+    const identityId = user.identityId
+    const cancelled = () => signal.aborted || !sessionIsLive(identityId, session)
     setIsValidatingKey(true)
     setKeyValidationError(null)
 
@@ -339,15 +383,16 @@ export function AddEncryptionKeyModal({
         return
       }
 
-      // Key is valid, proceed to add the encryption key
       setIsValidatingKey(false)
-      await addKeyToIdentity()
+      if (cancelled()) return
+      // Key is valid, proceed to add the encryption key
+      await addKeyToIdentity(cancelled)
     } catch (err) {
       logger.error('Error validating key:', err)
       setKeyValidationError(err instanceof Error ? err.message : 'Failed to validate key')
       setIsValidatingKey(false)
     }
-  }, [user, criticalKeyWif, addKeyToIdentity])
+  }, [user, criticalKeyWif, addKeyToIdentity, beginAttempt])
 
   // Handle close
   const handleClose = useCallback(() => {
@@ -367,8 +412,24 @@ export function AddEncryptionKeyModal({
     setExistingKeyError(null)
     setIsValidatingExistingKey(false)
     setIsEnterExistingPath(false)
+    attemptRef.current?.abort()
     onClose()
   }, [onClose])
+
+  // Messaging comes with a wallet or recovery-phrase sign-in, which replaces this session.
+  const signInInstead = useCallback(() => {
+    handleClose()
+    useLoginModal.getState().open()
+  }, [handleClose])
+
+  const successTitle = appConnect
+    ? (isEnterExistingPath ? 'Messaging unlocked' : 'Messaging is set up')
+    : (isEnterExistingPath ? 'Encryption Key Restored' : 'Encryption Key Added')
+  const successText = appConnect
+    ? 'You can now send and receive private messages on this device.'
+    : isEnterExistingPath
+      ? 'Your encryption key has been saved for this session and is ready to use.'
+      : 'Your encryption key has been added to your identity and is now ready to use.'
 
   // Render step content
   const renderStepContent = () => {
@@ -376,10 +437,10 @@ export function AddEncryptionKeyModal({
       case 'checking':
         return (
           <>
-            <Dialog.Title className="text-xl font-bold mb-2 flex items-center gap-2">
+            <ModalTitle>
               <KeyIcon className="h-6 w-6 text-yappr-500" />
               Checking Identity...
-            </Dialog.Title>
+            </ModalTitle>
 
             <div className="flex flex-col items-center justify-center py-8">
               <Spinner size="lg" className="mb-4" />
@@ -391,12 +452,25 @@ export function AddEncryptionKeyModal({
         )
 
       case 'existing-key':
+        if (appConnect) {
+          return (
+            <MessagingSignInPrompt
+              context={context}
+              hasKey
+              busy={isValidatingExistingKey}
+              onSignIn={signInInstead}
+              onDeveloperSetUp={() => setStep('developer-setup')}
+              onDeveloperEnterKey={() => { enterExistingKey().catch((err) => logger.error('Unlocking messaging failed:', err)) }}
+              onCancel={handleClose}
+            />
+          )
+        }
         return (
           <>
-            <Dialog.Title className="text-xl font-bold mb-2 flex items-center gap-2">
+            <ModalTitle>
               <KeyIcon className="h-6 w-6 text-yappr-500" />
               Encryption Key Already Set Up
-            </Dialog.Title>
+            </ModalTitle>
 
             <Dialog.Description className="text-gray-600 dark:text-gray-400 mb-4">
               Your identity already has an encryption key registered on Dash Platform.
@@ -409,8 +483,7 @@ export function AddEncryptionKeyModal({
                   <div className="text-sm text-blue-700 dark:text-blue-300">
                     <p className="font-medium">Key found on your identity</p>
                     <p className="mt-1">
-                      Enter your existing encryption key to restore access in this session.
-                      If your key was derived from your login key, it will be recovered automatically.
+                      Enter your existing encryption key to restore access in this session. If your key was derived from your sign-in key, it will be recovered automatically.
                     </p>
                   </div>
                 </div>
@@ -449,13 +522,15 @@ export function AddEncryptionKeyModal({
       case 'enter-existing':
         return (
           <>
-            <Dialog.Title className="text-xl font-bold mb-2 flex items-center gap-2">
+            <ModalTitle>
               <KeyIcon className="h-6 w-6 text-yappr-500" />
-              Enter Your Encryption Key
-            </Dialog.Title>
+              {appConnect ? 'Enter your messaging key' : 'Enter Your Encryption Key'}
+            </ModalTitle>
 
             <Dialog.Description className="text-gray-600 dark:text-gray-400 mb-4">
-              Your encryption key could not be automatically recovered. Enter it manually below.
+              {appConnect
+                ? 'Your messaging key couldn\'t be unlocked automatically. Enter it below.'
+                : 'Your encryption key could not be automatically recovered. Enter it manually below.'}
             </Dialog.Description>
 
             <div className="space-y-4 mb-6">
@@ -525,13 +600,39 @@ export function AddEncryptionKeyModal({
           </>
         )
 
+      case 'developer-setup':
+        // App Connect builds, developer option: the messaging key derived from the sign-in key, bound to the anchor.
+        return user ? (
+          <SetUpMessaging
+            identityId={user.identityId}
+            context={context}
+            onDone={handleMessagingReady}
+            onAlreadySetUp={() => setStep('existing-key')}
+            onCancel={handleClose}
+            beginAttempt={beginAttempt}
+          />
+        ) : null
+
       case 'intro':
+        if (appConnect) {
+          return (
+            <MessagingSignInPrompt
+              context={context}
+              hasKey={false}
+              busy={false}
+              onSignIn={signInInstead}
+              onDeveloperSetUp={() => setStep('developer-setup')}
+              onDeveloperEnterKey={() => setStep('enter-existing')}
+              onCancel={handleClose}
+            />
+          )
+        }
         return (
           <>
-            <Dialog.Title className="text-xl font-bold mb-2 flex items-center gap-2">
+            <ModalTitle>
               <KeyIcon className="h-6 w-6 text-yappr-500" />
               Add Encryption Key
-            </Dialog.Title>
+            </ModalTitle>
 
             <Dialog.Description className="text-gray-600 dark:text-gray-400 mb-4">
               {messages.description}
@@ -564,10 +665,16 @@ export function AddEncryptionKeyModal({
             </div>
 
             <div className="flex flex-col gap-3">
-              <Button onClick={deriveKey} className="w-full">
-                <KeyIcon className="h-4 w-4 mr-2" />
-                Create Encryption Key
-              </Button>
+              {crossTabLocks() ? (
+                <Button onClick={deriveKey} className="w-full">
+                  <KeyIcon className="h-4 w-4 mr-2" />
+                  Create Encryption Key
+                </Button>
+              ) : (
+                <p role="alert" className="text-sm text-amber-700 dark:text-amber-400">
+                  This browser can&apos;t add a messaging key safely. Update it, or use a different browser.
+                </p>
+              )}
               <Button onClick={handleClose} variant="outline" className="w-full">
                 Cancel
               </Button>
@@ -578,10 +685,10 @@ export function AddEncryptionKeyModal({
       case 'generate':
         return (
           <>
-            <Dialog.Title className="text-xl font-bold mb-2 flex items-center gap-2">
+            <ModalTitle>
               <KeyIcon className="h-6 w-6 text-yappr-500" />
               Save Your Encryption Key
-            </Dialog.Title>
+            </ModalTitle>
 
             <Dialog.Description className="text-gray-600 dark:text-gray-400 mb-4">
               Your encryption key has been created. Save it securely as backup.
@@ -680,10 +787,10 @@ export function AddEncryptionKeyModal({
       case 'critical-key':
         return (
           <>
-            <Dialog.Title className="text-xl font-bold mb-2 flex items-center gap-2">
+            <ModalTitle>
               <ShieldCheckIcon className="h-6 w-6 text-yappr-500" />
               Confirm with Master Key
-            </Dialog.Title>
+            </ModalTitle>
 
             <Dialog.Description className="text-gray-600 dark:text-gray-400 mb-4">
               Enter your Master key to confirm this change to your identity.
@@ -693,7 +800,7 @@ export function AddEncryptionKeyModal({
               <div className="bg-gray-50 dark:bg-gray-900 p-4 rounded-lg">
                 <div className="text-sm text-gray-600 dark:text-gray-400">
                   <p>
-                    Your Master key is different from your login key.
+                    Your Master key is different from your sign-in key.
                     It was provided when you created your identity.
                   </p>
                 </div>
@@ -702,10 +809,12 @@ export function AddEncryptionKeyModal({
               {/* Master Key Input */}
               <div className="space-y-2">
                 <div className="text-sm font-medium flex items-center justify-between">
-                  <span>Master Key</span>
+                  <label htmlFor={masterKeyInputId}>Master Key</label>
                   <button
                     type="button"
                     onClick={() => setShowCriticalKey(!showCriticalKey)}
+                    aria-label={showCriticalKey ? 'Hide master key' : 'Show master key'}
+                    title={showCriticalKey ? 'Hide master key' : 'Show master key'}
                     className="text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 p-1"
                   >
                     {showCriticalKey ? (
@@ -716,6 +825,7 @@ export function AddEncryptionKeyModal({
                   </button>
                 </div>
                 <input
+                  id={masterKeyInputId}
                   type={showCriticalKey ? 'text' : 'password'}
                   value={criticalKeyWif}
                   onChange={(e) => {
@@ -768,10 +878,10 @@ export function AddEncryptionKeyModal({
       case 'adding':
         return (
           <>
-            <Dialog.Title className="text-xl font-bold mb-2 flex items-center gap-2">
+            <ModalTitle>
               <KeyIcon className="h-6 w-6 text-yappr-500" />
               Adding Encryption Key
-            </Dialog.Title>
+            </ModalTitle>
 
             <div className="flex flex-col items-center justify-center py-8">
               <Spinner size="lg" className="mb-4" />
@@ -788,10 +898,10 @@ export function AddEncryptionKeyModal({
       case 'success':
         return (
           <>
-            <Dialog.Title className="text-xl font-bold mb-2 flex items-center gap-2">
+            <ModalTitle>
               <CheckCircleIcon className="h-6 w-6 text-green-500" />
-              {isEnterExistingPath ? 'Encryption Key Restored' : 'Encryption Key Added'}
-            </Dialog.Title>
+              {successTitle}
+            </ModalTitle>
 
             <div className="space-y-4 mb-6">
               <div className="bg-green-50 dark:bg-green-950 p-4 rounded-lg">
@@ -800,10 +910,7 @@ export function AddEncryptionKeyModal({
                   <div className="text-sm text-green-700 dark:text-green-300">
                     <p className="font-medium">Success!</p>
                     <p>
-                      {isEnterExistingPath
-                        ? 'Your encryption key has been saved for this session and is ready to use.'
-                        : 'Your encryption key has been added to your identity and is now ready to use.'
-                      }
+                      {successText}
                     </p>
                   </div>
                 </div>
@@ -828,10 +935,10 @@ export function AddEncryptionKeyModal({
       case 'error':
         return (
           <>
-            <Dialog.Title className="text-xl font-bold mb-2 flex items-center gap-2">
+            <ModalTitle>
               <ExclamationTriangleIcon className="h-6 w-6 text-red-500" />
               Error
-            </Dialog.Title>
+            </ModalTitle>
 
             <div className="space-y-4 mb-6">
               <div className="bg-red-50 dark:bg-red-950 p-4 rounded-lg">
@@ -863,27 +970,12 @@ export function AddEncryptionKeyModal({
   }
 
   return (
-    <Dialog.Root open={isOpen} onOpenChange={handleClose}>
-      <AnimatePresence>
-        {isOpen && (
-          <Dialog.Portal forceMount>
-            <Dialog.Overlay asChild>
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center px-4"
-              >
-                <Dialog.Content asChild>
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.95 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.95 }}
-                    className="bg-white dark:bg-neutral-900 rounded-2xl p-6 w-[500px] max-w-[95vw] max-h-[90vh] overflow-y-auto shadow-xl relative"
-                    onClick={(e) => e.stopPropagation()}
-                  >
+    <Modal open={isOpen} onOpenChange={handleClose} className="w-[500px] max-w-[95vw] max-h-[90vh] overflow-y-auto">
                     {step !== 'adding' && (
                       <button
+                        type="button"
+                        aria-label="Close encryption key setup"
+                        title="Close encryption key setup"
                         onClick={handleClose}
                         className="absolute top-4 right-4 p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-full transition-colors"
                       >
@@ -892,13 +984,6 @@ export function AddEncryptionKeyModal({
                     )}
 
                     {renderStepContent()}
-                  </motion.div>
-                </Dialog.Content>
-              </motion.div>
-            </Dialog.Overlay>
-          </Dialog.Portal>
-        )}
-      </AnimatePresence>
-    </Dialog.Root>
+    </Modal>
   )
 }

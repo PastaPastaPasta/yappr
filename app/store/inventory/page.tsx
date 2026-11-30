@@ -10,16 +10,21 @@ import {
 } from '@heroicons/react/24/outline'
 import toast from 'react-hot-toast'
 import { Sidebar } from '@/components/layout/sidebar'
+import { ElectionBannerSlot } from '@/components/moderation/election-banner'
 import { RightSidebar } from '@/components/layout/right-sidebar'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { InventoryUploadModal, InventoryTable } from '@/components/store'
+import type { InventoryItemChanges } from '@/components/store/inventory-table'
 import { withAuth, useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/contexts/sdk-context'
-import { useSettingsStore } from '@/lib/store'
 import { storeService } from '@/lib/services/store-service'
 import { storeItemService } from '@/lib/services/store-item-service'
-import type { Store, StoreItem, VariantCombination } from '@/lib/types'
+import { shippingZoneService } from '@/lib/services/shipping-zone-service'
+import { inventoryToCsv } from '@/lib/storefront/inventory-csv'
+import { storefrontSupportsItemZones } from '@/lib/constants'
+import type { ShippingZone, Store, StoreItem } from '@/lib/types'
+import { PageHeader } from '@/components/layout/page-shell'
 
 function InventoryPage() {
   const router = useRouter()
@@ -27,7 +32,6 @@ function InventoryPage() {
   const storeId = searchParams.get('storeId')
   const { user } = useAuth()
   const { isReady: sdkReady } = useSdk()
-  const potatoMode = useSettingsStore((s) => s.potatoMode)
 
   const [store, setStore] = useState<Store | null>(null)
   const [items, setItems] = useState<StoreItem[]>([])
@@ -103,125 +107,43 @@ function InventoryPage() {
     router.push(`/store/item/add?itemId=${item.id}&storeId=${store?.id}`)
   }, [router, store?.id])
 
+  // storeItem cannot be deleted on chain; the archived item stays listed under the Deleted filter.
   const handleItemDeleted = useCallback((itemId: string) => {
-    setItems(prev => prev.filter(item => item.id !== itemId))
+    setItems(prev => prev.map(item => item.id === itemId ? { ...item, status: 'deleted' } : item))
     toast.success('Item deleted')
   }, [])
 
-  const handleStockUpdate = useCallback((itemId: string, newStock: number, variantKey?: string) => {
-    setItems(prev => prev.map(item => {
-      if (item.id !== itemId) return item
-
-      if (variantKey && item.variants) {
-        return {
-          ...item,
-          variants: {
-            ...item.variants,
-            combinations: item.variants.combinations.map((c: VariantCombination) =>
-              c.key === variantKey
-                ? { ...c, stock: newStock === Infinity ? undefined : newStock }
-                : c
-            )
-          }
-        }
-      }
-
-      return {
-        ...item,
-        stockQuantity: newStock === Infinity ? undefined : newStock
-      }
-    }))
+  const handleItemUpdated = useCallback((itemId: string, changes: InventoryItemChanges) => {
+    setItems(prev => prev.map(item => item.id === itemId ? { ...item, ...changes } : item))
   }, [])
 
-  const handleExportCSV = useCallback(() => {
+  const handleExportCSV = useCallback(async () => {
     if (items.length === 0) {
       toast.error('No items to export')
       return
     }
 
-    const headers = [
-      'Group',
-      'Section',
-      'Category',
-      'Subcategory',
-      'Item Name',
-      'Description',
-      'SKU',
-      'Tags',
-      'Variant',
-      'Sub Variant',
-      'Price',
-      'Quantity',
-      'Weight',
-      'Image1',
-      'Image2',
-      'Image3',
-      'Image4'
-    ]
-
-    const rows: string[][] = []
-
-    for (const item of items) {
-      if (item.variants && item.variants.combinations.length > 0) {
-        // Export each variant as a row
-        for (const combo of item.variants.combinations) {
-          const [variant, subVariant] = combo.key.split('|')
-          rows.push([
-            item.id, // Use item ID as group
-            item.section || '',
-            item.category || '',
-            item.subcategory || '',
-            item.title,
-            item.description || '',
-            combo.sku || '',
-            item.tags?.join(', ') || '',
-            variant || '',
-            subVariant || '',
-            (combo.price / 100).toFixed(2),
-            combo.stock?.toString() || '',
-            item.weight?.toString() || '',
-            combo.imageUrl || item.imageUrls?.[0] || '',
-            item.imageUrls?.[1] || '',
-            item.imageUrls?.[2] || '',
-            item.imageUrls?.[3] || ''
-          ])
-        }
-      } else {
-        // Export single item
-        rows.push([
-          '',
-          item.section || '',
-          item.category || '',
-          item.subcategory || '',
-          item.title,
-          item.description || '',
-          item.sku || '',
-          item.tags?.join(', ') || '',
-          '',
-          '',
-          ((item.basePrice || 0) / 100).toFixed(2),
-          item.stockQuantity?.toString() || '',
-          item.weight?.toString() || '',
-          item.imageUrls?.[0] || '',
-          item.imageUrls?.[1] || '',
-          item.imageUrls?.[2] || '',
-          item.imageUrls?.[3] || ''
-        ])
+    // v9 names each product's shipping zones; a file written without them would read as "every zone".
+    let zones: ShippingZone[] = []
+    if (storefrontSupportsItemZones() && store?.id && items.some((item) => item.shippingZoneIds)) {
+      try {
+        zones = await shippingZoneService.getByStore(store.id)
+      } catch (error) {
+        logger.error('Failed to load shipping zones for export:', error)
+        toast.error("Couldn't load your shipping zones, so nothing was exported. Try again.")
+        return
       }
     }
 
-    // Escape CSV values
-    const escapeCSV = (value: string) => {
-      if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-        return `"${value.replace(/"/g, '""')}"`
-      }
-      return value
+    // One row per combination, in the format the import reads (an upload creates new listings).
+    const { csv, digitalOmitted, omitted, zonesGone, zonesAmbiguous } = inventoryToCsv(items, store?.defaultCurrency || 'USD', zones)
+    if (digitalOmitted.length > 0) {
+      toast(`${digitalOmitted.length} digital product${digitalOmitted.length === 1 ? ' was' : 's were'} left out. CSV can't include digital products or their delivery content.`, { duration: 8000 })
     }
-
-    const csv = [
-      headers.join(','),
-      ...rows.map(row => row.map(escapeCSV).join(','))
-    ].join('\n')
+    if (omitted.length + digitalOmitted.length === items.length) {
+      toast.error('Nothing to export. CSV includes physical products with readable options only.')
+      return
+    }
 
     // Download
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
@@ -234,11 +156,20 @@ function InventoryPage() {
     document.body.removeChild(link)
     URL.revokeObjectURL(url)
 
-    toast.success('Inventory exported')
-  }, [items, store?.name])
+    if (zonesAmbiguous.length > 0) {
+      toast(`${zonesAmbiguous.length} product${zonesAmbiguous.length !== 1 ? 's' : ''} won't upload again as exported: a shipping zone name contains ";" or "|", so ${zonesAmbiguous.length !== 1 ? 'their' : 'its'} zones can be read more than one way. Rename that zone, then export again.`)
+    }
+    if (zonesGone.length > 0) {
+      toast(`${zonesGone.length} product${zonesGone.length !== 1 ? 's were' : ' was'} limited to shipping zones you've since deleted. ${zonesGone.length !== 1 ? 'They have' : 'It has'} no zones in the file, so uploading it would ship ${zonesGone.length !== 1 ? 'them' : 'it'} under all of your zones.`)
+    }
+    if (omitted.length > 0) {
+      toast.success(`Inventory exported, except ${omitted.length} item${omitted.length !== 1 ? 's' : ''} whose options couldn't be read`)
+    } else if (digitalOmitted.length === 0) {
+      toast.success('Inventory exported')
+    }
+  }, [items, store?.id, store?.name, store?.defaultCurrency])
 
   const handleUploadComplete = useCallback((addedCount: number) => {
-    setShowUploadModal(false)
     if (addedCount > 0) {
       toast.success(`Added ${addedCount} item${addedCount !== 1 ? 's' : ''} to inventory`)
       // Reload all items
@@ -250,11 +181,14 @@ function InventoryPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-[calc(100vh-40px)] flex">
+      <div className="min-h-screen flex">
         <Sidebar />
         <div className="flex-1 flex justify-center min-w-0">
-          <main className="w-full max-w-[900px] md:border-x border-gray-200 dark:border-gray-800 flex items-center justify-center">
-            <Spinner />
+          <main className="w-full max-w-[900px] md:border-x border-gray-200 dark:border-gray-800 flex flex-col">
+            <ElectionBannerSlot />
+            <div className="flex flex-1 items-center justify-center">
+              <Spinner />
+            </div>
           </main>
         </div>
         <RightSidebar />
@@ -271,15 +205,17 @@ function InventoryPage() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-40px)] flex">
+    <div className="min-h-screen flex">
       <Sidebar />
 
       <div className="flex-1 flex justify-center min-w-0">
         <main className="w-full max-w-[900px] md:border-x border-gray-200 dark:border-gray-800">
-          <header className={`sticky top-[32px] sm:top-[40px] z-40 bg-white/80 dark:bg-neutral-900/80 border-b border-gray-200 dark:border-gray-800 ${potatoMode ? '' : 'backdrop-blur-xl'}`}>
+          <ElectionBannerSlot />
+          <PageHeader>
             <div className="flex items-center justify-between p-4">
               <div className="flex items-center gap-4">
                 <button
+                  aria-label="Back"
                   onClick={() => router.push(`/store/manage?id=${store.id}`)}
                   className="p-2 -ml-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-900"
                 >
@@ -294,7 +230,7 @@ function InventoryPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={handleExportCSV}
+                  onClick={() => { handleExportCSV().catch((error) => logger.error('Failed to export inventory:', error)) }}
                   disabled={items.length === 0}
                   className="flex items-center gap-1"
                 >
@@ -311,9 +247,14 @@ function InventoryPage() {
                 </Button>
               </div>
             </div>
-          </header>
+          </PageHeader>
 
           <div className="p-4">
+            {items.some((item) => item.fulfillment === 'digital') && (
+              <p className="mb-4 text-sm text-gray-500">
+                CSV includes physical products only. Digital products and their delivery content are left out.
+              </p>
+            )}
             <InventoryTable
               items={items}
               storeId={store.id}
@@ -321,7 +262,7 @@ function InventoryPage() {
               currency={store.defaultCurrency || 'USD'}
               onEditItem={handleEditItem}
               onItemDeleted={handleItemDeleted}
-              onStockUpdate={handleStockUpdate}
+              onItemUpdated={handleItemUpdated}
             />
           </div>
         </main>

@@ -1,10 +1,11 @@
 'use client'
 
+import { logger } from '@/lib/logger'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   waitForUtxo,
   isDashScheme,
-  getNetworkFromScheme,
+  getDashPaymentNetwork,
   satoshisToDash,
   type WaitForUtxoResult
 } from '@/lib/services/insight-api-service'
@@ -63,7 +64,7 @@ export function useDashTransactionWatcher({
     setRemainingTime(INSIGHT_API_CONFIG.timeoutMs)
     setElapsedTime(0)
 
-    const network = getNetworkFromScheme(scheme)
+    const network = getDashPaymentNetwork(scheme, address)
 
     waitForUtxo(address, {
       network,
@@ -91,6 +92,10 @@ export function useDashTransactionWatcher({
       } else if (result.error) {
         setStatus('error')
       }
+    }).catch((error) => {
+      if (watchCountRef.current !== watchId) return
+      logger.error('useDashTransactionWatcher: watcher failed:', error)
+      setStatus('error')
     })
   }, [scheme, address, onDetected, onTimeout])
 

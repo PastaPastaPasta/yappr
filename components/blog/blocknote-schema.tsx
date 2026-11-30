@@ -31,10 +31,13 @@ import {
   ViewColumnsIcon,
 } from '@heroicons/react/24/outline'
 import { PlayIcon } from '@heroicons/react/24/solid'
-import { extractYouTubeVideoId } from '@/hooks/use-link-preview'
+import { extractYouTubeVideoId } from '@/lib/link-preview/urls'
 import { YouTubeIcon } from '@/components/ui/brand-icons'
 import { IpfsImage } from '@/components/ui/ipfs-image'
-import { isIpfsProtocol } from '@/lib/utils/ipfs-gateway'
+import { YouTubeThumbnail } from '@/components/ui/youtube-thumbnail'
+import { imageSourceFor, isSafeMediaUrl } from '@/lib/media/remote-media'
+import { ipfsToGatewayUrl } from '@/lib/utils/ipfs-gateway'
+import { isSafeCssValue } from '@/lib/blog/theme-types'
 import { extractInlineText } from '@/lib/blog/content-utils'
 
 const CODE_LANGUAGES = ['javascript', 'typescript', 'python', 'rust', 'bash', 'json', 'html', 'css', 'go', 'solidity'] as const
@@ -120,7 +123,10 @@ const backgroundSectionBlock = createReactBlockSpec(
   },
   {
     render: ({ block, contentRef }) => {
-      const background = block.props.background || 'rgba(15, 23, 42, 0.55)'
+      // A stored value that would load something (`url(...)`) or break out
+      // of the declaration falls back to the default.
+      const stored = block.props.background
+      const background = stored && isSafeCssValue(stored) ? stored : 'rgba(15, 23, 42, 0.55)'
 
       return (
         <div
@@ -152,10 +158,10 @@ const calloutBlock = createReactBlockSpec(
       const variant = block.props.variant
       const editable = Boolean((editor as { isEditable?: boolean }).isEditable)
       const variantClassMap: Record<string, string> = {
-        info: 'border-cyan-500/40 bg-cyan-500/10 text-cyan-100',
-        warning: 'border-amber-500/40 bg-amber-500/10 text-amber-100',
-        tip: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100',
-        note: 'border-violet-500/40 bg-violet-500/10 text-violet-100',
+        info: 'border-cyan-500/40 bg-cyan-500/10 text-cyan-900 dark:text-cyan-100',
+        warning: 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-100',
+        tip: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-900 dark:text-emerald-100',
+        note: 'border-violet-500/40 bg-violet-500/10 text-violet-900 dark:text-violet-100',
       }
       const labelMap: Record<string, string> = {
         info: 'Info',
@@ -259,7 +265,7 @@ const tableOfContentsBlock = createReactBlockSpec(
     render: ({ editor }) => {
       if ((editor as { isEditable?: boolean }).isEditable) {
         return (
-          <div className="rounded-lg border border-dashed border-gray-600 bg-gray-900/40 p-3 text-sm text-gray-300">
+          <div className="rounded-lg border border-dashed border-gray-600 bg-gray-900/40 p-3 text-sm text-gray-900 dark:text-gray-300">
             Table of Contents (auto-generated on view)
           </div>
         )
@@ -269,7 +275,7 @@ const tableOfContentsBlock = createReactBlockSpec(
 
       if (headings.length === 0) {
         return (
-          <div className="rounded-lg border border-dashed border-gray-700 bg-gray-900/30 p-3 text-sm text-gray-400">
+          <div className="rounded-lg border border-dashed border-gray-700 bg-gray-900/30 p-3 text-sm text-gray-700 dark:text-gray-400">
             No headings found.
           </div>
         )
@@ -277,11 +283,11 @@ const tableOfContentsBlock = createReactBlockSpec(
 
       return (
         <nav aria-label="Table of contents" className="rounded-lg border border-white/10 bg-black/20 p-3">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-gray-400">Table of contents</p>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-gray-700 dark:text-gray-400">Table of contents</p>
           <ul className="space-y-1">
             {headings.map((heading, index) => (
               <li key={heading.id}>
-                <a href={`#${heading.id}`} className="text-sm text-cyan-300 hover:underline">
+                <a href={`#${heading.id}`} className="text-sm text-cyan-800 hover:underline dark:text-cyan-300">
                   {index + 1}. {heading.text}
                 </a>
               </li>
@@ -351,18 +357,15 @@ function VideoEmbedPlayer({ url }: { url: string }) {
   const youtubeVideoId = extractYouTubeVideoId(url)
   const embedUrl = toVideoEmbedUrl(url)
   const [isPlaying, setIsPlaying] = useState(false)
-  const [thumbnailUrl, setThumbnailUrl] = useState(
-    youtubeVideoId ? `https://img.youtube.com/vi/${youtubeVideoId}/maxresdefault.jpg` : ''
-  )
 
   useEffect(() => {
-    if (youtubeVideoId) {
-      setThumbnailUrl(`https://img.youtube.com/vi/${youtubeVideoId}/maxresdefault.jpg`)
-      setIsPlaying(false)
-    } else {
-      setThumbnailUrl('')
-    }
+    setIsPlaying(false)
   }, [youtubeVideoId])
+
+  // Refuse ambiguous or malformed media URLs.
+  if (!isSafeMediaUrl(url)) {
+    return <p className="text-sm text-gray-400">This video isn&apos;t available.</p>
+  }
 
   if (!embedUrl) {
     return <p className="text-sm text-gray-400">Add a supported video URL to preview embed.</p>
@@ -377,17 +380,7 @@ function VideoEmbedPlayer({ url }: { url: string }) {
             onClick={(e) => { e.preventDefault(); e.stopPropagation(); setIsPlaying(true) }}
             className="relative w-full aspect-video bg-black cursor-pointer group"
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={thumbnailUrl}
-              alt="YouTube video thumbnail"
-              className="w-full h-full object-cover"
-              onError={() => {
-                if (thumbnailUrl.includes('maxresdefault')) {
-                  setThumbnailUrl(`https://img.youtube.com/vi/${youtubeVideoId}/hqdefault.jpg`)
-                }
-              }}
-            />
+            <YouTubeThumbnail videoId={youtubeVideoId} className="w-full h-full object-cover" />
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="w-16 h-16 bg-red-600 rounded-full flex items-center justify-center shadow-lg group-hover:bg-red-700 transition-colors">
                 <PlayIcon className="h-8 w-8 text-white ml-1" />
@@ -468,6 +461,62 @@ const videoBlock = createReactBlockSpec(
             />
           )}
           <VideoEmbedPlayer url={url} />
+        </div>
+      )
+    },
+  }
+)
+
+/**
+ * Audio by the media rules: IPFS audio plays from the gateway; audio hosted
+ * anywhere else is never fetched by the reader's browser (there is no proxy
+ * for it), so it shows as a link; malformed or unusable URLs show nothing to play.
+ */
+function AudioPlayer({ url, caption }: { url: string; caption: string }) {
+  const source = imageSourceFor(url)
+  if (source.kind === 'ipfs') {
+    return <audio controls preload="metadata" src={ipfsToGatewayUrl(source.ipfsUrl)} className="w-full" />
+  }
+  if (source.kind === 'proxied') {
+    return (
+      <a href={url} target="_blank" rel="noopener noreferrer nofollow" className="text-sm text-yappr-400 underline">
+        {caption || 'Listen to audio'}
+      </a>
+    )
+  }
+  return <p className="text-sm text-gray-400">{url ? 'This audio isn\u2019t available.' : 'Add an IPFS or https audio URL.'}</p>
+}
+
+// Replaces BlockNote's default audio block, whose <audio> would load any URL directly.
+const audioBlock = createReactBlockSpec(
+  {
+    type: 'audio' as const,
+    propSchema: {
+      ...defaultProps,
+      name: { default: '' },
+      url: { default: '' },
+      caption: { default: '' },
+      showPreview: { default: true },
+    },
+    content: 'none',
+  },
+  {
+    render: ({ block, editor }) => {
+      const editable = Boolean((editor as { isEditable?: boolean }).isEditable)
+      const url = String(block.props.url || '')
+
+      return (
+        <div className="w-full space-y-2 rounded-lg border border-gray-700 bg-black/20 p-3">
+          {editable && (
+            <input
+              type="url"
+              value={url}
+              onChange={(event) => updateBlockProps(editor, block, { url: event.target.value })}
+              placeholder="ipfs:// or https:// audio URL"
+              className="w-full rounded-md border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-gray-100"
+            />
+          )}
+          <AudioPlayer url={url} caption={String(block.props.caption || '')} />
         </div>
       )
     },
@@ -600,7 +649,7 @@ const columnLayoutBlock = createReactBlockSpec(
       return (
         <div className="space-y-2 rounded-lg border border-white/10 bg-black/20 p-3">
           <div className="flex items-center gap-2">
-            <label className="text-xs font-medium uppercase tracking-wider text-gray-400">Columns</label>
+            <label className="text-xs font-medium uppercase tracking-wider text-gray-700 dark:text-gray-400">Columns</label>
             <select
               value={String(block.props.columns || '2')}
               disabled={!editable}
@@ -613,17 +662,17 @@ const columnLayoutBlock = createReactBlockSpec(
           </div>
           <div className={`grid gap-2 ${columnCount === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
             {Array.from({ length: columnCount }).map((_, index) => (
-              <div key={`col-${index}`} className="rounded-md border border-white/10 bg-black/20 p-2 text-sm text-gray-100">
-                {parts[index] || <span className="text-gray-500">{`Column ${index + 1}`}</span>}
+              <div key={`col-${index}`} className="rounded-md border border-white/10 bg-black/20 p-2 text-sm text-gray-900 dark:text-gray-100">
+                {parts[index] || <span className="text-gray-800 dark:text-gray-500">{`Column ${index + 1}`}</span>}
               </div>
             ))}
           </div>
           {editable && (
             <div>
-              <p className="mb-1 text-xs text-gray-400">Edit source text (use | to separate columns)</p>
+              <p className="mb-1 text-xs text-gray-700 dark:text-gray-400">Edit source text (use | to separate columns)</p>
               <div
                 ref={contentRef}
-                className="min-h-[28px] rounded-md border border-dashed border-gray-700 bg-black/20 p-2 text-sm text-gray-100"
+                className="min-h-[28px] rounded-md border border-dashed border-gray-700 bg-black/20 p-2 text-sm text-gray-900 dark:text-gray-100"
               />
             </div>
           )}
@@ -653,7 +702,7 @@ const footnoteBlock = createReactBlockSpec(
         if (!text) return null
         return (
           <sup id={`footnote-ref-${index}`} className="mx-0.5 align-super text-xs">
-            <a href={`#footnote-item-${index}`} className="text-cyan-300 hover:underline">
+            <a href={`#footnote-item-${index}`} className="text-cyan-800 hover:underline dark:text-cyan-300">
               [{index}]
             </a>
           </sup>
@@ -662,7 +711,7 @@ const footnoteBlock = createReactBlockSpec(
 
       return (
         <div className="flex items-start gap-2 rounded-md border border-white/10 bg-black/20 p-2">
-          <sup className="pt-1 text-xs text-gray-300">[{index}]</sup>
+          <sup className="pt-1 text-xs text-gray-700 dark:text-gray-300">[{index}]</sup>
           <div className="flex-1 space-y-1">
             <input
               type="text"
@@ -671,12 +720,26 @@ const footnoteBlock = createReactBlockSpec(
               placeholder="Footnote id (optional)"
               className="w-full rounded-md border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-100"
             />
-            <div ref={contentRef} className="min-h-[24px] rounded-md border border-dashed border-gray-700 p-2 text-sm text-gray-100" />
+            <div ref={contentRef} className="min-h-[24px] rounded-md border border-dashed border-gray-700 p-2 text-sm text-gray-900 dark:text-gray-100" />
           </div>
         </div>
       )
     },
   }
+)
+
+const imageLoadingFallback = (
+  <div className="flex aspect-video w-full animate-pulse items-center justify-center rounded-lg bg-gray-800/40">
+    <span className="text-xs text-gray-500">Loading image from IPFS...</span>
+  </div>
+)
+
+const imageUnavailableFallback = (
+  <div className="flex aspect-video w-full items-center justify-center rounded-lg border border-dashed border-gray-700 bg-gray-900/30 px-4 text-center">
+    <span className="text-xs text-gray-500">
+      Image not yet available on IPFS gateways. It may still be propagating — try reloading in a minute.
+    </span>
+  </div>
 )
 
 const imageBlock = createReactBlockSpec(
@@ -698,6 +761,7 @@ const imageBlock = createReactBlockSpec(
       const url = String(block.props.url || '')
       const caption = String(block.props.caption || '')
       const width = Number(block.props.previewWidth || 512)
+      const altText = caption || block.props.name || 'Blog image'
 
       if (!url) {
         return (
@@ -710,20 +774,13 @@ const imageBlock = createReactBlockSpec(
       return (
         <div className="w-full">
           <div style={{ maxWidth: width }} className="mx-auto">
-            {isIpfsProtocol(url) ? (
-              <IpfsImage
-                src={url}
-                alt={caption || block.props.name || 'Blog image'}
-                className="w-full rounded-lg"
-              />
-            ) : (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={url}
-                alt={caption || block.props.name || 'Blog image'}
-                className="w-full rounded-lg"
-              />
-            )}
+            <IpfsImage
+              src={url}
+              alt={altText}
+              className="w-full rounded-lg"
+              loadingFallback={imageLoadingFallback}
+              fallback={imageUnavailableFallback}
+            />
           </div>
           {editable && (
             <input
@@ -748,6 +805,7 @@ export const blogBlockNoteSchema = BlockNoteSchema.create({
     ...defaultBlockSpecs,
     image: imageBlock(),
     video: videoBlock(),
+    audio: audioBlock(),
     backgroundSection: backgroundSectionBlock(),
     callout: calloutBlock(),
     divider: dividerBlock(),

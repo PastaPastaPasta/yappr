@@ -9,6 +9,8 @@ import { EMBED_STYLES } from '@/lib/embed/embed-styles'
 import { escapeHtml, renderEmbedHtml } from '@/lib/embed/embed-renderer'
 import type { EmbedTheme } from '@/lib/embed/embed-types'
 import { APP_URL } from '@/lib/constants'
+import { createEmbedSnippets } from '@/lib/embed/embed-snippets'
+import { blogPostDate } from '@/lib/blog/content-utils'
 
 interface EmbedPreviewProps {
   post: BlogPost
@@ -20,13 +22,14 @@ export function EmbedPreview({ post, username }: EmbedPreviewProps) {
   const [theme, setTheme] = useState<EmbedTheme>('light')
   const [copied, setCopied] = useState(false)
 
-  const iframeSnippet = `<iframe src="${APP_URL}/embed/?post=${post.id}&owner=${post.ownerId}&theme=${theme}" width="100%" height="600" style="border:none"></iframe>`
-  const scriptSnippet = `<div data-yappr-post="${post.id}" data-yappr-owner="${post.ownerId}" data-yappr-theme="${theme}"></div>\n<script src="${APP_URL}/embed.js"></script>`
+  const { iframeSnippet, scriptSnippet } = createEmbedSnippets(
+    post, theme, APP_URL, process.env.NEXT_PUBLIC_BASE_PATH || ''
+  )
 
   const html = useMemo(() => renderEmbedHtml(post.content), [post.content])
 
   const previewDoc = useMemo(() => {
-    const createdLabel = post.createdAt.toLocaleDateString()
+    const createdLabel = blogPostDate(post).toLocaleDateString()
 
     return `<!doctype html>
 <html>
@@ -47,7 +50,7 @@ export function EmbedPreview({ post, username }: EmbedPreviewProps) {
     </div>
   </body>
 </html>`
-  }, [html, post.createdAt, post.title, theme, username])
+  }, [html, post, theme, username])
 
   const handleCopy = async () => {
     try {
@@ -72,7 +75,10 @@ export function EmbedPreview({ post, username }: EmbedPreviewProps) {
 
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[96vw] max-w-4xl -translate-x-1/2 -translate-y-1/2 rounded-xl border border-gray-700 bg-neutral-950 p-4 sm:p-5">
+        <Dialog.Content
+          className="fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[96vw] max-w-4xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-gray-700 bg-neutral-950 p-4 sm:p-5"
+          onFocusCapture={(event) => event.target.scrollIntoView({ block: 'nearest' })}
+        >
           <div className="mb-4 flex items-center justify-between gap-2">
             <div>
               <Dialog.Title className="text-lg font-semibold">Embed this post</Dialog.Title>

@@ -1,0 +1,172 @@
+import { router, type Href } from 'expo-router';
+import { Platform, Pressable, View } from 'react-native';
+import {
+  ArrowRightEndOnRectangleIcon,
+  BellIcon,
+  ChevronRightIcon,
+  EnvelopeIcon,
+  InformationCircleIcon,
+  LockClosedIcon,
+  PaintBrushIcon,
+  ShieldCheckIcon,
+  UserGroupIcon,
+} from 'react-native-heroicons/outline';
+
+import { useCapabilities, useSession } from '~/data/session';
+import { accountName } from '~/features/auth/accounts';
+import { NetworkChipButton } from '~/features/network/NetworkChipButton';
+import { cn } from '~/lib-allowlist';
+import { useAppearance } from '~/state/appearance';
+import { Avatar } from '~/ui/Avatar';
+import { Text } from '~/ui/Text';
+import { colors, tw, useColors } from '~/ui/tokens';
+
+import { copy, THEME_LABEL } from './copy';
+import { versionLine } from './links';
+import { SettingsGroup, SettingsHeader, SettingsRow, SettingsScroll } from './SettingsList';
+import { useViewerProfile } from './use-viewer-profile';
+
+const ios = Platform.OS === 'ios';
+
+/** The account summary row: avatar, name and handle (UX_SPEC §4.25). The balance is on Account. */
+function AccountSummary() {
+  const c = useColors();
+  const { session } = useSession();
+  const profile = useViewerProfile();
+  if (!session) return null;
+  const handle = accountName(session);
+  const name = profile.data?.displayName ?? handle;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${copy.sections.account}: ${[name, name === handle ? null : handle].filter(Boolean).join(', ')}`}
+      onPress={() => router.push('/settings/account')}
+      testID="settings-account"
+      className={cn('min-h-[72px] flex-row items-center gap-3 px-4 py-3', tw.pressed)}
+    >
+      <Avatar avatar={profile.data?.avatar} identityId={session.identityId} size="lg" />
+      <View className="flex-1 gap-0.5">
+        <Text variant="bodyStrong" numberOfLines={1}>
+          {name}
+        </Text>
+        {name === handle ? null : (
+          <Text variant="subhead" tone="secondary" numberOfLines={1}>
+            {handle}
+          </Text>
+        )}
+      </View>
+      {ios ? <ChevronRightIcon size={16} color={c.textDisabled} strokeWidth={2.5} /> : null}
+    </Pressable>
+  );
+}
+
+/**
+ * Settings (UX_SPEC §4.25, PRD SET-01). Signed out it keeps Privacy & Safety
+ * (content settings), Appearance and About (Troubleshooting is at the bottom
+ * of About), and offers sign-in in place of the account.
+ */
+export function SettingsScreen() {
+  const { signedIn, status, accounts } = useSession();
+  const capabilities = useCapabilities();
+  const theme = useAppearance((s) => s.theme);
+  const go = (href: Href) => () => router.push(href);
+
+  return (
+    <SettingsScroll testID="settings-root">
+      <SettingsHeader title={copy.title} large />
+
+      <SettingsGroup>
+        {signedIn ? (
+          <AccountSummary />
+        ) : (
+          <SettingsRow
+            label={copy.signedOut.title}
+            description={copy.signedOut.description}
+            icon={ArrowRightEndOnRectangleIcon}
+            iconTint={colors.yappr500}
+            onPress={go('/sign-in')}
+            // While the engine restores the session, the old account may still come back.
+            disabled={status === 'unknown'}
+            testID="settings-sign-in"
+          />
+        )}
+        {/* Accounts parked on this device (an add backed out of sign-in): the way back to them. */}
+        {!signedIn && status !== 'unknown' && accounts.length > 0 ? (
+          <SettingsRow
+            label={copy.account.accounts}
+            value={copy.account.onDevice(accounts.length)}
+            icon={UserGroupIcon}
+            iconTint={colors.gray500}
+            onPress={go('/settings/accounts')}
+            testID="settings-accounts"
+          />
+        ) : null}
+      </SettingsGroup>
+
+      <SettingsGroup>
+        {signedIn ? (
+          <SettingsRow
+            label={copy.sections.notifications}
+            icon={BellIcon}
+            iconTint={colors.red500}
+            onPress={go('/settings/notifications')}
+            testID="settings-notifications"
+          />
+        ) : null}
+        <SettingsRow
+          label={copy.sections.privacy}
+          icon={ShieldCheckIcon}
+          iconTint={colors.green500}
+          onPress={go('/settings/privacy')}
+          testID="settings-privacy"
+        />
+        {signedIn && capabilities?.dm === 'v5' ? (
+          <SettingsRow
+            label={copy.sections.messages}
+            icon={EnvelopeIcon}
+            iconTint={colors.yappr500}
+            onPress={go('/settings/messages')}
+            testID="settings-messages"
+          />
+        ) : null}
+        {signedIn && capabilities?.privateFeeds ? (
+          <SettingsRow
+            label={copy.sections.privateFeed}
+            icon={LockClosedIcon}
+            iconTint={colors.purple500}
+            onPress={go('/settings/private-feed')}
+            testID="settings-private-feed"
+          />
+        ) : null}
+        <SettingsRow
+          label={copy.sections.appearance}
+          value={THEME_LABEL[theme]}
+          icon={PaintBrushIcon}
+          iconTint={colors.purple500}
+          onPress={go('/settings/appearance')}
+          testID="settings-appearance"
+        />
+      </SettingsGroup>
+
+      <SettingsGroup>
+        <SettingsRow
+          label={copy.sections.about}
+          icon={InformationCircleIcon}
+          iconTint={colors.gray500}
+          onPress={go('/settings/about')}
+          testID="settings-about"
+        />
+      </SettingsGroup>
+
+      <View className="items-center gap-2 px-4 pt-8" testID="settings-version">
+        {/* The chip aligns itself to the start; this row centers it. */}
+        <View className="flex-row justify-center">
+          <NetworkChipButton />
+        </View>
+        <Text variant="caption" tone="secondary" selectable>
+          {versionLine}
+        </Text>
+      </View>
+    </SettingsScroll>
+  );
+}

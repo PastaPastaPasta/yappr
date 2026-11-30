@@ -9,7 +9,8 @@ import { UserAvatar } from '@/components/ui/avatar-image'
 import { NoSymbolIcon } from '@heroicons/react/24/outline'
 import toast from 'react-hot-toast'
 import Link from 'next/link'
-import { resolveUserDetails, type UserDetails } from '@/lib/utils/resolve-user-details'
+import { resolveUserDetailsBatch, type UserDetails } from '@/lib/utils/resolve-user-details'
+import { useNotificationStore } from '@/lib/stores/notification-store'
 
 export function BlockedUsersSettings() {
   const { user } = useAuth()
@@ -35,9 +36,8 @@ export function BlockedUsersSettings() {
         return
       }
 
-      const usersWithDetails = await Promise.all(
-        blocks.map((block) => resolveUserDetails(block.blockedId))
-      )
+      const users = await resolveUserDetailsBatch(blocks.map(block => block.blockedId))
+      const usersWithDetails = Array.from(users.values())
 
       setBlockedUsers(usersWithDetails)
     } catch (error) {
@@ -53,7 +53,7 @@ export function BlockedUsersSettings() {
   }, [loadBlockedUsers])
 
   const handleUnblock = async (blockedUserId: string) => {
-    const authedUser = requireAuth('block')
+    const authedUser = requireAuth()
     if (!authedUser || unblockingId) return
 
     setUnblockingId(blockedUserId)
@@ -65,6 +65,7 @@ export function BlockedUsersSettings() {
       if (result.success) {
         // Remove from local state
         setBlockedUsers(prev => prev.filter(u => u.id !== blockedUserId))
+        useNotificationStore.getState().allowActor(blockedUserId, authedUser.identityId)
         toast.success('User unblocked')
       } else {
         throw new Error(result.error || 'Failed to unblock user')
@@ -82,7 +83,7 @@ export function BlockedUsersSettings() {
       <div className="space-y-4">
         <div className="flex items-center gap-2">
           <NoSymbolIcon className="h-5 w-5" />
-          <h3 className="font-semibold">Blocked Users</h3>
+          <h3 className="font-semibold">Blocked accounts</h3>
         </div>
         <div className="space-y-3">
           {[1, 2].map(i => (
@@ -106,7 +107,7 @@ export function BlockedUsersSettings() {
     <div className="space-y-4">
       <div className="flex items-center gap-2">
         <NoSymbolIcon className="h-5 w-5" />
-        <h3 className="font-semibold">Blocked Users</h3>
+        <h3 className="font-semibold">Blocked accounts</h3>
       </div>
 
       {blockedUsers.length === 0 ? (
