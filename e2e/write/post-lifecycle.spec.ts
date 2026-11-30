@@ -175,10 +175,11 @@ test.describe('post lifecycle on the real testnet', () => {
     const parentAuthor = page.getByTestId(`post-card-${postId}`)
       .locator(`a.font-semibold[href*="id=${bot.identityId}"]`)
     await expect(parentAuthor).toBeVisible()
-    await expect(parentAuthor).not.toHaveText('Unknown User')
-    // The pool identities have DPNS names; wait for it to replace the id placeholder.
-    await expect(parentAuthor).not.toHaveText(`User ${bot.identityId.slice(-6)}`)
-    const expectedAuthor = await parentAuthor.innerText()
+    // The pool identities have DPNS names, so a resolved author is neither
+    // placeholder. The DPNS label can give way to a profile name later, so
+    // compare against the placeholders rather than an early snapshot.
+    const placeholders = ['Unknown User', `User ${bot.identityId.slice(-6)}`]
+    for (const placeholder of placeholders) await expect(parentAuthor).not.toHaveText(placeholder)
 
     await page.getByRole('button', { name: 'Post your reply' }).click()
 
@@ -197,7 +198,9 @@ test.describe('post lifecycle on the real testnet', () => {
     // A direct reply-detail load must keep the root's resolved profile, just
     // like opening the root itself. The old chain path discarded enrichment.
     await page.goto(appUrl(`/post?id=${replyId}`))
-    await expect(page.getByTestId(`post-card-${postId}`)
-      .locator(`a.font-semibold[href*="id=${bot.identityId}"]`)).toHaveText(expectedAuthor)
+    const replyParentAuthor = page.getByTestId(`post-card-${postId}`)
+      .locator(`a.font-semibold[href*="id=${bot.identityId}"]`)
+    await expect(replyParentAuthor).toBeVisible({ timeout: 60_000 })
+    for (const placeholder of placeholders) await expect(replyParentAuthor).not.toHaveText(placeholder)
   })
 })

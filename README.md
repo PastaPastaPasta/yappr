@@ -82,9 +82,7 @@ passkey-vault work package adds its own member. The release is a clean start:
 no legacy contracts are registered and old data is not migrated.
 
 The release set is registered on testnet (2026-10-21) and pinned in
-`.env.testnet`, which `npm run build` uses for `/staging` and, after the
-staging→master merge, for root. Until that merge, master's root still uses
-**social v2**, **DM v3** and the old feature contracts. `.env.devnet` (local
+`.env.testnet`, which `npm run build` uses for root and `/staging`. `.env.devnet` (local
 devnet builds only; the `/devnet` site is retired) selects Sakura's release
 rehearsal set: **social v17**, **DM v5**, **blog v9**, **storefront v10**,
 **pollr v8** and the passkey vault, with App Connect enabled. Those paths stay supported until the
