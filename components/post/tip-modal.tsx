@@ -2,7 +2,7 @@
 
 import { filterPaymentUris } from '@/lib/utils/payment-uri'
 import { logger } from '@/lib/logger';
-import { PAYMENT_PENDING_ERROR } from '@/lib/error-utils';
+import { EARLIER_PAYMENT_NOTICES, EarlierPaymentNoticeError, HELD_PAYMENT_ERRORS, PAYMENT_PENDING_ERROR } from '@/lib/error-utils';
 import toast from 'react-hot-toast'
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -22,6 +22,7 @@ import { buildUnsignedYappTipTransition } from '@/lib/services/token-transfer-bu
 import { identityService } from '@/lib/services/identity-service'
 import { MIN_YAPP_TIP, YAPPR_CONTRACT_ID, getConfiguredNetwork } from '@/lib/constants'
 import { holdWalletRequest } from '@/lib/services/identity-nonce'
+import { forgetWalletRequests } from '@/lib/services/wallet-receipts'
 import { walletPaymentOutcome, type TransferPayment } from '@/lib/services/wallet-payment-outcome'
 import { OpenPaymentRequest, REQUEST_EXPIRED_NOTICE } from '@/components/token/open-payment-request'
 import { TIP_MESSAGE_MAX_LENGTH, type TipTargetKind } from '@/lib/tip-note'
@@ -341,9 +342,29 @@ export function TipModal() {
     setError(null)
   }
 
+  // The earlier requests the notice a payment attempt raised is about, and the account it started for.
+  const noticeRef = useRef<{ owner: string; nonces: bigint[] } | null>(null)
+  // Once that notice is on screen for its own account, exactly those requests stop holding payments back.
+  const identityId = user?.identityId
+  useEffect(() => {
+    const notice = noticeRef.current
+    if (!isOpen || !error || !EARLIER_PAYMENT_NOTICES.includes(error) || !identityId || notice?.owner !== identityId) return
+    noticeRef.current = null
+    forgetWalletRequests(identityId, YAPPR_CONTRACT_ID, notice.nonces).catch(err => logger.warn('Could not record a payment notice as seen:', err))
+  }, [isOpen, error, identityId])
+
+  // A shown request whose outcome this modal is about to show: a later payment no longer needs to read it.
+  const forgetShownRequest = useCallback(() => {
+    const shown = shownRequestRef.current
+    if (!shown) return
+    forgetWalletRequests(shown.ownerId, YAPPR_CONTRACT_ID, [shown.payment.nonce])
+      .catch(err => logger.warn('Could not forget a settled wallet request:', err))
+  }, [])
+
   // Shared tail of both YAPP paths: refresh balances, drop the cached tip
   // pages so the new proof can show up, and land on the success screen.
   const finishYappTip = useCallback(() => {
+    forgetShownRequest()
     shownRequestRef.current = null
     if (user) tokenService.getBalance(user.identityId).then(setYappBalance).catch(() => {})
     // The transfer also burned a little DASH in fees, so the credit balance the
@@ -352,7 +373,7 @@ export function TipModal() {
     tipHistoryService.clearCache()
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('yapp-balance-changed'))
     setState('success')
-  }, [user, refreshBalance])
+  }, [user, refreshBalance, forgetShownRequest])
 
   // A QR this session showed can no longer execute and whether it paid can't be read yet: nothing else is
   // built or signed until "Check again" settles it.
@@ -367,16 +388,18 @@ export function TipModal() {
   // The QR this session showed can never pay, and didn't: the next tip builds a new one.
   const showExpired = useCallback(() => {
     walletSessionRef.current++
+    forgetShownRequest()
     shownRequestRef.current = null
     setWalletUri(null)
     setWalletExpired(false)
     setError(null)
     setNotice(REQUEST_EXPIRED_NOTICE)
     setState(canSignLocally ? 'confirming' : 'needKey')
-  }, [canSignLocally])
+  }, [canSignLocally, forgetShownRequest])
 
   const handleSendYappTip = async () => {
     if (!user || !recipientInfo) return
+    noticeRef.current = null
     // This session showed a QR: it is shown again while it can execute, or its tip is looked up.
     if (shownRequestRef.current) {
       startWalletSign()
@@ -385,6 +408,7 @@ export function TipModal() {
     setState('processing')
     setNotice(null)
     setError(null)
+    const session = walletSessionRef.current
     const result = await tipService.sendYappTipLocal(
       user.identityId,
       recipientInfo.id,
@@ -392,6 +416,8 @@ export function TipModal() {
       tipTarget,
       noteMessage
     )
+    // The modal closed (an account switch, a sign-out elsewhere) while it ran: its answer belongs to that session.
+    if (walletSessionRef.current !== session) return
 
     if (result.errorCode === 'CANCELLED') {
       // The user closed the key sheet; nothing was sent. The key screen offers the wallet instead.
@@ -414,6 +440,7 @@ export function TipModal() {
       setState('unconfirmed')
     } else {
       setState('error')
+      if (result.heldNonces) noticeRef.current = { owner: user.identityId, nonces: result.heldNonces }
       setError(result.error || 'Tip failed')
     }
   }
@@ -476,6 +503,7 @@ export function TipModal() {
    */
   const handleWalletSign = async () => {
     if (!user || !recipientInfo) return
+    noticeRef.current = null
     const invalid = tipService.validateYappTip(user.identityId, recipientInfo.id, yappAmountBig)
     if (invalid) {
       setState('input')
@@ -529,7 +557,8 @@ export function TipModal() {
     } catch (err) {
       if (walletSessionRef.current !== session) return
       logger.error('Failed to build wallet tip request:', err)
-      exitWalletSign(err instanceof Error && err.message === PAYMENT_PENDING_ERROR ? err.message : 'Could not prepare the wallet signing request — please try again')
+      if (err instanceof EarlierPaymentNoticeError) noticeRef.current = { owner: user.identityId, nonces: err.nonces }
+      exitWalletSign(err instanceof Error && HELD_PAYMENT_ERRORS.includes(err.message) ? err.message : 'Could not prepare the wallet signing request — please try again')
     }
   }
 

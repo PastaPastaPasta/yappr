@@ -155,6 +155,77 @@ test.describe('buy YAPP with a wallet', () => {
   })
 })
 
+test.describe('an earlier wallet request that paid after its QR closed (#950)', () => {
+  test('is reported instead of building a new request, which the next attempt then builds', async ({ page }) => {
+    await page.clock.install()
+    await page.goto('/?fixture=buy-yapp')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.evaluate(() => { window.paymentTest.state.earlierPaid = true })
+    await page.getByRole('button', { name: 'Approve in wallet' }).click()
+    await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Cancel earlier request' })).toHaveCount(0)
+    expect((await paymentState(page)).builds).toHaveLength(0)
+    await page.getByRole('button', { name: 'Approve in wallet' }).click()
+    await expect(waitingForWallet(page)).toBeVisible()
+    expect((await paymentState(page)).builds).toHaveLength(1)
+    expect(await page.evaluate(() => window.paymentTest.state.acknowledged)).toBe(1)
+  })
+
+  test('is reported again when the modal closed before the report was shown', async ({ page }) => {
+    await page.clock.install()
+    await page.goto('/?fixture=buy-yapp')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.evaluate(() => { window.paymentTest.state.earlierPaid = true; window.paymentTest.holdNextBuild() })
+    await page.getByRole('button', { name: 'Approve in wallet' }).click()
+    await expect(page.getByText('Preparing signing request')).toBeVisible()
+    await page.getByRole('button', { name: 'Back' }).click()
+    await page.evaluate(() => window.paymentTest.releaseBuild())
+    await settle(page)
+    await expect(page.getByText('went through')).toHaveCount(0)
+    expect(await page.evaluate(() => window.paymentTest.state.acknowledged)).toBe(0)
+    await page.getByRole('button', { name: 'Approve in wallet' }).click()
+    await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again.')).toBeVisible()
+    expect((await paymentState(page)).builds).toHaveLength(0)
+  })
+
+  test('is not acknowledged for an account switched to while a local purchase was being checked', async ({ page }) => {
+    await page.clock.install()
+    await page.goto('/?fixture=buy-yapp&signing=local')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.evaluate(() => window.paymentTest.holdNextBuy())
+    await page.getByRole('button', { name: 'Confirm & Buy' }).click()
+    await expect(page.getByText('Purchasing YAPP')).toBeVisible()
+    await page.evaluate(() => window.switchAuthUser?.('component-test-other-identity'))
+    await expect(page.getByText('Purchasing YAPP')).toHaveCount(0)
+    await page.evaluate(() => window.paymentTest.releaseBuy('Your earlier payment request went through. Check your balance before paying again.'))
+    await settle(page)
+    await page.evaluate(() => window.openBuyYappModal?.())
+    await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible()
+    await expect(page.getByText('went through')).toHaveCount(0)
+    expect(await page.evaluate(() => window.paymentTest.state.acknowledged)).toBe(0)
+  })
+
+  for (const outcome of ['paid', 'not-paid'] as const) {
+    test(`is forgotten once this modal shows its QR ${outcome === 'paid' ? 'paid' : 'can never pay'}`, async ({ page }) => {
+      await showPurchaseQr(page)
+      await setTest(page, { outcome })
+      await page.clock.runFor(POLL_MS)
+      await expect(outcome === 'paid' ? page.getByText('Purchased 100 YAPP') : page.getByText(EXPIRED_NOTICE)).toBeVisible()
+      expect(await page.evaluate(() => window.paymentTest.state.forgotten.map(String))).toEqual(['101'])
+    })
+  }
+
+  test('is reported by the tip modal too', async ({ page }) => {
+    await page.clock.install()
+    await page.goto('/?fixture=tip')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.evaluate(() => { window.paymentTest.state.earlierPaid = true })
+    await page.getByRole('button', { name: 'Sign with wallet' }).click()
+    await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again.')).toBeVisible()
+    expect((await paymentState(page)).builds).toHaveLength(0)
+  })
+})
+
 test.describe('a wallet purchase request left open (#777, #950)', () => {
   /** A QR shown for 100 YAPP, then left; a purchase of 500 is held back by it. */
   async function heldBehindEarlierRequest(page: Page) {
@@ -173,6 +244,8 @@ test.describe('a wallet purchase request left open (#777, #950)', () => {
     await cancelEarlier(page)
     await expect(page.getByText('A payment request you started earlier is still open')).toHaveCount(0)
     await expect(page.getByText('Your earlier request was cancelled. You can pay now.')).toBeVisible()
+    // The request its no-op took is not read again.
+    expect(await page.evaluate(() => window.paymentTest.state.lastReviewed.map(String))).toEqual([])
     await setTest(page, { hold: 'live' })
     await page.getByRole('button', { name: 'Approve in wallet' }).click()
     await expect(waitingForWallet(page)).toBeVisible()
@@ -303,6 +376,29 @@ test.describe('a wallet purchase request left open (#777, #950)', () => {
     await cancelEarlier(page)
     await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again. That request couldn’t be cancelled right now.')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Cancel earlier request' })).toBeEnabled()
+  })
+
+  test('reads a request under review again when another tab dropped its receipt, never saying it was cancelled', async ({ page }) => {
+    await heldBehindEarlierRequest(page)
+    await setTest(page, { cancelOutcome: 'executed', cancelSpent: [55], earlierOutcome: 'unknown', outcome: 'not-paid' })
+    await cancelEarlier(page)
+    await expect(page.getByText('Your earlier payment request may have gone through. Check again in a moment.')).toBeVisible()
+    // Another tab shows request 55 paid and forgets its receipt.
+    await page.evaluate(() => { window.paymentTest.state.taken = [] })
+    await setTest(page, { earlierOutcome: 'paid' })
+    await page.getByRole('button', { name: 'Check again' }).click()
+    await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again.')).toBeVisible()
+    await expect(page.getByText('You can pay now')).toHaveCount(0)
+  })
+
+  test('reads a request the cancel found taken even when another tab drops its receipt first', async ({ page }) => {
+    await heldBehindEarlierRequest(page)
+    // The wallet takes 55 before the no-op; another tab shows it paid and forgets it before this review.
+    await setTest(page, { cancelOutcome: 'executed', cancelSpent: [55], earlierOutcome: 'paid', outcome: 'not-paid' })
+    await page.evaluate(() => { window.paymentTest.state.dropTakenOnCancel = true })
+    await cancelEarlier(page)
+    await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again.')).toBeVisible()
+    await expect(page.getByText('You can pay now')).toHaveCount(0)
   })
 
   test('offers to cancel again while the earlier request is still open', async ({ page }) => {

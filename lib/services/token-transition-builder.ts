@@ -14,7 +14,8 @@ import { YAPPR_CONTRACT_ID, YAPP_TOKEN_POSITION } from '../constants';
 import { TokenBaseTransition, TokenTransition, BatchedTransition, BatchTransition } from '@dashevo/wasm-sdk';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
 import { lastAcceptedNonce, nonceAdmissible } from '@/lib/nonce-rules.mjs';
-import { WALLET_TOKEN_SCOPE, allocateNonce, awaitPaymentNonce, blocksAllocation, releaseNonce, reserveNonce } from './identity-nonce';
+import { WALLET_TOKEN_SCOPE, addReceipts, allocateNonce, awaitPaymentNonce, blocksAllocation, loadReceipts, releaseNonce, reserveNonce, saveReceipts } from './identity-nonce';
+import type { WalletPayment } from './wallet-payment-outcome';
 
 /**
  * An unsigned transition for a wallet, and the way to take it back. The bytes
@@ -25,10 +26,12 @@ import { WALLET_TOKEN_SCOPE, allocateNonce, awaitPaymentNonce, blocksAllocation,
  * wallet or by the user cancelling the request (`cancelWalletRequests`). It
  * takes the write lock, like every other change to the shared reservation.
  */
-export interface WalletTransitionRequest {
+export interface WalletTransitionRequest<P extends WalletPayment = WalletPayment> {
   bytes: Uint8Array;
   nonce: bigint;
   discard: () => Promise<void>;
+  /** What it pays, as its token-history record will say; kept as its receipt (#950). */
+  payment: P;
 }
 
 /**
@@ -46,11 +49,12 @@ export interface WalletTransitionRequest {
  * @returns Serialized unsigned StateTransition bytes for the dash-st: URI, and
  *   `discard` for a request abandoned before it was shown
  */
-export async function buildUnsignedTokenBatch(
+export async function buildUnsignedTokenBatch<P extends WalletPayment>(
   label: string,
   ownerId: string,
-  build: (base: TokenBaseTransition) => ConstructorParameters<typeof TokenTransition>[0]
-): Promise<WalletTransitionRequest> {
+  build: (base: TokenBaseTransition) => ConstructorParameters<typeof TokenTransition>[0],
+  describe: (nonce: bigint) => P
+): Promise<WalletTransitionRequest<P>> {
   const tokenId = await tokenService.getTokenId();
 
   // The wallet broadcasts later, so the lock cannot cover that; taking the
@@ -80,8 +84,21 @@ export async function buildUnsignedTokenBatch(
     logger.debug(`${label}: unsigned transition bytes length: ${bytes.length}`);
 
     const entry = reserveNonce(ownerId, YAPPR_CONTRACT_ID, nonce, rawNonce, WALLET_TOKEN_SCOPE);
+    const payment = describe(nonce);
+    // Its receipt outlives the reservation, so whether it paid is read even after the reservation goes (#950).
+    // Not shown without one.
+    try {
+      addReceipts(ownerId, YAPPR_CONTRACT_ID, [{ nonce, payment }]);
+    } catch (error) {
+      releaseNonce(ownerId, YAPPR_CONTRACT_ID, entry);
+      throw error;
+    }
     // Never shown to a wallet, so never signed: its nonce was not taken.
-    const discard = () => withIdentityWriteLock(ownerId, YAPPR_CONTRACT_ID, async () => releaseNonce(ownerId, YAPPR_CONTRACT_ID, entry));
-    return { bytes, nonce, discard };
+    // The receipt goes first: one left without its reservation would be reserved again as an open request.
+    const discard = () => withIdentityWriteLock(ownerId, YAPPR_CONTRACT_ID, async () => {
+      saveReceipts(ownerId, YAPPR_CONTRACT_ID, loadReceipts(ownerId, YAPPR_CONTRACT_ID).filter((r) => r.nonce !== nonce));
+      releaseNonce(ownerId, YAPPR_CONTRACT_ID, entry);
+    });
+    return { bytes, nonce, discard, payment };
   });
 }

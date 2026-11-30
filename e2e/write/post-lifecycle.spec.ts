@@ -176,6 +176,8 @@ test.describe('post lifecycle on the real testnet', () => {
       .locator(`a.font-semibold[href*="id=${bot.identityId}"]`)
     await expect(parentAuthor).toBeVisible()
     await expect(parentAuthor).not.toHaveText('Unknown User')
+    // The pool identities have DPNS names; wait for it to replace the id placeholder.
+    await expect(parentAuthor).not.toHaveText(`User ${bot.identityId.slice(-6)}`)
     const expectedAuthor = await parentAuthor.innerText()
 
     await page.getByRole('button', { name: 'Post your reply' }).click()

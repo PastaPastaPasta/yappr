@@ -41,12 +41,14 @@
  */
 import { Identifier } from '@dashevo/wasm-sdk';
 import { logger } from '@/lib/logger';
-import { NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR, isConsensusRefusal, isIdentityNonceConflictError, isNonceSpentRefusal, sentWriteOutcomeUnknown } from '@/lib/error-utils';
+import { EARLIER_PAYMENT_UNCHECKED_ERROR, NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR, isConsensusRefusal, isIdentityNonceConflictError, isNonceSpentRefusal, sentWriteOutcomeUnknown } from '@/lib/error-utils';
 import { allocateIdentityContractNonce, identityContractNonceConsumed, nextIdentityContractNonce } from '@/lib/document-id';
 import { lastAcceptedNonce, nonceAdmissible } from '@/lib/nonce-rules.mjs';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
 import { CriticalKeyCancelledError } from '@/lib/auth/critical-key';
 import { getEvoSdk } from './evo-sdk-service';
+import { YAPPR_CONTRACT_ID } from '../constants';
+import type { WalletPayment } from './wallet-payment-outcome';
 import { VoidNotSentError, voidNonce, type VoidVerdict } from './nonce-void';
 
 /** A signed transition that may still execute. */
@@ -233,6 +235,111 @@ function saveReservation(ownerId: string, contractId: string, reservation: Nonce
 }
 
 /**
+ * A wallet payment request this browser showed (#950), kept until whether it
+ * paid has been read and, when it did, shown: its pending reservation goes
+ * once its nonce is spent, and the wallet may have paid it long after its QR
+ * closed. Kept under a key of its own, which no build before this one
+ * rewrites. `payment` is what its token-history record must say; one a cancel
+ * found without a receipt (a request an older build showed) has none.
+ */
+export interface WalletReceipt {
+  nonce: bigint;
+  payment?: WalletPayment;
+  /** Proved paid, and that not yet shown. */
+  paid?: true;
+  /** Spent, its record unreadable too many times in a row: shown as "may have gone through", then dropped. */
+  maybe?: true;
+  /** How many reads in a row found it spent and its record unreadable. */
+  unread?: number;
+}
+
+const RECEIPT_PREFIX = 'yappr:wallet-receipts:';
+
+/** Throws {@link NONCE_STORE_ERROR} when localStorage cannot be read: nothing is then known about earlier requests. */
+export function loadReceipts(ownerId: string, contractId: string): WalletReceipt[] {
+  try {
+    const raw = localStorage.getItem(`${RECEIPT_PREFIX}${ownerId}:${contractId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { nonce: string; paid?: boolean; maybe?: boolean; unread?: number; payment?: { kind: string; to?: string; amount: string; note?: string; cost?: string } }[];
+    return parsed.map((r) => {
+      const nonce = BigInt(r.nonce);
+      const p = r.payment;
+      const payment: WalletPayment | undefined = p?.kind === 'transfer' && typeof p.to === 'string'
+        ? { kind: 'transfer', nonce, to: p.to, amount: BigInt(p.amount), ...(typeof p.note === 'string' ? { note: p.note } : {}) }
+        : p?.kind === 'directPurchase' && typeof p.cost === 'string'
+          ? { kind: 'directPurchase', nonce, amount: BigInt(p.amount), cost: BigInt(p.cost) }
+          : undefined;
+      return {
+        nonce,
+        ...(payment ? { payment } : {}),
+        ...(r.paid ? { paid: true as const } : {}),
+        ...(r.maybe ? { maybe: true as const } : {}),
+        ...(typeof r.unread === 'number' && r.unread > 0 ? { unread: r.unread } : {}),
+      };
+    });
+  } catch (error) {
+    logger.warn('Could not read wallet payment receipts:', error);
+    throw new Error(NONCE_STORE_ERROR);
+  }
+}
+
+/** Throws {@link NONCE_STORE_ERROR} when localStorage refuses the write. Only under the write lock. */
+export function saveReceipts(ownerId: string, contractId: string, receipts: WalletReceipt[]): void {
+  try {
+    const key = `${RECEIPT_PREFIX}${ownerId}:${contractId}`;
+    if (receipts.length === 0) {
+      localStorage.removeItem(key);
+      return;
+    }
+    localStorage.setItem(key, JSON.stringify(receipts.map((r) => ({
+      nonce: r.nonce.toString(),
+      ...(r.paid ? { paid: true } : {}),
+      ...(r.maybe ? { maybe: true } : {}),
+      ...(r.unread ? { unread: r.unread } : {}),
+      ...(r.payment ? {
+        payment: r.payment.kind === 'transfer'
+          ? { kind: r.payment.kind, to: r.payment.to, amount: r.payment.amount.toString(), ...(r.payment.note !== undefined ? { note: r.payment.note } : {}) }
+          : { kind: r.payment.kind, amount: r.payment.amount.toString(), cost: r.payment.cost.toString() },
+      } : {}),
+    }))));
+  } catch (error) {
+    logger.warn('Could not store wallet payment receipts:', error);
+    throw new Error(NONCE_STORE_ERROR);
+  }
+}
+
+/** Add a receipt for each nonce that has none. Throws {@link NONCE_STORE_ERROR} when that can't be stored. */
+export function addReceipts(ownerId: string, contractId: string, added: WalletReceipt[]): void {
+  const receipts = loadReceipts(ownerId, contractId);
+  const fresh = added.filter((r) => !receipts.some((other) => other.nonce === r.nonce));
+  if (fresh.length > 0) saveReceipts(ownerId, contractId, [...receipts, ...fresh]);
+}
+
+/**
+ * A wallet request leaving `pending` (its nonce spent) keeps a receipt (#950):
+ * one an earlier build showed has none, and nothing else would read whether
+ * it paid. Throws {@link NONCE_STORE_ERROR} when that can't be stored, and the
+ * write dropping it must then not go ahead.
+ */
+function keepReceiptsOf(ownerId: string, contractId: string, reservation: NonceReservation | null, live: PendingTransition[]): void {
+  const leaving = (reservation?.pending ?? []).flatMap((p) => (p.scope === WALLET_TOKEN_SCOPE && p.nonce !== null && !live.includes(p) ? [{ nonce: p.nonce }] : []));
+  if (leaving.length > 0) addReceipts(ownerId, contractId, leaving);
+}
+
+/**
+ * Drop the pending wallet request at `nonce`, which Platform showed spent or
+ * past executing, raising the floor to it: a spent nonce is evidence no later
+ * write may count as its own (#950). Under the write lock.
+ */
+export function dropSpentWalletEntry(ownerId: string, contractId: string, nonce: bigint): void {
+  const reservation = loadReservation(ownerId, contractId);
+  if (!reservation) return;
+  const pending = reservation.pending.filter((p) => !(p.scope === WALLET_TOKEN_SCOPE && p.nonce === nonce));
+  if (pending.length === reservation.pending.length && reservation.floor >= nonce) return;
+  saveReservation(ownerId, contractId, { ...reservation, floor: max(reservation.floor, nonce), pending });
+}
+
+/**
  * The pending transitions that may still execute, given the raw value
  * `identities.contractNonce` returned: not one whose nonce (or, SDK-signed,
  * any nonce it may carry) is consumed, and not one past its lifetime (an
@@ -349,6 +456,8 @@ export interface CancelResult {
   outcome: VoidOutcome;
   /** Each request whose nonce was taken before its no-op could take it ('executed' or 'unknown'): whether it paid is read from its nonce (`wallet-payment-outcome.ts`). */
   spent: bigint[];
+  /** Each request its no-op took: it never paid, and its receipt is gone. */
+  cancelled: bigint[];
 }
 
 /**
@@ -367,10 +476,14 @@ export async function cancelWalletRequests(ownerId: string, contractId: string):
     const current = await sdk.identities.contractNonce(ownerId, contractId);
     const reservation = loadReservation(ownerId, contractId);
     const requests = (reservation?.pending ?? []).filter((p) => p.scope === WALLET_TOKEN_SCOPE);
-    if (requests.length === 0) return { outcome: 'unknown', spent: [] };
+    if (requests.length === 0) return { outcome: 'unknown', spent: [], cancelled: [] };
+    // Each one keeps a receipt before anything is released (#950): one whose nonce went may have paid. If that
+    // can't be stored, nothing is released and this throws.
+    addReceipts(ownerId, contractId, requests.flatMap((p) => (p.nonce === null ? [] : [{ nonce: p.nonce }])));
     const live = stillPending(current, reservation);
     const outcomes: VoidOutcome[] = [];
     const spent: bigint[] = [];
+    const voided: bigint[] = [];
     for (const entry of requests) {
       let outcome: VoidOutcome;
       if (live.includes(entry)) {
@@ -382,8 +495,15 @@ export async function cancelWalletRequests(ownerId: string, contractId: string):
       }
       outcomes.push(outcome);
       if ((outcome === 'executed' || outcome === 'unknown') && entry.nonce !== null) spent.push(entry.nonce);
+      if (outcome === 'cancelled' && entry.nonce !== null) voided.push(entry.nonce);
     }
-    return { outcome: (['open', 'executed', 'unknown'] as const).find((outcome) => outcomes.includes(outcome)) ?? 'cancelled', spent };
+    // A request the no-op took never paid: nothing is left to read. Best effort: a kept one reads unpaid later.
+    try {
+      if (voided.length > 0) saveReceipts(ownerId, contractId, loadReceipts(ownerId, contractId).filter((r) => !voided.includes(r.nonce)));
+    } catch {
+      // Already logged.
+    }
+    return { outcome: (['open', 'executed', 'unknown'] as const).find((outcome) => outcomes.includes(outcome)) ?? 'cancelled', spent, cancelled: voided };
   });
 }
 
@@ -444,6 +564,8 @@ export async function awaitNonce<T>(
  * {@link awaitNonce} for a payment: it also waits while a wallet payment
  * request may still execute, since a second payment beside it could pay
  * twice. Throws {@link PAYMENT_PENDING_ERROR} when one is still waiting.
+ * First, every earlier wallet request on the YAPPR contract whose nonce went
+ * is read (`wallet-receipts.ts`, #950).
  */
 export async function awaitPaymentNonce<T>(
   ownerId: string,
@@ -451,18 +573,35 @@ export async function awaitPaymentNonce<T>(
   ready: (current: bigint | undefined, reservation: NonceReservation | null) => T | null,
   blocks?: (entry: PendingTransition, pending: PendingTransition[]) => boolean
 ): Promise<{ current: bigint | undefined; value: T }> {
-  let held = false;
-  try {
-    return await awaitNonce(ownerId, contractId, (tip, reservation) => {
-      held = stillPending(tip, reservation).some((entry) => entry.scope === WALLET_TOKEN_SCOPE);
-      return held ? null : ready(tip, reservation);
-    // Behind a wallet request the payment fails anyway: nothing else is spent on no-ops for it.
-    }, blocks && ((entry, pending) => !pending.some((p) => p.scope === WALLET_TOKEN_SCOPE) && blocks(entry, pending)));
-  } catch (error) {
-    if (held && error instanceof Error && error.message === PENDING_WRITE_ERROR) throw new Error(PAYMENT_PENDING_ERROR);
-    throw error;
+  // Loaded here, not at the top: it reads the token service, which writes through this module.
+  const settleReceipts = contractId === YAPPR_CONTRACT_ID ? (await import('./wallet-receipts')).settleReceipts : null;
+  for (let round = 0; ; round++) {
+    // Nodes that disagree about a spent nonce could keep this going: a few rounds, then it says it couldn't check.
+    if (round >= RECEIPT_ROUNDS) throw new Error(EARLIER_PAYMENT_UNCHECKED_ERROR);
+    // Earlier requests still open when read: one that goes while this waits is read again before anything is sent.
+    const open = settleReceipts ? await settleReceipts(ownerId, contractId) : [];
+    let held = false;
+    try {
+      return await awaitNonce(ownerId, contractId, (tip, reservation) => {
+        const live = stillPending(tip, reservation).filter((entry) => entry.scope === WALLET_TOKEN_SCOPE);
+        if (open.some((nonce) => !live.some((entry) => entry.nonce === nonce))) throw new RequestWentWhileWaiting();
+        held = live.length > 0;
+        return held ? null : ready(tip, reservation);
+      // Behind a wallet request the payment fails anyway: nothing else is spent on no-ops for it.
+      }, blocks && ((entry, pending) => !pending.some((p) => p.scope === WALLET_TOKEN_SCOPE) && blocks(entry, pending)));
+    } catch (error) {
+      if (error instanceof RequestWentWhileWaiting) continue;
+      if (held && error instanceof Error && error.message === PENDING_WRITE_ERROR) throw new Error(PAYMENT_PENDING_ERROR);
+      throw error;
+    }
   }
 }
+
+/** How many times a payment reads the receipts again because an open request went while it waited. */
+const RECEIPT_ROUNDS = 3;
+
+/** An earlier wallet request that was open when its receipt was read went while a payment waited (#950). */
+class RequestWentWhileWaiting extends Error {}
 
 /**
  * Whether the wallet request at `nonce` may be shown again (#950):
@@ -514,6 +653,7 @@ export function reserveNonce(
   const previous = loadReservation(ownerId, contractId);
   const mark = previous?.mark ?? BigInt(0);
   const live = stillPending(current, previous);
+  keepReceiptsOf(ownerId, contractId, previous, live);
   const floor = floorAfterSettling(current, previous, live) ?? max(raisedFloors.get(reservationKey(ownerId, contractId)) ?? BigInt(0), tipOf(current));
   // Unique across tabs: releasing one must never release another.
   const id = crypto.randomUUID();
@@ -830,6 +970,7 @@ export async function settlePendingWrites(ownerId: string, contractId: string): 
       return 0;
     }
     const pending = stillPending(current, reservation);
+    keepReceiptsOf(ownerId, contractId, reservation, pending);
     const settled = reservation.pending.length - pending.length;
     if (settled > 0) saveReservation(ownerId, contractId, { mark: reservation.mark, floor: floorAfterSettling(current, reservation, pending) ?? reservation.floor, pending });
     return settled;

@@ -36,6 +36,8 @@ export interface TipResult {
      * user sends their money twice.
      */
     | 'UNCONFIRMED';
+  /** With an earlier-payment notice: the requests it is about, forgotten once it is shown (#950). */
+  heldNonces?: bigint[];
 }
 
 /**
@@ -284,6 +286,7 @@ class TipService {
         success: false,
         error: result.error ?? 'Tip failed',
         errorCode: result.errorCode ?? 'NETWORK_ERROR',
+        ...(result.heldNonces ? { heldNonces: result.heldNonces } : {}),
       };
     }
 
