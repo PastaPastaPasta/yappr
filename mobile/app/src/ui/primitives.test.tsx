@@ -474,8 +474,37 @@ describe('TextField', () => {
       act(() => fireEvent.changeText(field, 'secretx'));
       expect(screen.getByTestId('held')).toHaveTextContent('x');
       expect(input()).toHaveDisplayValue('x');
-      fireEvent.changeText(input(), 'xy');
+      // More typed there before the fresh input has the focus: only the new keystroke comes over.
+      act(() => fireEvent.changeText(field, 'secretxy'));
       expect(screen.getByTestId('held')).toHaveTextContent('xy');
+      expect(input()).toHaveDisplayValue('xy');
+      fireEvent(input(), 'focus');
+      fireEvent.changeText(input(), 'xyz');
+      expect(screen.getByTestId('held')).toHaveTextContent('xyz');
+    });
+
+    it('drops a report from before an in-place clear of a field that was left', () => {
+      function Emptied() {
+        const [name, setName] = useState('');
+        return (
+          <>
+            <TextField label="Name" value={name} onChangeText={setName} />
+            <Button label="Empty" onPress={() => setName('')} />
+            <Text testID="held">{name}</Text>
+          </>
+        );
+      }
+      render(<Emptied />);
+      fireEvent(input(), 'focus');
+      fireEvent.changeText(input(), 'abc');
+      const field = input();
+      fireEvent(field, 'blur');
+      fireEvent.press(screen.getByRole('button', { name: 'Empty' }));
+      // Typed before the blur, reported after the clear.
+      act(() => fireEvent.changeText(field, 'abcx'));
+      expect(screen.getByTestId('held')).toHaveTextContent('');
+      expect(input()).toHaveDisplayValue('');
+      expect(input().props.autoFocus).toBe(false);
     });
 
     it('keeps what is typed after a clear in place that went through', () => {

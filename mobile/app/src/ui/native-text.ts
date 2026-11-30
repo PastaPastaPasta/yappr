@@ -155,11 +155,13 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
    * hold it natively before JS hears so, so it retires too, and every input
    * that may hold the keyboard stays until the newest one takes it.
    */
+  /** Whether the live input may hold the keyboard: heard so, or mounted to take it and not heard from yet. */
+  const mayHoldFocus = (now: number) =>
+    mount.focused || focusExpected || (mount.refocus && !focusHeard && now - mountedAt < RENDER_LAG_MS);
   const swap = (next: string) => {
     cancelRetirement();
     const now = performance.now();
-    const focusPending = mount.refocus && !focusHeard && now - mountedAt < RENDER_LAG_MS;
-    const hadFocus = mount.focused || focusExpected || focusPending;
+    const hadFocus = mayHoldFocus(now);
     // Only an input that may hold the keyboard can take keystrokes after this: a late report from
     // any other was typed before the reset, which replaces it.
     if (hadFocus && editable && text !== undefined && clearedFrom === null) replaced.set(mount.generation, text);
@@ -211,8 +213,16 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
       if (clearedFrom !== null) {
         const cleared = clearedFrom;
         clearedFrom = null;
+        // An input without the keyboard cannot have been typed in since: the report is from before the
+        // clear, which replaces it.
+        if (!mayHoldFocus(performance.now()) || !editable) {
+          swap('');
+          return '';
+        }
         // Android dropped the clear: the cleared text never comes back, only what was typed after it.
+        // The input's report is its text from now on, so its later reports carry only what they add.
         if (next.startsWith(cleared)) {
+          text = next;
           swap(next.slice(cleared.length));
           return text ?? null;
         }
