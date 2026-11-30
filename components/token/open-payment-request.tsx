@@ -121,7 +121,13 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
     takenNonces.set(identityId, taken)
     if (!mounted.current) return
     if (result.outcome === 'open') {
-      const paid = await paidAmong(result.spent)
+      // This modal's own request is matched against its own payment first, taken or not: one that paid succeeds.
+      if (shown && await walletPaymentOutcome(identityId, shown) === 'paid') {
+        if (!mounted.current) return
+        forget([shown.nonce])
+        return onShownPaid()
+      }
+      const paid = await paidAmong(result.spent.filter(nonce => nonce !== shown?.nonce))
       if (!mounted.current) return
       forget(paid)
       setMessage(paid.length > 0 ? `${EARLIER_PAID_NOTICE} ${OPEN_MESSAGE}` : OPEN_MESSAGE)

@@ -288,6 +288,15 @@ test.describe('a wallet purchase request left open (#777, #950)', () => {
     await expect(page.getByText('You can pay now')).toHaveCount(0)
   })
 
+  for (const spent of [[101], []]) {
+    test(`reports the purchase this modal showed as paid while another request stays open (${spent.length ? 'found used by the cancel' : 'spent before it'})`, async ({ page }) => {
+      await heldBehindEarlierRequest(page)
+      await setTest(page, { cancelOutcome: 'open', cancelSpent: spent, outcome: 'paid', earlierOutcome: 'unknown' })
+      await cancelEarlier(page)
+      await expect(page.getByText('Purchased 100 YAPP')).toBeVisible()
+    })
+  }
+
   test('says at once that a request a cancel found used went through, while another stays open', async ({ page }) => {
     await heldBehindEarlierRequest(page)
     await setTest(page, { cancelOutcome: 'open', cancelSpent: [55], earlierOutcome: 'paid' })
