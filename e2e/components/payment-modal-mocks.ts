@@ -91,6 +91,8 @@ export const earlierRequestOutcome = async (): Promise<Outcome> => state.earlier
 export const cancelWalletRequests = async () => {
   state.cancels++
   if (state.cancelOutcome !== 'open') state.hold = 'gone'
+  // A request the no-op took never paid.
+  if (state.cancelOutcome === 'cancelled') state.outcome = 'not-paid'
   const spent = state.cancelOutcome === 'executed' || state.cancelOutcome === 'unknown'
     ? state.cancelSpent ?? [BigInt(100 + state.builds.length)]
     : []

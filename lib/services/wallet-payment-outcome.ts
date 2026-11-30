@@ -11,7 +11,8 @@
  * paid; proved absent at a height no lower than the read that showed the nonce
  * spent means it never will. A balance comparison or a lookalike tip can't
  * tell these apart: another payment can produce the same change. A cut that
- * keeps no history (legacy v2) never proves either.
+ * keeps no history never proves either. This relies on the wallet signing the
+ * request's bytes as given, nonce included, as a dash-st: request requires.
  */
 import bs58 from 'bs58';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -26,7 +27,11 @@ import { documentToPlainObject, identifierToBase58 } from './sdk-helpers';
 
 /** A YAPP tip request: the `transfer` record it leaves. */
 export interface TransferPayment { kind: 'transfer'; nonce: bigint; to: string; amount: bigint; note?: string }
-/** A Buy YAPP request: the `directPurchase` record it leaves. */
+/**
+ * A Buy YAPP request: the `directPurchase` record it leaves. `cost` is the cap
+ * the request agreed to; the record holds the price Drive charged, which can
+ * be lower (rs-drive builds the action with the required price).
+ */
 export interface PurchasePayment { kind: 'directPurchase'; nonce: bigint; amount: bigint; cost: bigint }
 /** What a wallet request pays, as the token-history document it leaves will record it. */
 export type WalletPayment = TransferPayment | PurchasePayment;
@@ -72,18 +77,24 @@ function toBigInt(value: unknown): bigint | null {
 
 /**
  * Whether a token-history document at the request's nonce records this
- * request. Another transition of the owner's can take the nonce (a write from
- * another device that never saw the reservation); it leaves a document of its
- * own kind and content, and this request then can no longer pay.
+ * request (its id already commits to the token, the owner and the kind).
+ * Another transition of the owner's can take the nonce (a write from another
+ * device that never saw the reservation); it leaves a document with other
+ * content, and this request then can no longer pay. Null when a field can't
+ * be read: that proves nothing either way.
  */
-export function recordIsPayment(payment: WalletPayment, record: Record<string, unknown>, tokenId: string): boolean {
-  if (identifierToBase58(record.tokenId) !== tokenId) return false;
+export function recordIsPayment(payment: WalletPayment, record: Record<string, unknown>): boolean | null {
   if (payment.kind === 'transfer') {
-    return identifierToBase58(record.toIdentityId) === payment.to
-      && toBigInt(record.amount) === payment.amount
-      && (typeof record.publicNote === 'string' ? record.publicNote : '') === (payment.note ?? '');
+    const to = identifierToBase58(record.toIdentityId);
+    const amount = toBigInt(record.amount);
+    const note = record.publicNote === undefined || record.publicNote === null ? '' : record.publicNote;
+    if (to === null || amount === null || typeof note !== 'string') return null;
+    return to === payment.to && amount === payment.amount && note === (payment.note ?? '');
   }
-  return toBigInt(record.tokenAmount) === payment.amount && toBigInt(record.purchaseCost) === payment.cost;
+  const amount = toBigInt(record.tokenAmount);
+  const charged = toBigInt(record.purchaseCost);
+  if (amount === null || charged === null) return null;
+  return amount === payment.amount && charged <= payment.cost;
 }
 
 /** Whether a transition at `nonce` can never execute, given the raw contract nonce. */
@@ -100,7 +111,7 @@ type Kind = WalletPayment['kind'];
  * nonce can still execute; 'unknown' when a read fails, every proof comes from
  * a node behind, or the cut keeps no history for one of the kinds.
  */
-async function recordsAt(ownerId: string, nonce: bigint, kinds: Kind[]): Promise<{ kind: Kind; record: Record<string, unknown>; tokenId: string } | null | 'open' | 'unknown'> {
+async function recordsAt(ownerId: string, nonce: bigint, kinds: Kind[]): Promise<{ kind: Kind; record: Record<string, unknown> } | null | 'open' | 'unknown'> {
   try {
     const [sdk, tokenId] = await Promise.all([getEvoSdk(), tokenService.getTokenId()]);
     const spent = await sdk.identities.contractNonceWithProof(ownerId, YAPPR_CONTRACT_ID);
@@ -112,7 +123,7 @@ async function recordsAt(ownerId: string, nonce: bigint, kinds: Kind[]): Promise
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, RECORD_READ_MS));
       for (const kind of [...unproved]) {
         const probe = await sdk.documents.getWithProof(TOKEN_HISTORY_CONTRACT_ID, kind, walletPaymentRecordId(tokenId, ownerId, kind, nonce));
-        if (probe.data) return { kind, record: documentToPlainObject(probe.data), tokenId };
+        if (probe.data) return { kind, record: documentToPlainObject(probe.data) };
         // A node behind the block that spent the nonce can't show its document yet.
         if (probe.metadata.height >= spent.metadata.height) unproved.delete(kind);
       }
@@ -128,7 +139,9 @@ async function recordsAt(ownerId: string, nonce: bigint, kinds: Kind[]): Promise
 export async function walletPaymentOutcome(ownerId: string, payment: WalletPayment): Promise<WalletPaymentOutcome> {
   const found = await recordsAt(ownerId, payment.nonce, [payment.kind]);
   if (found === 'open' || found === 'unknown') return found;
-  return found !== null && recordIsPayment(payment, found.record, found.tokenId) ? 'paid' : 'not-paid';
+  if (found === null) return 'not-paid';
+  const matches = recordIsPayment(payment, found.record);
+  return matches === null ? 'unknown' : matches ? 'paid' : 'not-paid';
 }
 
 /**

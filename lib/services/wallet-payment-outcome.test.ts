@@ -82,15 +82,25 @@ describe('walletPaymentRecordId', () => {
 })
 
 describe('recordIsPayment', () => {
-  it('matches a tip on recipient, amount and note, and a purchase on amount and cost', () => {
-    expect(recordIsPayment(tip, tipRecord, TOKEN_ID)).toBe(true)
-    expect(recordIsPayment(tip, { ...tipRecord, amount: n(6) }, TOKEN_ID)).toBe(false)
-    expect(recordIsPayment(tip, { ...tipRecord, publicNote: undefined }, TOKEN_ID)).toBe(false)
-    expect(recordIsPayment({ ...tip, note: undefined }, { ...tipRecord, publicNote: undefined }, TOKEN_ID)).toBe(true)
-    expect(recordIsPayment(tip, { ...tipRecord, toIdentityId: OWNER }, TOKEN_ID)).toBe(false)
-    expect(recordIsPayment(purchase, purchaseRecord, TOKEN_ID)).toBe(true)
-    expect(recordIsPayment(purchase, { ...purchaseRecord, purchaseCost: n(1) }, TOKEN_ID)).toBe(false)
-    expect(recordIsPayment(purchase, { ...purchaseRecord, tokenId: OWNER }, TOKEN_ID)).toBe(false)
+  it('matches a tip on recipient, amount and note', () => {
+    expect(recordIsPayment(tip, tipRecord)).toBe(true)
+    expect(recordIsPayment(tip, { ...tipRecord, amount: n(6) })).toBe(false)
+    expect(recordIsPayment(tip, { ...tipRecord, publicNote: undefined })).toBe(false)
+    expect(recordIsPayment({ ...tip, note: undefined }, { ...tipRecord, publicNote: undefined })).toBe(true)
+    expect(recordIsPayment(tip, { ...tipRecord, toIdentityId: OWNER })).toBe(false)
+  })
+
+  it('matches a purchase on amount, at the price charged, which can be below the cap the request agreed to', () => {
+    expect(recordIsPayment(purchase, purchaseRecord)).toBe(true)
+    expect(recordIsPayment(purchase, { ...purchaseRecord, purchaseCost: n(60_000) })).toBe(true)
+    expect(recordIsPayment(purchase, { ...purchaseRecord, purchaseCost: n(100_001) })).toBe(false)
+    expect(recordIsPayment(purchase, { ...purchaseRecord, tokenAmount: n(99) })).toBe(false)
+  })
+
+  it('proves nothing from a record whose fields cannot be read', () => {
+    expect(recordIsPayment(tip, { ...tipRecord, amount: 'many' })).toBeNull()
+    expect(recordIsPayment(tip, { ...tipRecord, toIdentityId: undefined })).toBeNull()
+    expect(recordIsPayment(purchase, { ...purchaseRecord, purchaseCost: undefined })).toBeNull()
   })
 })
 
@@ -138,6 +148,18 @@ describe('walletPaymentOutcome', () => {
     nonceAt(101, 50)
     sdk.documents.getWithProof.mockResolvedValueOnce(docAt(undefined, 49)).mockResolvedValueOnce(docAt(tipRecord, 51))
     expect(await settle(walletPaymentOutcome(OWNER, tip))).toBe('paid')
+  })
+
+  it('is paid when the purchase was charged less than its cap', async () => {
+    nonceAt(101, 50)
+    sdk.documents.getWithProof.mockResolvedValue(docAt({ ...purchaseRecord, purchaseCost: n(50_000) }, 50))
+    expect(await settle(walletPaymentOutcome(OWNER, purchase))).toBe('paid')
+  })
+
+  it('stays unknown when its record cannot be read as a payment', async () => {
+    nonceAt(101, 50)
+    sdk.documents.getWithProof.mockResolvedValue(docAt({ ...tipRecord, amount: 'many' }, 50))
+    expect(await settle(walletPaymentOutcome(OWNER, tip))).toBe('unknown')
   })
 
   it('stays unknown when a read fails', async () => {

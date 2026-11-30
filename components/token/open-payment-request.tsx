@@ -19,10 +19,10 @@ const OPEN_MESSAGE = 'That request couldn’t be cancelled right now. Try again 
  * Shown where a payment was held back by a wallet request started earlier
  * (#777): cancelling spends that request's nonce, so a wallet that scanned it
  * can no longer pay it, and only then may another payment go out. A request
- * whose nonce was taken before the cancel is looked up by that nonce (#950):
- * `onShownPaid` runs when it is the one this modal showed (`shown`) and it
- * paid; otherwise `onCancelled` runs, with the notice to show, once none of
- * them can pay any more and whether each paid is known.
+ * whose nonce was taken before the cancel is looked up by that nonce (#950),
+ * and so is the one this modal showed (`shown`): `onShownPaid` runs when that
+ * one paid; otherwise `onCancelled` runs, with the notice to show, once none
+ * of them can pay any more and whether each paid is known.
  */
 export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid }: {
   identityId: string
@@ -37,25 +37,31 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
   const mounted = useRef(true)
   useEffect(() => () => { mounted.current = false }, [])
 
-  const resolve = async (nonces: bigint[]) => {
-    if (nonces.length === 0) {
-      if (!shown) return onCancelled(NO_LONGER_OPEN_NOTICE)
-      nonces = [shown.nonce]
-    }
+  // The requests taken before the cancel, and this modal's own request whatever the cancel found: one whose
+  // reservation was lost may still execute, and nothing may be offered beside it.
+  const resolve = async (taken: bigint[]) => {
+    const nonces = shown && !taken.includes(shown.nonce) ? [...taken, shown.nonce] : taken
+    if (nonces.length === 0) return onCancelled(NO_LONGER_OPEN_NOTICE)
     const outcomes: WalletPaymentOutcome[] = []
     for (const nonce of nonces) {
       const own = shown?.nonce === nonce
       const outcome = own && shown ? await walletPaymentOutcome(identityId, shown) : await earlierRequestOutcome(identityId, nonce)
       if (!mounted.current) return
       if (own && outcome === 'paid') return onShownPaid()
+      if (own && outcome === 'open') {
+        setSpent(null)
+        setMessage(OPEN_MESSAGE)
+        return
+      }
       outcomes.push(outcome)
     }
     if (outcomes.some(outcome => outcome === 'open' || outcome === 'unknown')) {
-      setSpent(nonces)
+      setSpent(taken)
       setMessage(UNKNOWN_MESSAGE)
       return
     }
-    onCancelled(outcomes.includes('paid') ? EARLIER_PAID_NOTICE : REQUEST_CANCELLED_NOTICE)
+    if (outcomes.includes('paid')) onCancelled(EARLIER_PAID_NOTICE)
+    else onCancelled(taken.length === 0 && !shown ? NO_LONGER_OPEN_NOTICE : REQUEST_CANCELLED_NOTICE)
   }
 
   const run = (step: () => Promise<void>) => {
@@ -74,8 +80,8 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
   const cancel = () => run(async () => {
     const result = await cancelWalletRequests(identityId, YAPPR_CONTRACT_ID)
     if (!mounted.current) return
-    if (result.outcome === 'cancelled') onCancelled(REQUEST_CANCELLED_NOTICE)
-    else if (result.outcome === 'open') setMessage(OPEN_MESSAGE)
+    if (result.outcome === 'open') setMessage(OPEN_MESSAGE)
+    else if (result.outcome === 'cancelled' && !shown) onCancelled(REQUEST_CANCELLED_NOTICE)
     else await resolve(result.spent)
   })
 

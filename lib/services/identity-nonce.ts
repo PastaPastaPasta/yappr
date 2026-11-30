@@ -355,9 +355,9 @@ export interface CancelResult {
  * Cancel this browser's open wallet payment requests for the identity on the
  * contract (#777): each one's nonce is spent on a no-op, so a wallet that
  * scanned its QR can no longer execute it. Resolves to the least settled
- * outcome ({@link voidPending}): 'executed' when one's nonce was used before
- * the no-op, 'unknown' when one may have paid (its nonce is already consumed,
- * or no request is stored any more), 'open' when one is still pending, and
+ * outcome ({@link voidPending}): 'open' when one is still pending, 'executed'
+ * when one's nonce was used before the no-op, 'unknown' when one may have paid
+ * (its nonce is already consumed, or no request is stored any more), and
  * 'cancelled' only when each request it found is now unable to pay and never
  * did.
  */
@@ -383,7 +383,7 @@ export async function cancelWalletRequests(ownerId: string, contractId: string):
       outcomes.push(outcome);
       if ((outcome === 'executed' || outcome === 'unknown') && entry.nonce !== null) spent.push(entry.nonce);
     }
-    return { outcome: (['executed', 'unknown', 'open'] as const).find((outcome) => outcomes.includes(outcome)) ?? 'cancelled', spent };
+    return { outcome: (['open', 'executed', 'unknown'] as const).find((outcome) => outcomes.includes(outcome)) ?? 'cancelled', spent };
   });
 }
 
@@ -469,8 +469,11 @@ export async function awaitPaymentNonce<T>(
  *  - 'live': Drive would still admit its nonce and it is reserved, so no other
  *    payment is built beside it. One whose reservation this browser lost (its
  *    storage was cleared, or another tab dropped it) is reserved again first;
- *  - 'held': it could still execute, but another write holds its nonce, or
- *    another wallet request is open beside it, so it isn't shown;
+ *  - 'held': it could still execute but isn't shown: another wallet request is
+ *    open beside it (it is reserved again all the same, so cancelling the open
+ *    requests cancels it too), or it can't be reserved again (another write
+ *    holds its nonce, an SDK-signed write is pending, or Drive wouldn't admit
+ *    it on this read);
  *  - 'gone': it can never execute (its nonce is consumed, or fell out of the
  *    window behind the tip). Whether it paid is read from its nonce.
  * A read that puts it past the window ahead comes from a node behind the one
@@ -484,10 +487,12 @@ export async function holdWalletRequest(ownerId: string, contractId: string, non
     if (identityContractNonceConsumed(current, nonce) || (nonce <= tipOf(current) && !nonceAdmissible(current, nonce))) return 'gone';
     const reservation = loadReservation(ownerId, contractId);
     const live = stillPending(current, reservation);
-    if (live.some((p) => p.scope === WALLET_TOKEN_SCOPE && p.nonce === nonce)) return 'live';
-    if (!nonceAdmissible(current, nonce) || live.some((p) => p.nonce === nonce || p.scope === WALLET_TOKEN_SCOPE)) return 'held';
-    reserveNonce(ownerId, contractId, nonce, current, WALLET_TOKEN_SCOPE);
-    return 'live';
+    const own = live.some((p) => p.scope === WALLET_TOKEN_SCOPE && p.nonce === nonce);
+    if (!own) {
+      if (!nonceAdmissible(current, nonce) || live.some((p) => p.nonce === nonce || p.nonce === null)) return 'held';
+      reserveNonce(ownerId, contractId, nonce, current, WALLET_TOKEN_SCOPE);
+    }
+    return live.some((p) => p.scope === WALLET_TOKEN_SCOPE && p.nonce !== nonce) ? 'held' : 'live';
   });
 }
 

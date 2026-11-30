@@ -215,7 +215,7 @@ test.describe('a wallet purchase request left open (#777, #950)', () => {
 
   test('says a request another modal showed went through, by its nonce, before letting a new purchase go', async ({ page }) => {
     await heldBehindEarlierRequest(page)
-    await setTest(page, { cancelOutcome: 'executed', cancelSpent: [55], earlierOutcome: 'paid' })
+    await setTest(page, { cancelOutcome: 'executed', cancelSpent: [55], earlierOutcome: 'paid', outcome: 'not-paid' })
     await cancelEarlier(page)
     await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again.')).toBeVisible()
   })
@@ -225,6 +225,29 @@ test.describe('a wallet purchase request left open (#777, #950)', () => {
     await setTest(page, { cancelOutcome: 'unknown', cancelSpent: [], outcome: 'paid' })
     await cancelEarlier(page)
     await expect(page.getByText('Purchased 100 YAPP')).toBeVisible()
+  })
+
+  test('never offers a new purchase while the request this modal showed can still execute, whatever the cancel found', async ({ page }) => {
+    await heldBehindEarlierRequest(page)
+    // Another modal's request was used; this modal's own QR, its reservation lost, still works.
+    await setTest(page, { cancelOutcome: 'executed', cancelSpent: [55], earlierOutcome: 'not-paid', outcome: 'open' })
+    await cancelEarlier(page)
+    await expect(page.getByText('couldn’t be cancelled right now')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Cancel earlier request' })).toBeEnabled()
+    await expect(page.getByText('You can pay now')).toHaveCount(0)
+    expect((await paymentState(page)).builds).toHaveLength(1)
+  })
+
+  test('cancels the request this modal showed along with the open one it was held behind', async ({ page }) => {
+    await showPurchaseQr(page)
+    await page.clock.runFor(QR_BUDGET_MS)
+    await setTest(page, { hold: 'held' })
+    await page.getByRole('button', { name: 'Check again' }).click()
+    await expect(page.getByText('A payment request you started earlier is still open')).toBeVisible()
+    await cancelEarlier(page)
+    await expect(page.getByText('Your earlier request was cancelled. You can pay now.')).toBeVisible()
+    expect(await page.evaluate(() => window.paymentTest.state.outcomeReads)).toBeGreaterThan(0)
+    expect((await paymentState(page)).builds).toHaveLength(1)
   })
 
   test('offers to cancel again while the earlier request is still open', async ({ page }) => {

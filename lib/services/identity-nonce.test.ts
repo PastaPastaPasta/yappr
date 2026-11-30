@@ -913,10 +913,25 @@ describe('a transition whose nonce is known (a create, a wallet request)', () =>
       expect(await nextCreateNonce()).toEqual({ ok: true, value: n(102) })
     })
 
-    it('is not shown beside another open wallet request', async () => {
+    it('is not shown beside another open wallet request, but is reserved again so cancelling the open requests cancels it too', async () => {
       reserveNonce(OWNER, CONTRACT, n(102), n(100), WALLET_TOKEN_SCOPE)
       expect(await settle(holdWalletRequest(OWNER, CONTRACT, n(101)))).toEqual({ ok: true, value: 'held' })
-      expect(loadReservation(OWNER, CONTRACT)?.pending.map(p => p.nonce)).toEqual([n(102)])
+      expect(loadReservation(OWNER, CONTRACT)?.pending.map(p => p.nonce)).toEqual([n(102), n(101)])
+      const voided = new Set<bigint>()
+      voidNonce.mockImplementation(async (_owner, _contract, nonce) => {
+        voided.add(nonce)
+        // 102 alone leaves 101 missing behind the tip; both leave nothing missing.
+        sdk.identities.contractNonce.mockResolvedValue(!voided.has(n(102)) ? n(101) : voided.has(n(101)) ? n(102) : n(102) | (BigInt(1) << BigInt(40)))
+        return 'voided'
+      })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: { outcome: 'cancelled', spent: [] } })
+      expect(voidNonce.mock.calls.map(([, , nonce]) => nonce).sort()).toEqual([n(101), n(102)])
+    })
+
+    it('is not reserved again while an SDK-signed write is pending, whose range it may fall in', async () => {
+      reserveNonce(OWNER, CONTRACT, null, n(100))
+      expect(await settle(holdWalletRequest(OWNER, CONTRACT, n(101)))).toEqual({ ok: true, value: 'held' })
+      expect(loadReservation(OWNER, CONTRACT)?.pending.map(p => p.nonce)).toEqual([null])
     })
 
     it('is not reserved again on a read that puts it past the window ahead', async () => {
