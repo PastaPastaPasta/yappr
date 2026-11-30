@@ -128,7 +128,7 @@ function archiveFlagErrors(env, where) {
 const REHEARSAL_GROUP = { id: 'ePtSmVdSqxJESyegxxRGcS7CwznyWSAn2FULYow8Dks', owner: 'At8Xd9BpbVbzxvrna2smE3GbACeTaxf7YGUEwn7FHUZF' }
 
 /**
- * The subpath QA builds served from the staging branch on the D36 testnet
+ * The subpath QA builds served from master on the D36 testnet
  * rehearsal set (maker At8Xd9…, group ePtSmVdS…) instead of .env.testnet's.
  * Each builds only from its own env file (build-release.mjs sets
  * YAPPR_QA_BUILD to its name), only at its own base path, only on testnet,

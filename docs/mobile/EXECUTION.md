@@ -6,7 +6,7 @@
 
 ## How work is done
 
-- **One PR, one agent, one worktree.** Every PR is owned by one agent working in its own git worktree, branched off `staging` (or off its parent, for a stack). It is kept under about **2.5k changed lines**, not counting lockfiles and generated files. If a PR outgrows that, split it along the "split as" column of the PR map.
+- **One PR, one agent, one worktree.** Every PR is owned by one agent working in its own git worktree, branched off `master` (or off its parent, for a stack). It is kept under about **2.5k changed lines**, not counting lockfiles and generated files. If a PR outgrows that, split it along the "split as" column of the PR map.
 - **Agents do not push or open PRs.** The mobile lead does both, then babysits each PR until it merges (§5).
 - **Branches** are named `mobile/<topic>`, for example `mobile/engine-core` or `mobile/screen-home`. Fix PRs from QA are `mobile/fix-<defect-id>`.
 - **Evidence** goes to `/tmp/claude/yappr-mobile/evidence/<branch-topic>/` and is embedded in the PR (§6).
@@ -252,7 +252,7 @@ Every Wave 3 screen PR:
 ### 5.1 Flow per PR
 
 1. **The agent** finishes in its worktree, meets §4, commits, and reports to the lead: what was built, the files, the commands and their results, the evidence paths, known gaps, and platform or SDK bugs with reproducers.
-2. **The lead** pushes the branch and opens the PR against `staging` (or the parent branch, for a stack).
+2. **The lead** pushes the branch and opens the PR against `master` (or the parent branch, for a stack).
    - The PR body is written to a unique absolute path, `/tmp/claude/yappr-mobile/pr-bodies/yappr-<branch-with-slashes-as-dashes>.md`, never a generic or `$TMPDIR` path (it differs inside and outside the sandbox). After creating or editing the PR, the lead reads the body back with `gh pr view N --json body` and fixes any mismatch first.
    - The lead links the PR to the thread.
 3. **Review.**
@@ -277,10 +277,10 @@ Every Wave 3 screen PR:
 - **Starting a stack.** A PR that depends on an unmerged PR branches from the parent's branch and targets it as base. Its title starts with `[stack n/m]`.
 - **Depth.** Keep stacks to at most 3 deep.
 - **When the parent merges,** the lead:
-  - retargets the child to `staging` (`gh pr edit N --base staging`);
+  - retargets the child to `master` (`gh pr edit N --base master`);
   - rebases it with the `rebase-branch` skill (conflicts resolved from the actual blobs, then `git range-diff` to prove nothing was lost);
   - force-pushes with `--force-with-lease`.
-- **Never merge a child into its parent branch.** Children merge to `staging` only, after their parent.
+- **Never merge a child into its parent branch.** Children merge to `master` only, after their parent.
 
 ### 5.4 Shared files and conflict avoidance
 

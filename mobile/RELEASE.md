@@ -306,7 +306,7 @@ values are never printed.
 
 ### The `testflight` environment
 
-Restrict it to protected branches (`staging`) and add a required reviewer.
+Restrict it to `master` and add a required reviewer. `staging` stays allowed only until in-flight builds dispatched from it finish.
 Values are never committed.
 
 | Name | Kind | What goes in it |
@@ -334,7 +334,7 @@ wallet return and engine stay the variant's.
 
 ### Running it
 
-1. Dispatch from `staging` with `dry_run` on, approve the deployment, and
+1. Dispatch from `master` with `dry_run` on, approve the deployment, and
    read the gate's evidence in the run summary.
 2. Dispatch again with `dry_run` off. If the build failed before the upload,
    start a new run rather than re-running it: a re-run keeps the run number,
@@ -348,8 +348,7 @@ wallet return and engine stay the variant's.
    to Test notes, and add it to **Yappr Internal** (Internal Testing → the
    group → Builds → +).
 
-The workflow file must also exist on the default branch for GitHub to offer
-the dispatch; the run uses the `staging` copy.
+GitHub offers the dispatch from the default branch's copy of the workflow.
 
 ## Google Play internal testing
 

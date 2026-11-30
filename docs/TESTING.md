@@ -9,9 +9,9 @@ production state.
 
 - Production: `https://yap.pr/` (master, production contracts)
 - Testing: `https://yap.pr/testing/` (same master commit, test contracts)
-- Staging: `https://yap.pr/staging/` (staging branch, production contracts)
-- Staging-old: `https://yap.pr/staging-old/` (staging branch, the D36 rehearsal contracts and their seeded data; QA only, not monitored)
-- Beta: `https://yap.pr/beta/` (staging branch, a rehearsal copy of the "hide, don't delete" social v18, blog v10 and storefront v11 with seeded data; QA only, not monitored)
+- Staging: `https://yap.pr/staging/` (same master commit, production contracts, its own storage scope; kept for the staging mobile builds' web links)
+- Staging-old: `https://yap.pr/staging-old/` (same master commit, the D36 rehearsal contracts and their seeded data; QA only, not monitored)
+- Beta: `https://yap.pr/beta/` (same master commit, a rehearsal copy of the "hide, don't delete" social v18, blog v10 and storefront v11 with seeded data; QA only, not monitored)
 
 ## 1. Architecture
 

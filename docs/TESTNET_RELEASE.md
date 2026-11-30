@@ -15,7 +15,7 @@ This is the committed record of Yappr's first true release on Dash testnet. It h
 
 **Scope.**
 
-- **Branches.** `staging` is merged into `master` with a merge commit (never squash or rebase). `master` is already a strict ancestor of `staging`, so the merge itself is mechanical. `yap.pr/` is the master build, and `yap.pr/staging/` is the staging build; both run against the same production (testnet) contracts. `/testing` keeps its own contract set (the `/devnet` site was retired on 2026-11-25).
+- **Branches.** Since 2026-11-30, `master` is the only integration branch: every PR targets it, and `yap.pr/` and `yap.pr/staging/` are both built from the same master commit; both run against the same production (testnet) contracts. `/testing` keeps its own contract set (the `/devnet` site was retired on 2026-11-25).
 - **No backwards compatibility.** Today's master and its testnet contracts and data are not migrated. Nothing from them is read, linked, or announced to users. Pre-mainnet, we design the data model properly and carry no legacy shims.
 - **Platform.** The release runs on Platform `5.0.0-rc.3` and moves to `5.0.0` final when that is published.
 - **Archives.** The versioned Cloudflare Pages mirrors (`yappr-v2.pages.dev`, `yappr-v2.thepasta.org`, and any v1, v3, and so on) stay forever as archives of earlier Yappr. They run on their old contracts and SDKs and are left untouched.
@@ -71,7 +71,7 @@ Once a contract is registered, the shape of its existing document types cannot c
 ### 2.2 Operations, SDK and hosting
 
 - **D2, production maker.** The production maker is the existing testnet identity `hbGEc…`, which owns the old contracts. Follow-ups: move its key out of `~/Downloads` into a 0600 file, top it up to cover roughly 263e9 credits for registration (about 15,800¢ at the $60/DASH reference; it held about 101e9 at audit time) plus a sponsorship float, and make the registration tooling sign from an explicit key source (R-M9).
-- **D20, `/staging`.** Unchanged. `/` is the master branch and `/staging` is the staging branch, both against the production (testnet) contracts on the same `yap.pr` origin, which was accepted on 2026-10-06. The staging build uses the same `.env.testnet`.
+- **D20, `/staging`.** `/` and `/staging` are both built from master (since 2026-11-30; `/staging` keeps its own base path and storage scope for the staging mobile builds), both against the production (testnet) contracts on the same `yap.pr` origin, which was accepted on 2026-10-06. The staging build uses the same `.env.testnet`.
 - **D29, Cloudflare Pages.** The versioned mirrors stay as permanent archives and must not be deleted or have their environment changed. The main mirror `yappr` always serves exactly what `yap.pr` serves.
 - **Archive of today's production.** Before the merge, tag `f42ce65` as `legacy-testnet-f42ce65`; the owner creates a Pages archive project pinned to it. This replaces the older "rollback tag only" plan.
 - **D30, SDK.** `evo-sdk`, `wasm-sdk` and `wasm-dpp2` are bumped to `5.0.0-rc.3` together before registration, and to `5.0.0` final when it is published.
@@ -97,7 +97,7 @@ Once a contract is registered, the shape of its existing document types cannot c
 
 ## 3. Release plan
 
-Every PR goes to `staging` through the normal gates (lint, unit tests, build, dead-code, and a code review for complex changes). Production builds only come from `master`. **Nothing is broadcast for the production maker or the production contract set before Phase 4.** The only testnet writes allowed earlier are the Phase 3 rehearsal, which uses its own dedicated test maker and isolated `/testing` contracts. Write batteries never run against the production set. Read-only testnet queries are fine at any time. WP numbers refer to the audit's work packages.
+Every PR goes to `master` through the normal gates (lint, unit tests, build, dead-code, and a code review for complex changes). Production builds only come from `master`. **Nothing is broadcast for the production maker or the production contract set before Phase 4.** The only testnet writes allowed earlier are the Phase 3 rehearsal, which uses its own dedicated test maker and isolated `/testing` contracts. Write batteries never run against the production set. Read-only testnet queries are fine at any time. WP numbers refer to the audit's work packages.
 
 ### Phase 0: Decisions [done, except two items]
 
@@ -424,7 +424,7 @@ The owner signs this before Phase 7. Every line is yes or no.
 Choose by severity. All options assume the `legacy-testnet-f42ce65` tag and archive project exist.
 
 1. **Broken release, no user writes yet.** Redeploy the old build: dispatch the deploy workflow with `production_ref=legacy-testnet-f42ce65`, then purge the Cloudflare cache. Takes minutes. The same applies to `yappr.pages.dev`.
-2. **Code regression after users have written.** Fix forward with a hotfix PR to master (about 10 minutes plus 600 s of cache). The pinned-to-last-green deploy logic stops a staging push from shipping an untested master. Do not roll back to the legacy build once users hold data on the new contracts.
+2. **Code regression after users have written.** Fix forward with a hotfix PR to master (about 10 minutes plus 600 s of cache). The pinned-to-last-green deploy logic stops an untested master commit from shipping. Do not roll back to the legacy build once users hold data on the new contracts.
 3. **Wrong configuration.** The configuration is checked in, so fix it in a PR to master. If the build is unusable, use option 1 before any user has written, otherwise fix forward.
 4. **Contract-shape defect.** It cannot be rolled back. Cut a new version, register it under a new id, switch the environment, rebuild mobile, and announce. Group membership is append-only, so a bad member is never removed; it is only unpinned in clients.
 5. **Last resort.** `git revert -m 1` of the merge commit. It also reverts the environment files and goes back through the e2e gate, so prefer 1 to 4.

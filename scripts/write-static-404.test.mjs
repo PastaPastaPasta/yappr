@@ -66,15 +66,15 @@ it.each(['', '/yappr'])('replaces legacy master fallbacks during assembly (base 
   const command = step.match(/run: \|\n([\s\S]+)/)[1]
   const directory = mkdtempSync(join(tmpdir(), 'yappr-404-'))
   try {
-    mkdirSync(join(directory, 'staging/scripts'), { recursive: true })
-    copyFileSync(new URL('./write-static-404.mjs', import.meta.url), join(directory, 'staging/scripts/write-static-404.mjs'))
+    mkdirSync(join(directory, 'master/scripts'), { recursive: true })
+    copyFileSync(new URL('./write-static-404.mjs', import.meta.url), join(directory, 'master/scripts/write-static-404.mjs'))
     mkdirSync(join(directory, 'site/testing'), { recursive: true })
     mkdirSync(join(directory, '.next'))
     writeFileSync(join(directory, '.next/routes-manifest.json'), JSON.stringify({ basePath: '/unrelated' }))
     const legacy = '<script src="/testing/_next/legacy-runtime.js"></script>'
     writeFileSync(join(directory, 'site/404.html'), legacy)
     writeFileSync(join(directory, 'site/testing/404.html'), legacy)
-    const result = spawnSync(command, { shell: true, cwd: directory, env: { ...process.env, BASE_PATH: base }, encoding: 'utf8' })
+    const result = spawnSync(command, { shell: true, cwd: directory, env: { ...process.env, BASE_PATH: base, SITES_DIR: 'master' }, encoding: 'utf8' })
     expect(result.status, result.stderr).toBe(0)
     const html = readFileSync(join(directory, 'site/404.html'), 'utf8')
     expect(html).toContain(`href="${base}/"`)

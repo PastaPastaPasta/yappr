@@ -4,7 +4,7 @@ A decentralized social network and marketplace on Dash Platform. Posts, profiles
 
 <img src="public/yappr.png" alt="Yappr" width="200">
 
-Live at [yap.pr](https://yap.pr). A second copy at [yap.pr/testing](https://yap.pr/testing/) runs the same code against dedicated test contracts and is what the end-to-end suite drives; [yap.pr/staging](https://yap.pr/staging/) runs the staging branch against the testnet release set. The [testnet release record](docs/TESTNET_RELEASE.md) tracks the planned clean-start release and its cut-over gates.
+Live at [yap.pr](https://yap.pr). A second copy at [yap.pr/testing](https://yap.pr/testing/) runs the same code against dedicated test contracts and is what the end-to-end suite drives; [yap.pr/staging](https://yap.pr/staging/) serves the same master build under its own path and storage scope, for the staging mobile builds' web links. The [testnet release record](docs/TESTNET_RELEASE.md) tracks the planned clean-start release and its cut-over gates.
 
 ## What it does
 
@@ -82,9 +82,7 @@ passkey-vault work package adds its own member. The release is a clean start:
 no legacy contracts are registered and old data is not migrated.
 
 The release set is registered on testnet (2026-10-21) and pinned in
-`.env.testnet`, which `npm run build` uses for `/staging` and, after the
-staging→master merge, for root. Until that merge, master's root still uses
-**social v2**, **DM v3** and the old feature contracts. `.env.devnet` (local
+`.env.testnet`, which `npm run build` uses for root and `/staging`. `.env.devnet` (local
 devnet builds only; the `/devnet` site is retired) selects Sakura's release
 rehearsal set: **social v17**, **DM v5**, **blog v9**, **storefront v10**,
 **pollr v8** and the passkey vault, with App Connect enabled. Those paths stay supported until the
