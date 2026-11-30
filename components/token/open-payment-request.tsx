@@ -53,14 +53,17 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
     const nonces = shown && !taken.includes(shown.nonce) ? [...taken, shown.nonce] : taken
     if (nonces.length === 0) return onCancelled(NO_LONGER_OPEN_NOTICE)
     const outcomes: WalletPaymentOutcome[] = []
+    const paid: bigint[] = []
     for (const nonce of nonces) {
       const own = shown?.nonce === nonce
       const outcome = own && shown ? await walletPaymentOutcome(identityId, shown) : await earlierRequestOutcome(identityId, nonce)
-      if (outcome === 'paid' || outcome === 'not-paid') {
-        takenNonces.set(identityId, (takenNonces.get(identityId) ?? []).filter(other => other !== nonce))
-      }
+      if (outcome === 'not-paid') forget([nonce])
+      if (outcome === 'paid') paid.push(nonce)
       if (!mounted.current) return
-      if (own && outcome === 'paid') return onShownPaid()
+      if (own && outcome === 'paid') {
+        forget(paid)
+        return onShownPaid()
+      }
       if (own && outcome === 'open') {
         setSpent(null)
         setMessage(OPEN_MESSAGE)
@@ -73,19 +76,23 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
       setMessage(UNKNOWN_MESSAGE)
       return
     }
-    if (outcomes.includes('paid')) onCancelled(EARLIER_PAID_NOTICE)
-    else onCancelled(REQUEST_CANCELLED_NOTICE)
+    // A paid one is forgotten only as its notice goes up, so a lookup the user never saw is done again.
+    forget(paid)
+    onCancelled(paid.length > 0 ? EARLIER_PAID_NOTICE : REQUEST_CANCELLED_NOTICE)
   }
 
-  // Looks the given taken nonces up now, dropping each one that settles; whether any of them paid.
-  const anyPaid = async (nonces: bigint[]) => {
-    let paid = false
+  const forget = (settled: bigint[]) => {
+    takenNonces.set(identityId, (takenNonces.get(identityId) ?? []).filter(nonce => !settled.includes(nonce)))
+  }
+
+  // Looks the given taken nonces up now: those that never paid are forgotten, and those that paid are returned,
+  // to be forgotten once that is shown.
+  const paidAmong = async (nonces: bigint[]) => {
+    const paid: bigint[] = []
     for (const nonce of nonces) {
       const outcome = await earlierRequestOutcome(identityId, nonce)
-      if (outcome === 'paid' || outcome === 'not-paid') {
-        takenNonces.set(identityId, (takenNonces.get(identityId) ?? []).filter(other => other !== nonce))
-      }
-      paid ||= outcome === 'paid'
+      if (outcome === 'not-paid') forget([nonce])
+      if (outcome === 'paid') paid.push(nonce)
     }
     return paid
   }
@@ -107,11 +114,17 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
     // This modal's own request is reserved again first when it lost its reservation, so the cancel voids it too.
     if (shown) await holdWalletRequest(identityId, YAPPR_CONTRACT_ID, shown.nonce)
     const result = await cancelWalletRequests(identityId, YAPPR_CONTRACT_ID)
-    if (!mounted.current) return
+    // Remembered before anything else: the requests are no longer stored, whether or not this notice is still up.
     const known = takenNonces.get(identityId) ?? []
     const taken = [...known, ...result.spent.filter(nonce => !known.includes(nonce))]
     takenNonces.set(identityId, taken)
-    if (result.outcome === 'open') setMessage(await anyPaid(result.spent) ? `${EARLIER_PAID_NOTICE} ${OPEN_MESSAGE}` : OPEN_MESSAGE)
+    if (!mounted.current) return
+    if (result.outcome === 'open') {
+      const paid = await paidAmong(result.spent)
+      if (!mounted.current) return
+      forget(paid)
+      setMessage(paid.length > 0 ? `${EARLIER_PAID_NOTICE} ${OPEN_MESSAGE}` : OPEN_MESSAGE)
+    }
     else if (result.outcome === 'unknown' && taken.length === 0 && !shown) onCancelled(NO_LONGER_OPEN_NOTICE)
     else if (result.outcome === 'cancelled' && taken.length === 0 && !shown) onCancelled(REQUEST_CANCELLED_NOTICE)
     else await resolve()

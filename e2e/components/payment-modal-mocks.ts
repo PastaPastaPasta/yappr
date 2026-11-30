@@ -2,6 +2,7 @@
 // transition is built or sent. Each wallet request built, each local payment and each
 // balance or tip-history read goes through `paymentTest`, so a test can steer them.
 import type { SentTipMatch } from '../../lib/services/tip-history-service'
+import { PAYMENT_PENDING_ERROR } from '../../lib/error-utils'
 
 interface Deferred<T> { promise: Promise<T>; resolve: (value: T) => void }
 function deferred<T>(): Deferred<T> {
@@ -31,6 +32,8 @@ const state = {
   /** What cancelling an earlier wallet request shows, and how often it was asked for. */
   cancelOutcome: 'cancelled' as 'cancelled' | 'executed' | 'unknown' | 'open',
   cancels: 0,
+  /** A new request is refused as held back by another open one. */
+  buildHeld: false,
 }
 
 declare global {
@@ -58,6 +61,7 @@ window.paymentTest = {
 }
 
 const request = (kind: 'purchase' | 'tip', ownerId: string, amount: bigint, to = '') => {
+  if (state.buildHeld) throw new Error(PAYMENT_PENDING_ERROR)
   state.builds.push({ kind, ownerId })
   const nonce = BigInt(100 + state.builds.length)
   const payment = kind === 'tip'
@@ -87,7 +91,7 @@ export const walletPaymentOutcome = async (): Promise<Outcome> => {
   state.outcomeReads++
   return state.heldOutcome ? state.heldOutcome.promise : state.outcome
 }
-export const earlierRequestOutcome = async (): Promise<Outcome> => state.earlierOutcome
+export const earlierRequestOutcome = async (): Promise<Outcome> => (state.heldOutcome ? state.heldOutcome.promise : state.earlierOutcome)
 export const cancelWalletRequests = async () => {
   state.cancels++
   if (state.cancelOutcome !== 'open') state.hold = 'gone'

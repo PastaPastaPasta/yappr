@@ -9,9 +9,11 @@ const openTip = () => useTipModal.getState().openForUser({ id: 'component-test-r
 declare global {
   interface Window {
     openTipModal?: () => void
+    openBuyYappModal?: () => void
   }
 }
 window.openTipModal = openTip
+window.openBuyYappModal = () => useBuyYappModal.getState().open(undefined, 'wallet')
 
 /** The buy-YAPP or tip modal, open for the signed-in (mocked) identity against mocked payment services. */
 export function PaymentModalFixture({ modal, signing }: { modal: 'buy' | 'tip'; signing: 'local' | 'wallet' }) {

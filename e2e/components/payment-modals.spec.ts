@@ -265,6 +265,29 @@ test.describe('a wallet purchase request left open (#777, #950)', () => {
     await expect(page.getByText('You can pay now')).toHaveCount(0)
   })
 
+  test('looks a used request up again when the modal closed before its result was shown', async ({ page }) => {
+    await heldBehindEarlierRequest(page)
+    await setTest(page, { cancelOutcome: 'open', cancelSpent: [55] })
+    await page.evaluate(() => window.paymentTest.holdNextOutcome())
+    await cancelEarlier(page)
+    await page.getByRole('button', { name: 'Close Buy YAPP modal' }).click()
+    // Past the closing animation, which keeps the notice mounted.
+    await page.clock.runFor(1_000)
+    await expect(page.getByText('A payment request you started earlier is still open')).toHaveCount(0)
+    await page.evaluate(() => window.paymentTest.releaseOutcome('paid'))
+    await settle(page)
+    // A new modal session is held back by the request still open; its cancel ends that one.
+    await setTest(page, { cancelOutcome: 'cancelled', cancelSpent: [], earlierOutcome: 'paid' })
+    await page.evaluate(() => { window.paymentTest.state.buildHeld = true })
+    await page.evaluate(() => window.openBuyYappModal?.())
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Approve in wallet' }).click()
+    await expect(page.getByText('A payment request you started earlier is still open')).toBeVisible()
+    await cancelEarlier(page)
+    await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again.')).toBeVisible()
+    await expect(page.getByText('You can pay now')).toHaveCount(0)
+  })
+
   test('says at once that a request a cancel found used went through, while another stays open', async ({ page }) => {
     await heldBehindEarlierRequest(page)
     await setTest(page, { cancelOutcome: 'open', cancelSpent: [55], earlierOutcome: 'paid' })
