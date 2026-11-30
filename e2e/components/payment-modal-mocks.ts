@@ -45,6 +45,8 @@ const state = {
   taken: [] as bigint[],
   /** What the cancel notice last asked to have read again. */
   lastReviewed: [] as bigint[],
+  /** Another tab forgets what a cancel found taken before this tab reviews it. */
+  dropTakenOnCancel: false,
   /** The next local purchase answers only on `releaseBuy`. */
   heldBuy: null as Deferred<{ success: boolean; error?: string; errorCode?: string }> | null,
 }
@@ -150,7 +152,7 @@ export const cancelWalletRequests = async () => {
   // A request the no-op took never paid.
   if (state.cancelOutcome === 'cancelled') state.outcome = 'not-paid'
   const spent = state.cancelSpent ?? (state.cancelOutcome === 'executed' || state.cancelOutcome === 'unknown' ? [BigInt(100 + state.builds.length)] : [])
-  state.taken.push(...spent.filter(nonce => !state.taken.includes(nonce)))
+  if (!state.dropTakenOnCancel) state.taken.push(...spent.filter(nonce => !state.taken.includes(nonce)))
   return { outcome: state.cancelOutcome, spent, cancelled: state.cancelOutcome === 'cancelled' ? [BigInt(100 + state.builds.length)] : [] }
 }
 

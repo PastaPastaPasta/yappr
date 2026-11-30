@@ -18,7 +18,7 @@ import { identityContractNonceConsumed } from '@/lib/document-id';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
 import { getEvoSdk } from './evo-sdk-service';
 import { WALLET_TOKEN_SCOPE, addReceipts, dropSpentWalletEntry, loadReceipts, loadReservation, reserveNonce, saveReceipts, stillPending, type WalletReceipt } from './identity-nonce';
-import { earlierRequestOutcome, walletPaymentOutcome } from './wallet-payment-outcome';
+import { earlierRequestOutcome, walletPaymentOutcome, type WalletPayment } from './wallet-payment-outcome';
 
 /** Where the earlier requests stand once read. */
 export interface EarlierRequests {
@@ -50,10 +50,11 @@ const announceKey = (ownerId: string, contractId: string) => `${ownerId}:${contr
  * `alsoRead` whose receipt went (another tab showed its outcome, and this one
  * has not), get a bare receipt first: whatever took its nonce is read.
  */
-async function readReceipts(ownerId: string, contractId: string, alsoRead: bigint[] = []): Promise<EarlierRequests> {
+async function readReceipts(ownerId: string, contractId: string, alsoRead: bigint[] = [], known?: WalletPayment): Promise<EarlierRequests> {
   const unreceipted = (loadReservation(ownerId, contractId)?.pending ?? [])
     .flatMap((p) => (p.scope === WALLET_TOKEN_SCOPE && p.nonce !== null ? [p.nonce] : []));
-  addReceipts(ownerId, contractId, [...unreceipted, ...alsoRead].map((nonce) => ({ nonce })));
+  // What a request paid, when the caller still knows it, so its record must match that payment.
+  addReceipts(ownerId, contractId, [...unreceipted, ...alsoRead].map((nonce) => (known?.nonce === nonce ? { nonce, payment: known } : { nonce })));
   const receipts = loadReceipts(ownerId, contractId);
   const result: EarlierRequests = { paid: [], maybe: [], live: [], unknown: [] };
   if (receipts.length === 0) return result;
@@ -95,7 +96,11 @@ async function readReceipts(ownerId: string, contractId: string, alsoRead: bigin
     }
     const outcome = receipt.payment ? await walletPaymentOutcome(ownerId, receipt.payment) : await earlierRequestOutcome(ownerId, receipt.nonce);
     if (outcome === 'paid' || outcome === 'not-paid') dropSpentWalletEntry(ownerId, contractId, receipt.nonce);
-    if (outcome === 'paid') {
+    if (outcome === 'paid' && !receipt.payment) {
+      // Only that some payment used its nonce is known, not that it was this one: it may have gone through.
+      kept.push({ ...receipt, maybe: true });
+      result.maybe.push(receipt.nonce);
+    } else if (outcome === 'paid') {
       kept.push({ ...receipt, paid: true });
       result.paid.push(receipt.nonce);
     } else if (outcome !== 'not-paid') {
@@ -141,8 +146,8 @@ export async function settleReceipts(ownerId: string, contractId: string): Promi
  * (`open-payment-request.tsx`), which passes every nonce it has reviewed so
  * far: one whose receipt went since is read again rather than taken as gone.
  */
-export async function reviewEarlierRequests(ownerId: string, contractId: string, reviewed: bigint[] = []): Promise<EarlierRequests> {
-  return withIdentityWriteLock(ownerId, contractId, () => readReceipts(ownerId, contractId, reviewed));
+export async function reviewEarlierRequests(ownerId: string, contractId: string, reviewed: bigint[] = [], shown?: WalletPayment): Promise<EarlierRequests> {
+  return withIdentityWriteLock(ownerId, contractId, () => readReceipts(ownerId, contractId, reviewed, shown));
 }
 
 /**

@@ -217,7 +217,8 @@ describe('cancelling an open request', () => {
     expect(await cancelWalletRequests(OWNER, YAPPR)).toEqual({ outcome: 'unknown', spent: [n(101)], cancelled: [] })
     expect(loadReceipts(OWNER, YAPPR)).toEqual([{ nonce: n(101) }])
     earlierRequestOutcome.mockResolvedValue('paid')
-    expect(await reviewEarlierRequests(OWNER, YAPPR)).toEqual({ paid: [n(101)], maybe: [], live: [], unknown: [] })
+    // Only that a payment used its nonce is known, not that it was this one.
+    expect(await reviewEarlierRequests(OWNER, YAPPR)).toEqual({ paid: [], maybe: [n(101)], live: [], unknown: [] })
     expect(earlierRequestOutcome).toHaveBeenCalledWith(OWNER, n(101))
   })
 
@@ -239,11 +240,11 @@ describe('a payment on another contract', () => {
 })
 
 describe('requests without a receipt (#950)', () => {
-  it('reads one an earlier build showed, still reserved, before the next payment', async () => {
+  it('reads one an earlier build showed, still reserved, before the next payment, saying only that it may have gone through', async () => {
     reserveNonce(OWNER, YAPPR, n(101), n(100), WALLET_TOKEN_SCOPE)
     sdk.identities.contractNonce.mockResolvedValue(n(101))
     earlierRequestOutcome.mockResolvedValue('paid')
-    expect(await settled(settleReceipts(OWNER, YAPPR))).toBe(EARLIER_PAYMENT_PAID_ERROR)
+    expect(await settled(settleReceipts(OWNER, YAPPR))).toBe(EARLIER_PAYMENT_UNREADABLE_ERROR)
     expect(earlierRequestOutcome).toHaveBeenCalledWith(OWNER, n(101))
   })
 
@@ -256,7 +257,17 @@ describe('requests without a receipt (#950)', () => {
   it('reads again a reviewed request whose receipt another tab dropped', async () => {
     sdk.identities.contractNonce.mockResolvedValue(n(101))
     earlierRequestOutcome.mockResolvedValue('paid')
-    expect(await reviewEarlierRequests(OWNER, YAPPR, [n(101)])).toEqual({ paid: [n(101)], maybe: [], live: [], unknown: [] })
+    expect(await reviewEarlierRequests(OWNER, YAPPR, [n(101)])).toEqual({ paid: [], maybe: [n(101)], live: [], unknown: [] })
+  })
+
+  it('matches a reviewed request against the payment the notice still knows, so another payment at its nonce is not it', async () => {
+    sdk.identities.contractNonce.mockResolvedValue(n(101))
+    walletPaymentOutcome.mockResolvedValue('not-paid')
+    earlierRequestOutcome.mockResolvedValue('paid')
+    expect(await reviewEarlierRequests(OWNER, YAPPR, [n(101)], tip(101))).toEqual({ paid: [], maybe: [], live: [], unknown: [] })
+    expect(walletPaymentOutcome).toHaveBeenCalledWith(OWNER, tip(101))
+    walletPaymentOutcome.mockResolvedValue('paid')
+    expect(await reviewEarlierRequests(OWNER, YAPPR, [n(101)], tip(101))).toEqual({ paid: [n(101)], maybe: [], live: [], unknown: [] })
   })
 })
 

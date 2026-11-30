@@ -48,7 +48,7 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
   }
 
   const review = async (cancelled: VoidOutcome | null) => {
-    const { paid, maybe, live, unknown } = await reviewEarlierRequests(identityId, YAPPR_CONTRACT_ID, reviewed.current)
+    const { paid, maybe, live, unknown } = await reviewEarlierRequests(identityId, YAPPR_CONTRACT_ID, reviewed.current, shown ?? undefined)
     // Anything this read did not return it proved unpaid; the rest stays under review.
     reviewed.current = [...paid, ...maybe, ...live, ...unknown]
     // One message at a time, and only what it says is forgotten: a "may have gone through" waits its own turn.
@@ -91,9 +91,9 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
   const cancel = () => run(async () => {
     // This modal's own request is reserved again first when it lost its reservation, so the cancel voids it too.
     if (shown) await holdWalletRequest(identityId, YAPPR_CONTRACT_ID, shown.nonce)
-    const { outcome, cancelled } = await cancelWalletRequests(identityId, YAPPR_CONTRACT_ID)
-    // One the no-op took never paid: nothing about it is left to read.
-    reviewed.current = reviewed.current.filter(nonce => !cancelled.includes(nonce))
+    const { outcome, spent, cancelled } = await cancelWalletRequests(identityId, YAPPR_CONTRACT_ID)
+    // One taken before the no-op is read whatever becomes of its receipt meanwhile; one the no-op took never paid.
+    reviewed.current = [...new Set([...reviewed.current, ...spent])].filter(nonce => !cancelled.includes(nonce))
     await review(outcome)
   })
 
