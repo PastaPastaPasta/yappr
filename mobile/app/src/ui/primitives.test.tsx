@@ -475,6 +475,24 @@ describe('TextField', () => {
       expect(input().props.autoFocus).toBe(false);
     });
 
+    it('does not take the focus for a reset long after the input meant to take it never did', () => {
+      const field = createRef<TextResetHandle>();
+      render(<TextField ref={field} label="Name" value="" onChangeText={jest.fn()} />);
+      fireEvent(input(), 'focus');
+      const now = jest.spyOn(performance, 'now');
+      try {
+        now.mockReturnValue(1_000);
+        act(() => field.current?.reset('a'));
+        expect(input().props.autoFocus).toBe(true);
+        // The app went to the background: the fresh input never said it took the focus.
+        now.mockReturnValue(1_000 + RENDER_LAG_MS);
+        act(() => field.current?.reset('b'));
+        expect(input().props.autoFocus).toBe(false);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
     it('does not hand the focus back to a locked field it resets (a sign-in going through)', () => {
       const { rerender } = render(<TextField label="Name" value="key" onChangeText={jest.fn()} />);
       fireEvent(input(), 'focus');

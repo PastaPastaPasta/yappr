@@ -113,6 +113,8 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
   let clearedInPlace = false;
   /** The live input has reported a focus or a blur. */
   let focusHeard = false;
+  /** When the live input was mounted: one mounted to take the focus may hold it unheard as long as JS may lag (`RENDER_LAG_MS`). */
+  let mountedAt = performance.now();
   const listeners = new Set<() => void>();
   let retireTimer: ReturnType<typeof setTimeout> | null = null;
   const cancelRetirement = () => {
@@ -150,9 +152,12 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
     clearedInPlace = false;
     text = next;
     behind = [];
-    const hadFocus = mount.focused || focusExpected || (mount.refocus && !focusHeard);
+    const now = performance.now();
+    const focusPending = mount.refocus && !focusHeard && now - mountedAt < RENDER_LAG_MS;
+    const hadFocus = mount.focused || focusExpected || focusPending;
     focusExpected = false;
     focusHeard = false;
+    mountedAt = now;
     const refocus = hadFocus && editable;
     const retiring = refocus ? [...mount.retiring, { generation: mount.generation, initial: mount.initial }] : [];
     const generation = mount.generation + 1;
