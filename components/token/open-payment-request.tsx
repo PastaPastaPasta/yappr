@@ -61,7 +61,8 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
       if (outcome === 'paid') paid.push(nonce)
       if (!mounted.current) return
       if (own && outcome === 'paid') {
-        forget(paid)
+        // The success screen says nothing about other requests that paid: they stay to be shown next time.
+        forget([nonce])
         return onShownPaid()
       }
       if (own && outcome === 'open') {
