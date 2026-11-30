@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { logger } from '@/lib/logger'
 import { PAYMENT_PENDING_ERROR } from '@/lib/error-utils'
 import { YAPPR_CONTRACT_ID } from '@/lib/constants'
-import { cancelWalletRequests, holdWalletRequest } from '@/lib/services/identity-nonce'
+import { cancelWalletRequests, forgetWalletRequest, holdWalletRequest } from '@/lib/services/identity-nonce'
 import { earlierRequestOutcome, walletPaymentOutcome, type WalletPayment, type WalletPaymentOutcome } from '@/lib/services/wallet-payment-outcome'
 import { Button } from '@/components/ui/button'
 
@@ -84,6 +84,10 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
 
   const forget = (settled: bigint[]) => {
     takenNonces.set(identityId, (takenNonces.get(identityId) ?? []).filter(nonce => !settled.includes(nonce)))
+    // A payment no longer needs to read them either.
+    for (const nonce of settled) {
+      forgetWalletRequest(identityId, YAPPR_CONTRACT_ID, nonce).catch(error => logger.warn('Could not forget a settled wallet request:', error))
+    }
   }
 
   // Looks the given taken nonces up now: those that never paid are forgotten, and those that paid are returned,

@@ -168,6 +168,24 @@ test.describe('an earlier wallet request that paid after its QR closed (#950)', 
     await page.getByRole('button', { name: 'Approve in wallet' }).click()
     await expect(waitingForWallet(page)).toBeVisible()
     expect((await paymentState(page)).builds).toHaveLength(1)
+    expect(await page.evaluate(() => window.paymentTest.state.acknowledged)).toBe(1)
+  })
+
+  test('is reported again when the modal closed before the report was shown', async ({ page }) => {
+    await page.clock.install()
+    await page.goto('/?fixture=buy-yapp')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.evaluate(() => { window.paymentTest.state.earlierPaid = true; window.paymentTest.holdNextBuild() })
+    await page.getByRole('button', { name: 'Approve in wallet' }).click()
+    await expect(page.getByText('Preparing signing request')).toBeVisible()
+    await page.getByRole('button', { name: 'Back' }).click()
+    await page.evaluate(() => window.paymentTest.releaseBuild())
+    await settle(page)
+    await expect(page.getByText('went through')).toHaveCount(0)
+    expect(await page.evaluate(() => window.paymentTest.state.acknowledged)).toBe(0)
+    await page.getByRole('button', { name: 'Approve in wallet' }).click()
+    await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again.')).toBeVisible()
+    expect((await paymentState(page)).builds).toHaveLength(0)
   })
 
   for (const outcome of ['paid', 'not-paid'] as const) {

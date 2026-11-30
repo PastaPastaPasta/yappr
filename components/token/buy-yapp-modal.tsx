@@ -1,7 +1,7 @@
 'use client'
 
 import { logger } from '@/lib/logger'
-import { HELD_PAYMENT_ERRORS, PAYMENT_PENDING_ERROR } from '@/lib/error-utils'
+import { EARLIER_PAYMENT_PAID_ERROR, HELD_PAYMENT_ERRORS, PAYMENT_PENDING_ERROR } from '@/lib/error-utils'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Modal, ModalTitle } from '@/components/ui/modal'
@@ -18,7 +18,7 @@ import { buildUnsignedDirectPurchaseTransition } from '@/lib/services/token-purc
 import { identityService } from '@/lib/services/identity-service'
 import { tipService, CREDITS_PER_DASH as CREDITS_PER_DASH_NUM } from '@/lib/services/tip-service'
 import { YAPP_TOKEN_COSTS, YAPPR_CONTRACT_ID, getConfiguredNetwork } from '@/lib/constants'
-import { forgetWalletRequest, holdWalletRequest } from '@/lib/services/identity-nonce'
+import { acknowledgeEarlierPayments, forgetWalletRequest, holdWalletRequest } from '@/lib/services/identity-nonce'
 import { walletPaymentOutcome, type PurchasePayment } from '@/lib/services/wallet-payment-outcome'
 import { OpenPaymentRequest, REQUEST_EXPIRED_NOTICE } from '@/components/token/open-payment-request'
 import { repostsAreQuotes } from '@/lib/contract-topology'
@@ -160,6 +160,13 @@ export function BuyYappModal() {
   // Shared tail of both purchase paths (local signing and remote wallet
   // signing): refresh the credit balance, tell other YAPP balance views (e.g.
   // the sidebar dropdown) to refresh, and show the success screen.
+  // Once "your earlier payment request went through" is on screen, it stops holding payments back.
+  const identityId = user?.identityId
+  useEffect(() => {
+    if (error !== EARLIER_PAYMENT_PAID_ERROR || !identityId) return
+    acknowledgeEarlierPayments(identityId, YAPPR_CONTRACT_ID).catch(err => logger.warn('Could not record a payment notice as seen:', err))
+  }, [error, identityId])
+
   // A shown request whose outcome this modal is about to show: a later payment no longer needs to read it.
   const forgetShownRequest = useCallback(() => {
     const shown = shownRequestRef.current

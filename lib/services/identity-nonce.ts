@@ -47,6 +47,7 @@ import { lastAcceptedNonce, nonceAdmissible } from '@/lib/nonce-rules.mjs';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
 import { CriticalKeyCancelledError } from '@/lib/auth/critical-key';
 import { getEvoSdk } from './evo-sdk-service';
+import { YAPPR_CONTRACT_ID } from '../constants';
 import { VoidNotSentError, voidNonce, type VoidVerdict } from './nonce-void';
 
 /** A signed transition that may still execute. */
@@ -97,6 +98,12 @@ export interface NonceReservation {
    * forgets it ({@link forgetWalletRequest}).
    */
   spentWallet?: bigint[];
+  /**
+   * Nonces of spent wallet requests proved paid whose "went through" message
+   * no one has seen yet: every payment is held back with it until a modal
+   * shows it ({@link acknowledgeEarlierPayments}).
+   */
+  paidWallet?: bigint[];
 }
 
 /**
@@ -192,10 +199,11 @@ export function loadReservation(ownerId: string, contractId: string): NonceReser
       floor?: unknown;
       pending: { id: string; nonce: string | null; signedAfter?: unknown; signedAtMost?: unknown; expiresAt: number | null; sentAt?: unknown; scope?: unknown }[];
       spentWallet?: unknown;
+      paidWallet?: unknown;
     };
-    const spentWallet = Array.isArray(parsed.spentWallet)
-      ? parsed.spentWallet.map(sequence).filter((nonce): nonce is bigint => nonce !== undefined)
-      : [];
+    const nonces = (list: unknown) => (Array.isArray(list) ? list.map(sequence).filter((nonce): nonce is bigint => nonce !== undefined) : []);
+    const spentWallet = nonces(parsed.spentWallet);
+    const paidWallet = nonces(parsed.paidWallet);
     return {
       mark: BigInt(parsed.mark),
       floor: max(sequence(parsed.floor) ?? BigInt(0), raisedFloors.get(reservationKey(ownerId, contractId)) ?? BigInt(0)),
@@ -215,6 +223,7 @@ export function loadReservation(ownerId: string, contractId: string): NonceReser
           };
         }),
       ...(spentWallet.length > 0 ? { spentWallet } : {}),
+      ...(paidWallet.length > 0 ? { paidWallet } : {}),
     };
   } catch (error) {
     logger.warn('Could not read nonce reservations:', error);
@@ -242,6 +251,7 @@ function saveReservation(ownerId: string, contractId: string, reservation: Nonce
         floor: reservation.floor.toString(),
         pending,
         ...(reservation.spentWallet?.length ? { spentWallet: reservation.spentWallet.map(String) } : {}),
+        ...(reservation.paidWallet?.length ? { paidWallet: reservation.paidWallet.map(String) } : {}),
       })
     );
   } catch (error) {
@@ -414,6 +424,12 @@ export async function cancelWalletRequests(ownerId: string, contractId: string):
       outcomes.push(outcome);
       if ((outcome === 'executed' || outcome === 'unknown') && entry.nonce !== null) spent.push(entry.nonce);
     }
+    // Kept until read, like any wallet request spent unseen: the notice forgets each one as it shows its outcome.
+    const after = loadReservation(ownerId, contractId);
+    if (after && spent.length > 0) {
+      const kept = after.spentWallet ?? [];
+      saveReservation(ownerId, contractId, { ...after, spentWallet: [...kept, ...spent.filter((nonce) => !kept.includes(nonce))] });
+    }
     return { outcome: (['open', 'executed', 'unknown'] as const).find((outcome) => outcomes.includes(outcome)) ?? 'cancelled', spent };
   });
 }
@@ -477,34 +493,54 @@ export async function awaitNonce<T>(
  * lock (#950): a wallet can pay a request after its QR closed, and a later
  * write then drops it, so without this a new payment would go out with no
  * word that the earlier one went through. One proved unpaid is forgotten.
- * Throws {@link EARLIER_PAYMENT_PAID_ERROR}, forgetting those that paid, once
- * that message is the one shown; throws {@link EARLIER_PAYMENT_UNCHECKED_ERROR},
- * keeping them, while one can't be read.
+ * Throws {@link EARLIER_PAYMENT_PAID_ERROR} while one proved paid has not been
+ * shown to the user ({@link acknowledgeEarlierPayments}); throws
+ * {@link EARLIER_PAYMENT_UNCHECKED_ERROR}, keeping them, while one can't be
+ * read. Only the YAPPR contract holds wallet requests.
  */
 async function settleSpentWalletRequests(ownerId: string, contractId: string): Promise<void> {
+  // Wallet requests are YAPP payments: their records are read against the YAPPR contract's nonce.
+  if (contractId !== YAPPR_CONTRACT_ID) return;
   const reservation = loadReservation(ownerId, contractId);
-  if (!reservation?.spentWallet?.length && !reservation?.pending.some((p) => p.scope === WALLET_TOKEN_SCOPE)) return;
+  if (!reservation) return;
+  const known = reservation.paidWallet ?? [];
+  if (!reservation.spentWallet?.length && !reservation.pending.some((p) => p.scope === WALLET_TOKEN_SCOPE)) {
+    if (known.length > 0) throw new Error(EARLIER_PAYMENT_PAID_ERROR);
+    return;
+  }
   const sdk = await getEvoSdk();
   const current = await sdk.identities.contractNonce(ownerId, contractId);
   const live = stillPending(current, reservation);
   const spent = spentWalletAfter(reservation, live);
-  if (spent.length === 0) return;
+  if (spent.length === 0 && known.length === 0) return;
   // Loaded here, not at the top: it reads the token service, which writes through this module.
   const { earlierRequestOutcome } = await import('./wallet-payment-outcome');
   const unchecked: bigint[] = [];
-  let paid = false;
+  const paid = [...known];
   for (const nonce of spent) {
     const outcome = await earlierRequestOutcome(ownerId, nonce);
-    if (outcome === 'paid') paid = true;
+    if (outcome === 'paid') paid.push(nonce);
     else if (outcome !== 'not-paid') unchecked.push(nonce);
   }
   saveReservation(ownerId, contractId, {
     ...reservation,
     pending: reservation.pending.filter((p) => p.scope !== WALLET_TOKEN_SCOPE || live.includes(p)),
     spentWallet: unchecked,
+    paidWallet: paid,
   });
-  if (paid) throw new Error(EARLIER_PAYMENT_PAID_ERROR);
+  if (paid.length > 0) throw new Error(EARLIER_PAYMENT_PAID_ERROR);
   if (unchecked.length > 0) throw new Error(EARLIER_PAYMENT_UNCHECKED_ERROR);
+}
+
+/**
+ * The user has seen {@link EARLIER_PAYMENT_PAID_ERROR} (#950): the requests it
+ * was about stop holding payments back. Best effort.
+ */
+export async function acknowledgeEarlierPayments(ownerId: string, contractId: string): Promise<void> {
+  return withIdentityWriteLock(ownerId, contractId, async () => {
+    const reservation = loadReservation(ownerId, contractId);
+    if (reservation?.paidWallet?.length) saveReservation(ownerId, contractId, { ...reservation, paidWallet: [] });
+  });
 }
 
 /**
@@ -518,8 +554,9 @@ export async function forgetWalletRequest(ownerId: string, contractId: string, n
     if (!reservation) return;
     const pending = reservation.pending.filter((p) => !(p.scope === WALLET_TOKEN_SCOPE && p.nonce === nonce));
     const spentWallet = (reservation.spentWallet ?? []).filter((other) => other !== nonce);
-    if (pending.length === reservation.pending.length && spentWallet.length === (reservation.spentWallet ?? []).length) return;
-    saveReservation(ownerId, contractId, { ...reservation, pending, spentWallet });
+    const paidWallet = (reservation.paidWallet ?? []).filter((other) => other !== nonce);
+    if (pending.length === reservation.pending.length && spentWallet.length === (reservation.spentWallet ?? []).length && paidWallet.length === (reservation.paidWallet ?? []).length) return;
+    saveReservation(ownerId, contractId, { ...reservation, pending, spentWallet, paidWallet });
   });
 }
 
@@ -613,6 +650,7 @@ export function reserveNonce(
     floor,
     pending: [...live, entry],
     ...(spentWallet.length > 0 ? { spentWallet } : {}),
+    ...(previous?.paidWallet?.length ? { paidWallet: previous.paidWallet } : {}),
   });
   return entry;
 }
@@ -926,6 +964,7 @@ export async function settlePendingWrites(ownerId: string, contractId: string): 
         floor: floorAfterSettling(current, reservation, pending) ?? reservation.floor,
         pending,
         ...(spentWallet.length > 0 ? { spentWallet } : {}),
+        ...(reservation.paidWallet?.length ? { paidWallet: reservation.paidWallet } : {}),
       });
     }
     return settled;

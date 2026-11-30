@@ -2,7 +2,7 @@
 
 import { filterPaymentUris } from '@/lib/utils/payment-uri'
 import { logger } from '@/lib/logger';
-import { HELD_PAYMENT_ERRORS, PAYMENT_PENDING_ERROR } from '@/lib/error-utils';
+import { EARLIER_PAYMENT_PAID_ERROR, HELD_PAYMENT_ERRORS, PAYMENT_PENDING_ERROR } from '@/lib/error-utils';
 import toast from 'react-hot-toast'
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -21,7 +21,7 @@ import { tokenService } from '@/lib/services/token-service'
 import { buildUnsignedYappTipTransition } from '@/lib/services/token-transfer-builder'
 import { identityService } from '@/lib/services/identity-service'
 import { MIN_YAPP_TIP, YAPPR_CONTRACT_ID, getConfiguredNetwork } from '@/lib/constants'
-import { forgetWalletRequest, holdWalletRequest } from '@/lib/services/identity-nonce'
+import { acknowledgeEarlierPayments, forgetWalletRequest, holdWalletRequest } from '@/lib/services/identity-nonce'
 import { walletPaymentOutcome, type TransferPayment } from '@/lib/services/wallet-payment-outcome'
 import { OpenPaymentRequest, REQUEST_EXPIRED_NOTICE } from '@/components/token/open-payment-request'
 import { TIP_MESSAGE_MAX_LENGTH, type TipTargetKind } from '@/lib/tip-note'
@@ -343,6 +343,13 @@ export function TipModal() {
 
   // Shared tail of both YAPP paths: refresh balances, drop the cached tip
   // pages so the new proof can show up, and land on the success screen.
+  // Once "your earlier payment request went through" is on screen, it stops holding payments back.
+  const identityId = user?.identityId
+  useEffect(() => {
+    if (error !== EARLIER_PAYMENT_PAID_ERROR || !identityId) return
+    acknowledgeEarlierPayments(identityId, YAPPR_CONTRACT_ID).catch(err => logger.warn('Could not record a payment notice as seen:', err))
+  }, [error, identityId])
+
   // A shown request whose outcome this modal is about to show: a later payment no longer needs to read it.
   const forgetShownRequest = useCallback(() => {
     const shown = shownRequestRef.current
