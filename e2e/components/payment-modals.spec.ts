@@ -250,15 +250,27 @@ test.describe('a wallet purchase request left open (#777, #950)', () => {
     expect((await paymentState(page)).builds).toHaveLength(1)
   })
 
-  test('looks up a request found used by a cancel that left another open, once the next cancel ends that one', async ({ page }) => {
+  test('still looks up a request a cancel found used after the notice was closed and shown again', async ({ page }) => {
     await heldBehindEarlierRequest(page)
-    await setTest(page, { cancelOutcome: 'open', cancelSpent: [55], earlierOutcome: 'paid' })
+    await setTest(page, { cancelOutcome: 'open', cancelSpent: [55], earlierOutcome: 'unknown' })
     await cancelEarlier(page)
     await expect(page.getByText('couldn’t be cancelled right now')).toBeVisible()
-    await setTest(page, { cancelOutcome: 'cancelled', cancelSpent: [] })
+    await page.getByRole('button', { name: 'Back' }).click()
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Approve in wallet' }).click()
+    await expect(page.getByText('A payment request you started earlier is still open')).toBeVisible()
+    await setTest(page, { cancelOutcome: 'cancelled', cancelSpent: [], earlierOutcome: 'paid' })
     await cancelEarlier(page)
     await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again.')).toBeVisible()
     await expect(page.getByText('You can pay now')).toHaveCount(0)
+  })
+
+  test('says at once that a request a cancel found used went through, while another stays open', async ({ page }) => {
+    await heldBehindEarlierRequest(page)
+    await setTest(page, { cancelOutcome: 'open', cancelSpent: [55], earlierOutcome: 'paid' })
+    await cancelEarlier(page)
+    await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again. That request couldn’t be cancelled right now.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Cancel earlier request' })).toBeEnabled()
   })
 
   test('offers to cancel again while the earlier request is still open', async ({ page }) => {

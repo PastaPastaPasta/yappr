@@ -16,6 +16,15 @@ const UNKNOWN_MESSAGE = 'Your earlier payment request may have gone through. Che
 const OPEN_MESSAGE = 'That request couldn’t be cancelled right now. Try again in a moment.'
 
 /**
+ * Every nonce a cancel found taken, per identity, for as long as this tab
+ * lives: the request it belonged to is no longer stored, so no later cancel
+ * reports it again, and it must be looked up before any payment is offered,
+ * however often this notice is closed and shown again. A nonce leaves only
+ * once it is proved paid or not.
+ */
+const takenNonces = new Map<string, bigint[]>()
+
+/**
  * Shown where a payment was held back by a wallet request started earlier
  * (#777): cancelling spends that request's nonce, so a wallet that scanned it
  * can no longer pay it, and only then may another payment go out. A request
@@ -34,21 +43,22 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
   const [message, setMessage] = useState<string | null>(null)
   // Nonces whose requests were taken before the cancel and still need looking up.
   const [spent, setSpent] = useState<bigint[] | null>(null)
-  // Every nonce a cancel found taken, kept across cancels: the request it belonged to is no longer stored, so a
-  // later cancel can't report it again, and it must be looked up before anything is offered.
-  const taken = useRef<bigint[]>([])
   const mounted = useRef(true)
   useEffect(() => () => { mounted.current = false }, [])
 
   // The requests taken before the cancel, and this modal's own request whatever the cancel found: one whose
   // reservation was lost may still execute, and nothing may be offered beside it.
   const resolve = async () => {
-    const nonces = shown && !taken.current.includes(shown.nonce) ? [...taken.current, shown.nonce] : taken.current
+    const taken = takenNonces.get(identityId) ?? []
+    const nonces = shown && !taken.includes(shown.nonce) ? [...taken, shown.nonce] : taken
     if (nonces.length === 0) return onCancelled(NO_LONGER_OPEN_NOTICE)
     const outcomes: WalletPaymentOutcome[] = []
     for (const nonce of nonces) {
       const own = shown?.nonce === nonce
       const outcome = own && shown ? await walletPaymentOutcome(identityId, shown) : await earlierRequestOutcome(identityId, nonce)
+      if (outcome === 'paid' || outcome === 'not-paid') {
+        takenNonces.set(identityId, (takenNonces.get(identityId) ?? []).filter(other => other !== nonce))
+      }
       if (!mounted.current) return
       if (own && outcome === 'paid') return onShownPaid()
       if (own && outcome === 'open') {
@@ -59,12 +69,25 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
       outcomes.push(outcome)
     }
     if (outcomes.some(outcome => outcome === 'open' || outcome === 'unknown')) {
-      setSpent(taken.current)
+      setSpent(taken)
       setMessage(UNKNOWN_MESSAGE)
       return
     }
     if (outcomes.includes('paid')) onCancelled(EARLIER_PAID_NOTICE)
     else onCancelled(REQUEST_CANCELLED_NOTICE)
+  }
+
+  // Looks the given taken nonces up now, dropping each one that settles; whether any of them paid.
+  const anyPaid = async (nonces: bigint[]) => {
+    let paid = false
+    for (const nonce of nonces) {
+      const outcome = await earlierRequestOutcome(identityId, nonce)
+      if (outcome === 'paid' || outcome === 'not-paid') {
+        takenNonces.set(identityId, (takenNonces.get(identityId) ?? []).filter(other => other !== nonce))
+      }
+      paid ||= outcome === 'paid'
+    }
+    return paid
   }
 
   const run = (step: () => Promise<void>) => {
@@ -85,10 +108,12 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
     if (shown) await holdWalletRequest(identityId, YAPPR_CONTRACT_ID, shown.nonce)
     const result = await cancelWalletRequests(identityId, YAPPR_CONTRACT_ID)
     if (!mounted.current) return
-    taken.current = [...taken.current, ...result.spent.filter(nonce => !taken.current.includes(nonce))]
-    if (result.outcome === 'open') setMessage(OPEN_MESSAGE)
-    else if (result.outcome === 'unknown' && taken.current.length === 0 && !shown) onCancelled(NO_LONGER_OPEN_NOTICE)
-    else if (result.outcome === 'cancelled' && taken.current.length === 0 && !shown) onCancelled(REQUEST_CANCELLED_NOTICE)
+    const known = takenNonces.get(identityId) ?? []
+    const taken = [...known, ...result.spent.filter(nonce => !known.includes(nonce))]
+    takenNonces.set(identityId, taken)
+    if (result.outcome === 'open') setMessage(await anyPaid(result.spent) ? `${EARLIER_PAID_NOTICE} ${OPEN_MESSAGE}` : OPEN_MESSAGE)
+    else if (result.outcome === 'unknown' && taken.length === 0 && !shown) onCancelled(NO_LONGER_OPEN_NOTICE)
+    else if (result.outcome === 'cancelled' && taken.length === 0 && !shown) onCancelled(REQUEST_CANCELLED_NOTICE)
     else await resolve()
   })
 
