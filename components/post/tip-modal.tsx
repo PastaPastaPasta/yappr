@@ -16,13 +16,14 @@ import { KeyExchangeQR } from '@/components/auth/key-exchange-qr'
 import { useTipModal } from '@/hooks/use-tip-modal'
 import { useAuth } from '@/contexts/auth-context'
 import { tipService, MIN_TIP_CREDITS } from '@/lib/services/tip-service'
-import { tipHistoryService, matchesSentTip, type SentTipMatch } from '@/lib/services/tip-history-service'
+import { tipHistoryService } from '@/lib/services/tip-history-service'
 import { tokenService } from '@/lib/services/token-service'
 import { buildUnsignedYappTipTransition } from '@/lib/services/token-transfer-builder'
 import { identityService } from '@/lib/services/identity-service'
 import { MIN_YAPP_TIP, YAPPR_CONTRACT_ID, getConfiguredNetwork } from '@/lib/constants'
-import { walletRequestLive } from '@/lib/services/identity-nonce'
-import { OpenPaymentRequest } from '@/components/token/open-payment-request'
+import { holdWalletRequest } from '@/lib/services/identity-nonce'
+import { walletPaymentOutcome, type TransferPayment } from '@/lib/services/wallet-payment-outcome'
+import { OpenPaymentRequest, REQUEST_EXPIRED_NOTICE } from '@/components/token/open-payment-request'
 import { TIP_MESSAGE_MAX_LENGTH, type TipTargetKind } from '@/lib/tip-note'
 import { targetKindOf, yappIsLocked } from '@/lib/contract-topology'
 import { creditTipsEnabled } from '@/lib/feature-flags'
@@ -43,11 +44,7 @@ const YAPP_PRESETS = [1, 5, 25, 100]
 // How long the dash-st: QR stays valid before the flow gives up waiting for
 // the wallet. Matches the buy-YAPP flow's window.
 const WALLET_SIGN_TIMEOUT_MS = 300000
-// Slack between this browser's clock and the chain's when deciding whether a
-// transfer document is "ours" (created after the QR went up).
-const CLOCK_SKEW_MARGIN_MS = 60000
-
-const UNRESOLVED_TIP = "Your wallet request can no longer be used, and the tip hasn't shown up."
+const UNRESOLVED_TIP = "Your wallet request can no longer be used, and we couldn't read yet whether it went through."
 
 type ModalState =
   | 'input'
@@ -148,8 +145,8 @@ export function TipModal() {
   const [transferKey, setTransferKey] = useState('')
   const [state, setState] = useState<ModalState>('input')
   const [error, setError] = useState<string | null>(null)
-  // An earlier wallet request was cancelled in this session: said once, until the next payment starts.
-  const [requestCancelled, setRequestCancelled] = useState(false)
+  // An earlier wallet request was cancelled or settled in this session: said once, until the next payment starts.
+  const [notice, setNotice] = useState<string | null>(null)
   const [balance, setBalance] = useState<number | null>(null)
   const [loadingBalance, setLoadingBalance] = useState(false)
   const [yappBalance, setYappBalance] = useState<bigint | null>(null)
@@ -170,9 +167,9 @@ export function TipModal() {
   // its own `transfer` document appearing on chain after that moment.
   const [walletUri, setWalletUri] = useState<string | null>(null)
   const [walletExpired, setWalletExpired] = useState(false)
-  const walletMatchRef = useRef<SentTipMatch | null>(null)
-  // The QR this modal session built, shown again by "Check again" while it may still execute.
-  const shownRequestRef = useRef<{ ownerId: string; key: string; uri: string; nonce: bigint; match: SentTipMatch | null } | null>(null)
+  // The QR this modal session built, shown again by "Check again" while it may still execute. The tip is
+  // detected by the token-history record its nonce leaves (#950).
+  const shownRequestRef = useRef<{ ownerId: string; key: string; uri: string; payment: TransferPayment } | null>(null)
 
   // An account switch ends the modal session: the QR and any wallet work in flight belong to the old identity.
   const sessionIdentity = user?.identityId
@@ -256,9 +253,8 @@ export function TipModal() {
       setWalletExpired(false)
       setYappBalance(null)
       setCanSignLocally(null)
-      walletMatchRef.current = null
       shownRequestRef.current = null
-      setRequestCancelled(false)
+      setNotice(null)
       walletSessionRef.current++
       usedTransferKeyRef.current = null
     }
@@ -358,7 +354,8 @@ export function TipModal() {
     setState('success')
   }, [user, refreshBalance])
 
-  // A QR this session showed can no longer execute and may have paid: nothing else is built or signed.
+  // A QR this session showed can no longer execute and whether it paid can't be read yet: nothing else is
+  // built or signed until "Check again" settles it.
   const showUnresolved = useCallback(() => {
     walletSessionRef.current++
     setWalletUri(null)
@@ -366,6 +363,17 @@ export function TipModal() {
     setError(UNRESOLVED_TIP)
     setState('unconfirmed')
   }, [])
+
+  // The QR this session showed can never pay, and didn't: the next tip builds a new one.
+  const showExpired = useCallback(() => {
+    walletSessionRef.current++
+    shownRequestRef.current = null
+    setWalletUri(null)
+    setWalletExpired(false)
+    setError(null)
+    setNotice(REQUEST_EXPIRED_NOTICE)
+    setState(canSignLocally ? 'confirming' : 'needKey')
+  }, [canSignLocally])
 
   const handleSendYappTip = async () => {
     if (!user || !recipientInfo) return
@@ -375,7 +383,7 @@ export function TipModal() {
       return
     }
     setState('processing')
-    setRequestCancelled(false)
+    setNotice(null)
     setError(null)
     const result = await tipService.sendYappTipLocal(
       user.identityId,
@@ -475,42 +483,35 @@ export function TipModal() {
       return
     }
     const session = ++walletSessionRef.current
-    setRequestCancelled(false)
+    setNotice(null)
     setState('walletSign')
     setError(null)
     setWalletUri(null)
     setWalletExpired(false)
     const key = JSON.stringify([recipientInfo.id, yappAmountBig.toString(), tipTarget ?? null, noteMessage ?? null])
     try {
-      // This session's QR is shown again for the same tip with its own match while it may still execute,
-      // and holds any other back. Once it can't, it may still have paid, so nothing else is built.
+      // This session's QR is shown again for the same tip while it may still execute, and holds any other
+      // back. Once it can't, its nonce says whether it paid: until that is read, nothing else is built.
       const shown = shownRequestRef.current?.ownerId === user.identityId ? shownRequestRef.current : null
       if (shown) {
-        const live = await walletRequestLive(user.identityId, YAPPR_CONTRACT_ID, shown.nonce)
+        const hold = await holdWalletRequest(user.identityId, YAPPR_CONTRACT_ID, shown.payment.nonce)
         if (walletSessionRef.current !== session) return
-        if (!live) {
-          checkTipLanded(showUnresolved)
+        if (hold === 'gone') {
+          setState('confirming-landed')
+          const outcome = await walletPaymentOutcome(user.identityId, shown.payment)
+          if (walletSessionRef.current !== session) return
+          if (outcome === 'paid') finishYappTip()
+          else if (outcome === 'not-paid') showExpired()
+          else showUnresolved()
           return
         }
-        if (shown.key !== key) {
+        if (hold === 'held' || shown.key !== key) {
           exitWalletSign(PAYMENT_PENDING_ERROR)
           return
         }
-        walletMatchRef.current = shown.match
         setWalletUri(shown.uri)
         return
       }
-      // Recipient, amount, post and message all have to agree before a row
-      // counts as this tip, plus a time floor so an identical earlier tip to
-      // the same author isn't mistaken for the wallet's. The margin absorbs
-      // skew between this clock and the chain's.
-      walletMatchRef.current = tipService.tipMatch(
-        recipientInfo.id,
-        yappAmountBig,
-        tipTarget,
-        noteMessage,
-        Date.now() - CLOCK_SKEW_MARGIN_MS
-      )
       const request = await buildUnsignedYappTipTransition(
         user.identityId,
         recipientInfo.id,
@@ -523,7 +524,7 @@ export function TipModal() {
         return
       }
       const uri = buildYapprStateTransitionUri(request.bytes, getConfiguredNetwork())
-      shownRequestRef.current = { ownerId: user.identityId, key, uri, nonce: request.nonce, match: walletMatchRef.current }
+      shownRequestRef.current = { ownerId: user.identityId, key, uri, payment: request.payment }
       setWalletUri(uri)
     } catch (err) {
       if (walletSessionRef.current !== session) return
@@ -536,14 +537,14 @@ export function TipModal() {
     handleWalletSign().catch(err => logger.error('Failed to start wallet signing:', err))
   }
 
-  // While the QR is up, poll the token-history contract for this tip's own
-  // `transfer` document. That is the proof the UI will render, so waiting on it
-  // (rather than on the YAPP balance merely falling) cannot be tripped by the
-  // user spending YAPP elsewhere mid-flow. The wait has a silent budget; when
-  // it runs out the QR gives way to a "check again" prompt, never a countdown.
+  // While the QR is up, look its nonce up until the wallet's tip lands (the
+  // `transfer` record its nonce leaves appears, the proof the UI will render)
+  // or the nonce goes to something else (the request can never pay). The wait
+  // has a silent budget; when it runs out the QR gives way to a "check again"
+  // prompt, never a countdown.
   useEffect(() => {
-    const match = walletMatchRef.current
-    if (state !== 'walletSign' || !walletUri || !user || !match) return
+    const shown = shownRequestRef.current
+    if (state !== 'walletSign' || !walletUri || !user || !shown) return
     const identityId = user.identityId
 
     const budget = setTimeout(() => {
@@ -552,15 +553,22 @@ export function TipModal() {
     }, WALLET_SIGN_TIMEOUT_MS)
 
     let finished = false
+    let reading = false
     const poll = setInterval(() => {
-      tipHistoryService.getTipsSent(identityId, { fresh: true }).then(sent => {
+      if (reading) return
+      reading = true
+      walletPaymentOutcome(identityId, shown.payment).then(outcome => {
         if (finished) return
-        if (!sent.some(tip => matchesSentTip(tip, match))) return
-        finished = true
-        finishYappTip()
+        if (outcome === 'paid') {
+          finished = true
+          finishYappTip()
+        } else if (outcome === 'not-paid') {
+          finished = true
+          showExpired()
+        }
       }).catch(() => {
         // Transient read failures — keep polling.
-      })
+      }).finally(() => { reading = false })
     }, 5000)
 
     return () => {
@@ -568,14 +576,14 @@ export function TipModal() {
       clearTimeout(budget)
       clearInterval(poll)
     }
-  }, [state, walletUri, user, finishYappTip])
+  }, [state, walletUri, user, finishYappTip, showExpired])
 
   const handleSendTip = async () => {
     if (!user || !recipientInfo) return
 
     setState('processing')
 
-    setRequestCancelled(false)
+    setNotice(null)
 
     const dashAmount = parseFloat(amount)
     const credits = tipService.dashToCredits(dashAmount)
@@ -624,18 +632,25 @@ export function TipModal() {
   }
 
   // The request this session showed can't pay any more: the next tip builds a new one.
-  const paymentRequestCancelled = useCallback(() => {
+  const paymentRequestCancelled = useCallback((message: string) => {
     shownRequestRef.current = null
     setError(null)
-    setRequestCancelled(true)
+    setNotice(message)
     setState(current => (current === 'error' ? 'confirming' : current))
   }, [])
 
   const errorNotice = error === PAYMENT_PENDING_ERROR && user
-    ? <OpenPaymentRequest identityId={user.identityId} onCancelled={paymentRequestCancelled} />
+    ? (
+      <OpenPaymentRequest
+        identityId={user.identityId}
+        shown={shownRequestRef.current?.payment ?? null}
+        onCancelled={paymentRequestCancelled}
+        onShownPaid={finishYappTip}
+      />
+    )
     : error
       ? <p className="text-red-500 text-sm">{error}</p>
-      : requestCancelled && <p className="text-green-600 dark:text-green-500 text-sm">Your earlier request was cancelled. You can pay now.</p>
+      : notice && <p className="text-green-600 dark:text-green-500 text-sm">{notice}</p>
 
   // Handle saving the transfer key for future use
   const handleSaveKey = async () => {
@@ -1095,7 +1110,7 @@ export function TipModal() {
                           If your wallet already broadcast it, your balance will update shortly. Otherwise check again
                           to show the request again.
                         </p>
-                        <Button onClick={() => checkTipLanded(startWalletSign)} className="w-full">
+                        <Button onClick={startWalletSign} className="w-full">
                           Check again
                         </Button>
                       </div>
@@ -1147,7 +1162,7 @@ export function TipModal() {
                       </Button>
                       {/* A credit tip leaves no record to look up: the balance is the user's check. */}
                       {isYapp && (
-                        <Button onClick={() => checkTipLanded(() => setState('unconfirmed'))} className="flex-1">
+                        <Button onClick={() => (shownRequestRef.current ? startWalletSign() : checkTipLanded(() => setState('unconfirmed')))} className="flex-1">
                           Check again
                         </Button>
                       )}

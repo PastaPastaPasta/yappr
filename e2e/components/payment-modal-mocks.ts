@@ -2,6 +2,7 @@
 // transition is built or sent. Each wallet request built, each local payment and each
 // balance or tip-history read goes through `paymentTest`, so a test can steer them.
 import type { SentTipMatch } from '../../lib/services/tip-history-service'
+import { PAYMENT_PENDING_ERROR } from '../../lib/error-utils'
 
 interface Deferred<T> { promise: Promise<T>; resolve: (value: T) => void }
 function deferred<T>(): Deferred<T> {
@@ -10,9 +11,19 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve }
 }
 
+type Outcome = 'paid' | 'not-paid' | 'open' | 'unknown'
+
 const state = {
   balance: BigInt(1000),
-  live: true,
+  /** Where a shown request stands when it is shown again (`holdWalletRequest`), and what its nonce proves. */
+  hold: 'live' as 'live' | 'held' | 'gone',
+  outcome: 'open' as Outcome,
+  outcomeReads: 0,
+  heldOutcome: null as Deferred<Outcome> | null,
+  /** What a request another modal showed, known only by its nonce, proves once cancelled. */
+  earlierOutcome: 'not-paid' as Outcome,
+  /** The nonces a cancel reports taken before its no-op ('executed' or 'unknown'); null: the last request built. */
+  cancelSpent: null as bigint[] | null,
   builds: [] as { kind: 'purchase' | 'tip'; ownerId: string }[],
   localPayments: 0,
   balanceReads: 0,
@@ -21,6 +32,8 @@ const state = {
   /** What cancelling an earlier wallet request shows, and how often it was asked for. */
   cancelOutcome: 'cancelled' as 'cancelled' | 'executed' | 'unknown' | 'open',
   cancels: 0,
+  /** A new request is refused as held back by another open one. */
+  buildHeld: false,
 }
 
 declare global {
@@ -31,6 +44,8 @@ declare global {
       releaseBalance: (value: number) => void
       holdNextTipCheck: () => void
       releaseTipCheck: (success: boolean) => void
+      holdNextOutcome: () => void
+      releaseOutcome: (outcome: Outcome) => void
     }
   }
 }
@@ -41,11 +56,18 @@ window.paymentTest = {
   releaseBalance: (value) => { state.heldBalance?.resolve(BigInt(value)); state.heldBalance = null },
   holdNextTipCheck: () => { state.heldTipCheck = deferred() },
   releaseTipCheck: (success) => { state.heldTipCheck?.resolve(success ? { success } : { success, error: 'Not found yet.' }); state.heldTipCheck = null },
+  holdNextOutcome: () => { state.heldOutcome = deferred() },
+  releaseOutcome: (outcome) => { state.heldOutcome?.resolve(outcome); state.heldOutcome = null },
 }
 
-const request = (kind: 'purchase' | 'tip', ownerId: string) => {
+const request = (kind: 'purchase' | 'tip', ownerId: string, amount: bigint, to = '') => {
+  if (state.buildHeld) throw new Error(PAYMENT_PENDING_ERROR)
   state.builds.push({ kind, ownerId })
-  return { bytes: new Uint8Array([kind === 'tip' ? 2 : 1, state.builds.length]), nonce: BigInt(100 + state.builds.length), discard: async () => {} }
+  const nonce = BigInt(100 + state.builds.length)
+  const payment = kind === 'tip'
+    ? { kind: 'transfer' as const, nonce, to, amount }
+    : { kind: 'directPurchase' as const, nonce, amount, cost: amount * BigInt(1000) }
+  return { bytes: new Uint8Array([kind === 'tip' ? 2 : 1, state.builds.length]), nonce, discard: async () => {}, payment }
 }
 
 export const MIN_YAPP_PURCHASE = BigInt(100)
@@ -62,13 +84,21 @@ export const tokenService = {
   },
 }
 
-export const buildUnsignedDirectPurchaseTransition = async (ownerId: string) => request('purchase', ownerId)
-export const buildUnsignedYappTipTransition = async (ownerId: string) => request('tip', ownerId)
-export const walletRequestLive = async () => state.live
+export const buildUnsignedDirectPurchaseTransition = async (ownerId: string, amount: bigint) => request('purchase', ownerId, amount)
+export const buildUnsignedYappTipTransition = async (ownerId: string, recipientId: string, amount: bigint) => request('tip', ownerId, amount, recipientId)
+export const holdWalletRequest = async () => state.hold
+export const walletPaymentOutcome = async (): Promise<Outcome> => {
+  state.outcomeReads++
+  return state.heldOutcome ? state.heldOutcome.promise : state.outcome
+}
+export const earlierRequestOutcome = async (): Promise<Outcome> => (state.heldOutcome ? state.heldOutcome.promise : state.earlierOutcome)
 export const cancelWalletRequests = async () => {
   state.cancels++
-  if (state.cancelOutcome !== 'open') state.live = false
-  return state.cancelOutcome
+  if (state.cancelOutcome !== 'open') state.hold = 'gone'
+  // A request the no-op took never paid.
+  if (state.cancelOutcome === 'cancelled') state.outcome = 'not-paid'
+  const spent = state.cancelSpent ?? (state.cancelOutcome === 'executed' || state.cancelOutcome === 'unknown' ? [BigInt(100 + state.builds.length)] : [])
+  return { outcome: state.cancelOutcome, spent }
 }
 
 export const CREDITS_PER_DASH = 100_000_000_000

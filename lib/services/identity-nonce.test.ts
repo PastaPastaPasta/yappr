@@ -36,7 +36,7 @@ vi.stubGlobal('localStorage', {
 import { CriticalKeyCancelledError } from '@/lib/auth/critical-key'
 import { NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR } from '@/lib/error-utils'
 import { identityContractNonceConsumed, lastAcceptedNonce, nonceAdmissible } from '@/lib/nonce-rules.mjs'
-import { WALLET_TOKEN_SCOPE, ChosenWriteNotSentError, cancelWalletRequests, WRITE_PRECONDITION_FAILED, allocateNonce, awaitNonce, awaitPaymentNonce, blocksAllocation, loadReservation, releaseNonce, reserveNonce, settlePendingWrites, stillPending, walletRequestLive, withSdkSignedWrite } from './identity-nonce'
+import { WALLET_TOKEN_SCOPE, ChosenWriteNotSentError, cancelWalletRequests, WRITE_PRECONDITION_FAILED, allocateNonce, awaitNonce, awaitPaymentNonce, blocksAllocation, loadReservation, releaseNonce, reserveNonce, holdWalletRequest, settlePendingWrites, stillPending, withSdkSignedWrite } from './identity-nonce'
 
 const n = (value: number) => BigInt(value)
 const PENDING_STORE = NONCE_STORE_ERROR
@@ -874,28 +874,77 @@ describe('a transition whose nonce is known (a create, a wallet request)', () =>
     reserveNonce(OWNER, CONTRACT, n(101), n(100), WALLET_TOKEN_SCOPE)
     reserveNonce(OWNER, CONTRACT, n(102), n(100))
     sdk.identities.contractNonce.mockResolvedValue(n(100))
-    expect(await walletRequestLive(OWNER, CONTRACT, n(101))).toBe(true)
-    expect(await walletRequestLive(OWNER, CONTRACT, n(102))).toBe(false)
+    expect(await settle(holdWalletRequest(OWNER, CONTRACT, n(101)))).toEqual({ ok: true, value: 'live' })
+    // An app write holds 102: a request there is not shown.
+    expect(await settle(holdWalletRequest(OWNER, CONTRACT, n(102)))).toEqual({ ok: true, value: 'held' })
     sdk.identities.contractNonce.mockResolvedValue(n(101))
-    expect(await walletRequestLive(OWNER, CONTRACT, n(101))).toBe(false)
+    expect(await settle(holdWalletRequest(OWNER, CONTRACT, n(101)))).toEqual({ ok: true, value: 'gone' })
   })
 
   it('stays live through a read from a node behind the one it was issued against', async () => {
     reserveNonce(OWNER, CONTRACT, n(123), n(100), WALLET_TOKEN_SCOPE)
     for (const tip of [100, 98, 100]) {
       sdk.identities.contractNonce.mockResolvedValue(n(tip))
-      expect(await walletRequestLive(OWNER, CONTRACT, n(123))).toBe(true)
+      expect(await settle(holdWalletRequest(OWNER, CONTRACT, n(123)))).toEqual({ ok: true, value: 'live' })
     }
   })
 
-  it('is not shown again at the edge of the window, where Drive refuses it, though it stays reserved', async () => {
+  it('is gone at the edge of the window, where Drive refuses it, though it stays reserved', async () => {
     reserveNonce(OWNER, CONTRACT, n(101), n(100), WALLET_TOKEN_SCOPE)
     const behind = (distance: number) => n(101 + distance) | (BigInt(1) << BigInt(40 + distance - 1))
     sdk.identities.contractNonce.mockResolvedValue(behind(23))
-    expect(await walletRequestLive(OWNER, CONTRACT, n(101))).toBe(true)
+    expect(await settle(holdWalletRequest(OWNER, CONTRACT, n(101)))).toEqual({ ok: true, value: 'live' })
     sdk.identities.contractNonce.mockResolvedValue(behind(24))
-    expect(await walletRequestLive(OWNER, CONTRACT, n(101))).toBe(false)
+    expect(await settle(holdWalletRequest(OWNER, CONTRACT, n(101)))).toEqual({ ok: true, value: 'gone' })
     expect(stillPending(behind(24), loadReservation(OWNER, CONTRACT)).map(p => p.nonce)).toEqual([n(101)])
+  })
+
+  describe('a shown request whose reservation this browser lost (#950)', () => {
+    beforeEach(() => {
+      reserveNonce(OWNER, CONTRACT, n(101), n(100), WALLET_TOKEN_SCOPE)
+      storage.clear()
+      sdk.identities.contractNonce.mockResolvedValue(n(100))
+    })
+
+    it('is reserved again before it is shown, so no other payment goes out beside it', async () => {
+      expect(await settle(holdWalletRequest(OWNER, CONTRACT, n(101)))).toEqual({ ok: true, value: 'live' })
+      expect(loadReservation(OWNER, CONTRACT)?.pending).toMatchObject([{ nonce: n(101), scope: WALLET_TOKEN_SCOPE }])
+      expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'paid'))).toEqual({ ok: false, error: new Error(PAYMENT_PENDING_ERROR) })
+      expect(await nextCreateNonce()).toEqual({ ok: true, value: n(102) })
+    })
+
+    it('is not shown beside another open wallet request, but is reserved again so cancelling the open requests cancels it too', async () => {
+      reserveNonce(OWNER, CONTRACT, n(102), n(100), WALLET_TOKEN_SCOPE)
+      expect(await settle(holdWalletRequest(OWNER, CONTRACT, n(101)))).toEqual({ ok: true, value: 'held' })
+      expect(loadReservation(OWNER, CONTRACT)?.pending.map(p => p.nonce)).toEqual([n(102), n(101)])
+      const voided = new Set<bigint>()
+      voidNonce.mockImplementation(async (_owner, _contract, nonce) => {
+        voided.add(nonce)
+        // 102 alone leaves 101 missing behind the tip; both leave nothing missing.
+        sdk.identities.contractNonce.mockResolvedValue(!voided.has(n(102)) ? n(101) : voided.has(n(101)) ? n(102) : n(102) | (BigInt(1) << BigInt(40)))
+        return 'voided'
+      })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: { outcome: 'cancelled', spent: [] } })
+      expect(voidNonce.mock.calls.map(([, , nonce]) => nonce).sort()).toEqual([n(101), n(102)])
+    })
+
+    it('is not reserved again while an SDK-signed write is pending, whose range it may fall in', async () => {
+      reserveNonce(OWNER, CONTRACT, null, n(100))
+      expect(await settle(holdWalletRequest(OWNER, CONTRACT, n(101)))).toEqual({ ok: true, value: 'held' })
+      expect(loadReservation(OWNER, CONTRACT)?.pending.map(p => p.nonce)).toEqual([null])
+    })
+
+    it('is not reserved again on a read that puts it past the window ahead', async () => {
+      sdk.identities.contractNonce.mockResolvedValue(n(70))
+      expect(await settle(holdWalletRequest(OWNER, CONTRACT, n(101)))).toEqual({ ok: true, value: 'held' })
+      expect(loadReservation(OWNER, CONTRACT)).toBeNull()
+    })
+
+    it('is gone once its nonce is consumed', async () => {
+      sdk.identities.contractNonce.mockResolvedValue(n(101))
+      expect(await settle(holdWalletRequest(OWNER, CONTRACT, n(101)))).toEqual({ ok: true, value: 'gone' })
+      expect(loadReservation(OWNER, CONTRACT)).toBeNull()
+    })
   })
 })
 
@@ -998,7 +1047,7 @@ describe('a nonce spent on a no-op (#777)', () => {
 
     it('is cancelled by spending its nonce, after which a new payment goes out at a later nonce', async () => {
       voidNonce.mockImplementation(voidLands(n(101)))
-      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'cancelled' })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: { outcome: 'cancelled', spent: [] } })
       expect(voidNonce).toHaveBeenCalledWith(OWNER, CONTRACT, n(101))
       expect(loadReservation(OWNER, CONTRACT)).toMatchObject({ mark: n(101), floor: n(101), pending: [] })
       expect(await nextCreateNonce()).toEqual({ ok: true, value: n(102) })
@@ -1011,7 +1060,7 @@ describe('a nonce spent on a no-op (#777)', () => {
         sdk.identities.contractNonce.mockResolvedValue(n(101))
         return 'taken'
       })
-      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'executed' })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: { outcome: 'executed', spent: [n(101)] } })
       expect(loadReservation(OWNER, CONTRACT)?.pending).toEqual([])
       expect(await nextCreateNonce()).toEqual({ ok: true, value: n(102) })
     })
@@ -1021,12 +1070,12 @@ describe('a nonce spent on a no-op (#777)', () => {
         sdk.identities.contractNonce.mockResolvedValue(n(101))
         throw new Error('transport error: Failed to fetch')
       })
-      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'unknown' })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: { outcome: 'unknown', spent: [n(101)] } })
       expect(loadReservation(OWNER, CONTRACT)?.pending).toEqual([])
     })
 
     it('stays open, and keeps holding payments, while nothing shows its nonce consumed', async () => {
-      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'open' })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: { outcome: 'open', spent: [] } })
       expect(loadReservation(OWNER, CONTRACT)?.pending.map(p => p.nonce)).toEqual([n(101)])
       expect(await payment()).toEqual({ ok: false, error: new Error(PAYMENT_PENDING_ERROR) })
     })
@@ -1034,14 +1083,14 @@ describe('a nonce spent on a no-op (#777)', () => {
     it('does not claim the wallet paid when a retry finds its own earlier no-op at the nonce', async () => {
       // The first no-op lands, but every read is from a node still behind it.
       voidNonce.mockResolvedValueOnce('voided')
-      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'open' })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: { outcome: 'open', spent: [] } })
       voidNonce.mockResolvedValueOnce('taken')
-      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'unknown' })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: { outcome: 'unknown', spent: [n(101)] } })
     })
 
     it('says it may have paid, and never that it was cancelled, when the wallet used its nonce before the click', async () => {
       sdk.identities.contractNonce.mockResolvedValue(n(101))
-      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'unknown' })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: { outcome: 'unknown', spent: [n(101)] } })
       expect(voidNonce).not.toHaveBeenCalled()
       expect(loadReservation(OWNER, CONTRACT)?.pending).toEqual([])
     })
@@ -1049,25 +1098,25 @@ describe('a nonce spent on a no-op (#777)', () => {
     it('says it may have paid when no request is stored any more (another tab settled it)', async () => {
       sdk.identities.contractNonce.mockResolvedValue(n(101))
       await settle(settlePendingWrites(OWNER, CONTRACT))
-      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'unknown' })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: { outcome: 'unknown', spent: [] } })
     })
 
     it('stays open at once, without reading the nonce back, when the no-op could not be sent', async () => {
       voidNonce.mockRejectedValue(new VoidNotSentError(new Error('no signing key')))
       sdk.identities.contractNonce.mockClear()
-      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'open' })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: { outcome: 'open', spent: [] } })
       expect(sdk.identities.contractNonce).toHaveBeenCalledOnce()
       // Never sent, so a later "already present" is the wallet's own.
       voidNonce.mockImplementation(async () => {
         sdk.identities.contractNonce.mockResolvedValue(n(101))
         return 'taken'
       })
-      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'executed' })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: { outcome: 'executed', spent: [n(101)] } })
     })
 
     it('drops a request at the far edge of the window behind the tip without sending anything', async () => {
       sdk.identities.contractNonce.mockResolvedValue(n(125) | (BigInt(1) << BigInt(40 + 23)))
-      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: 'cancelled' })
+      expect(await settle(cancelWalletRequests(OWNER, CONTRACT))).toEqual({ ok: true, value: { outcome: 'cancelled', spent: [] } })
       expect(voidNonce).not.toHaveBeenCalled()
       expect(loadReservation(OWNER, CONTRACT)?.pending).toEqual([])
     })

@@ -344,35 +344,46 @@ async function voidPending(ownerId: string, contractId: string, current: bigint 
   return verdict === 'voided' ? 'cancelled' : 'unknown';
 }
 
+/** What {@link cancelWalletRequests} did, and the nonces of the requests that may have paid. */
+export interface CancelResult {
+  outcome: VoidOutcome;
+  /** Each request whose nonce was taken before its no-op could take it ('executed' or 'unknown'): whether it paid is read from its nonce (`wallet-payment-outcome.ts`). */
+  spent: bigint[];
+}
+
 /**
  * Cancel this browser's open wallet payment requests for the identity on the
  * contract (#777): each one's nonce is spent on a no-op, so a wallet that
  * scanned its QR can no longer execute it. Resolves to the least settled
- * outcome ({@link voidPending}): 'executed' when one's nonce was used before
- * the no-op, 'unknown' when one may have paid (its nonce is already consumed,
- * or no request is stored any more), 'open' when one is still pending, and
+ * outcome ({@link voidPending}): 'open' when one is still pending, 'executed'
+ * when one's nonce was used before the no-op, 'unknown' when one may have paid
+ * (its nonce is already consumed, or no request is stored any more), and
  * 'cancelled' only when each request it found is now unable to pay and never
  * did.
  */
-export async function cancelWalletRequests(ownerId: string, contractId: string): Promise<VoidOutcome> {
+export async function cancelWalletRequests(ownerId: string, contractId: string): Promise<CancelResult> {
   return withIdentityWriteLock(ownerId, contractId, async () => {
     const sdk = await getEvoSdk();
     const current = await sdk.identities.contractNonce(ownerId, contractId);
     const reservation = loadReservation(ownerId, contractId);
     const requests = (reservation?.pending ?? []).filter((p) => p.scope === WALLET_TOKEN_SCOPE);
-    if (requests.length === 0) return 'unknown';
+    if (requests.length === 0) return { outcome: 'unknown', spent: [] };
     const live = stillPending(current, reservation);
     const outcomes: VoidOutcome[] = [];
+    const spent: bigint[] = [];
     for (const entry of requests) {
+      let outcome: VoidOutcome;
       if (live.includes(entry)) {
-        outcomes.push(await voidPending(ownerId, contractId, current, entry));
+        outcome = await voidPending(ownerId, contractId, current, entry);
       } else {
         // Its nonce is consumed already: by the wallet, as far as anything here can tell.
         releaseNonce(ownerId, contractId, entry, entry.nonce ?? undefined);
-        outcomes.push('unknown');
+        outcome = 'unknown';
       }
+      outcomes.push(outcome);
+      if ((outcome === 'executed' || outcome === 'unknown') && entry.nonce !== null) spent.push(entry.nonce);
     }
-    return (['executed', 'unknown', 'open'] as const).find((outcome) => outcomes.includes(outcome)) ?? 'cancelled';
+    return { outcome: (['open', 'executed', 'unknown'] as const).find((outcome) => outcomes.includes(outcome)) ?? 'cancelled', spent };
   });
 }
 
@@ -454,19 +465,35 @@ export async function awaitPaymentNonce<T>(
 }
 
 /**
- * Whether the wallet request reserved at `nonce` may still execute, so its QR
- * can be shown again: it is still reserved and Drive would still admit its
- * nonce ({@link nonceAdmissible}). A reservation alone is not enough: one
- * 24 behind the tip is kept, but Drive refuses it. A read that puts it past
- * the window ahead comes from a node behind the one it was issued against, so
- * proves nothing.
+ * Whether the wallet request at `nonce` may be shown again (#950):
+ *  - 'live': Drive would still admit its nonce and it is reserved, so no other
+ *    payment is built beside it. One whose reservation this browser lost (its
+ *    storage was cleared, or another tab dropped it) is reserved again first;
+ *  - 'held': it could still execute but isn't shown: another wallet request is
+ *    open beside it (it is reserved again all the same, so cancelling the open
+ *    requests cancels it too), or it can't be reserved again (another write
+ *    holds its nonce, an SDK-signed write is pending, or Drive wouldn't admit
+ *    it on this read);
+ *  - 'gone': it can never execute (its nonce is consumed, or fell out of the
+ *    window behind the tip). Whether it paid is read from its nonce.
+ * A read that puts it past the window ahead comes from a node behind the one
+ * it was issued against, so proves nothing: a reserved one stays live, and an
+ * unreserved one is held. Runs under the write lock.
  */
-export async function walletRequestLive(ownerId: string, contractId: string, nonce: bigint): Promise<boolean> {
-  const sdk = await getEvoSdk();
-  const current = await sdk.identities.contractNonce(ownerId, contractId);
-  // Past the window ahead only on a lagging read: inconclusive, so it stays live while it is reserved.
-  if (nonce <= tipOf(current) && !nonceAdmissible(current, nonce)) return false;
-  return stillPending(current, loadReservation(ownerId, contractId)).some((p) => p.scope === WALLET_TOKEN_SCOPE && p.nonce === nonce);
+export async function holdWalletRequest(ownerId: string, contractId: string, nonce: bigint): Promise<'live' | 'held' | 'gone'> {
+  return withIdentityWriteLock(ownerId, contractId, async () => {
+    const sdk = await getEvoSdk();
+    const current = await sdk.identities.contractNonce(ownerId, contractId);
+    if (identityContractNonceConsumed(current, nonce) || (nonce <= tipOf(current) && !nonceAdmissible(current, nonce))) return 'gone';
+    const reservation = loadReservation(ownerId, contractId);
+    const live = stillPending(current, reservation);
+    const own = live.some((p) => p.scope === WALLET_TOKEN_SCOPE && p.nonce === nonce);
+    if (!own) {
+      if (!nonceAdmissible(current, nonce) || live.some((p) => p.nonce === nonce || p.nonce === null)) return 'held';
+      reserveNonce(ownerId, contractId, nonce, current, WALLET_TOKEN_SCOPE);
+    }
+    return live.some((p) => p.scope === WALLET_TOKEN_SCOPE && p.nonce !== nonce) ? 'held' : 'live';
+  });
 }
 
 /**
