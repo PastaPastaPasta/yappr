@@ -18,7 +18,8 @@ import { buildUnsignedDirectPurchaseTransition } from '@/lib/services/token-purc
 import { identityService } from '@/lib/services/identity-service'
 import { tipService, CREDITS_PER_DASH as CREDITS_PER_DASH_NUM } from '@/lib/services/tip-service'
 import { YAPP_TOKEN_COSTS, YAPPR_CONTRACT_ID, getConfiguredNetwork } from '@/lib/constants'
-import { acknowledgeEarlierPayments, forgetWalletRequest, holdWalletRequest } from '@/lib/services/identity-nonce'
+import { holdWalletRequest } from '@/lib/services/identity-nonce'
+import { acknowledgeAnnouncedPayments, forgetWalletRequests } from '@/lib/services/wallet-receipts'
 import { walletPaymentOutcome, type PurchasePayment } from '@/lib/services/wallet-payment-outcome'
 import { OpenPaymentRequest, REQUEST_EXPIRED_NOTICE } from '@/components/token/open-payment-request'
 import { repostsAreQuotes } from '@/lib/contract-topology'
@@ -163,15 +164,15 @@ export function BuyYappModal() {
   // Once "your earlier payment request went through" is on screen, it stops holding payments back.
   const identityId = user?.identityId
   useEffect(() => {
-    if (error !== EARLIER_PAYMENT_PAID_ERROR || !identityId) return
-    acknowledgeEarlierPayments(identityId, YAPPR_CONTRACT_ID).catch(err => logger.warn('Could not record a payment notice as seen:', err))
-  }, [error, identityId])
+    if (!isOpen || error !== EARLIER_PAYMENT_PAID_ERROR || !identityId) return
+    acknowledgeAnnouncedPayments(identityId, YAPPR_CONTRACT_ID).catch(err => logger.warn('Could not record a payment notice as seen:', err))
+  }, [isOpen, error, identityId])
 
   // A shown request whose outcome this modal is about to show: a later payment no longer needs to read it.
   const forgetShownRequest = useCallback(() => {
     const shown = shownRequestRef.current
     if (!shown) return
-    forgetWalletRequest(shown.ownerId, YAPPR_CONTRACT_ID, shown.payment.nonce)
+    forgetWalletRequests(shown.ownerId, YAPPR_CONTRACT_ID, [shown.payment.nonce])
       .catch(err => logger.warn('Could not forget a settled wallet request:', err))
   }, [])
 
@@ -224,7 +225,10 @@ export function BuyYappModal() {
     setError(null)
     // Cap the spend at the exact cost the user just confirmed. If the on-chain
     // price rose since, the transition is rejected rather than silently overspending.
+    const session = walletSessionRef.current
     const result = await tokenService.buyYapp(user.identityId, amountBig, costCredits)
+    // The modal closed (an account switch, a sign-out elsewhere) while it ran: its answer belongs to that session.
+    if (walletSessionRef.current !== session) return
     if (result.success) {
       tokenService.getBalance(user.identityId).then(setYappBalance).catch(() => {})
       finishPurchase()

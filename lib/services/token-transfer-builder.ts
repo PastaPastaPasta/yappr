@@ -29,15 +29,15 @@ export async function buildUnsignedYappTipTransition(
   recipientId: string,
   amount: bigint,
   publicNote?: string
-): Promise<WalletTransitionRequest & { payment: TransferPayment }> {
+): Promise<WalletTransitionRequest<TransferPayment>> {
   if (!yappIsTransferable()) throw new Error('YAPP can\'t be sent to other accounts');
-  const request = await buildUnsignedTokenBatch('TokenTransferBuilder', senderId, (base) =>
+  return buildUnsignedTokenBatch('TokenTransferBuilder', senderId, (base) =>
     new TokenTransferTransition({
       base,
       recipientId,
       amount,
       ...(publicNote ? { publicNote } : {}),
-    })
+    }),
+    (nonce): TransferPayment => ({ kind: 'transfer', nonce, to: recipientId, amount, ...(publicNote ? { note: publicNote } : {}) })
   );
-  return { ...request, payment: { kind: 'transfer', nonce: request.nonce, to: recipientId, amount, ...(publicNote ? { note: publicNote } : {}) } };
 }

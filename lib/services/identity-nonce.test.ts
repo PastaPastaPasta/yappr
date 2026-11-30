@@ -14,9 +14,8 @@ const sdk = vi.hoisted(() => ({
   wasm: { refreshIdentityNonce: vi.fn(async () => undefined) },
 }))
 vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => sdk }))
-// Whether a wallet request whose nonce went spent unseen paid (#950): by default it never did.
-const earlierRequestOutcome = vi.hoisted(() => vi.fn<(ownerId: string, nonce: bigint) => Promise<'paid' | 'not-paid' | 'open' | 'unknown'>>(async () => 'not-paid'))
-vi.mock('./wallet-payment-outcome', () => ({ earlierRequestOutcome }))
+// Earlier wallet requests are read before each payment (`wallet-receipts.test.ts`, #950); not here.
+vi.mock('./wallet-receipts', () => ({ settleReceipts: async () => undefined }))
 vi.mock('@dashevo/evo-sdk', () => ({ Identifier: class { constructor(readonly id: string) {} } }))
 // A no-op that spends a stuck nonce (#777): by default it gets no verdict and consumes nothing.
 const voidNonce = vi.hoisted(() => vi.fn<(ownerId: string, contractId: string, nonce: bigint) => Promise<'voided' | 'taken'>>())
@@ -37,10 +36,9 @@ vi.stubGlobal('localStorage', {
 })
 
 import { CriticalKeyCancelledError } from '@/lib/auth/critical-key'
-import { YAPPR_CONTRACT_ID } from '@/lib/constants'
-import { EARLIER_PAYMENT_PAID_ERROR, EARLIER_PAYMENT_UNCHECKED_ERROR, NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR } from '@/lib/error-utils'
+import { NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR } from '@/lib/error-utils'
 import { identityContractNonceConsumed, lastAcceptedNonce, nonceAdmissible } from '@/lib/nonce-rules.mjs'
-import { WALLET_TOKEN_SCOPE, ChosenWriteNotSentError, cancelWalletRequests, WRITE_PRECONDITION_FAILED, allocateNonce, awaitNonce, awaitPaymentNonce, acknowledgeEarlierPayments, blocksAllocation, forgetWalletRequest, loadReservation, releaseNonce, reserveNonce, holdWalletRequest, settlePendingWrites, stillPending, withSdkSignedWrite } from './identity-nonce'
+import { WALLET_TOKEN_SCOPE, ChosenWriteNotSentError, cancelWalletRequests, WRITE_PRECONDITION_FAILED, allocateNonce, awaitNonce, awaitPaymentNonce, blocksAllocation, loadReservation, releaseNonce, reserveNonce, holdWalletRequest, settlePendingWrites, stillPending, withSdkSignedWrite } from './identity-nonce'
 
 const n = (value: number) => BigInt(value)
 const PENDING_STORE = NONCE_STORE_ERROR
@@ -48,11 +46,8 @@ const MINUTE = 60 * 1000
 let owner = 0
 let OWNER = ''
 const CONTRACT = 'contract'
-const YAPPR = YAPPR_CONTRACT_ID
 
 beforeEach(() => {
-  earlierRequestOutcome.mockReset()
-  earlierRequestOutcome.mockResolvedValue('not-paid')
   storage.clear()
   storageFull.value = false
   // A fresh identity per test: this tab's in-memory copies are module state.
@@ -1268,142 +1263,5 @@ describe('a nonce spent on a no-op (#777)', () => {
       expect(await nextCreate()).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
       expect(voidNonce).not.toHaveBeenCalled()
     })
-  })
-})
-
-describe('a wallet request paid after its QR closed, then dropped by a later write (#950)', () => {
-  const payment = () => settle(withSdkSignedWrite(OWNER, YAPPR, async () => 'paid'))
-  const newRequest = () => settle(awaitPaymentNonce(OWNER, YAPPR, allocateNonce).then(({ value }) => value))
-
-  beforeEach(() => {
-    reserveNonce(OWNER, YAPPR, n(101), n(100), WALLET_TOKEN_SCOPE)
-    // The wallet pays at 101; a create then reserves 102, dropping the spent request from pending.
-    reserveNonce(OWNER, YAPPR, n(102), n(101))
-    sdk.identities.contractNonce.mockResolvedValue(n(102))
-  })
-
-  it('keeps its nonce to be read, rather than forgetting it', () => {
-    expect(loadReservation(OWNER, YAPPR)).toMatchObject({ spentWallet: [n(101)] })
-    expect(loadReservation(OWNER, YAPPR)?.pending.map(p => p.nonce)).toEqual([n(102)])
-  })
-
-  it('holds payments back, saying the earlier request went through, until that has been shown', async () => {
-    earlierRequestOutcome.mockResolvedValue('paid')
-    const write = vi.fn(async () => 'paid')
-    expect(await settle(withSdkSignedWrite(OWNER, YAPPR, write))).toEqual({ ok: false, error: new Error(EARLIER_PAYMENT_PAID_ERROR) })
-    expect(write).not.toHaveBeenCalled()
-    expect(earlierRequestOutcome).toHaveBeenCalledWith(OWNER, n(101))
-    expect(loadReservation(OWNER, YAPPR)).toMatchObject({ paidWallet: [n(101)] })
-    // A modal that dropped the message (closed mid-check) never acknowledged it: the next payment says it again.
-    earlierRequestOutcome.mockClear()
-    expect(await payment()).toEqual({ ok: false, error: new Error(EARLIER_PAYMENT_PAID_ERROR) })
-    expect(earlierRequestOutcome).not.toHaveBeenCalled()
-    await settle(acknowledgeEarlierPayments(OWNER, YAPPR))
-    expect(await payment()).toEqual({ ok: true, value: 'paid' })
-  })
-
-  it('holds a new wallet request back the same way', async () => {
-    earlierRequestOutcome.mockResolvedValue('paid')
-    expect(await newRequest()).toEqual({ ok: false, error: new Error(EARLIER_PAYMENT_PAID_ERROR) })
-    await settle(acknowledgeEarlierPayments(OWNER, YAPPR))
-    expect(await newRequest()).toEqual({ ok: true, value: n(103) })
-  })
-
-  it('keeps an unshown paid result through later writes', async () => {
-    earlierRequestOutcome.mockResolvedValue('paid')
-    await payment()
-    reserveNonce(OWNER, YAPPR, n(103), n(102))
-    sdk.identities.contractNonce.mockResolvedValue(n(103))
-    await settle(settlePendingWrites(OWNER, YAPPR))
-    expect(loadReservation(OWNER, YAPPR)).toMatchObject({ paidWallet: [n(101)] })
-  })
-
-  it('lets the payment go, and forgets it, once it is proved never to have paid', async () => {
-    expect(await payment()).toEqual({ ok: true, value: 'paid' })
-    expect(loadReservation(OWNER, YAPPR)?.spentWallet ?? []).toEqual([])
-    earlierRequestOutcome.mockClear()
-    expect(await payment()).toEqual({ ok: true, value: 'paid' })
-    expect(earlierRequestOutcome).not.toHaveBeenCalled()
-  })
-
-  it('keeps holding payments back while whether it paid cannot be read', async () => {
-    earlierRequestOutcome.mockResolvedValue('unknown')
-    expect(await payment()).toEqual({ ok: false, error: new Error(EARLIER_PAYMENT_UNCHECKED_ERROR) })
-    expect(loadReservation(OWNER, YAPPR)).toMatchObject({ spentWallet: [n(101)] })
-    earlierRequestOutcome.mockResolvedValue('not-paid')
-    expect(await payment()).toEqual({ ok: true, value: 'paid' })
-  })
-
-  it('keeps an unreadable one when another one paid', async () => {
-    reserveNonce(OWNER, YAPPR, n(103), n(102), WALLET_TOKEN_SCOPE)
-    reserveNonce(OWNER, YAPPR, n(104), n(103))
-    sdk.identities.contractNonce.mockResolvedValue(n(104))
-    earlierRequestOutcome.mockImplementation(async (_owner, nonce) => (nonce === n(101) ? 'paid' : 'unknown'))
-    expect(await payment()).toEqual({ ok: false, error: new Error(EARLIER_PAYMENT_PAID_ERROR) })
-    await settle(acknowledgeEarlierPayments(OWNER, YAPPR))
-    expect(await payment()).toEqual({ ok: false, error: new Error(EARLIER_PAYMENT_UNCHECKED_ERROR) })
-  })
-
-  it('reads nothing for a request a modal already showed the outcome of', async () => {
-    await settle(forgetWalletRequest(OWNER, YAPPR, n(101)))
-    earlierRequestOutcome.mockResolvedValue('paid')
-    expect(await payment()).toEqual({ ok: true, value: 'paid' })
-    expect(earlierRequestOutcome).not.toHaveBeenCalled()
-  })
-
-  it('is kept when settling pending writes drops it too', async () => {
-    storage.clear()
-    reserveNonce(OWNER, YAPPR, n(101), n(100), WALLET_TOKEN_SCOPE)
-    sdk.identities.contractNonce.mockResolvedValue(n(101))
-    expect(await settle(settlePendingWrites(OWNER, YAPPR))).toEqual({ ok: true, value: 1 })
-    expect(loadReservation(OWNER, YAPPR)).toMatchObject({ pending: [], spentWallet: [n(101)] })
-  })
-
-  it('is read even before any later write dropped it', async () => {
-    storage.clear()
-    reserveNonce(OWNER, YAPPR, n(101), n(100), WALLET_TOKEN_SCOPE)
-    sdk.identities.contractNonce.mockResolvedValue(n(101))
-    earlierRequestOutcome.mockResolvedValue('paid')
-    expect(await payment()).toEqual({ ok: false, error: new Error(EARLIER_PAYMENT_PAID_ERROR) })
-    expect(loadReservation(OWNER, YAPPR)?.pending).toEqual([])
-  })
-})
-
-describe('a payment with no wallet request on record', () => {
-  it('reads nothing more than it did before', async () => {
-    sdk.identities.contractNonce.mockResolvedValue(n(100))
-    expect(await settle(withSdkSignedWrite(OWNER, YAPPR, async () => 'paid'))).toEqual({ ok: true, value: 'paid' })
-    expect(earlierRequestOutcome).not.toHaveBeenCalled()
-  })
-})
-
-describe('wallet requests found spent by a cancel (#950)', () => {
-  it('are kept to be read, so a payment after the notice closed still reads them', async () => {
-    reserveNonce(OWNER, YAPPR, n(101), n(100), WALLET_TOKEN_SCOPE)
-    sdk.identities.contractNonce.mockResolvedValue(n(101))
-    expect(await settle(cancelWalletRequests(OWNER, YAPPR))).toEqual({ ok: true, value: { outcome: 'unknown', spent: [n(101)] } })
-    expect(loadReservation(OWNER, YAPPR)).toMatchObject({ pending: [], spentWallet: [n(101)] })
-    earlierRequestOutcome.mockResolvedValue('paid')
-    expect(await settle(withSdkSignedWrite(OWNER, YAPPR, async () => 'paid'))).toEqual({ ok: false, error: new Error(EARLIER_PAYMENT_PAID_ERROR) })
-  })
-
-  it('are not read once the notice forgot them', async () => {
-    reserveNonce(OWNER, YAPPR, n(101), n(100), WALLET_TOKEN_SCOPE)
-    sdk.identities.contractNonce.mockResolvedValue(n(101))
-    await settle(cancelWalletRequests(OWNER, YAPPR))
-    await settle(forgetWalletRequest(OWNER, YAPPR, n(101)))
-    earlierRequestOutcome.mockResolvedValue('paid')
-    expect(await settle(withSdkSignedWrite(OWNER, YAPPR, async () => 'paid'))).toEqual({ ok: true, value: 'paid' })
-  })
-})
-
-describe('a contract other than YAPPR', () => {
-  it('never reads wallet requests', async () => {
-    reserveNonce(OWNER, CONTRACT, n(101), n(100), WALLET_TOKEN_SCOPE)
-    reserveNonce(OWNER, CONTRACT, n(102), n(101))
-    sdk.identities.contractNonce.mockResolvedValue(n(102))
-    earlierRequestOutcome.mockResolvedValue('paid')
-    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'paid'))).toEqual({ ok: true, value: 'paid' })
-    expect(earlierRequestOutcome).not.toHaveBeenCalled()
   })
 })

@@ -188,6 +188,23 @@ test.describe('an earlier wallet request that paid after its QR closed (#950)', 
     expect((await paymentState(page)).builds).toHaveLength(0)
   })
 
+  test('is not acknowledged for an account switched to while a local purchase was being checked', async ({ page }) => {
+    await page.clock.install()
+    await page.goto('/?fixture=buy-yapp&signing=local')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.evaluate(() => window.paymentTest.holdNextBuy())
+    await page.getByRole('button', { name: 'Confirm & Buy' }).click()
+    await expect(page.getByText('Purchasing YAPP')).toBeVisible()
+    await page.evaluate(() => window.switchAuthUser?.('component-test-other-identity'))
+    await expect(page.getByText('Purchasing YAPP')).toHaveCount(0)
+    await page.evaluate(() => window.paymentTest.releaseBuy('Your earlier payment request went through. Check your balance before paying again.'))
+    await settle(page)
+    await page.evaluate(() => window.openBuyYappModal?.())
+    await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible()
+    await expect(page.getByText('went through')).toHaveCount(0)
+    expect(await page.evaluate(() => window.paymentTest.state.acknowledged)).toBe(0)
+  })
+
   for (const outcome of ['paid', 'not-paid'] as const) {
     test(`is forgotten once this modal shows its QR ${outcome === 'paid' ? 'paid' : 'can never pay'}`, async ({ page }) => {
       await showPurchaseQr(page)

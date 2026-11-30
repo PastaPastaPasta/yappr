@@ -8,9 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const sdk = vi.hoisted(() => ({ identities: { contractNonce: vi.fn() } }))
 vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => sdk }))
-// Whether a wallet request whose nonce went spent unseen paid (#950): by default it never did.
-const earlierRequestOutcome = vi.hoisted(() => vi.fn<(ownerId: string, nonce: bigint) => Promise<'paid' | 'not-paid' | 'open' | 'unknown'>>(async () => 'not-paid'))
-vi.mock('./wallet-payment-outcome', () => ({ earlierRequestOutcome }))
+// Earlier wallet requests are read before each payment (`wallet-receipts.test.ts`, #950); not here.
+vi.mock('./wallet-receipts', () => ({ settleReceipts: async () => undefined }))
 vi.mock('./token-service', () => ({ tokenService: { getTokenId: async () => 'token' } }))
 vi.mock('@dashevo/wasm-sdk', () => ({
   Identifier: class { constructor(readonly id: string) {} },
@@ -52,7 +51,7 @@ async function settle<T>(promise: Promise<T>) {
   return outcome
 }
 
-const build = () => buildUnsignedTokenBatch('test', OWNER, base => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }))
+const build = () => buildUnsignedTokenBatch('test', OWNER, base => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }), (nonce) => ({ kind: 'transfer' as const, nonce, to: 'recipient', amount: BigInt(1) }))
 
 describe('displayed wallet QR reservations (#777)', () => {
   it.each(['this tab', 'reload', 'second tab'])('allows another write with a separate nonce after abandonment in %s', async (context) => {
@@ -124,7 +123,7 @@ describe('a second wallet payment QR (#929)', () => {
     if (tab === 'another tab') {
       vi.resetModules()
       const fresh = await import('./token-transition-builder')
-      buildAgain = () => fresh.buildUnsignedTokenBatch('test', OWNER, base => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }))
+      buildAgain = () => fresh.buildUnsignedTokenBatch('test', OWNER, base => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }), (nonce) => ({ kind: 'transfer' as const, nonce, to: 'recipient', amount: BigInt(1) }))
     }
     expect(await settle(buildAgain())).toEqual({ error: new Error(PAYMENT_PENDING_ERROR) })
     expect(loadReservation(OWNER, YAPPR_CONTRACT_ID)?.pending.map(p => p.nonce)).toEqual([BigInt(101)])
@@ -154,12 +153,12 @@ describe('the last nonce Drive accepts', () => {
 
 describe('buildUnsignedTokenBatch', () => {
   it('reserves nothing when the build throws', async () => {
-    await expect(buildUnsignedTokenBatch('test', OWNER, () => { throw new Error('bad amount') })).rejects.toThrow('bad amount')
+    await expect(buildUnsignedTokenBatch('test', OWNER, () => { throw new Error('bad amount') }, (nonce) => ({ kind: 'transfer' as const, nonce, to: 'recipient', amount: BigInt(1) }))).rejects.toThrow('bad amount')
     expect(loadReservation(OWNER, YAPPR_CONTRACT_ID)).toBeNull()
   })
 
   it('reserves the nonce of a built request until it is discarded', async () => {
-    const request = await buildUnsignedTokenBatch('test', OWNER, (base) => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }))
+    const request = await buildUnsignedTokenBatch('test', OWNER, (base) => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }), (nonce) => ({ kind: 'transfer' as const, nonce, to: 'recipient', amount: BigInt(1) }))
     expect(request.bytes).toEqual(new Uint8Array([7]))
     expect(loadReservation(OWNER, YAPPR_CONTRACT_ID)?.pending.map((p) => p.nonce)).toEqual([BigInt(101)])
 
@@ -168,7 +167,7 @@ describe('buildUnsignedTokenBatch', () => {
   })
 
   it('discards under the write lock, so it cannot overwrite a reservation another write is making', async () => {
-    const request = await buildUnsignedTokenBatch('test', OWNER, (base) => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }))
+    const request = await buildUnsignedTokenBatch('test', OWNER, (base) => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }), (nonce) => ({ kind: 'transfer' as const, nonce, to: 'recipient', amount: BigInt(1) }))
     let finishWrite = () => {}
     const held = withIdentityWriteLock(OWNER, YAPPR_CONTRACT_ID, () => new Promise<void>((resolve) => { finishWrite = resolve }))
 

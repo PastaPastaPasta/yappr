@@ -21,7 +21,8 @@ import { tokenService } from '@/lib/services/token-service'
 import { buildUnsignedYappTipTransition } from '@/lib/services/token-transfer-builder'
 import { identityService } from '@/lib/services/identity-service'
 import { MIN_YAPP_TIP, YAPPR_CONTRACT_ID, getConfiguredNetwork } from '@/lib/constants'
-import { acknowledgeEarlierPayments, forgetWalletRequest, holdWalletRequest } from '@/lib/services/identity-nonce'
+import { holdWalletRequest } from '@/lib/services/identity-nonce'
+import { acknowledgeAnnouncedPayments, forgetWalletRequests } from '@/lib/services/wallet-receipts'
 import { walletPaymentOutcome, type TransferPayment } from '@/lib/services/wallet-payment-outcome'
 import { OpenPaymentRequest, REQUEST_EXPIRED_NOTICE } from '@/components/token/open-payment-request'
 import { TIP_MESSAGE_MAX_LENGTH, type TipTargetKind } from '@/lib/tip-note'
@@ -346,15 +347,15 @@ export function TipModal() {
   // Once "your earlier payment request went through" is on screen, it stops holding payments back.
   const identityId = user?.identityId
   useEffect(() => {
-    if (error !== EARLIER_PAYMENT_PAID_ERROR || !identityId) return
-    acknowledgeEarlierPayments(identityId, YAPPR_CONTRACT_ID).catch(err => logger.warn('Could not record a payment notice as seen:', err))
-  }, [error, identityId])
+    if (!isOpen || error !== EARLIER_PAYMENT_PAID_ERROR || !identityId) return
+    acknowledgeAnnouncedPayments(identityId, YAPPR_CONTRACT_ID).catch(err => logger.warn('Could not record a payment notice as seen:', err))
+  }, [isOpen, error, identityId])
 
   // A shown request whose outcome this modal is about to show: a later payment no longer needs to read it.
   const forgetShownRequest = useCallback(() => {
     const shown = shownRequestRef.current
     if (!shown) return
-    forgetWalletRequest(shown.ownerId, YAPPR_CONTRACT_ID, shown.payment.nonce)
+    forgetWalletRequests(shown.ownerId, YAPPR_CONTRACT_ID, [shown.payment.nonce])
       .catch(err => logger.warn('Could not forget a settled wallet request:', err))
   }, [])
 
@@ -402,6 +403,7 @@ export function TipModal() {
     setState('processing')
     setNotice(null)
     setError(null)
+    const session = walletSessionRef.current
     const result = await tipService.sendYappTipLocal(
       user.identityId,
       recipientInfo.id,
@@ -409,6 +411,8 @@ export function TipModal() {
       tipTarget,
       noteMessage
     )
+    // The modal closed (an account switch, a sign-out elsewhere) while it ran: its answer belongs to that session.
+    if (walletSessionRef.current !== session) return
 
     if (result.errorCode === 'CANCELLED') {
       // The user closed the key sheet; nothing was sent. The key screen offers the wallet instead.

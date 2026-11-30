@@ -41,6 +41,10 @@ const state = {
   heldBuild: null as Deferred<void> | null,
   /** Nonces of shown requests a modal forgot once it showed their outcome. */
   forgotten: [] as bigint[],
+  /** Nonces of requests a cancel found taken, whose receipts are still unread. */
+  taken: [] as bigint[],
+  /** The next local purchase answers only on `releaseBuy`. */
+  heldBuy: null as Deferred<{ success: boolean; error?: string; errorCode?: string }> | null,
 }
 
 declare global {
@@ -51,6 +55,8 @@ declare global {
       releaseBalance: (value: number) => void
       holdNextTipCheck: () => void
       releaseTipCheck: (success: boolean) => void
+      holdNextBuy: () => void
+      releaseBuy: (error: string) => void
       holdNextBuild: () => void
       releaseBuild: () => void
       holdNextOutcome: () => void
@@ -65,6 +71,8 @@ window.paymentTest = {
   releaseBalance: (value) => { state.heldBalance?.resolve(BigInt(value)); state.heldBalance = null },
   holdNextTipCheck: () => { state.heldTipCheck = deferred() },
   releaseTipCheck: (success) => { state.heldTipCheck?.resolve(success ? { success } : { success, error: 'Not found yet.' }); state.heldTipCheck = null },
+  holdNextBuy: () => { state.heldBuy = deferred() },
+  releaseBuy: (error) => { state.heldBuy?.resolve({ success: false, error, errorCode: 'NETWORK_ERROR' }); state.heldBuy = null },
   holdNextBuild: () => { state.heldBuild = deferred() },
   releaseBuild: () => { state.heldBuild?.resolve(); state.heldBuild = null },
   holdNextOutcome: () => { state.heldOutcome = deferred() },
@@ -92,6 +100,7 @@ export const tokenService = {
   canSignTokenTransitions: async () => false,
   buyYapp: async () => {
     state.localPayments++
+    if (state.heldBuy) return state.heldBuy.promise
     return { success: false, error: 'Needs a key', errorCode: 'NEEDS_CRITICAL_KEY' }
   },
 }
@@ -102,11 +111,29 @@ export const buildUnsignedDirectPurchaseTransition = async (ownerId: string, amo
 }
 export const buildUnsignedYappTipTransition = async (ownerId: string, recipientId: string, amount: bigint) => request('tip', ownerId, amount, recipientId)
 export const holdWalletRequest = async () => state.hold
-export const acknowledgeEarlierPayments = async () => {
+export const acknowledgeAnnouncedPayments = async () => {
   state.acknowledged++
   state.earlierPaid = false
 }
-export const forgetWalletRequest = async (...[, , nonce]: [string, string, bigint]) => { state.forgotten.push(nonce) }
+export const forgetWalletRequests = async (...[, , nonces]: [string, string, bigint[]]) => {
+  state.forgotten.push(...nonces)
+  state.taken = state.taken.filter(nonce => !nonces.includes(nonce))
+}
+/** The last request built (this modal's own, `outcome`) and every one a cancel found taken (`earlierOutcome`). */
+export const reviewEarlierRequests = async () => {
+  const result = { paid: [] as bigint[], live: [] as bigint[], unknown: [] as bigint[] }
+  const own = state.builds.length > 0 ? BigInt(100 + state.builds.length) : null
+  const sort = (nonce: bigint, outcome: Outcome) => {
+    if (outcome === 'paid') result.paid.push(nonce)
+    else if (outcome === 'open') result.live.push(nonce)
+    else if (outcome === 'unknown') result.unknown.push(nonce)
+  }
+  const earlier = state.heldOutcome ? await state.heldOutcome.promise : state.earlierOutcome
+  if (own !== null && !state.forgotten.includes(own)) sort(own, state.outcome)
+  for (const nonce of state.taken.filter(other => other !== own)) sort(nonce, earlier)
+  if (earlier === 'not-paid') state.taken = state.taken.filter(nonce => nonce === own)
+  return result
+}
 export const walletPaymentOutcome = async (): Promise<Outcome> => {
   state.outcomeReads++
   return state.heldOutcome ? state.heldOutcome.promise : state.outcome
@@ -118,6 +145,7 @@ export const cancelWalletRequests = async () => {
   // A request the no-op took never paid.
   if (state.cancelOutcome === 'cancelled') state.outcome = 'not-paid'
   const spent = state.cancelSpent ?? (state.cancelOutcome === 'executed' || state.cancelOutcome === 'unknown' ? [BigInt(100 + state.builds.length)] : [])
+  state.taken.push(...spent.filter(nonce => !state.taken.includes(nonce)))
   return { outcome: state.cancelOutcome, spent }
 }
 
