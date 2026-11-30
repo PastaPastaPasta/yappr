@@ -39,11 +39,12 @@ on:
     inputs:
       production_ref:
         description: >-
-          Tag, branch or full 40-character commit SHA to build every site
-          from, for example a release tag when rolling back. A ref other than
-          master is deployed as given, without a CI check, and must contain
-          the build:testing script. Leave as master to deploy the newest
-          master commit whose CI passed.
+          Tag, branch or full 40-character commit SHA to build production (/)
+          and /testing from, for example a release tag when rolling back. A
+          ref other than master is deployed as given, without a CI check, and
+          must contain the build:testing script; every other site still
+          builds from the newest green master commit. Leave as master to
+          deploy the newest master commit whose CI passed.
         required: false
         default: master
         type: string
