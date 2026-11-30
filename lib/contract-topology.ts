@@ -2171,6 +2171,19 @@ interface YappTokenRules {
   transferable?: boolean
   emergencyActionRules: { authorizedToMakeChange: { $type: string } }
   distributionRules: { changeDirectPurchasePricingRules: { authorizedToMakeChange: { $type: string } } }
+  keepsHistory?: { keepsTransferHistory?: boolean; keepsDirectPurchaseHistory?: boolean }
+}
+
+/**
+ * True when Platform writes a token-history document for every YAPP `kind`
+ * (`keepsHistory`), whose id commits to the transition's nonce, so a wallet
+ * payment request can be proved paid or not from its nonce
+ * (`lib/services/wallet-payment-outcome.ts`). The legacy v2 cut keeps none.
+ */
+export function yappKeepsHistory(kind: 'transfer' | 'directPurchase'): boolean {
+  if (!isDevnetCut()) return false
+  const rules = yappToken().keepsHistory
+  return (kind === 'transfer' ? rules?.keepsTransferHistory : rules?.keepsDirectPurchaseHistory) === true
 }
 
 /** The configured contract's YAPP (token position 0), as its committed JSON declares it. */

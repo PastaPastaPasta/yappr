@@ -8,6 +8,7 @@
 
 import { TokenDirectPurchaseTransition } from '@dashevo/wasm-sdk';
 import { buildUnsignedTokenBatch, type WalletTransitionRequest } from './token-transition-builder';
+import type { PurchasePayment } from './wallet-payment-outcome';
 
 /**
  * Build the unsigned state transition bytes for a YAPP direct purchase.
@@ -15,19 +16,21 @@ import { buildUnsignedTokenBatch, type WalletTransitionRequest } from './token-t
  * @param buyerId - Identity ID (Base58) of the buyer the wallet signs for
  * @param amount - Whole YAPP tokens to buy
  * @param totalAgreedPrice - Max credits to spend, as quoted to the user
- * @returns Serialized unsigned StateTransition bytes for the dash-st: URI, and
- *   `discard` for a request abandoned before it was shown
+ * @returns Serialized unsigned StateTransition bytes for the dash-st: URI,
+ *   `discard` for a request abandoned before it was shown, and the payment its
+ *   token-history record proves
  */
-export function buildUnsignedDirectPurchaseTransition(
+export async function buildUnsignedDirectPurchaseTransition(
   buyerId: string,
   amount: bigint,
   totalAgreedPrice: bigint
-): Promise<WalletTransitionRequest> {
-  return buildUnsignedTokenBatch('TokenPurchaseBuilder', buyerId, (base) =>
+): Promise<WalletTransitionRequest & { payment: PurchasePayment }> {
+  const request = await buildUnsignedTokenBatch('TokenPurchaseBuilder', buyerId, (base) =>
     new TokenDirectPurchaseTransition({
       base,
       tokenCount: amount,
       totalAgreedPrice,
     })
   );
+  return { ...request, payment: { kind: 'directPurchase', nonce: request.nonce, amount, cost: totalAgreedPrice } };
 }

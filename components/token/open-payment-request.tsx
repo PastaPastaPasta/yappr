@@ -4,51 +4,93 @@ import { useEffect, useRef, useState } from 'react'
 import { logger } from '@/lib/logger'
 import { PAYMENT_PENDING_ERROR } from '@/lib/error-utils'
 import { YAPPR_CONTRACT_ID } from '@/lib/constants'
-import { cancelWalletRequests, type VoidOutcome } from '@/lib/services/identity-nonce'
+import { cancelWalletRequests } from '@/lib/services/identity-nonce'
+import { earlierRequestOutcome, walletPaymentOutcome, type WalletPayment, type WalletPaymentOutcome } from '@/lib/services/wallet-payment-outcome'
 import { Button } from '@/components/ui/button'
 
-const OUTCOME_MESSAGES: Record<Exclude<VoidOutcome, 'cancelled'>, string> = {
-  executed: 'Your earlier payment request was used before it could be cancelled. Check your balance before paying again.',
-  unknown: 'Your earlier payment request may have gone through. Check your balance before paying again.',
-  open: 'That request couldn’t be cancelled right now. Try again in a moment.',
-}
+export const REQUEST_CANCELLED_NOTICE = 'Your earlier request was cancelled. You can pay now.'
+export const REQUEST_EXPIRED_NOTICE = 'Your earlier request can no longer be used, and it didn’t go through. You can pay now.'
+const EARLIER_PAID_NOTICE = 'Your earlier payment request went through. Check your balance before paying again.'
+const NO_LONGER_OPEN_NOTICE = 'Your earlier payment request is no longer open, and it may have gone through. Check your balance before paying again.'
+const UNKNOWN_MESSAGE = 'Your earlier payment request may have gone through. Check again in a moment.'
+const OPEN_MESSAGE = 'That request couldn’t be cancelled right now. Try again in a moment.'
 
 /**
  * Shown where a payment was held back by a wallet request started earlier
  * (#777): cancelling spends that request's nonce, so a wallet that scanned it
- * can no longer pay it, and only then may another payment go out.
- * `onCancelled` runs once nothing of it can pay.
+ * can no longer pay it, and only then may another payment go out. A request
+ * whose nonce was taken before the cancel is looked up by that nonce (#950):
+ * `onShownPaid` runs when it is the one this modal showed (`shown`) and it
+ * paid; otherwise `onCancelled` runs, with the notice to show, once none of
+ * them can pay any more and whether each paid is known.
  */
-export function OpenPaymentRequest({ identityId, onCancelled }: { identityId: string; onCancelled: () => void }) {
-  const [cancelling, setCancelling] = useState(false)
-  const [outcome, setOutcome] = useState<Exclude<VoidOutcome, 'cancelled'> | null>(null)
+export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid }: {
+  identityId: string
+  shown: WalletPayment | null
+  onCancelled: (notice: string) => void
+  onShownPaid: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
+  // Nonces whose requests were taken before the cancel and still need looking up.
+  const [spent, setSpent] = useState<bigint[] | null>(null)
   const mounted = useRef(true)
   useEffect(() => () => { mounted.current = false }, [])
 
-  const cancel = () => {
-    setCancelling(true)
-    setOutcome(null)
-    cancelWalletRequests(identityId, YAPPR_CONTRACT_ID)
-      .then(result => {
-        if (!mounted.current) return
-        if (result === 'cancelled') onCancelled()
-        else setOutcome(result)
-      })
+  const resolve = async (nonces: bigint[]) => {
+    if (nonces.length === 0) {
+      if (!shown) return onCancelled(NO_LONGER_OPEN_NOTICE)
+      nonces = [shown.nonce]
+    }
+    const outcomes: WalletPaymentOutcome[] = []
+    for (const nonce of nonces) {
+      const own = shown?.nonce === nonce
+      const outcome = own && shown ? await walletPaymentOutcome(identityId, shown) : await earlierRequestOutcome(identityId, nonce)
+      if (!mounted.current) return
+      if (own && outcome === 'paid') return onShownPaid()
+      outcomes.push(outcome)
+    }
+    if (outcomes.some(outcome => outcome === 'open' || outcome === 'unknown')) {
+      setSpent(nonces)
+      setMessage(UNKNOWN_MESSAGE)
+      return
+    }
+    onCancelled(outcomes.includes('paid') ? EARLIER_PAID_NOTICE : REQUEST_CANCELLED_NOTICE)
+  }
+
+  const run = (step: () => Promise<void>) => {
+    setBusy(true)
+    setMessage(null)
+    step()
       .catch(error => {
-        logger.error('Could not cancel the earlier payment request:', error)
-        if (mounted.current) setOutcome('open')
+        logger.error('Could not settle the earlier payment request:', error)
+        if (mounted.current) setMessage(spent ? UNKNOWN_MESSAGE : OPEN_MESSAGE)
       })
       .finally(() => {
-        if (mounted.current) setCancelling(false)
+        if (mounted.current) setBusy(false)
       })
   }
 
+  const cancel = () => run(async () => {
+    const result = await cancelWalletRequests(identityId, YAPPR_CONTRACT_ID)
+    if (!mounted.current) return
+    if (result.outcome === 'cancelled') onCancelled(REQUEST_CANCELLED_NOTICE)
+    else if (result.outcome === 'open') setMessage(OPEN_MESSAGE)
+    else await resolve(result.spent)
+  })
+
+  const checkAgain = () => run(() => resolve(spent ?? []))
+
   return (
     <div className="space-y-2">
-      <p className="text-red-500 text-sm">{outcome ? OUTCOME_MESSAGES[outcome] : PAYMENT_PENDING_ERROR}</p>
-      {(outcome === null || outcome === 'open') && (
-        <Button variant="outline" size="sm" onClick={cancel} disabled={cancelling}>
-          {cancelling ? 'Cancelling…' : 'Cancel earlier request'}
+      <p className="text-red-500 text-sm">{message ?? PAYMENT_PENDING_ERROR}</p>
+      {spent ? (
+        <Button variant="outline" size="sm" onClick={checkAgain} disabled={busy}>
+          {busy ? 'Checking…' : 'Check again'}
+        </Button>
+      ) : (
+        <Button variant="outline" size="sm" onClick={cancel} disabled={busy}>
+          {busy ? 'Cancelling…' : 'Cancel earlier request'}
         </Button>
       )}
     </div>

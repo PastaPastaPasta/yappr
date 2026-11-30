@@ -18,8 +18,9 @@ import { buildUnsignedDirectPurchaseTransition } from '@/lib/services/token-purc
 import { identityService } from '@/lib/services/identity-service'
 import { tipService, CREDITS_PER_DASH as CREDITS_PER_DASH_NUM } from '@/lib/services/tip-service'
 import { YAPP_TOKEN_COSTS, YAPPR_CONTRACT_ID, getConfiguredNetwork } from '@/lib/constants'
-import { walletRequestLive } from '@/lib/services/identity-nonce'
-import { OpenPaymentRequest } from '@/components/token/open-payment-request'
+import { holdWalletRequest } from '@/lib/services/identity-nonce'
+import { walletPaymentOutcome, type PurchasePayment } from '@/lib/services/wallet-payment-outcome'
+import { OpenPaymentRequest, REQUEST_EXPIRED_NOTICE } from '@/components/token/open-payment-request'
 import { repostsAreQuotes } from '@/lib/contract-topology'
 
 // Preset purchase amounts in whole YAPP (must be >= the on-chain minimum of 100).
@@ -60,7 +61,7 @@ const MODAL_TITLES: Record<ModalState, string> = {
 // the wallet (matches the key-registration flow's 5-minute window).
 const WALLET_SIGN_TIMEOUT_MS = 300000
 
-const UNRESOLVED_PURCHASE = "Your wallet request can no longer be used, and the purchase hasn't shown up in your balance."
+const UNRESOLVED_PURCHASE = "Your wallet request can no longer be used, and we couldn't read yet whether it went through."
 
 export function BuyYappModal() {
   const { isOpen, reason, signing, close } = useBuyYappModal()
@@ -73,22 +74,20 @@ export function BuyYappModal() {
   const [amount, setAmount] = useState('100')
   const [state, setState] = useState<ModalState>('input')
   const [error, setError] = useState<string | null>(null)
-  // An earlier wallet request was cancelled in this session: said once, until the next payment starts.
-  const [requestCancelled, setRequestCancelled] = useState(false)
+  // An earlier wallet request was cancelled or settled in this session: said once, until the next payment starts.
+  const [notice, setNotice] = useState<string | null>(null)
   const [yappBalance, setYappBalance] = useState<bigint | null>(null)
   const [creditBalance, setCreditBalance] = useState<number | null>(null)
   const [pricePerToken, setPricePerToken] = useState<bigint | null>(null)
   const [loading, setLoading] = useState(false)
   const [showCosts, setShowCosts] = useState(false)
-  // Remote wallet signing (dash-st: QR): the unsigned purchase URI, whether
-  // the silent wait for it has run out, and the YAPP balance right before the
-  // QR was shown — success is detected by the balance growing by the
-  // purchased amount.
+  // Remote wallet signing (dash-st: QR): the unsigned purchase URI, and
+  // whether the silent wait for it has run out. The purchase is detected by
+  // the token-history record its nonce leaves (#950).
   const [walletUri, setWalletUri] = useState<string | null>(null)
   const [walletExpired, setWalletExpired] = useState(false)
-  // The QR this modal session built, shown again by "Check again" while it may still execute, with the
-  // balance its purchase is detected against (the lowest seen while it was up).
-  const shownRequestRef = useRef<{ ownerId: string; key: string; uri: string; nonce: bigint; amount: bigint; baseline: bigint } | null>(null)
+  // The QR this modal session built, shown again by "Check again" while it may still execute.
+  const shownRequestRef = useRef<{ ownerId: string; key: string; uri: string; payment: PurchasePayment } | null>(null)
 
   // An account switch ends the modal session: the QR and any wallet work in flight belong to the old identity.
   const sessionIdentity = user?.identityId
@@ -123,7 +122,7 @@ export function BuyYappModal() {
       setWalletUri(null)
       setWalletExpired(false)
       shownRequestRef.current = null
-      setRequestCancelled(false)
+      setNotice(null)
       walletSessionRef.current++
     }
   }, [isOpen])
@@ -168,7 +167,8 @@ export function BuyYappModal() {
     setState('success')
   }, [refreshBalance])
 
-  // A QR this session showed can no longer execute and may have paid: nothing else is built or signed.
+  // A QR this session showed can no longer execute and whether it paid can't be read yet: nothing else is
+  // built or signed until "Check again" settles it.
   const showUnresolved = useCallback(() => {
     walletSessionRef.current++
     setWalletUri(null)
@@ -176,6 +176,24 @@ export function BuyYappModal() {
     setError(UNRESOLVED_PURCHASE)
     setState('unconfirmed')
   }, [])
+
+  // The QR this session showed paid.
+  const shownRequestPaid = useCallback((payment: PurchasePayment) => {
+    setAmount(payment.amount.toString())
+    if (user) tokenService.getBalance(user.identityId).then(setYappBalance).catch(() => {})
+    finishPurchase()
+  }, [user, finishPurchase])
+
+  // The QR this session showed can never pay, and didn't: the next purchase builds a new one.
+  const showExpired = useCallback(() => {
+    walletSessionRef.current++
+    shownRequestRef.current = null
+    setWalletUri(null)
+    setWalletExpired(false)
+    setError(null)
+    setNotice(REQUEST_EXPIRED_NOTICE)
+    setState(preferWallet ? 'confirming' : 'needKey')
+  }, [preferWallet])
 
   const handleBuy = async () => {
     if (!user || costCredits === null) return
@@ -185,7 +203,7 @@ export function BuyYappModal() {
       return
     }
     setState('processing')
-    setRequestCancelled(false)
+    setNotice(null)
     setError(null)
     // Cap the spend at the exact cost the user just confirmed. If the on-chain
     // price rose since, the transition is rejected rather than silently overspending.
@@ -228,7 +246,7 @@ export function BuyYappModal() {
   const handleWalletSign = async () => {
     if (!user || costCredits === null) return
     const session = ++walletSessionRef.current
-    setRequestCancelled(false)
+    setNotice(null)
     setState('walletSign')
     setError(null)
     setWalletUri(null)
@@ -236,32 +254,26 @@ export function BuyYappModal() {
     const key = `${amountBig}:${costCredits}`
     try {
       // This session's QR is shown again for the same purchase while it may still execute, and holds any
-      // other back. Once it can't, it may still have paid: unless the balance shows it did, nothing else is built.
+      // other back. Once it can't, its nonce says whether it paid: until that is read, nothing else is built.
       const shown = shownRequestRef.current?.ownerId === user.identityId ? shownRequestRef.current : null
       if (shown) {
-        const live = await walletRequestLive(user.identityId, YAPPR_CONTRACT_ID, shown.nonce)
+        const hold = await holdWalletRequest(user.identityId, YAPPR_CONTRACT_ID, shown.payment.nonce)
         if (walletSessionRef.current !== session) return
-        if (!live) {
-          const balance = await tokenService.getBalance(user.identityId)
+        if (hold === 'gone') {
+          const outcome = await walletPaymentOutcome(user.identityId, shown.payment)
           if (walletSessionRef.current !== session) return
-          if (balance >= shown.baseline + shown.amount) {
-            setAmount(shown.amount.toString())
-            setYappBalance(balance)
-            finishPurchase()
-          } else showUnresolved()
+          if (outcome === 'paid') shownRequestPaid(shown.payment)
+          else if (outcome === 'not-paid') showExpired()
+          else showUnresolved()
           return
         }
-        if (shown.key !== key) {
+        if (hold === 'held' || shown.key !== key) {
           exitWalletSign(PAYMENT_PENDING_ERROR)
           return
         }
         setWalletUri(shown.uri)
         return
       }
-      // Baseline balance fetched fresh so the success check ("balance grew by
-      // the purchased amount") can't trip on a stale value from modal open.
-      const baseline = await tokenService.getBalance(user.identityId)
-      if (walletSessionRef.current !== session) return
       const request = await buildUnsignedDirectPurchaseTransition(user.identityId, amountBig, costCredits)
       // Abandoned before its QR went up: no wallet has it, so free its nonce.
       if (walletSessionRef.current !== session) {
@@ -269,7 +281,7 @@ export function BuyYappModal() {
         return
       }
       const uri = buildYapprStateTransitionUri(request.bytes, getConfiguredNetwork())
-      shownRequestRef.current = { ownerId: user.identityId, key, uri, nonce: request.nonce, amount: amountBig, baseline }
+      shownRequestRef.current = { ownerId: user.identityId, key, uri, payment: request.payment }
       setWalletUri(uri)
     } catch (err) {
       if (walletSessionRef.current !== session) return
@@ -282,12 +294,11 @@ export function BuyYappModal() {
     handleWalletSign().catch(err => logger.error('Failed to start wallet signing:', err))
   }
 
-  // While the dash-st: QR is up, poll the YAPP balance until the wallet's
-  // broadcast lands (balance grew by at least the purchased amount). The wait
-  // has a silent budget; when it runs out the QR gives way to a "check again"
-  // prompt rather than a visible countdown. The transition embeds the current
-  // contract nonce, so it expires naturally if the user posts or likes in the
-  // meantime.
+  // While the dash-st: QR is up, look its nonce up until the wallet's purchase
+  // lands (its token-history record appears) or the nonce goes to something
+  // else (the request can never pay). The wait has a silent budget; when it
+  // runs out the QR gives way to a "check again" prompt rather than a visible
+  // countdown.
   useEffect(() => {
     const shown = shownRequestRef.current
     if (state !== 'walletSign' || !walletUri || !user || !shown) return
@@ -299,23 +310,22 @@ export function BuyYappModal() {
     }, WALLET_SIGN_TIMEOUT_MS)
 
     let finished = false
+    let reading = false
     const poll = setInterval(() => {
-      tokenService.getBalance(identityId).then(balance => {
+      if (reading) return
+      reading = true
+      walletPaymentOutcome(identityId, shown.payment).then(outcome => {
         if (finished) return
-        if (balance < shown.baseline) {
-          // The user spent YAPP mid-flow (e.g. posted from another tab).
-          // Re-baseline to the running minimum so the wallet's purchase still
-          // registers as "+amount over the low-water mark" when it lands.
-          shown.baseline = balance
-          return
+        if (outcome === 'paid') {
+          finished = true
+          shownRequestPaid(shown.payment)
+        } else if (outcome === 'not-paid') {
+          finished = true
+          showExpired()
         }
-        if (balance < shown.baseline + shown.amount) return
-        finished = true
-        setYappBalance(balance)
-        finishPurchase()
       }).catch(() => {
-        // Transient balance-fetch failures — keep polling.
-      })
+        // Transient read failures — keep polling.
+      }).finally(() => { reading = false })
     }, 5000)
 
     return () => {
@@ -323,7 +333,7 @@ export function BuyYappModal() {
       clearTimeout(budget)
       clearInterval(poll)
     }
-  }, [state, walletUri, user, finishPurchase])
+  }, [state, walletUri, user, shownRequestPaid, showExpired])
 
   const handleClose = () => {
     if (state === 'processing') return
@@ -331,18 +341,26 @@ export function BuyYappModal() {
   }
 
   // The request this session showed can't pay any more: the next purchase builds a new one.
-  const paymentRequestCancelled = useCallback(() => {
+  const paymentRequestCancelled = useCallback((message: string) => {
     shownRequestRef.current = null
     setError(null)
-    setRequestCancelled(true)
+    setNotice(message)
     setState(current => (current === 'error' ? 'confirming' : current))
   }, [])
 
+  const shownPayment = shownRequestRef.current?.payment ?? null
   const errorNotice = error === PAYMENT_PENDING_ERROR && user
-    ? <OpenPaymentRequest identityId={user.identityId} onCancelled={paymentRequestCancelled} />
+    ? (
+      <OpenPaymentRequest
+        identityId={user.identityId}
+        shown={shownPayment}
+        onCancelled={paymentRequestCancelled}
+        onShownPaid={() => { if (shownPayment) shownRequestPaid(shownPayment) }}
+      />
+    )
     : error
       ? <p className="text-red-500 text-sm">{error}</p>
-      : requestCancelled && <p className="text-green-600 dark:text-green-500 text-sm">Your earlier request was cancelled. You can pay now.</p>
+      : notice && <p className="text-green-600 dark:text-green-500 text-sm">{notice}</p>
 
   return (
     <Modal open={isOpen} onOpenChange={handleClose} className="w-[420px] max-w-[90vw]">
@@ -599,7 +617,11 @@ export function BuyYappModal() {
                           <p className="text-sm text-gray-600 dark:text-gray-400">{error}</p>
                           <p className="text-xs text-gray-500">Check your YAPP balance before buying again.</p>
                         </div>
-                        <Button onClick={close} className="w-full">Close</Button>
+                        <div className="flex gap-3">
+                          <Button onClick={close} variant="outline" className="flex-1">Close</Button>
+                          {/* A wallet request is looked up by its nonce; a local purchase leaves the balance as the check. */}
+                          {shownRequestRef.current && <Button onClick={startWalletSign} className="flex-1">Check again</Button>}
+                        </div>
                       </div>
                     )}
 
