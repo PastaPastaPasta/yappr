@@ -34,8 +34,6 @@ on:
     workflows: ["CI"]
     types: [completed]
     branches: [master]
-  push:
-    branches: [staging]
   workflow_dispatch:
     inputs:
       production_ref:
