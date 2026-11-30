@@ -29,13 +29,12 @@ export function isAppConnectBuild(): boolean {
 }
 
 /**
- * Which URIs can carry the request (DIP dashpay/dips#181): `dashpay://connect`
- * or the transitional `dash-key:`. Current testnet and devnet wallets accept
- * only `dash-key:`, so that is the default there. On those networks
- * `NEXT_PUBLIC_APP_CONNECT_CARRIER` picks the DIP's URI (`dashpay`) or offers
- * both (`both`), so a staging build can be tried with old and new wallets;
- * the first carrier returned is the one shown first. Mainnet is always
- * `dashpay` alone, whatever the variable says.
+ * Which URIs can carry the request (DIP dashpay/dips#181): `dashpay://connect`,
+ * the default, or the transitional `dash-key:`. On testnet and devnet
+ * `NEXT_PUBLIC_APP_CONNECT_CARRIER` can ask for `dash-key:` alone (`dash-key`)
+ * or offer both (`both`, `dashpay://connect` first), so wallets that still
+ * take only `dash-key:` keep working; the first carrier returned is the one
+ * shown first. Mainnet is always `dashpay` alone, whatever the variable says.
  */
 export function parseAppConnectCarriers(
   value: string | undefined,
@@ -43,12 +42,12 @@ export function parseAppConnectCarriers(
 ): AppConnectCarriers {
   if (network === 'mainnet') return ['dashpay']
   switch (value?.trim()) {
-    case 'dashpay':
-      return ['dashpay']
-    case 'both':
-      return ['dash-key', 'dashpay']
-    default:
+    case 'dash-key':
       return ['dash-key']
+    case 'both':
+      return ['dashpay', 'dash-key']
+    default:
+      return ['dashpay']
   }
 }
 

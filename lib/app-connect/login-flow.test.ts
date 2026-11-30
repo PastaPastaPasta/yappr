@@ -115,7 +115,7 @@ describe('AppConnectLogin', () => {
     await h.login.start()
     expect(last(h)).toMatchObject({ phase: 'waiting' })
     const waiting = last(h) as { uri: string }
-    expect(waiting.uri).toMatch(/^dash-key:\w+\?n=d&v=2&cb=https%3A%2F%2Fyap\.pr%2Fdevnet%2Fconnect%2F%3Fr%3D[0-9a-f]{40}$/)
+    expect(waiting.uri).toMatch(/^dashpay:\/\/connect\?v=2&n=d&r=[\w-]+&cb=https%3A%2F%2Fyap\.pr%2Fdevnet%2Fconnect%2F%3Fr%3D[0-9a-f]{40}$/)
     expect(h.records.value?.createdAt).toBe(T0)
 
     h.setCandidates([candidate(ALICE)])
@@ -124,27 +124,27 @@ describe('AppConnectLogin', () => {
     expect(last(h)).toMatchObject({ phase: 'confirm', candidates: [{ identityId: ALICE }] })
   })
 
-  it('shows a dashpay://connect QR code when the carrier is dashpay, and on mainnet by default', async () => {
-    const devnet = harness({ carriers: ['dashpay'] })
+  it('shows a dash-key: QR code when the carrier is dash-key, and dashpay://connect on mainnet by default', async () => {
+    const devnet = harness({ carriers: ['dash-key'] })
     await devnet.login.start()
-    expect((last(devnet) as { uri: string }).uri).toMatch(/^dashpay:\/\/connect\?v=2&n=d&r=[\w-]+&cb=https%3A%2F%2Fyap\.pr%2Fdevnet%2Fconnect%2F%3Fr%3D[0-9a-f]{40}$/)
+    expect((last(devnet) as { uri: string }).uri).toMatch(/^dash-key:\w+\?n=d&v=2&cb=https%3A%2F%2Fyap\.pr%2Fdevnet%2Fconnect%2F%3Fr%3D[0-9a-f]{40}$/)
 
     const mainnet = harness({ network: 'mainnet' })
     await mainnet.login.start()
     expect((last(mainnet) as { uri: string }).uri).toMatch(/^dashpay:\/\/connect\?v=2&n=m&r=/)
   })
 
-  it('renders one request in both carriers: dash-key: first, the same body, and one request to poll', async () => {
-    const h = harness({ carriers: ['dash-key', 'dashpay'] })
+  it('renders one request in both carriers: dashpay://connect first, the same body, and one request to poll', async () => {
+    const h = harness({ carriers: ['dashpay', 'dash-key'] })
     await h.login.start()
     const waiting = last(h) as Extract<AppConnectLoginState, { phase: 'waiting' }>
-    expect(waiting.uris.map((entry) => entry.carrier)).toEqual(['dash-key', 'dashpay'])
+    expect(waiting.uris.map((entry) => entry.carrier)).toEqual(['dashpay', 'dash-key'])
     expect(waiting.uri).toBe(waiting.uris[0].uri)
-    expect(waiting.uris[0].uri).toMatch(/^dash-key:/)
-    expect(waiting.uris[1].uri).toMatch(/^dashpay:\/\/connect\?v=2&n=d&r=/)
+    expect(waiting.uris[0].uri).toMatch(/^dashpay:\/\/connect\?v=2&n=d&r=/)
+    expect(waiting.uris[1].uri).toMatch(/^dash-key:/)
 
-    // Same bytes (base58 in one, base64url in the other), same return link.
-    const [dashKey, dashpay] = waiting.uris.map((entry) => parseAppConnectUri(entry.uri))
+    // Same bytes (base64url in one, base58 in the other), same return link.
+    const [dashpay, dashKey] = waiting.uris.map((entry) => parseAppConnectUri(entry.uri))
     expect(bytesToHex(dashpay.requestBytes)).toBe(bytesToHex(dashKey.requestBytes))
     expect(dashpay.callbackUrl).toBe(dashKey.callbackUrl)
     expect(bytesToHex(appConnectRequestHash(dashpay.request))).toBe(h.login.requestHashHex())

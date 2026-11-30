@@ -48,9 +48,9 @@ scheme belongs to the wallet.
 
 The request is App Connect request v2
 ([profile](../APP_CONNECT_PROFILE.md#request)). It travels as
-`dashpay://connect`, the protocol carrier and the only one on mainnet, or on
-testnet and devnet as the transitional `dash-key:` link (see the note under the
-flow). No wallet handles `dashpay://connect` yet.
+`dashpay://connect`, the protocol carrier, on every network: the app never
+emits the transitional `dash-key:` link that testnet and devnet web builds still
+offer (see the note under the flow).
 
 ```
 Yappr                                         DashPay
@@ -74,12 +74,11 @@ Yappr                                         DashPay
    away the ephemeral key.
 ```
 
-Step 2's link is the carrier the build offers: `dashpay://connect?v=2&n=…&r=…`
-on mainnet, either it or `dash-key:<body>?n=…&v=2` elsewhere
-(`NEXT_PUBLIC_APP_CONNECT_CARRIER`). Where a build offers both, the app opens
-the one a wallet on the device handles, and `dash-key:` when no wallet or both
-answer (`pickWalletUri`, `mobile/app/src/features/auth/wallet-uri.ts`). Either
-way it is the same request body, and the app polls for the same response.
+Step 2's link is `dashpay://connect?v=2&n=…&r=…` on every network: the app
+never emits the transitional `dash-key:` carrier, whatever the web build's
+`NEXT_PUBLIC_APP_CONNECT_CARRIER` says (`APP_CONNECT_CARRIERS`,
+`mobile/engine/src/session/app-connect-carriers.ts`). A wallet counts as
+installed only if it answers for `dashpay://connect`.
 
 There is no second hand-off: the wallet registers the keys before it
 responds. A build picks its sign-in by `NEXT_PUBLIC_LOGIN_PROTOCOL`: the engine
@@ -171,7 +170,7 @@ exchange contract (D9, D10).
 
 | State | UI | Exit |
 | --- | --- | --- |
-| No wallet installed (the `canOpenURL("dash-key:")` / `queryIntentActivities` check fails) | "Yappr uses DashPay for your identity", with an App Store / Play button and a "Get help" link | The user comes back after installing |
+| No wallet installed (the `canOpenURL("dashpay://connect")` / `queryIntentActivities` check fails) | "Yappr uses DashPay for your identity", with an App Store / Play button and a "Get help" link | The user comes back after installing |
 | Wallet has no identity | Detected by timeout, because the `ac` statuses have no "no identity" code | Deep link into DashPay's "Create username"; this costs DASH, and the screen explains it |
 | Waiting for approval | Wallet icon, "Waiting for DashPay…", a Cancel button, and "Open DashPay again" | A response arrives, or the user cancels, or 10 minutes pass |
 | Provisioning keys (legacy builds only) | "Finishing setup in DashPay (one more step)" | The keys are live on the identity |

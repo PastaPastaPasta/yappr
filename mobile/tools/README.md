@@ -297,9 +297,9 @@ protocol-14 network. Answer a request from the app (or one built with
 
 ```bash
 export YAPPR_SAKURA_IDENTITIES=<path to the sakura identities file>
-node mobile/tools/test-wallet-responder.mjs --uri 'dash-key:…?n=d&v=2&cb=…' --persona 90
-node mobile/tools/test-wallet-responder.mjs --uri 'dash-key:…?n=d&v=2' --persona 90 --fault expires-in=120
-node mobile/tools/test-wallet-responder.mjs --uri 'dash-key:…?n=d&v=2' --persona 90 --fault second-identity --other-persona 91
+node mobile/tools/test-wallet-responder.mjs --uri 'dashpay://connect?v=2&n=d&r=…&cb=…' --persona 90
+node mobile/tools/test-wallet-responder.mjs --uri 'dashpay://connect?v=2&n=d&r=…' --persona 90 --fault expires-in=120
+node mobile/tools/test-wallet-responder.mjs --uri 'dashpay://connect?v=2&n=d&r=…' --persona 90 --fault second-identity --other-persona 91
 node mobile/tools/test-wallet-responder.mjs --revoke --persona 90 --app-id <anchor id>
 
 # Playwright / Maestro

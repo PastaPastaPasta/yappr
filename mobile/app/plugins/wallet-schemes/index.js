@@ -7,8 +7,8 @@
 const { withAndroidManifest, withInfoPlist } = require('expo/config-plugins');
 
 /**
- * Wallet sign-in (`dashpay://connect`, and the transitional `dash-key:`) and
- * key registration (`dash-st:`).
+ * Wallet sign-in (`dashpay://connect`; `dash-key:` only for the legacy key
+ * exchange) and key registration (`dash-st:`).
  */
 const WALLET_SCHEMES = ['dashpay', 'dash-key', 'dash-st'];
 

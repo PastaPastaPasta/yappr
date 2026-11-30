@@ -24,13 +24,13 @@ export async function buildUnsignedDirectPurchaseTransition(
   buyerId: string,
   amount: bigint,
   totalAgreedPrice: bigint
-): Promise<WalletTransitionRequest & { payment: PurchasePayment }> {
-  const request = await buildUnsignedTokenBatch('TokenPurchaseBuilder', buyerId, (base) =>
+): Promise<WalletTransitionRequest<PurchasePayment>> {
+  return buildUnsignedTokenBatch('TokenPurchaseBuilder', buyerId, (base) =>
     new TokenDirectPurchaseTransition({
       base,
       tokenCount: amount,
       totalAgreedPrice,
-    })
+    }),
+    (nonce): PurchasePayment => ({ kind: 'directPurchase', nonce, amount, cost: totalAgreedPrice })
   );
-  return { ...request, payment: { kind: 'directPurchase', nonce: request.nonce, amount, cost: totalAgreedPrice } };
 }

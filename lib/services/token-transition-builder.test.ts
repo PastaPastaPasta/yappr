@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const sdk = vi.hoisted(() => ({ identities: { contractNonce: vi.fn() } }))
 vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => sdk }))
+// Earlier wallet requests are read before each payment (`wallet-receipts.test.ts`, #950); not here.
+vi.mock('./wallet-receipts', () => ({ settleReceipts: async () => [] }))
 vi.mock('./token-service', () => ({ tokenService: { getTokenId: async () => 'token' } }))
 vi.mock('@dashevo/wasm-sdk', () => ({
   Identifier: class { constructor(readonly id: string) {} },
@@ -21,23 +23,29 @@ vi.mock('@dashevo/wasm-sdk', () => ({
 }))
 
 const storage = new Map<string, string>()
+// Writes to keys starting with this fail, as a full or blocked store would.
+const failing = { prefix: null as string | null }
 vi.stubGlobal('localStorage', {
   getItem: (key: string) => storage.get(key) ?? null,
-  setItem: (key: string, value: string) => { storage.set(key, value) },
+  setItem: (key: string, value: string) => {
+    if (failing.prefix !== null && key.startsWith(failing.prefix)) throw new DOMException('quota', 'QuotaExceededError')
+    storage.set(key, value)
+  },
   removeItem: (key: string) => { storage.delete(key) },
 })
 
 import { TokenTransferTransition } from '@dashevo/wasm-sdk'
 import { YAPPR_CONTRACT_ID } from '../constants'
-import { PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR } from '@/lib/error-utils'
+import { NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR } from '@/lib/error-utils'
 import { withIdentityWriteLock } from '@/lib/identity-write-lock'
-import { WALLET_TOKEN_SCOPE, allocateNonce, awaitNonce, loadReservation, releaseNonce, reserveNonce, withSdkSignedWrite, stillPending } from './identity-nonce'
+import { WALLET_TOKEN_SCOPE, allocateNonce, loadReceipts, awaitNonce, loadReservation, releaseNonce, reserveNonce, withSdkSignedWrite, stillPending } from './identity-nonce'
 import { buildUnsignedTokenBatch } from './token-transition-builder'
 
 const OWNER = 'owner'
 
 beforeEach(() => {
   storage.clear()
+  failing.prefix = null
   sdk.identities.contractNonce.mockResolvedValue(BigInt(100))
 })
 
@@ -49,7 +57,7 @@ async function settle<T>(promise: Promise<T>) {
   return outcome
 }
 
-const build = () => buildUnsignedTokenBatch('test', OWNER, base => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }))
+const build = () => buildUnsignedTokenBatch('test', OWNER, base => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }), (nonce) => ({ kind: 'transfer' as const, nonce, to: 'recipient', amount: BigInt(1) }))
 
 describe('displayed wallet QR reservations (#777)', () => {
   it.each(['this tab', 'reload', 'second tab'])('allows another write with a separate nonce after abandonment in %s', async (context) => {
@@ -121,7 +129,7 @@ describe('a second wallet payment QR (#929)', () => {
     if (tab === 'another tab') {
       vi.resetModules()
       const fresh = await import('./token-transition-builder')
-      buildAgain = () => fresh.buildUnsignedTokenBatch('test', OWNER, base => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }))
+      buildAgain = () => fresh.buildUnsignedTokenBatch('test', OWNER, base => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }), (nonce) => ({ kind: 'transfer' as const, nonce, to: 'recipient', amount: BigInt(1) }))
     }
     expect(await settle(buildAgain())).toEqual({ error: new Error(PAYMENT_PENDING_ERROR) })
     expect(loadReservation(OWNER, YAPPR_CONTRACT_ID)?.pending.map(p => p.nonce)).toEqual([BigInt(101)])
@@ -151,12 +159,12 @@ describe('the last nonce Drive accepts', () => {
 
 describe('buildUnsignedTokenBatch', () => {
   it('reserves nothing when the build throws', async () => {
-    await expect(buildUnsignedTokenBatch('test', OWNER, () => { throw new Error('bad amount') })).rejects.toThrow('bad amount')
+    await expect(buildUnsignedTokenBatch('test', OWNER, () => { throw new Error('bad amount') }, (nonce) => ({ kind: 'transfer' as const, nonce, to: 'recipient', amount: BigInt(1) }))).rejects.toThrow('bad amount')
     expect(loadReservation(OWNER, YAPPR_CONTRACT_ID)).toBeNull()
   })
 
   it('reserves the nonce of a built request until it is discarded', async () => {
-    const request = await buildUnsignedTokenBatch('test', OWNER, (base) => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }))
+    const request = await buildUnsignedTokenBatch('test', OWNER, (base) => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }), (nonce) => ({ kind: 'transfer' as const, nonce, to: 'recipient', amount: BigInt(1) }))
     expect(request.bytes).toEqual(new Uint8Array([7]))
     expect(loadReservation(OWNER, YAPPR_CONTRACT_ID)?.pending.map((p) => p.nonce)).toEqual([BigInt(101)])
 
@@ -165,7 +173,7 @@ describe('buildUnsignedTokenBatch', () => {
   })
 
   it('discards under the write lock, so it cannot overwrite a reservation another write is making', async () => {
-    const request = await buildUnsignedTokenBatch('test', OWNER, (base) => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }))
+    const request = await buildUnsignedTokenBatch('test', OWNER, (base) => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }), (nonce) => ({ kind: 'transfer' as const, nonce, to: 'recipient', amount: BigInt(1) }))
     let finishWrite = () => {}
     const held = withIdentityWriteLock(OWNER, YAPPR_CONTRACT_ID, () => new Promise<void>((resolve) => { finishWrite = resolve }))
 
@@ -177,6 +185,27 @@ describe('buildUnsignedTokenBatch', () => {
     finishWrite()
     await held
     await discarded
+    expect(loadReservation(OWNER, YAPPR_CONTRACT_ID)?.pending).toEqual([])
+  })
+})
+
+describe('wallet request receipts (#950)', () => {
+  it('keeps a receipt naming what the request pays, from before its QR exists', async () => {
+    const request = await build()
+    expect(request.payment).toEqual({ kind: 'transfer', nonce: BigInt(101), to: 'recipient', amount: BigInt(1) })
+    expect(loadReceipts(OWNER, YAPPR_CONTRACT_ID)).toEqual([{ nonce: BigInt(101), payment: request.payment }])
+  })
+
+  it('shows no QR, and holds nothing, when the receipt cannot be stored', async () => {
+    failing.prefix = 'yappr:wallet-receipts:'
+    await expect(build()).rejects.toThrow(NONCE_STORE_ERROR)
+    expect(loadReservation(OWNER, YAPPR_CONTRACT_ID)?.pending).toEqual([])
+  })
+
+  it('drops the receipt with the reservation when a request is discarded before it was shown', async () => {
+    const request = await build()
+    await request.discard()
+    expect(loadReceipts(OWNER, YAPPR_CONTRACT_ID)).toEqual([])
     expect(loadReservation(OWNER, YAPPR_CONTRACT_ID)?.pending).toEqual([])
   })
 })

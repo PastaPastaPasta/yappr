@@ -19,20 +19,20 @@ describe('parseLoginProtocol', () => {
 })
 
 describe('parseAppConnectCarriers', () => {
-  it('keeps dash-key: on testnet and devnet unless dashpay or both is asked for', () => {
+  it('uses dashpay://connect on testnet and devnet unless dash-key or both is asked for', () => {
     for (const network of ['testnet', 'devnet'] as const) {
-      expect(parseAppConnectCarriers(undefined, network)).toEqual(['dash-key'])
-      expect(parseAppConnectCarriers('', network)).toEqual(['dash-key'])
-      expect(parseAppConnectCarriers('dash-key', network)).toEqual(['dash-key'])
-      expect(parseAppConnectCarriers('bogus', network)).toEqual(['dash-key'])
+      expect(parseAppConnectCarriers(undefined, network)).toEqual(['dashpay'])
+      expect(parseAppConnectCarriers('', network)).toEqual(['dashpay'])
+      expect(parseAppConnectCarriers('bogus', network)).toEqual(['dashpay'])
       expect(parseAppConnectCarriers(' dashpay ', network)).toEqual(['dashpay'])
+      expect(parseAppConnectCarriers(' dash-key ', network)).toEqual(['dash-key'])
     }
   })
 
-  it('offers both on testnet and devnet, dash-key: first (what current wallets accept)', () => {
+  it('offers both on testnet and devnet, dashpay://connect first', () => {
     for (const network of ['testnet', 'devnet'] as const) {
-      expect(parseAppConnectCarriers('both', network)).toEqual(['dash-key', 'dashpay'])
-      expect(parseAppConnectCarriers(' both ', network)).toEqual(['dash-key', 'dashpay'])
+      expect(parseAppConnectCarriers('both', network)).toEqual(['dashpay', 'dash-key'])
+      expect(parseAppConnectCarriers(' both ', network)).toEqual(['dashpay', 'dash-key'])
     }
   })
 

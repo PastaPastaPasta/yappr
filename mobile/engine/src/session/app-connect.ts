@@ -15,6 +15,7 @@ import { appConnectCallbackUrl } from '@/lib/app-connect/yappr-request'
 import { logger } from '@/lib/logger'
 import { dpnsService } from '@/lib/services/dpns-service'
 import { RpcError } from '../protocol/envelope'
+import { APP_CONNECT_CARRIERS } from './app-connect-carriers'
 
 /**
  * Wallet sign-in through App Connect (docs/APP_CONNECT_PROFILE.md), the
@@ -46,8 +47,8 @@ export type AppConnectPhaseDTO =
   | { phase: 'unavailable'; reason: AppConnectUnavailableReason }
   /**
    * `requestHash`: what the wallet's return link names (`r=`), hex. `uri` is the
-   * build's default carrier; `uris` has the same request in every carrier the
-   * build offers (both `dash-key:` and `dashpay://connect` on staging), default first.
+   * request's `dashpay://connect` link; `uris` lists it under its carrier
+   * ({@link APP_CONNECT_CARRIERS}).
    */
   | { phase: 'waiting'; uri: string; uris?: AppConnectCarrierUris; requestHash: string }
   /** Verified answers; polling goes on, so another account that answers is added. */
@@ -273,6 +274,7 @@ export function createAppConnectFlow(options: { emit(state: AppConnectFlowDTO): 
       const instance = new AppConnectLogin({
         pins,
         network: appConnectSessions.network(),
+        carriers: APP_CONNECT_CARRIERS,
         port: appConnectPlatformPort,
         // Proved again before every sign-in, so a group widened since boot blocks it.
         trust: () => appConnectSessions.trust({ fresh: true }),

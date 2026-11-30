@@ -480,8 +480,9 @@ export function base64urlDecode(text: string): Uint8Array {
 }
 
 /**
- * Which URI wraps the request: `dashpay://connect` (DIP: App Connect, required
- * on mainnet) or the transitional `dash-key:` (testnet and devnet only).
+ * Which URI wraps the request: `dashpay://connect` (DIP: App Connect, the
+ * default, required on mainnet) or the transitional `dash-key:` (testnet and
+ * devnet only, on request).
  */
 export type AppConnectCarrier = 'dashpay' | 'dash-key'
 
@@ -493,7 +494,7 @@ export function buildAppConnectUri(
   request: AppConnectRequest,
   network: YapprKeyExchangeNetworkName,
   callbackUrl?: string,
-  carrier: AppConnectCarrier = network === 'mainnet' ? 'dashpay' : 'dash-key',
+  carrier: AppConnectCarrier = 'dashpay',
 ): string {
   if (carrier === 'dash-key' && network === 'mainnet') invalid('the dash-key: carrier is not allowed on mainnet')
   const bodyBytes = encodeAppConnectRequest(request)
