@@ -425,10 +425,15 @@ export async function cancelWalletRequests(ownerId: string, contractId: string):
       if ((outcome === 'executed' || outcome === 'unknown') && entry.nonce !== null) spent.push(entry.nonce);
     }
     // Kept until read, like any wallet request spent unseen: the notice forgets each one as it shows its outcome.
-    const after = loadReservation(ownerId, contractId);
-    if (after && spent.length > 0) {
-      const kept = after.spentWallet ?? [];
-      saveReservation(ownerId, contractId, { ...after, spentWallet: [...kept, ...spent.filter((nonce) => !kept.includes(nonce))] });
+    // Best effort: the notice holds them in tab memory too, so a refused write must not lose the result.
+    try {
+      const after = loadReservation(ownerId, contractId);
+      if (after && spent.length > 0) {
+        const kept = after.spentWallet ?? [];
+        saveReservation(ownerId, contractId, { ...after, spentWallet: [...kept, ...spent.filter((nonce) => !kept.includes(nonce))] });
+      }
+    } catch {
+      // Already logged.
     }
     return { outcome: (['open', 'executed', 'unknown'] as const).find((outcome) => outcomes.includes(outcome)) ?? 'cancelled', spent };
   });
