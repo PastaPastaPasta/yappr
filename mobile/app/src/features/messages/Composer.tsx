@@ -36,7 +36,8 @@ export interface ComposerProps {
  * input: the old one's late keystroke events would bring the sent text back
  * with them (QA rc9 c2: a second Send sent the first message again). The old
  * input stays, hidden by its slot (`InputSlot`), until the new one has the
- * focus, so the keyboard stays up (QA rc11 c3, rc12 c1).
+ * focus, so the keyboard stays up (QA rc11 c3, rc12 c1); what is typed on it
+ * meanwhile comes over to the new one without the sent text (#711).
  */
 export function Composer({ value, onChangeText, onSend, disabled = false, restoreToken }: ComposerProps) {
   const c = useColors();

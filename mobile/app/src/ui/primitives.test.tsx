@@ -394,7 +394,7 @@ describe('TextField', () => {
       expect(input().props.autoFocus).toBe(true);
     });
 
-    it('ignores a late event of the input a reset replaced, and keeps what is typed after', () => {
+    it('carries only what a late event of the input a reset replaced typed past its text (#711)', () => {
       const field = createRef<TextResetHandle>();
       function Cleared() {
         const [name, setName] = useState('');
@@ -417,11 +417,17 @@ describe('TextField', () => {
       fireEvent.changeText(input(), 'luc');
       const late = input().props.onChangeText as (text: string) => void;
       fireEvent.press(screen.getByRole('button', { name: 'Clear' }));
-      act(() => late('lucx'));
+      act(() => late('luc'));
       expect(screen.getByTestId('held')).toHaveTextContent('');
       expect(input()).toHaveDisplayValue('');
-      fireEvent.changeText(input(), 'lucia');
-      expect(screen.getByTestId('held')).toHaveTextContent('lucia');
+      act(() => late('lucx'));
+      expect(screen.getByTestId('held')).toHaveTextContent('x');
+      expect(input()).toHaveDisplayValue('x');
+      fireEvent.changeText(input(), 'xavier');
+      expect(screen.getByTestId('held')).toHaveTextContent('xavier');
+      // The new input has spoken: the replaced one is not heard from again.
+      act(() => late('lucxy'));
+      expect(screen.getByTestId('held')).toHaveTextContent('xavier');
     });
 
     it('does not hand the focus back to a locked field it resets (a sign-in going through)', () => {

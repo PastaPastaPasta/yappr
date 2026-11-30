@@ -29,12 +29,21 @@ import type { TextInputProps } from 'react-native';
  * was typed after it. Nothing in the event tells it from text typed or
  * pasted after the clear: a JS-set text sends no event and does not move the
  * count, on Android or iOS. A fresh field cannot get the old one's
- * keystrokes, and events from the old one are ignored: a keystroke typed in
- * the instant after Send can be lost, but the sent text is never sent again,
- * and nothing typed or pasted afterwards is cut. The swap is double-buffered
- * (`retiring`): while the old input has the focus, it stays mounted, hidden,
- * until the new one has taken the focus from it, so the keyboard moves from
- * one to the other instead of starting to close (QA rc11 c3).
+ * keystrokes, so the sent text is never sent again, and nothing typed or
+ * pasted afterwards is cut. The swap is double-buffered (`retiring`): while
+ * the old input has the focus, it stays mounted, hidden, until the new one has
+ * taken the focus from it, so the keyboard moves from one to the other instead
+ * of starting to close (QA rc11 c3).
+ *
+ * What is typed in that instant still lands on the old input, which never
+ * had its text cleared, so its late events are not ambiguous: each one is
+ * the text it last reported, edited. Only what it grew by at the end (a
+ * keystroke, a paste) is carried into the box, by another swap that keeps
+ * the same handoff (#711). An echo of the sent text adds nothing, and an
+ * edit of it (a backspace, an autocorrect of its last word) carries nothing.
+ * Native focus moves on in mount order, so every late event arrives before
+ * the live input reports its own focus or keystroke; from then on the inputs
+ * it replaced are not heard from.
  *
  * (Clearing in place on iOS instead is not safe either: iOS drops a JS text
  * update whose event count is not the field's own, as Android does.)
@@ -98,6 +107,8 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
    * exactly that text right after typing it is taken for a late render.
    */
   let behind: { text: string; at: number }[] = [];
+  /** Each input replaced since the live one was heard from (by its mount), with the text it last reported. */
+  const replaced = new Map<number, string>();
   const listeners = new Set<() => void>();
   let retireTimer: ReturnType<typeof setTimeout> | null = null;
   const cancelRetirement = () => {
@@ -121,7 +132,8 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
   /**
    * A fresh input holds `next`, so the old one's late events (a keystroke
    * reported after the change, or after a native clear its event count made
-   * Android or iOS drop) change nothing. While the old one has the focus it
+   * Android or iOS drop) never bring its text back: they carry on only what
+   * it grew by (`typed`). While the old one has the focus it
    * stays, hidden, until the fresh one has taken it (`retiring`). A swap made
    * before that happened (a failed message put back right after Send)
    * carries the handoff on: the input holding the keyboard stays the one
@@ -129,6 +141,7 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
    */
   const swap = (next: string) => {
     cancelRetirement();
+    if (text !== undefined) replaced.set(mount.generation, text);
     text = next;
     behind = [];
     const handoff = mount.retiring !== null && !mount.focused ? mount.retiring : null;
@@ -158,15 +171,27 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
     attach: (next: ClearableInput | null | undefined) => {
       input = next ?? null;
     },
-    /** The field of mount `generation` reported `next`; false when that input has since been replaced. */
-    typed: (next: string, generation: number): boolean => {
-      if (generation !== mount.generation) return false;
-      if (next === text) return true;
+    /**
+     * The field of mount `generation` reported `next`: the box's text for the
+     * caller, or null when it changes nothing. A replaced input's report
+     * carries only what it grew by into the box.
+     */
+    typed: (next: string, generation: number): string | null => {
+      if (generation !== mount.generation) {
+        const before = replaced.get(generation);
+        if (before === undefined) return null;
+        replaced.set(generation, next);
+        if (!next.startsWith(before) || next.length === before.length) return null;
+        swap((text ?? '') + next.slice(before.length));
+        return text ?? null;
+      }
+      replaced.clear();
+      if (next === text) return next;
       const now = performance.now();
       dropExpired(now);
       if (text !== undefined) behind.push({ text, at: now });
       text = next;
-      return true;
+      return next;
     },
     /**
      * Sets the field's text now, for an action of the user's (Send, Clear, a
@@ -178,6 +203,7 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
     focus: (focused: boolean, generation: number): boolean => {
       if (generation !== mount.generation) return false;
       focusExpected = false;
+      if (focused) replaced.clear();
       // The new input has the focus: the one it replaced can go now, without the keyboard closing.
       if (focused && mount.retiring) {
         cancelRetirement();
@@ -270,12 +296,13 @@ export function useNativeText({ value, onChangeText, onFocus, onBlur, autoFocus,
     field.shown(value, !locked, resetToken);
   }, [field, value, locked, resetToken]);
 
-  // Each input's handlers name its own mount: a replaced input's late events change nothing.
+  // Each input's handlers name its own mount: a replaced input's late events only carry on what it grew by.
   const propsFor = (generation: number, initial: string | undefined, focus: boolean | undefined): InputProps => ({
     defaultValue: initial,
     autoFocus: focus,
     onChangeText: (text) => {
-      if (field.typed(text, generation)) onChangeText?.(text);
+      const next = field.typed(text, generation);
+      if (next !== null) onChangeText?.(next);
     },
     // A replaced input's focus and blur (the focus moving to the fresh one) are not the caller's news.
     onFocus: (event) => {
