@@ -263,6 +263,21 @@ export const PENDING_WRITE_ERROR = 'We couldn’t confirm an earlier change. Thi
 export const PAYMENT_PENDING_ERROR = 'A payment request you started earlier is still open. If you approved it in your wallet, give it a moment. Otherwise, cancel it to continue.'
 
 /**
+ * A payment held back once: a wallet payment request shown earlier, whose QR
+ * was closed, went through after all (#950). The next attempt goes ahead.
+ */
+export const EARLIER_PAYMENT_PAID_ERROR = 'Your earlier payment request went through. Check your balance before paying again.'
+
+/**
+ * A payment held back: whether a wallet payment request shown earlier went
+ * through can't be read right now (#950).
+ */
+export const EARLIER_PAYMENT_UNCHECKED_ERROR = 'We couldn’t check yet whether your earlier payment request went through. Try again in a moment.'
+
+/** Why a payment was held back without anything being sent, each shown to the user as it stands. */
+export const HELD_PAYMENT_ERRORS: readonly string[] = [PAYMENT_PENDING_ERROR, EARLIER_PAYMENT_PAID_ERROR, EARLIER_PAYMENT_UNCHECKED_ERROR]
+
+/**
  * Why a write was not sent at all: this browser's storage would not record
  * its nonce as pending, so the next write (in this tab or another) could not
  * see it and might sign the same one (QA D-01, `lib/services/identity-nonce.ts`).

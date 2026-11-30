@@ -2,7 +2,7 @@
 
 import { filterPaymentUris } from '@/lib/utils/payment-uri'
 import { logger } from '@/lib/logger';
-import { PAYMENT_PENDING_ERROR } from '@/lib/error-utils';
+import { HELD_PAYMENT_ERRORS, PAYMENT_PENDING_ERROR } from '@/lib/error-utils';
 import toast from 'react-hot-toast'
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -21,7 +21,7 @@ import { tokenService } from '@/lib/services/token-service'
 import { buildUnsignedYappTipTransition } from '@/lib/services/token-transfer-builder'
 import { identityService } from '@/lib/services/identity-service'
 import { MIN_YAPP_TIP, YAPPR_CONTRACT_ID, getConfiguredNetwork } from '@/lib/constants'
-import { holdWalletRequest } from '@/lib/services/identity-nonce'
+import { forgetWalletRequest, holdWalletRequest } from '@/lib/services/identity-nonce'
 import { walletPaymentOutcome, type TransferPayment } from '@/lib/services/wallet-payment-outcome'
 import { OpenPaymentRequest, REQUEST_EXPIRED_NOTICE } from '@/components/token/open-payment-request'
 import { TIP_MESSAGE_MAX_LENGTH, type TipTargetKind } from '@/lib/tip-note'
@@ -343,7 +343,16 @@ export function TipModal() {
 
   // Shared tail of both YAPP paths: refresh balances, drop the cached tip
   // pages so the new proof can show up, and land on the success screen.
+  // A shown request whose outcome this modal is about to show: a later payment no longer needs to read it.
+  const forgetShownRequest = useCallback(() => {
+    const shown = shownRequestRef.current
+    if (!shown) return
+    forgetWalletRequest(shown.ownerId, YAPPR_CONTRACT_ID, shown.payment.nonce)
+      .catch(err => logger.warn('Could not forget a settled wallet request:', err))
+  }, [])
+
   const finishYappTip = useCallback(() => {
+    forgetShownRequest()
     shownRequestRef.current = null
     if (user) tokenService.getBalance(user.identityId).then(setYappBalance).catch(() => {})
     // The transfer also burned a little DASH in fees, so the credit balance the
@@ -352,7 +361,7 @@ export function TipModal() {
     tipHistoryService.clearCache()
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('yapp-balance-changed'))
     setState('success')
-  }, [user, refreshBalance])
+  }, [user, refreshBalance, forgetShownRequest])
 
   // A QR this session showed can no longer execute and whether it paid can't be read yet: nothing else is
   // built or signed until "Check again" settles it.
@@ -367,13 +376,14 @@ export function TipModal() {
   // The QR this session showed can never pay, and didn't: the next tip builds a new one.
   const showExpired = useCallback(() => {
     walletSessionRef.current++
+    forgetShownRequest()
     shownRequestRef.current = null
     setWalletUri(null)
     setWalletExpired(false)
     setError(null)
     setNotice(REQUEST_EXPIRED_NOTICE)
     setState(canSignLocally ? 'confirming' : 'needKey')
-  }, [canSignLocally])
+  }, [canSignLocally, forgetShownRequest])
 
   const handleSendYappTip = async () => {
     if (!user || !recipientInfo) return
@@ -529,7 +539,7 @@ export function TipModal() {
     } catch (err) {
       if (walletSessionRef.current !== session) return
       logger.error('Failed to build wallet tip request:', err)
-      exitWalletSign(err instanceof Error && err.message === PAYMENT_PENDING_ERROR ? err.message : 'Could not prepare the wallet signing request — please try again')
+      exitWalletSign(err instanceof Error && HELD_PAYMENT_ERRORS.includes(err.message) ? err.message : 'Could not prepare the wallet signing request — please try again')
     }
   }
 

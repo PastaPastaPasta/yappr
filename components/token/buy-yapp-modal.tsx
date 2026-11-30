@@ -1,7 +1,7 @@
 'use client'
 
 import { logger } from '@/lib/logger'
-import { PAYMENT_PENDING_ERROR } from '@/lib/error-utils'
+import { HELD_PAYMENT_ERRORS, PAYMENT_PENDING_ERROR } from '@/lib/error-utils'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Modal, ModalTitle } from '@/components/ui/modal'
@@ -18,7 +18,7 @@ import { buildUnsignedDirectPurchaseTransition } from '@/lib/services/token-purc
 import { identityService } from '@/lib/services/identity-service'
 import { tipService, CREDITS_PER_DASH as CREDITS_PER_DASH_NUM } from '@/lib/services/tip-service'
 import { YAPP_TOKEN_COSTS, YAPPR_CONTRACT_ID, getConfiguredNetwork } from '@/lib/constants'
-import { holdWalletRequest } from '@/lib/services/identity-nonce'
+import { forgetWalletRequest, holdWalletRequest } from '@/lib/services/identity-nonce'
 import { walletPaymentOutcome, type PurchasePayment } from '@/lib/services/wallet-payment-outcome'
 import { OpenPaymentRequest, REQUEST_EXPIRED_NOTICE } from '@/components/token/open-payment-request'
 import { repostsAreQuotes } from '@/lib/contract-topology'
@@ -160,12 +160,21 @@ export function BuyYappModal() {
   // Shared tail of both purchase paths (local signing and remote wallet
   // signing): refresh the credit balance, tell other YAPP balance views (e.g.
   // the sidebar dropdown) to refresh, and show the success screen.
+  // A shown request whose outcome this modal is about to show: a later payment no longer needs to read it.
+  const forgetShownRequest = useCallback(() => {
+    const shown = shownRequestRef.current
+    if (!shown) return
+    forgetWalletRequest(shown.ownerId, YAPPR_CONTRACT_ID, shown.payment.nonce)
+      .catch(err => logger.warn('Could not forget a settled wallet request:', err))
+  }, [])
+
   const finishPurchase = useCallback(() => {
+    forgetShownRequest()
     shownRequestRef.current = null
     refreshBalance().catch(err => logger.error('Failed to refresh balance:', err))
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('yapp-balance-changed'))
     setState('success')
-  }, [refreshBalance])
+  }, [refreshBalance, forgetShownRequest])
 
   // A QR this session showed can no longer execute and whether it paid can't be read yet: nothing else is
   // built or signed until "Check again" settles it.
@@ -187,13 +196,14 @@ export function BuyYappModal() {
   // The QR this session showed can never pay, and didn't: the next purchase builds a new one.
   const showExpired = useCallback(() => {
     walletSessionRef.current++
+    forgetShownRequest()
     shownRequestRef.current = null
     setWalletUri(null)
     setWalletExpired(false)
     setError(null)
     setNotice(REQUEST_EXPIRED_NOTICE)
     setState(preferWallet ? 'confirming' : 'needKey')
-  }, [preferWallet])
+  }, [preferWallet, forgetShownRequest])
 
   const handleBuy = async () => {
     if (!user || costCredits === null) return
@@ -286,7 +296,7 @@ export function BuyYappModal() {
     } catch (err) {
       if (walletSessionRef.current !== session) return
       logger.error('Failed to build wallet signing request:', err)
-      exitWalletSign(err instanceof Error && err.message === PAYMENT_PENDING_ERROR ? err.message : 'Could not prepare the wallet signing request — please try again')
+      exitWalletSign(err instanceof Error && HELD_PAYMENT_ERRORS.includes(err.message) ? err.message : 'Could not prepare the wallet signing request — please try again')
     }
   }
 

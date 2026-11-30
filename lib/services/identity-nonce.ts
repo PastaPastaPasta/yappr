@@ -41,7 +41,7 @@
  */
 import { Identifier } from '@dashevo/wasm-sdk';
 import { logger } from '@/lib/logger';
-import { NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR, isConsensusRefusal, isIdentityNonceConflictError, isNonceSpentRefusal, sentWriteOutcomeUnknown } from '@/lib/error-utils';
+import { EARLIER_PAYMENT_PAID_ERROR, EARLIER_PAYMENT_UNCHECKED_ERROR, NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR, isConsensusRefusal, isIdentityNonceConflictError, isNonceSpentRefusal, sentWriteOutcomeUnknown } from '@/lib/error-utils';
 import { allocateIdentityContractNonce, identityContractNonceConsumed, nextIdentityContractNonce } from '@/lib/document-id';
 import { lastAcceptedNonce, nonceAdmissible } from '@/lib/nonce-rules.mjs';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
@@ -89,6 +89,14 @@ export interface NonceReservation {
   /** The highest nonce this browser knows spent: one it saw at the tip, or one it saw its own transition take. */
   floor: bigint;
   pending: PendingTransition[];
+  /**
+   * Nonces of wallet requests that Platform showed spent while no one was
+   * looking (#950): a later write dropped them from `pending`, and whether
+   * each paid is still unread. A payment reads each one first
+   * ({@link awaitPaymentNonce}); a modal that shows one's outcome itself
+   * forgets it ({@link forgetWalletRequest}).
+   */
+  spentWallet?: bigint[];
 }
 
 /**
@@ -183,7 +191,11 @@ export function loadReservation(ownerId: string, contractId: string): NonceReser
       mark: string;
       floor?: unknown;
       pending: { id: string; nonce: string | null; signedAfter?: unknown; signedAtMost?: unknown; expiresAt: number | null; sentAt?: unknown; scope?: unknown }[];
+      spentWallet?: unknown;
     };
+    const spentWallet = Array.isArray(parsed.spentWallet)
+      ? parsed.spentWallet.map(sequence).filter((nonce): nonce is bigint => nonce !== undefined)
+      : [];
     return {
       mark: BigInt(parsed.mark),
       floor: max(sequence(parsed.floor) ?? BigInt(0), raisedFloors.get(reservationKey(ownerId, contractId)) ?? BigInt(0)),
@@ -202,6 +214,7 @@ export function loadReservation(ownerId: string, contractId: string): NonceReser
             ...(typeof p.scope === 'string' ? { scope: p.scope } : {}),
           };
         }),
+      ...(spentWallet.length > 0 ? { spentWallet } : {}),
     };
   } catch (error) {
     logger.warn('Could not read nonce reservations:', error);
@@ -224,7 +237,12 @@ function saveReservation(ownerId: string, contractId: string, reservation: Nonce
     }));
     localStorage.setItem(
       reservationKey(ownerId, contractId),
-      JSON.stringify({ mark: reservation.mark.toString(), floor: reservation.floor.toString(), pending })
+      JSON.stringify({
+        mark: reservation.mark.toString(),
+        floor: reservation.floor.toString(),
+        pending,
+        ...(reservation.spentWallet?.length ? { spentWallet: reservation.spentWallet.map(String) } : {}),
+      })
     );
   } catch (error) {
     logger.warn('Could not store nonce reservations:', error);
@@ -246,6 +264,19 @@ export function stillPending(current: bigint | undefined | null, reservation: No
     if (p.signedAfter === undefined || p.signedAtMost === undefined) return true;
     return !anyConsumed(current, p.signedAfter + BigInt(1), p.signedAtMost);
   });
+}
+
+/**
+ * {@link NonceReservation.spentWallet} once `live` replaces `pending`: the
+ * wallet requests that leave it (their nonce is spent) join the list, since
+ * nothing else would ever read whether they paid.
+ */
+function spentWalletAfter(reservation: NonceReservation | null, live: PendingTransition[]): bigint[] {
+  const spent = reservation?.spentWallet ?? [];
+  const left = (reservation?.pending ?? [])
+    .filter((p) => p.scope === WALLET_TOKEN_SCOPE && p.nonce !== null && !live.includes(p))
+    .map((p) => p.nonce as bigint);
+  return [...spent, ...left.filter((nonce) => !spent.includes(nonce))];
 }
 
 /**
@@ -441,9 +472,63 @@ export async function awaitNonce<T>(
 }
 
 /**
+ * Read whether each wallet request whose nonce went spent unseen paid
+ * ({@link NonceReservation.spentWallet}), before a payment, under its write
+ * lock (#950): a wallet can pay a request after its QR closed, and a later
+ * write then drops it, so without this a new payment would go out with no
+ * word that the earlier one went through. One proved unpaid is forgotten.
+ * Throws {@link EARLIER_PAYMENT_PAID_ERROR}, forgetting those that paid, once
+ * that message is the one shown; throws {@link EARLIER_PAYMENT_UNCHECKED_ERROR},
+ * keeping them, while one can't be read.
+ */
+async function settleSpentWalletRequests(ownerId: string, contractId: string): Promise<void> {
+  const reservation = loadReservation(ownerId, contractId);
+  if (!reservation?.spentWallet?.length && !reservation?.pending.some((p) => p.scope === WALLET_TOKEN_SCOPE)) return;
+  const sdk = await getEvoSdk();
+  const current = await sdk.identities.contractNonce(ownerId, contractId);
+  const live = stillPending(current, reservation);
+  const spent = spentWalletAfter(reservation, live);
+  if (spent.length === 0) return;
+  // Loaded here, not at the top: it reads the token service, which writes through this module.
+  const { earlierRequestOutcome } = await import('./wallet-payment-outcome');
+  const unchecked: bigint[] = [];
+  let paid = false;
+  for (const nonce of spent) {
+    const outcome = await earlierRequestOutcome(ownerId, nonce);
+    if (outcome === 'paid') paid = true;
+    else if (outcome !== 'not-paid') unchecked.push(nonce);
+  }
+  saveReservation(ownerId, contractId, {
+    ...reservation,
+    pending: reservation.pending.filter((p) => p.scope !== WALLET_TOKEN_SCOPE || live.includes(p)),
+    spentWallet: unchecked,
+  });
+  if (paid) throw new Error(EARLIER_PAYMENT_PAID_ERROR);
+  if (unchecked.length > 0) throw new Error(EARLIER_PAYMENT_UNCHECKED_ERROR);
+}
+
+/**
+ * Forget the wallet request at `nonce` once a modal has shown whether it paid
+ * (#950): a payment no longer reads it ({@link settleSpentWalletRequests}).
+ * Only for a request proved unable to execute any more. Best effort.
+ */
+export async function forgetWalletRequest(ownerId: string, contractId: string, nonce: bigint): Promise<void> {
+  return withIdentityWriteLock(ownerId, contractId, async () => {
+    const reservation = loadReservation(ownerId, contractId);
+    if (!reservation) return;
+    const pending = reservation.pending.filter((p) => !(p.scope === WALLET_TOKEN_SCOPE && p.nonce === nonce));
+    const spentWallet = (reservation.spentWallet ?? []).filter((other) => other !== nonce);
+    if (pending.length === reservation.pending.length && spentWallet.length === (reservation.spentWallet ?? []).length) return;
+    saveReservation(ownerId, contractId, { ...reservation, pending, spentWallet });
+  });
+}
+
+/**
  * {@link awaitNonce} for a payment: it also waits while a wallet payment
  * request may still execute, since a second payment beside it could pay
  * twice. Throws {@link PAYMENT_PENDING_ERROR} when one is still waiting.
+ * First, a wallet request whose nonce went spent unseen is read
+ * ({@link settleSpentWalletRequests}).
  */
 export async function awaitPaymentNonce<T>(
   ownerId: string,
@@ -451,6 +536,7 @@ export async function awaitPaymentNonce<T>(
   ready: (current: bigint | undefined, reservation: NonceReservation | null) => T | null,
   blocks?: (entry: PendingTransition, pending: PendingTransition[]) => boolean
 ): Promise<{ current: bigint | undefined; value: T }> {
+  await settleSpentWalletRequests(ownerId, contractId);
   let held = false;
   try {
     return await awaitNonce(ownerId, contractId, (tip, reservation) => {
@@ -521,10 +607,12 @@ export function reserveNonce(
     ? { id, nonce, signedAfter: floor, signedAtMost: max(floor, mark) + BigInt(1), expiresAt: Date.now() + PENDING_LIFETIME_MS }
     : lifetime ? { id, nonce, expiresAt: Date.now() + PENDING_LIFETIME_MS } : { id, nonce, expiresAt: null, sentAt: Date.now() };
   if (scope !== undefined) entry.scope = scope;
+  const spentWallet = spentWalletAfter(previous, live);
   saveReservation(ownerId, contractId, {
     mark: max(mark, entry.nonce ?? entry.signedAtMost ?? BigInt(0)),
     floor,
     pending: [...live, entry],
+    ...(spentWallet.length > 0 ? { spentWallet } : {}),
   });
   return entry;
 }
@@ -831,7 +919,15 @@ export async function settlePendingWrites(ownerId: string, contractId: string): 
     }
     const pending = stillPending(current, reservation);
     const settled = reservation.pending.length - pending.length;
-    if (settled > 0) saveReservation(ownerId, contractId, { mark: reservation.mark, floor: floorAfterSettling(current, reservation, pending) ?? reservation.floor, pending });
+    const spentWallet = spentWalletAfter(reservation, pending);
+    if (settled > 0) {
+      saveReservation(ownerId, contractId, {
+        mark: reservation.mark,
+        floor: floorAfterSettling(current, reservation, pending) ?? reservation.floor,
+        pending,
+        ...(spentWallet.length > 0 ? { spentWallet } : {}),
+      });
+    }
     return settled;
   });
 }

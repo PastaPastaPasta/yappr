@@ -155,6 +155,42 @@ test.describe('buy YAPP with a wallet', () => {
   })
 })
 
+test.describe('an earlier wallet request that paid after its QR closed (#950)', () => {
+  test('is reported instead of building a new request, which the next attempt then builds', async ({ page }) => {
+    await page.clock.install()
+    await page.goto('/?fixture=buy-yapp')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.evaluate(() => { window.paymentTest.state.earlierPaid = true })
+    await page.getByRole('button', { name: 'Approve in wallet' }).click()
+    await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Cancel earlier request' })).toHaveCount(0)
+    expect((await paymentState(page)).builds).toHaveLength(0)
+    await page.getByRole('button', { name: 'Approve in wallet' }).click()
+    await expect(waitingForWallet(page)).toBeVisible()
+    expect((await paymentState(page)).builds).toHaveLength(1)
+  })
+
+  for (const outcome of ['paid', 'not-paid'] as const) {
+    test(`is forgotten once this modal shows its QR ${outcome === 'paid' ? 'paid' : 'can never pay'}`, async ({ page }) => {
+      await showPurchaseQr(page)
+      await setTest(page, { outcome })
+      await page.clock.runFor(POLL_MS)
+      await expect(outcome === 'paid' ? page.getByText('Purchased 100 YAPP') : page.getByText(EXPIRED_NOTICE)).toBeVisible()
+      expect(await page.evaluate(() => window.paymentTest.state.forgotten.map(String))).toEqual(['101'])
+    })
+  }
+
+  test('is reported by the tip modal too', async ({ page }) => {
+    await page.clock.install()
+    await page.goto('/?fixture=tip')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.evaluate(() => { window.paymentTest.state.earlierPaid = true })
+    await page.getByRole('button', { name: 'Sign with wallet' }).click()
+    await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again.')).toBeVisible()
+    expect((await paymentState(page)).builds).toHaveLength(0)
+  })
+})
+
 test.describe('a wallet purchase request left open (#777, #950)', () => {
   /** A QR shown for 100 YAPP, then left; a purchase of 500 is held back by it. */
   async function heldBehindEarlierRequest(page: Page) {

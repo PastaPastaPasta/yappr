@@ -8,6 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const sdk = vi.hoisted(() => ({ identities: { contractNonce: vi.fn() } }))
 vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => sdk }))
+// Whether a wallet request whose nonce went spent unseen paid (#950): by default it never did.
+const earlierRequestOutcome = vi.hoisted(() => vi.fn<(ownerId: string, nonce: bigint) => Promise<'paid' | 'not-paid' | 'open' | 'unknown'>>(async () => 'not-paid'))
+vi.mock('./wallet-payment-outcome', () => ({ earlierRequestOutcome }))
 vi.mock('./token-service', () => ({ tokenService: { getTokenId: async () => 'token' } }))
 vi.mock('@dashevo/wasm-sdk', () => ({
   Identifier: class { constructor(readonly id: string) {} },

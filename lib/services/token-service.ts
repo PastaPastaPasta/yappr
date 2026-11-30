@@ -6,7 +6,7 @@ import { Identifier } from '@dashevo/wasm-sdk';
 import type { IdentityPublicKey as WasmIdentityPublicKey } from '@dashevo/wasm-sdk/compressed';
 import { TOKEN_HISTORY_CONTRACT_ID, YAPPR_CONTRACT_ID, YAPP_TOKEN_POSITION } from '../constants';
 import { starterGrantAmount, yappIsLocked } from '../contract-topology';
-import { PAYMENT_PENDING_ERROR, UNCONFIRMED_WRITE_MESSAGE, extractErrorMessage, isOncePerIdentityAlreadyClaimedError, sentWriteOutcomeUnknown } from '../error-utils';
+import { HELD_PAYMENT_ERRORS, UNCONFIRMED_WRITE_MESSAGE, extractErrorMessage, isOncePerIdentityAlreadyClaimedError, sentWriteOutcomeUnknown } from '../error-utils';
 import { withSdkSignedWrite } from './identity-nonce';
 import { SigningUnavailableError, assertRawKeyCovers, hasAppConnectSession, reportSigningFailure, reportSigningSuccess, resolveSigningKey, type SigningKey } from '@/lib/auth/signing-keys';
 import { tokenSigningRequest } from '@/lib/app-connect/signing-plan';
@@ -461,7 +461,7 @@ class TokenService {
     if (lower.includes('no matching authentication key') || lower.includes('private key not found')) {
       return { success: false, error: 'No suitable signing key for this identity', errorCode: 'INVALID_KEY' };
     }
-    if (msg === PAYMENT_PENDING_ERROR) return { success: false, error: msg, errorCode: 'NETWORK_ERROR' };
+    if (HELD_PAYMENT_ERRORS.includes(msg)) return { success: false, error: msg, errorCode: 'NETWORK_ERROR' };
     return { success: false, error: `${fallback}: ${msg}`, errorCode: 'NETWORK_ERROR' };
   }
 }
