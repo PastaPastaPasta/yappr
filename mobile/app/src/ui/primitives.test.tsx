@@ -394,7 +394,7 @@ describe('TextField', () => {
       expect(input().props.autoFocus).toBe(true);
     });
 
-    it('ignores a late event of the input a reset replaced, and keeps what is typed after', () => {
+    it('carries only what a late event of the input a reset replaced typed past its text (#711)', () => {
       const field = createRef<TextResetHandle>();
       function Cleared() {
         const [name, setName] = useState('');
@@ -417,11 +417,178 @@ describe('TextField', () => {
       fireEvent.changeText(input(), 'luc');
       const late = input().props.onChangeText as (text: string) => void;
       fireEvent.press(screen.getByRole('button', { name: 'Clear' }));
-      act(() => late('lucx'));
+      act(() => late('luc'));
       expect(screen.getByTestId('held')).toHaveTextContent('');
       expect(input()).toHaveDisplayValue('');
-      fireEvent.changeText(input(), 'lucia');
-      expect(screen.getByTestId('held')).toHaveTextContent('lucia');
+      act(() => late('lucx'));
+      expect(screen.getByTestId('held')).toHaveTextContent('x');
+      expect(input()).toHaveDisplayValue('x');
+      fireEvent.changeText(input(), 'xavier');
+      expect(screen.getByTestId('held')).toHaveTextContent('xavier');
+      // The new input has spoken: the replaced one is not heard from again.
+      act(() => late('lucxy'));
+      expect(screen.getByTestId('held')).toHaveTextContent('xavier');
+    });
+
+    it('carries nothing from an input cleared in place, whose clear Android may have dropped', () => {
+      const field = createRef<TextResetHandle>();
+      function Emptied() {
+        const [name, setName] = useState('');
+        return (
+          <>
+            <TextField ref={field} label="Name" value={name} onChangeText={setName} />
+            <Button label="Empty" onPress={() => setName('')} />
+            <Button label="Randomize" onPress={() => { field.current?.reset('k3x9'); setName('k3x9'); }} />
+            <Text testID="held">{name}</Text>
+          </>
+        );
+      }
+      render(<Emptied />);
+      fireEvent(input(), 'focus');
+      fireEvent.changeText(input(), 'secret');
+      const late = input().props.onChangeText as (text: string) => void;
+      fireEvent.press(screen.getByRole('button', { name: 'Empty' }));
+      fireEvent.press(screen.getByRole('button', { name: 'Randomize' }));
+      act(() => late('secretx'));
+      expect(screen.getByTestId('held')).toHaveTextContent('k3x9');
+      expect(input()).toHaveDisplayValue('k3x9');
+    });
+
+    it('never brings back text cleared in place when Android dropped the clear', () => {
+      function Emptied() {
+        const [name, setName] = useState('');
+        return (
+          <>
+            <TextField label="Name" value={name} onChangeText={setName} />
+            <Button label="Empty" onPress={() => setName('')} />
+            <Text testID="held">{name}</Text>
+          </>
+        );
+      }
+      render(<Emptied />);
+      fireEvent(input(), 'focus');
+      fireEvent.changeText(input(), 'secret');
+      const field = input();
+      fireEvent.press(screen.getByRole('button', { name: 'Empty' }));
+      // The field still held "secret" (the clear was dropped) when "x" went in.
+      act(() => fireEvent.changeText(field, 'secretx'));
+      expect(screen.getByTestId('held')).toHaveTextContent('x');
+      expect(input()).toHaveDisplayValue('x');
+      // More typed there before the fresh input has the focus: only the new keystroke comes over.
+      act(() => fireEvent.changeText(field, 'secretxy'));
+      expect(screen.getByTestId('held')).toHaveTextContent('xy');
+      expect(input()).toHaveDisplayValue('xy');
+      fireEvent(input(), 'focus');
+      fireEvent.changeText(input(), 'xyz');
+      expect(screen.getByTestId('held')).toHaveTextContent('xyz');
+    });
+
+    it('drops a report from before an in-place clear of a field that was left', () => {
+      function Emptied() {
+        const [name, setName] = useState('');
+        return (
+          <>
+            <TextField label="Name" value={name} onChangeText={setName} />
+            <Button label="Empty" onPress={() => setName('')} />
+            <Text testID="held">{name}</Text>
+          </>
+        );
+      }
+      render(<Emptied />);
+      fireEvent(input(), 'focus');
+      fireEvent.changeText(input(), 'abc');
+      const field = input();
+      fireEvent(field, 'blur');
+      fireEvent.press(screen.getByRole('button', { name: 'Empty' }));
+      // Typed before the blur, reported after the clear.
+      act(() => fireEvent.changeText(field, 'abcx'));
+      expect(screen.getByTestId('held')).toHaveTextContent('');
+      expect(input()).toHaveDisplayValue('');
+      expect(input().props.autoFocus).toBe(false);
+    });
+
+    it('keeps what is typed after a clear in place that went through', () => {
+      function Emptied() {
+        const [name, setName] = useState('');
+        return (
+          <>
+            <TextField label="Name" value={name} onChangeText={setName} />
+            <Button label="Empty" onPress={() => setName('')} />
+            <Text testID="held">{name}</Text>
+          </>
+        );
+      }
+      render(<Emptied />);
+      fireEvent(input(), 'focus');
+      fireEvent.changeText(input(), 'secret');
+      const field = input();
+      fireEvent.press(screen.getByRole('button', { name: 'Empty' }));
+      fireEvent.changeText(field, 'se');
+      expect(input()).toBe(field);
+      expect(screen.getByTestId('held')).toHaveTextContent('se');
+    });
+
+    it('carries nothing from a late report of a field reset after it was left', () => {
+      const field = createRef<TextResetHandle>();
+      function Left() {
+        const [name, setName] = useState('');
+        return (
+          <>
+            <TextField ref={field} label="Name" value={name} onChangeText={setName} />
+            <Button label="Clear" onPress={() => { field.current?.reset(''); setName(''); }} />
+            <Text testID="held">{name}</Text>
+          </>
+        );
+      }
+      render(<Left />);
+      fireEvent(input(), 'focus');
+      fireEvent.changeText(input(), 'abc');
+      const late = input().props.onChangeText as (text: string) => void;
+      fireEvent(input(), 'blur');
+      fireEvent.press(screen.getByRole('button', { name: 'Clear' }));
+      // A keystroke from before the blur, reported after Clear: Clear cleared it too.
+      act(() => late('abcx'));
+      expect(screen.getByTestId('held')).toHaveTextContent('');
+      expect(input()).toHaveDisplayValue('');
+    });
+
+    it('does not take the focus back for a reset after the field was left', () => {
+      const field = createRef<TextResetHandle>();
+      function Left() {
+        const [name, setName] = useState('');
+        return (
+          <>
+            <TextField ref={field} label="Name" value={name} onChangeText={setName} />
+            <Button label="Randomize" onPress={() => { field.current?.reset('k3x9'); setName('k3x9'); }} />
+          </>
+        );
+      }
+      render(<Left />);
+      fireEvent(input(), 'focus');
+      fireEvent.press(screen.getByRole('button', { name: 'Randomize' }));
+      expect(input().props.autoFocus).toBe(true);
+      fireEvent(input(), 'focus');
+      fireEvent(input(), 'blur');
+      fireEvent.press(screen.getByRole('button', { name: 'Randomize' }));
+      expect(input().props.autoFocus).toBe(false);
+    });
+
+    it('does not take the focus for a reset long after the input meant to take it never did', () => {
+      const field = createRef<TextResetHandle>();
+      render(<TextField ref={field} label="Name" value="" onChangeText={jest.fn()} />);
+      fireEvent(input(), 'focus');
+      const now = jest.spyOn(performance, 'now');
+      try {
+        now.mockReturnValue(1_000);
+        act(() => field.current?.reset('a'));
+        expect(input().props.autoFocus).toBe(true);
+        // The app went to the background: the fresh input never said it took the focus.
+        now.mockReturnValue(1_000 + RENDER_LAG_MS);
+        act(() => field.current?.reset('b'));
+        expect(input().props.autoFocus).toBe(false);
+      } finally {
+        now.mockRestore();
+      }
     });
 
     it('does not hand the focus back to a locked field it resets (a sign-in going through)', () => {

@@ -346,15 +346,17 @@ export function UserPicker({
       <View className="px-4 pb-2 pt-1">
         <View className={cn('min-h-10 flex-row items-center gap-2 rounded-[10px] px-3', tw.bgMuted)}>
           <MagnifyingGlassIcon size={16} color={c.textSecondary} />
-          {retiring ? (
-            // The input a reset replaced, until the fresh one has the focus: hidden by its slot alone.
-            <InputSlot key={retiring.key} retired>
-              {field(retiring.inputProps, false)}
-            </InputSlot>
-          ) : null}
-          <InputSlot key={inputKey} style={INPUT_SLOT}>
-            {field(inputProps, true)}
-          </InputSlot>
+          {/* The inputs a reset replaced, until the fresh one has the focus, hidden by their slots alone; one keyed list with the live slot, so an input keeps its native view as it retires. */}
+          {[
+            ...retiring.map((old) => (
+              <InputSlot key={old.key} retired>
+                {field(old.inputProps, false)}
+              </InputSlot>
+            )),
+            <InputSlot key={inputKey} style={INPUT_SLOT}>
+              {field(inputProps, true)}
+            </InputSlot>,
+          ]}
           {query.length > 0 ? (
             <Pressable
               accessibilityRole="button"

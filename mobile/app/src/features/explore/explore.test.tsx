@@ -158,13 +158,15 @@ describe('SearchField', () => {
     expect(input()).toHaveDisplayValue('');
     expect(input().props.autoFocus).toBe(true);
     expect(screen.queryByTestId('search-clear')).toBeNull();
+    // A keystroke the old input took before the fresh one had the focus comes over, without "abc" (#711).
     act(() => late('abcz'));
-    expect(screen.getByTestId('held')).toHaveTextContent('');
-    fireEvent.changeText(input(), 'z');
     expect(screen.getByTestId('held')).toHaveTextContent('z');
+    expect(input()).toHaveDisplayValue('z');
+    fireEvent.changeText(input(), 'zo');
+    expect(screen.getByTestId('held')).toHaveTextContent('zo');
   });
 
-  it('ignores a late event of the input Clear replaced, and keeps what is typed or pasted after (QA rc7 review)', () => {
+  it('takes only the new keystroke from a late event of the input Clear replaced, and keeps what is typed or pasted after (QA rc7 review, #711)', () => {
     function Search() {
       const [text, setText] = useState('');
       return (
@@ -182,14 +184,13 @@ describe('SearchField', () => {
     fireEvent.press(screen.getByTestId('search-clear'));
     // A keystroke the old input reports after Clear (or after a native clear it dropped).
     act(() => late('abcx'));
-    expect(screen.getByTestId('held')).toHaveTextContent('');
-    expect(input()).toHaveDisplayValue('');
-    expect(screen.queryByTestId('search-clear')).toBeNull();
+    expect(screen.getByTestId('held')).toHaveTextContent('x');
+    expect(input()).toHaveDisplayValue('x');
     // The fresh input took over: kept hidden only until it has the focus.
     expect(screen.getByTestId('search-input').props.autoFocus).toBe(true);
     fireEvent(input(), 'focus');
-    fireEvent.changeText(input(), 'd');
-    expect(screen.getByTestId('held')).toHaveTextContent('d');
+    fireEvent.changeText(input(), 'xd');
+    expect(screen.getByTestId('held')).toHaveTextContent('xd');
     fireEvent.changeText(input(), 'abc pasted');
     expect(screen.getByTestId('held')).toHaveTextContent('abc pasted');
     expect(input()).toHaveDisplayValue('abc pasted');
