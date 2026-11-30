@@ -17,7 +17,9 @@ test.describe('restored own connection lists', () => {
 
       await page.goto(appUrl(`/${kind}/`))
       const title = kind === 'followers' ? 'Followers' : 'Following'
-      await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+      const content = page.getByRole('main')
+      await expect(content.getByRole('navigation', { name: 'Connections' }).getByRole('link', { name: title })).toHaveAttribute('aria-current', 'page')
+      await expect(content.getByRole('button', { name: `Refresh ${kind}` })).toBeVisible()
       await expect(page.getByRole('heading', { name: `Sign in to view your ${kind}` })).toHaveCount(0)
       expect(await page.evaluate(() => Reflect.get(window, 'connectionGuestPrompts'))).toEqual([])
     })
