@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The wallet side of the sign-in for the Maestro suite (mobile/e2e). Release builds show
-// the dash-key: / dash-st: request only as a QR code and a "Copy link" button, never as
+// the dashpay://connect / dash-st: request only as a QR code and a "Copy link" button, never as
 // text (KeyExchangeParts' DevWalletUri is __DEV__ only), and Maestro can neither read
 // the device clipboard nor decode an image. So scripts/respond.js asks this loopback
 // server, which takes a screenshot of the device (adb screencap / simctl io), decodes
@@ -12,7 +12,7 @@
 //     --listen 127.0.0.1:8791 --responder http://127.0.0.1:8789
 //
 //   GET  /health        {ok: true} once the decoder is built
-//   POST /respond {scheme: "dash-key"|"dash-st", persona, keyIndex?}
+//   POST /respond {scheme: "dashpay"|"dash-st", persona, keyIndex?}
 //        reads the QR code with that scheme off the screen (404 when none shows within a
 //        few tries) and answers the responder's reply. When the responder fails on
 //        sakura's lag (quorum not in its cache, every DAPI address banned), it waits
@@ -33,7 +33,7 @@ import { parseArgs } from 'node:util'
 
 const TRIES = 5
 const TRY_GAP_MS = 1500
-const SCHEMES = new Set(['dash-key', 'dash-st'])
+const SCHEMES = new Set(['dashpay', 'dash-st'])
 const RETRY_PAUSE_MS = 15_000
 /** The responder's failures that pass once sakura catches up (the SDK bans nodes for a while). */
 const TRANSIENT = /Quorum not found|no available addresses|timed? ?out|unavailable|ECONNRESET/i
@@ -109,7 +109,7 @@ async function findLink(scheme) {
   let seen = []
   for (let attempt = 1; attempt <= TRIES; attempt++) {
     seen = await readScreen()
-    const uri = seen.find((payload) => payload.startsWith(`${scheme}:`))
+    const uri = seen.find((payload) => payload.toLowerCase().startsWith(`${scheme}:`))
     if (uri) return uri
     if (attempt < TRIES) await sleep(TRY_GAP_MS)
   }
@@ -132,7 +132,7 @@ async function readBody(req) {
 
 /** One answer: the link on screen to the responder; a transient failure pauses, then says retry. */
 async function respond({ scheme, persona, keyIndex }) {
-  if (!SCHEMES.has(scheme)) return [400, { error: 'scheme must be dash-key or dash-st' }]
+  if (!SCHEMES.has(scheme)) return [400, { error: 'scheme must be dashpay or dash-st' }]
   const uri = await findLink(scheme)
   log(`read a ${scheme}: QR code`)
   const answer = await fetch(new URL('/respond', responder), {

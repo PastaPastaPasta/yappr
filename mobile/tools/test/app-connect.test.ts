@@ -313,9 +313,11 @@ describe('App Connect login', () => {
 
   it('is routed from respond() by v=2, and refuses fault flags on other URIs', async () => {
     const chain = newChain()
-    const { uri } = newRequest()
+    const { request, uri } = newRequest()
     expect(isAppConnectUri(uri)).toBe(true)
-    expect(isAppConnectUri(uri.replace('v=2', 'v=1'))).toBe(false)
+    const dashKey = buildAppConnectUri(request, 'devnet', CALLBACK, 'dash-key')
+    expect(isAppConnectUri(dashKey)).toBe(true)
+    expect(isAppConnectUri(dashKey.replace('v=2', 'v=1'))).toBe(false)
     const ports = { appConnect: chain.ports() } as unknown as ResponderPorts
     await expect(respond({ uri, persona: alice }, ports)).resolves.toMatchObject({ kind: 'app-connect' })
     await expect(respond({ uri: 'dash-st:abc?n=d&v=1', persona: alice, faults: parseFaults(['bad-tag']) }, ports))
@@ -332,7 +334,14 @@ describe('App Connect wallet rules', () => {
     expect(chain.calls).toEqual(['update 90 +3 -[]', 'create 90'])
   })
 
-  it('answers a dashpay://connect request like the dash-key: one, and routes it from respond()', async () => {
+  it('answers a dash-key: v=2 request like the dashpay://connect one', async () => {
+    const chain = newChain()
+    const { request, appPrivateKey } = newRequest()
+    await answer(chain, buildAppConnectUri(request, 'testnet', CALLBACK, 'dash-key'), { network: 'testnet' })
+    expect((await verdictFor(chain, request, appPrivateKey)).ok).toBe(true)
+  })
+
+  it('answers a dashpay://connect request, and routes it from respond()', async () => {
     const chain = newChain()
     const { request, appPrivateKey } = newRequest()
     const uri = buildAppConnectUri(request, 'testnet', CALLBACK, 'dashpay')
@@ -348,7 +357,7 @@ describe('App Connect wallet rules', () => {
   it('refuses a mainnet dash-key: request without touching the chain', async () => {
     const chain = newChain()
     const { request } = newRequest()
-    const uri = buildAppConnectUri(request, 'testnet', CALLBACK).replace('n=t', 'n=m')
+    const uri = buildAppConnectUri(request, 'testnet', CALLBACK, 'dash-key').replace('n=t', 'n=m')
     await refusalOf(answer(chain, uri, { network: 'testnet' }))
     expect(chain.calls).toEqual([])
   })
@@ -380,7 +389,8 @@ describe('App Connect wallet rules', () => {
 
   it('maps codec errors to unsupported and invalid', async () => {
     const chain = newChain()
-    const { uri } = newRequest()
+    const { request } = newRequest()
+    const uri = buildAppConnectUri(request, 'devnet', undefined, 'dash-key')
     expect(await refusalOf(answer(chain, uri.replace('v=2', 'v=2&v=2')))).toMatchObject({ status: 'invalid' })
     const body = bs58.decode(uri.slice('dash-key:'.length, uri.indexOf('?')))
     body[0] = 3

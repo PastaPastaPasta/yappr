@@ -8,8 +8,8 @@
 const BASE58 = '1-9A-HJ-NP-Za-km-z';
 
 const RULES: [RegExp, (match: string, ...groups: string[]) => string][] = [
-  // dash-key: / dash-st: URIs carry ephemeral keys and unsigned transitions.
-  [/\b(dash-(?:key|st)):[^\s"'<>]+/gi, (_match, scheme) => `${scheme}:<redacted>`],
+  // dashpay: / dash-key: / dash-st: URIs carry ephemeral keys and unsigned transitions.
+  [/\b(dashpay|dash-(?:key|st)):[^\s"'<>]+/gi, (_match, scheme) => `${scheme}:<redacted>`],
   // WIFs: base58, 51–52 characters, starting with a WIF prefix (testnet c/9, mainnet 5/K/L).
   [new RegExp(`(?<![${BASE58}])[c95KL][${BASE58}]{50,51}(?![${BASE58}])`, 'g'), () => '<wif>'],
   // 32-byte keys, hashes and shared secrets in hex (and longer runs), also inside `0x…` or `key_…`.

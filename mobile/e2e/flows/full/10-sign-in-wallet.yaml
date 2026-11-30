@@ -1,10 +1,10 @@
 # Wallet sign-in with a wallet on another device (PRD AUTH-04, AUTH-06; ADR E5.4,
 # E8), answered by the test-wallet responder (mobile/tools) as PERSONA: the QR
 # bridge (BRIDGE_URL; release builds show the link only as a QR code) reads the
-# dash-key: link off the screen and hands it to the responder. On App Connect
-# builds (devnet) that is a v2 request: the responder grants the keys and the app
-# asks "Is this you?" (ac-continue). On legacy builds a first login also answers
-# the dash-st: key registration. From a cleared install, through the terms gate,
+# dashpay://connect link off the screen and hands it to the responder: an App
+# Connect request v2, whose keys the responder grants before the app asks "Is
+# this you?" (ac-continue). The kx-register-qr step (dash-st:) is left for
+# legacy builds. From a cleared install, through the terms gate,
 # the account switcher, then signed out again. Devnet (sakura) only: the
 # responder refuses any other network.
 appId: ${APP_ID}
@@ -32,7 +32,7 @@ tags:
 - runScript:
     file: ../../scripts/respond.js
     env:
-      KX: dash-key
+      KX: dashpay
 - extendedWaitUntil:
     visible:
       id: "terms-agree|kx-register-qr|home-header|kx-signed-in|kx-check-again|ac-continue"

@@ -8,6 +8,7 @@ const SECRETS = {
   hexKey: 'e8f32e723decf4051aefac8e2c93c9c5b214313817cdb01a1494b917c8436b35',
   base64Key: 'q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQq83vEjRWeJA=',
   dashKey: 'dash-key:v1?pk=02a1b2c3&app=yappr&nonce=9f8e',
+  dashpayConnect: 'dashpay://connect?v=2&n=t&r=AgPoPLkn6FWrlCpX&cb=https%3A%2F%2Fyap.pr%2Fconnect',
   dashSt: 'dash-st:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA',
   prefixedHex: '0xe8f32e723decf4051aefac8e2c93c9c5b214313817cdb01a1494b917c8436b35',
   namedHex: 'key_e8f32e723decf4051aefac8e2c93c9c5b214313817cdb01a1494b917c8436b35',

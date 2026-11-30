@@ -164,6 +164,8 @@ let refresh: () => Promise<void>
 
 beforeAll(() => {
   vi.stubEnv('NEXT_PUBLIC_LOGIN_PROTOCOL', 'app-connect')
+  // The web builds the engine reads offer both carriers; the app still emits dashpay://connect alone.
+  vi.stubEnv('NEXT_PUBLIC_APP_CONNECT_CARRIER', 'both')
   vi.stubEnv('NEXT_PUBLIC_APP_CONNECT_APP_ID', APP_ID)
   vi.stubEnv('NEXT_PUBLIC_APP_CONNECT_GROUP_ID', GROUP_ID)
   vi.stubEnv('NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER', MAKER)
@@ -297,8 +299,9 @@ describe('App Connect sign-in', () => {
       expect(started).toMatchObject({ phase: 'waiting', renew: false })
       if (started.phase !== 'waiting') throw new Error('not waiting')
 
-      // The flow reports every carrier the build offers, the default's URI first (one here: no `both` in this env).
-      expect(started.uris).toEqual([{ carrier: 'dash-key', uri: started.uri }])
+      // The app emits dashpay://connect alone, whatever the web build's carrier setting.
+      expect(started.uris).toEqual([{ carrier: 'dashpay', uri: started.uri }])
+      expect(started.uri).toMatch(/^dashpay:\/\/connect\?v=2&n=t&r=[\w-]+&cb=/)
       const parsed = auth.parseAppConnectUri(started.uri)
       expect(bytesToHex(parsed.requestBytes)).toBe(vectors.request.bytes)
       expect(started.requestHash).toBe(bytesToHex(auth.appConnectRequestHash(parsed.request)))

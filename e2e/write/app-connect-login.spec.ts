@@ -1,5 +1,5 @@
 /**
- * App Connect sign-in end to end: the app shows a v2 `dash-key:` request, the
+ * App Connect sign-in end to end: the app shows a `dashpay://connect` request, the
  * mobile/tools test-wallet responder answers it on chain (registering bound
  * keys and publishing a loginKeyResponse), and the app verifies the answer
  * and asks who is signing in.
@@ -38,7 +38,7 @@ async function requestUri(page: Page): Promise<string> {
   const link = dialog.getByRole('link', { name: 'Open in wallet app' })
   await expect(link).toBeVisible({ timeout: 60_000 })
   const uri = await link.getAttribute('href')
-  expect(uri).toMatch(/^dash-key:[1-9A-HJ-NP-Za-km-z]+\?n=[mtd]&v=2/)
+  expect(uri).toMatch(/^dashpay:\/\/connect\?v=2&n=[mtd]&r=[\w-]+/)
   return uri as string
 }
 
