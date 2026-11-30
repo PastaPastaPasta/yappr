@@ -204,7 +204,7 @@ describe('cancelling an open request', () => {
       sdk.identities.contractNonce.mockResolvedValue(n(101))
       return 'voided'
     })
-    expect(await cancelWalletRequests(OWNER, YAPPR)).toEqual({ outcome: 'cancelled', spent: [] })
+    expect(await cancelWalletRequests(OWNER, YAPPR)).toEqual({ outcome: 'cancelled', spent: [], cancelled: [n(101)] })
     expect(loadReceipts(OWNER, YAPPR)).toEqual([])
     expect(await reviewEarlierRequests(OWNER, YAPPR)).toEqual({ paid: [], maybe: [], live: [], unknown: [] })
     expect(walletPaymentOutcome).not.toHaveBeenCalled()
@@ -214,7 +214,7 @@ describe('cancelling an open request', () => {
     // A request an older build showed: reserved, with no receipt.
     reserveNonce(OWNER, YAPPR, n(101), n(100), WALLET_TOKEN_SCOPE)
     sdk.identities.contractNonce.mockResolvedValue(n(101))
-    expect(await cancelWalletRequests(OWNER, YAPPR)).toEqual({ outcome: 'unknown', spent: [n(101)] })
+    expect(await cancelWalletRequests(OWNER, YAPPR)).toEqual({ outcome: 'unknown', spent: [n(101)], cancelled: [] })
     expect(loadReceipts(OWNER, YAPPR)).toEqual([{ nonce: n(101) }])
     earlierRequestOutcome.mockResolvedValue('paid')
     expect(await reviewEarlierRequests(OWNER, YAPPR)).toEqual({ paid: [n(101)], maybe: [], live: [], unknown: [] })

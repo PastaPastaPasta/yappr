@@ -244,6 +244,8 @@ test.describe('a wallet purchase request left open (#777, #950)', () => {
     await cancelEarlier(page)
     await expect(page.getByText('A payment request you started earlier is still open')).toHaveCount(0)
     await expect(page.getByText('Your earlier request was cancelled. You can pay now.')).toBeVisible()
+    // The request its no-op took is not read again.
+    expect(await page.evaluate(() => window.paymentTest.state.lastReviewed.map(String))).toEqual([])
     await setTest(page, { hold: 'live' })
     await page.getByRole('button', { name: 'Approve in wallet' }).click()
     await expect(waitingForWallet(page)).toBeVisible()

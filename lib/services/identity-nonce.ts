@@ -456,6 +456,8 @@ export interface CancelResult {
   outcome: VoidOutcome;
   /** Each request whose nonce was taken before its no-op could take it ('executed' or 'unknown'): whether it paid is read from its nonce (`wallet-payment-outcome.ts`). */
   spent: bigint[];
+  /** Each request its no-op took: it never paid, and its receipt is gone. */
+  cancelled: bigint[];
 }
 
 /**
@@ -474,7 +476,7 @@ export async function cancelWalletRequests(ownerId: string, contractId: string):
     const current = await sdk.identities.contractNonce(ownerId, contractId);
     const reservation = loadReservation(ownerId, contractId);
     const requests = (reservation?.pending ?? []).filter((p) => p.scope === WALLET_TOKEN_SCOPE);
-    if (requests.length === 0) return { outcome: 'unknown', spent: [] };
+    if (requests.length === 0) return { outcome: 'unknown', spent: [], cancelled: [] };
     // Each one keeps a receipt before anything is released (#950): one whose nonce went may have paid. If that
     // can't be stored, nothing is released and this throws.
     addReceipts(ownerId, contractId, requests.flatMap((p) => (p.nonce === null ? [] : [{ nonce: p.nonce }])));
@@ -501,7 +503,7 @@ export async function cancelWalletRequests(ownerId: string, contractId: string):
     } catch {
       // Already logged.
     }
-    return { outcome: (['open', 'executed', 'unknown'] as const).find((outcome) => outcomes.includes(outcome)) ?? 'cancelled', spent };
+    return { outcome: (['open', 'executed', 'unknown'] as const).find((outcome) => outcomes.includes(outcome)) ?? 'cancelled', spent, cancelled: voided };
   });
 }
 

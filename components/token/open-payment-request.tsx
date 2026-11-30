@@ -91,7 +91,9 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
   const cancel = () => run(async () => {
     // This modal's own request is reserved again first when it lost its reservation, so the cancel voids it too.
     if (shown) await holdWalletRequest(identityId, YAPPR_CONTRACT_ID, shown.nonce)
-    const { outcome } = await cancelWalletRequests(identityId, YAPPR_CONTRACT_ID)
+    const { outcome, cancelled } = await cancelWalletRequests(identityId, YAPPR_CONTRACT_ID)
+    // One the no-op took never paid: nothing about it is left to read.
+    reviewed.current = reviewed.current.filter(nonce => !cancelled.includes(nonce))
     await review(outcome)
   })
 

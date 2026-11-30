@@ -43,6 +43,8 @@ const state = {
   forgotten: [] as bigint[],
   /** Nonces of requests a cancel found taken, whose receipts are still unread. */
   taken: [] as bigint[],
+  /** What the cancel notice last asked to have read again. */
+  lastReviewed: [] as bigint[],
   /** The next local purchase answers only on `releaseBuy`. */
   heldBuy: null as Deferred<{ success: boolean; error?: string; errorCode?: string }> | null,
 }
@@ -121,6 +123,7 @@ export const forgetWalletRequests = async (...[, , nonces]: [string, string, big
 }
 /** The last request built (this modal's own, `outcome`) and every one a cancel found taken (`earlierOutcome`). */
 export const reviewEarlierRequests = async (...[, , reviewed = []]: [string, string, bigint[]?]) => {
+  state.lastReviewed = reviewed
   const result = { paid: [] as bigint[], maybe: [] as bigint[], live: [] as bigint[], unknown: [] as bigint[] }
   const own = state.builds.length > 0 ? BigInt(100 + state.builds.length) : null
   const sort = (nonce: bigint, outcome: Outcome) => {
@@ -148,7 +151,7 @@ export const cancelWalletRequests = async () => {
   if (state.cancelOutcome === 'cancelled') state.outcome = 'not-paid'
   const spent = state.cancelSpent ?? (state.cancelOutcome === 'executed' || state.cancelOutcome === 'unknown' ? [BigInt(100 + state.builds.length)] : [])
   state.taken.push(...spent.filter(nonce => !state.taken.includes(nonce)))
-  return { outcome: state.cancelOutcome, spent }
+  return { outcome: state.cancelOutcome, spent, cancelled: state.cancelOutcome === 'cancelled' ? [BigInt(100 + state.builds.length)] : [] }
 }
 
 export const CREDITS_PER_DASH = 100_000_000_000
