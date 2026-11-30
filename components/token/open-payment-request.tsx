@@ -36,17 +36,23 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
   const [message, setMessage] = useState<string | null>(null)
   // Whether one earlier request is spent and whether it paid can't be read yet: "Check again" reads it again.
   const [checking, setChecking] = useState(false)
+  // Every request this notice has reviewed: one whose receipt goes meanwhile (another tab showed its outcome) is
+  // read again here, never taken as cancelled.
+  const reviewed = useRef<bigint[]>(shown ? [shown.nonce] : [])
   const mounted = useRef(true)
   useEffect(() => () => { mounted.current = false }, [])
 
   const forget = (nonces: bigint[]) => {
+    reviewed.current = reviewed.current.filter(nonce => !nonces.includes(nonce))
     forgetWalletRequests(identityId, YAPPR_CONTRACT_ID, nonces).catch(error => logger.warn('Could not forget settled wallet requests:', error))
   }
 
   const review = async (cancelled: VoidOutcome | null) => {
-    const { paid, maybe, live, unknown } = await reviewEarlierRequests(identityId, YAPPR_CONTRACT_ID)
-    // Each one paid, or spent with its record unreadable for good, is said once and then forgotten.
-    const told = [...paid, ...maybe]
+    const { paid, maybe, live, unknown } = await reviewEarlierRequests(identityId, YAPPR_CONTRACT_ID, reviewed.current)
+    // Anything this read did not return it proved unpaid; the rest stays under review.
+    reviewed.current = [...paid, ...maybe, ...live, ...unknown]
+    // One message at a time, and only what it says is forgotten: a "may have gone through" waits its own turn.
+    const told = paid.length > 0 ? paid : maybe
     const notice = paid.length > 0 ? EARLIER_PAID_NOTICE : NO_LONGER_OPEN_NOTICE
     if (!mounted.current) return
     // The success screen says nothing about other requests that paid: they stay to be shown next time.

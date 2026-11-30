@@ -316,6 +316,17 @@ export function addReceipts(ownerId: string, contractId: string, added: WalletRe
 }
 
 /**
+ * A wallet request leaving `pending` (its nonce spent) keeps a receipt (#950):
+ * one an earlier build showed has none, and nothing else would read whether
+ * it paid. Throws {@link NONCE_STORE_ERROR} when that can't be stored, and the
+ * write dropping it must then not go ahead.
+ */
+function keepReceiptsOf(ownerId: string, contractId: string, reservation: NonceReservation | null, live: PendingTransition[]): void {
+  const leaving = (reservation?.pending ?? []).flatMap((p) => (p.scope === WALLET_TOKEN_SCOPE && p.nonce !== null && !live.includes(p) ? [{ nonce: p.nonce }] : []));
+  if (leaving.length > 0) addReceipts(ownerId, contractId, leaving);
+}
+
+/**
  * Drop the pending wallet request at `nonce`, which Platform showed spent or
  * past executing, raising the floor to it: a spent nonce is evidence no later
  * write may count as its own (#950). Under the write lock.
@@ -640,6 +651,7 @@ export function reserveNonce(
   const previous = loadReservation(ownerId, contractId);
   const mark = previous?.mark ?? BigInt(0);
   const live = stillPending(current, previous);
+  keepReceiptsOf(ownerId, contractId, previous, live);
   const floor = floorAfterSettling(current, previous, live) ?? max(raisedFloors.get(reservationKey(ownerId, contractId)) ?? BigInt(0), tipOf(current));
   // Unique across tabs: releasing one must never release another.
   const id = crypto.randomUUID();
@@ -956,6 +968,7 @@ export async function settlePendingWrites(ownerId: string, contractId: string): 
       return 0;
     }
     const pending = stillPending(current, reservation);
+    keepReceiptsOf(ownerId, contractId, reservation, pending);
     const settled = reservation.pending.length - pending.length;
     if (settled > 0) saveReservation(ownerId, contractId, { mark: reservation.mark, floor: floorAfterSettling(current, reservation, pending) ?? reservation.floor, pending });
     return settled;

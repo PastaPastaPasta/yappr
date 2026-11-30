@@ -17,7 +17,7 @@ import { NONCE_SEQUENCE_MASK, nonceAdmissible } from '@/lib/nonce-rules.mjs';
 import { identityContractNonceConsumed } from '@/lib/document-id';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
 import { getEvoSdk } from './evo-sdk-service';
-import { WALLET_TOKEN_SCOPE, dropSpentWalletEntry, loadReceipts, loadReservation, reserveNonce, saveReceipts, stillPending, type WalletReceipt } from './identity-nonce';
+import { WALLET_TOKEN_SCOPE, addReceipts, dropSpentWalletEntry, loadReceipts, loadReservation, reserveNonce, saveReceipts, stillPending, type WalletReceipt } from './identity-nonce';
 import { earlierRequestOutcome, walletPaymentOutcome } from './wallet-payment-outcome';
 
 /** Where the earlier requests stand once read. */
@@ -45,9 +45,15 @@ const announceKey = (ownerId: string, contractId: string) => `${ownerId}:${contr
  * still executable, its reservation lost, and reserved again) is live; one
  * spent is looked up by its nonce, against what it paid when that is known.
  * Unpaid receipts and their spent reservations are dropped, paid ones are
- * marked. A failed nonce read leaves every receipt unknown.
+ * marked. A failed nonce read leaves every receipt unknown. A wallet request
+ * reserved with no receipt (an earlier build showed it), and each nonce in
+ * `alsoRead` whose receipt went (another tab showed its outcome, and this one
+ * has not), get a bare receipt first: whatever took its nonce is read.
  */
-async function readReceipts(ownerId: string, contractId: string): Promise<EarlierRequests> {
+async function readReceipts(ownerId: string, contractId: string, alsoRead: bigint[] = []): Promise<EarlierRequests> {
+  const unreceipted = (loadReservation(ownerId, contractId)?.pending ?? [])
+    .flatMap((p) => (p.scope === WALLET_TOKEN_SCOPE && p.nonce !== null ? [p.nonce] : []));
+  addReceipts(ownerId, contractId, [...unreceipted, ...alsoRead].map((nonce) => ({ nonce })));
   const receipts = loadReceipts(ownerId, contractId);
   const result: EarlierRequests = { paid: [], maybe: [], live: [], unknown: [] };
   if (receipts.length === 0) return result;
@@ -68,13 +74,14 @@ async function readReceipts(ownerId: string, contractId: string): Promise<Earlie
       (receipt.paid ? result.paid : result.maybe).push(receipt.nonce);
       continue;
     }
-    if (live.some((p) => p.nonce === receipt.nonce)) {
+    const tip = BigInt(current ?? 0) & NONCE_SEQUENCE_MASK;
+    // Dead even while still reserved: 24 behind the tip Drive no longer admits it.
+    const dead = identityContractNonceConsumed(current, receipt.nonce) || (receipt.nonce <= tip && !nonceAdmissible(current, receipt.nonce));
+    if (!dead && live.some((p) => p.nonce === receipt.nonce)) {
       kept.push(receipt);
       result.live.push(receipt.nonce);
       continue;
     }
-    const tip = BigInt(current ?? 0) & NONCE_SEQUENCE_MASK;
-    const dead = identityContractNonceConsumed(current, receipt.nonce) || (receipt.nonce <= tip && !nonceAdmissible(current, receipt.nonce));
     if (!dead) {
       kept.push(receipt);
       const reservation = loadReservation(ownerId, contractId);
@@ -120,17 +127,22 @@ async function readReceipts(ownerId: string, contractId: string): Promise<Earlie
  */
 export async function settleReceipts(ownerId: string, contractId: string): Promise<bigint[]> {
   const { paid, maybe, live, unknown } = await readReceipts(ownerId, contractId);
+  // One message at a time, and only what it says is acknowledged: a "may have gone through" waits for its own turn.
   if (paid.length > 0 || maybe.length > 0) {
-    announced.set(announceKey(ownerId, contractId), [...paid, ...maybe]);
+    announced.set(announceKey(ownerId, contractId), paid.length > 0 ? paid : maybe);
     throw new Error(paid.length > 0 ? EARLIER_PAYMENT_PAID_ERROR : EARLIER_PAYMENT_UNREADABLE_ERROR);
   }
   if (unknown.length > 0) throw new Error(EARLIER_PAYMENT_UNCHECKED_ERROR);
   return live;
 }
 
-/** {@link readReceipts} under the write lock, for the cancel notice (`open-payment-request.tsx`). */
-export async function reviewEarlierRequests(ownerId: string, contractId: string): Promise<EarlierRequests> {
-  return withIdentityWriteLock(ownerId, contractId, () => readReceipts(ownerId, contractId));
+/**
+ * {@link readReceipts} under the write lock, for the cancel notice
+ * (`open-payment-request.tsx`), which passes every nonce it has reviewed so
+ * far: one whose receipt went since is read again rather than taken as gone.
+ */
+export async function reviewEarlierRequests(ownerId: string, contractId: string, reviewed: bigint[] = []): Promise<EarlierRequests> {
+  return withIdentityWriteLock(ownerId, contractId, () => readReceipts(ownerId, contractId, reviewed));
 }
 
 /**

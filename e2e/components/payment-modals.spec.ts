@@ -376,6 +376,19 @@ test.describe('a wallet purchase request left open (#777, #950)', () => {
     await expect(page.getByRole('button', { name: 'Cancel earlier request' })).toBeEnabled()
   })
 
+  test('reads a request under review again when another tab dropped its receipt, never saying it was cancelled', async ({ page }) => {
+    await heldBehindEarlierRequest(page)
+    await setTest(page, { cancelOutcome: 'executed', cancelSpent: [55], earlierOutcome: 'unknown', outcome: 'not-paid' })
+    await cancelEarlier(page)
+    await expect(page.getByText('Your earlier payment request may have gone through. Check again in a moment.')).toBeVisible()
+    // Another tab shows request 55 paid and forgets its receipt.
+    await page.evaluate(() => { window.paymentTest.state.taken = [] })
+    await setTest(page, { earlierOutcome: 'paid' })
+    await page.getByRole('button', { name: 'Check again' }).click()
+    await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again.')).toBeVisible()
+    await expect(page.getByText('You can pay now')).toHaveCount(0)
+  })
+
   test('offers to cancel again while the earlier request is still open', async ({ page }) => {
     await heldBehindEarlierRequest(page)
     await setTest(page, { cancelOutcome: 'open' })

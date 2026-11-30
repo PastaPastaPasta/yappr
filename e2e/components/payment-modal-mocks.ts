@@ -120,7 +120,7 @@ export const forgetWalletRequests = async (...[, , nonces]: [string, string, big
   state.taken = state.taken.filter(nonce => !nonces.includes(nonce))
 }
 /** The last request built (this modal's own, `outcome`) and every one a cancel found taken (`earlierOutcome`). */
-export const reviewEarlierRequests = async () => {
+export const reviewEarlierRequests = async (...[, , reviewed = []]: [string, string, bigint[]?]) => {
   const result = { paid: [] as bigint[], maybe: [] as bigint[], live: [] as bigint[], unknown: [] as bigint[] }
   const own = state.builds.length > 0 ? BigInt(100 + state.builds.length) : null
   const sort = (nonce: bigint, outcome: Outcome) => {
@@ -130,6 +130,8 @@ export const reviewEarlierRequests = async () => {
   }
   const earlier = state.heldOutcome ? await state.heldOutcome.promise : state.earlierOutcome
   if (own !== null && !state.forgotten.includes(own)) sort(own, state.outcome)
+  // A reviewed request whose receipt went (another tab showed it) is read again.
+  for (const nonce of reviewed) if (nonce !== own && !state.taken.includes(nonce)) state.taken.push(nonce)
   for (const nonce of state.taken.filter(other => other !== own)) sort(nonce, earlier)
   if (earlier === 'not-paid') state.taken = state.taken.filter(nonce => nonce === own)
   return result

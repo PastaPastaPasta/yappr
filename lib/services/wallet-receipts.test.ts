@@ -237,3 +237,51 @@ describe('a payment on another contract', () => {
     expect(walletPaymentOutcome).not.toHaveBeenCalled()
   })
 })
+
+describe('requests without a receipt (#950)', () => {
+  it('reads one an earlier build showed, still reserved, before the next payment', async () => {
+    reserveNonce(OWNER, YAPPR, n(101), n(100), WALLET_TOKEN_SCOPE)
+    sdk.identities.contractNonce.mockResolvedValue(n(101))
+    earlierRequestOutcome.mockResolvedValue('paid')
+    expect(await settled(settleReceipts(OWNER, YAPPR))).toBe(EARLIER_PAYMENT_PAID_ERROR)
+    expect(earlierRequestOutcome).toHaveBeenCalledWith(OWNER, n(101))
+  })
+
+  it('keeps a receipt when a later write drops one an earlier build showed', () => {
+    reserveNonce(OWNER, YAPPR, n(101), n(100), WALLET_TOKEN_SCOPE)
+    reserveNonce(OWNER, YAPPR, n(102), n(101))
+    expect(loadReceipts(OWNER, YAPPR)).toEqual([{ nonce: n(101) }])
+  })
+
+  it('reads again a reviewed request whose receipt another tab dropped', async () => {
+    sdk.identities.contractNonce.mockResolvedValue(n(101))
+    earlierRequestOutcome.mockResolvedValue('paid')
+    expect(await reviewEarlierRequests(OWNER, YAPPR, [n(101)])).toEqual({ paid: [n(101)], maybe: [], live: [], unknown: [] })
+  })
+})
+
+describe('a QR exactly 24 behind the tip, still reserved', () => {
+  it('is read as unable to execute, not left open', async () => {
+    showQr(101)
+    sdk.identities.contractNonce.mockResolvedValue(n(125) | (BigInt(1) << BigInt(40 + 23)))
+    expect(await reviewEarlierRequests(OWNER, YAPPR)).toEqual({ paid: [], maybe: [], live: [], unknown: [] })
+    expect(walletPaymentOutcome).toHaveBeenCalledWith(OWNER, tip(101))
+    expect(loadReservation(OWNER, YAPPR)?.pending).toEqual([])
+  })
+})
+
+describe('one request paid and another unreadable', () => {
+  it('says each in turn, acknowledging only what was said', async () => {
+    showQr(101)
+    showQr(102)
+    reserveNonce(OWNER, YAPPR, n(103), n(102))
+    sdk.identities.contractNonce.mockResolvedValue(n(103))
+    walletPaymentOutcome.mockImplementation(async (_owner, payment) => (payment.nonce === n(101) ? 'paid' : 'unknown'))
+    for (let read = 0; read < 3; read++) await settled(settleReceipts(OWNER, YAPPR))
+    expect(await settled(settleReceipts(OWNER, YAPPR))).toBe(EARLIER_PAYMENT_PAID_ERROR)
+    await acknowledgeAnnouncedPayments(OWNER, YAPPR)
+    expect(await settled(settleReceipts(OWNER, YAPPR))).toBe(EARLIER_PAYMENT_UNREADABLE_ERROR)
+    await acknowledgeAnnouncedPayments(OWNER, YAPPR)
+    expect(await settled(settleReceipts(OWNER, YAPPR))).toBe('ok')
+  })
+})
