@@ -15,7 +15,7 @@ const sdk = vi.hoisted(() => ({
 }))
 vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => sdk }))
 // Earlier wallet requests are read before each payment (`wallet-receipts.test.ts`, #950); not here.
-vi.mock('./wallet-receipts', () => ({ settleReceipts: async () => undefined }))
+vi.mock('./wallet-receipts', () => ({ settleReceipts: async () => [] }))
 vi.mock('@dashevo/evo-sdk', () => ({ Identifier: class { constructor(readonly id: string) {} } }))
 // A no-op that spends a stuck nonce (#777): by default it gets no verdict and consumes nothing.
 const voidNonce = vi.hoisted(() => vi.fn<(ownerId: string, contractId: string, nonce: bigint) => Promise<'voided' | 'taken'>>())

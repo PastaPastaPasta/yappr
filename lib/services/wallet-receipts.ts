@@ -12,7 +12,7 @@
  * message for it in this tab ({@link acknowledgeAnnouncedPayments}).
  */
 import { logger } from '@/lib/logger';
-import { EARLIER_PAYMENT_PAID_ERROR, EARLIER_PAYMENT_UNCHECKED_ERROR } from '@/lib/error-utils';
+import { EARLIER_PAYMENT_PAID_ERROR, EARLIER_PAYMENT_UNCHECKED_ERROR, EARLIER_PAYMENT_UNREADABLE_ERROR } from '@/lib/error-utils';
 import { NONCE_SEQUENCE_MASK, nonceAdmissible } from '@/lib/nonce-rules.mjs';
 import { identityContractNonceConsumed } from '@/lib/document-id';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
@@ -24,11 +24,16 @@ import { earlierRequestOutcome, walletPaymentOutcome } from './wallet-payment-ou
 export interface EarlierRequests {
   /** Proved paid and not yet shown. */
   paid: bigint[];
+  /** Spent, its record unreadable {@link UNREADABLE_AFTER} times in a row, and that not yet shown. */
+  maybe: bigint[];
   /** Still able to execute, and reserved, so a payment is held back by it. */
   live: bigint[];
   /** Spent, but whether it paid can't be read yet. */
   unknown: bigint[];
 }
+
+/** After this many reads in a row find a spent request's record unreadable, it is shown as "may have gone through". */
+export const UNREADABLE_AFTER = 3;
 
 /** Paid receipts this tab told the user about, per identity and contract, which a modal then acknowledges. */
 const announced = new Map<string, bigint[]>();
@@ -44,7 +49,7 @@ const announceKey = (ownerId: string, contractId: string) => `${ownerId}:${contr
  */
 async function readReceipts(ownerId: string, contractId: string): Promise<EarlierRequests> {
   const receipts = loadReceipts(ownerId, contractId);
-  const result: EarlierRequests = { paid: [], live: [], unknown: [] };
+  const result: EarlierRequests = { paid: [], maybe: [], live: [], unknown: [] };
   if (receipts.length === 0) return result;
   let current: bigint | undefined;
   try {
@@ -52,16 +57,15 @@ async function readReceipts(ownerId: string, contractId: string): Promise<Earlie
     current = await sdk.identities.contractNonce(ownerId, contractId);
   } catch (error) {
     logger.warn('Could not read the contract nonce to check earlier payment requests:', error);
-    result.unknown = receipts.filter((r) => !r.paid).map((r) => r.nonce);
-    result.paid = receipts.filter((r) => r.paid).map((r) => r.nonce);
+    for (const r of receipts) (r.paid ? result.paid : r.maybe ? result.maybe : result.unknown).push(r.nonce);
     return result;
   }
   const live = stillPending(current, loadReservation(ownerId, contractId)).filter((p) => p.scope === WALLET_TOKEN_SCOPE);
   const kept: WalletReceipt[] = [];
   for (const receipt of receipts) {
-    if (receipt.paid) {
+    if (receipt.paid || receipt.maybe) {
       kept.push(receipt);
-      result.paid.push(receipt.nonce);
+      (receipt.paid ? result.paid : result.maybe).push(receipt.nonce);
       continue;
     }
     if (live.some((p) => p.nonce === receipt.nonce)) {
@@ -73,7 +77,9 @@ async function readReceipts(ownerId: string, contractId: string): Promise<Earlie
     const dead = identityContractNonceConsumed(current, receipt.nonce) || (receipt.nonce <= tip && !nonceAdmissible(current, receipt.nonce));
     if (!dead) {
       kept.push(receipt);
-      if (nonceAdmissible(current, receipt.nonce) && !live.some((p) => p.nonce === null)) {
+      const reservation = loadReservation(ownerId, contractId);
+      const held = stillPending(current, reservation).some((p) => p.nonce === null || p.nonce === receipt.nonce);
+      if (nonceAdmissible(current, receipt.nonce) && !held) {
         // Its reservation was lost while it can still execute: reserved again, so nothing pays beside it.
         reserveNonce(ownerId, contractId, receipt.nonce, current, WALLET_TOKEN_SCOPE);
         result.live.push(receipt.nonce);
@@ -86,8 +92,16 @@ async function readReceipts(ownerId: string, contractId: string): Promise<Earlie
       kept.push({ ...receipt, paid: true });
       result.paid.push(receipt.nonce);
     } else if (outcome !== 'not-paid') {
-      kept.push(receipt);
-      result.unknown.push(receipt.nonce);
+      // Its nonce is spent: it can no longer pay, so a record that stays unreadable ends in a warning, not a wall.
+      const unread = (receipt.unread ?? 0) + 1;
+      if (unread >= UNREADABLE_AFTER) {
+        dropSpentWalletEntry(ownerId, contractId, receipt.nonce);
+        kept.push({ ...receipt, unread, maybe: true });
+        result.maybe.push(receipt.nonce);
+      } else {
+        kept.push({ ...receipt, unread });
+        result.unknown.push(receipt.nonce);
+      }
     }
   }
   saveReceipts(ownerId, contractId, kept);
@@ -98,16 +112,20 @@ async function readReceipts(ownerId: string, contractId: string): Promise<Earlie
  * Before a payment, under its write lock: throws
  * {@link EARLIER_PAYMENT_PAID_ERROR} while an earlier request proved paid has
  * not been shown in this tab, and {@link EARLIER_PAYMENT_UNCHECKED_ERROR}
- * while whether one paid can't be read. A live one is left to hold the payment
- * back as it always has.
+ * while whether one paid can't be read, until {@link UNREADABLE_AFTER} reads
+ * in a row have failed: then {@link EARLIER_PAYMENT_UNREADABLE_ERROR} says it
+ * may have gone through, once, like a paid one. A live one is left to hold
+ * the payment back as it always has; resolves to their nonces, which the
+ * payment reads again should one go while it waits.
  */
-export async function settleReceipts(ownerId: string, contractId: string): Promise<void> {
-  const { paid, unknown } = await readReceipts(ownerId, contractId);
-  if (paid.length > 0) {
-    announced.set(announceKey(ownerId, contractId), paid);
-    throw new Error(EARLIER_PAYMENT_PAID_ERROR);
+export async function settleReceipts(ownerId: string, contractId: string): Promise<bigint[]> {
+  const { paid, maybe, live, unknown } = await readReceipts(ownerId, contractId);
+  if (paid.length > 0 || maybe.length > 0) {
+    announced.set(announceKey(ownerId, contractId), [...paid, ...maybe]);
+    throw new Error(paid.length > 0 ? EARLIER_PAYMENT_PAID_ERROR : EARLIER_PAYMENT_UNREADABLE_ERROR);
   }
   if (unknown.length > 0) throw new Error(EARLIER_PAYMENT_UNCHECKED_ERROR);
+  return live;
 }
 
 /** {@link readReceipts} under the write lock, for the cancel notice (`open-payment-request.tsx`). */

@@ -1,7 +1,7 @@
 'use client'
 
 import { logger } from '@/lib/logger'
-import { EARLIER_PAYMENT_PAID_ERROR, HELD_PAYMENT_ERRORS, PAYMENT_PENDING_ERROR } from '@/lib/error-utils'
+import { EARLIER_PAYMENT_NOTICES, HELD_PAYMENT_ERRORS, PAYMENT_PENDING_ERROR } from '@/lib/error-utils'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Modal, ModalTitle } from '@/components/ui/modal'
@@ -158,13 +158,12 @@ export function BuyYappModal() {
     setError(null)
   }
 
-  // Shared tail of both purchase paths (local signing and remote wallet
-  // signing): refresh the credit balance, tell other YAPP balance views (e.g.
-  // the sidebar dropdown) to refresh, and show the success screen.
-  // Once "your earlier payment request went through" is on screen, it stops holding payments back.
+  // The account a payment attempt started for: a notice it raises belongs to that account only.
+  const attemptOwnerRef = useRef<string | null>(null)
+  // Once a notice about an earlier payment request is on screen, that request stops holding payments back.
   const identityId = user?.identityId
   useEffect(() => {
-    if (!isOpen || error !== EARLIER_PAYMENT_PAID_ERROR || !identityId) return
+    if (!isOpen || !error || !EARLIER_PAYMENT_NOTICES.includes(error) || !identityId || attemptOwnerRef.current !== identityId) return
     acknowledgeAnnouncedPayments(identityId, YAPPR_CONTRACT_ID).catch(err => logger.warn('Could not record a payment notice as seen:', err))
   }, [isOpen, error, identityId])
 
@@ -176,6 +175,9 @@ export function BuyYappModal() {
       .catch(err => logger.warn('Could not forget a settled wallet request:', err))
   }, [])
 
+  // Shared tail of both purchase paths (local signing and remote wallet
+  // signing): refresh the credit balance, tell other YAPP balance views (e.g.
+  // the sidebar dropdown) to refresh, and show the success screen.
   const finishPurchase = useCallback(() => {
     forgetShownRequest()
     shownRequestRef.current = null
@@ -215,6 +217,7 @@ export function BuyYappModal() {
 
   const handleBuy = async () => {
     if (!user || costCredits === null) return
+    attemptOwnerRef.current = user.identityId
     // This session showed a QR: it is shown again while it can execute, or its purchase is looked up.
     if (shownRequestRef.current) {
       startWalletSign()
@@ -266,6 +269,7 @@ export function BuyYappModal() {
    */
   const handleWalletSign = async () => {
     if (!user || costCredits === null) return
+    attemptOwnerRef.current = user.identityId
     const session = ++walletSessionRef.current
     setNotice(null)
     setState('walletSign')

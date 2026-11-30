@@ -26,7 +26,7 @@ const sdk = {
 
 vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => sdk }))
 // Earlier wallet requests are read before each payment (`wallet-receipts.test.ts`, #950); not here.
-vi.mock('./wallet-receipts', () => ({ settleReceipts: async () => undefined }))
+vi.mock('./wallet-receipts', () => ({ settleReceipts: async () => [] }))
 vi.mock('./signer-service', () => ({ signerService: { createSignerFromWasmKey: () => ({ signer: {}, identityKey }) } }))
 vi.mock('../secure-storage', () => ({ getPrivateKeyRecord: readPrivateKey }))
 vi.mock('@/lib/crypto/keys', () => ({ matchIdentityKey: () => ({ ok: true, key: identityKey }) }))

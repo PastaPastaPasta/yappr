@@ -274,8 +274,17 @@ export const EARLIER_PAYMENT_PAID_ERROR = 'Your earlier payment request went thr
  */
 export const EARLIER_PAYMENT_UNCHECKED_ERROR = 'We couldn’t check yet whether your earlier payment request went through. Try again in a moment.'
 
+/**
+ * A payment held back once: a wallet payment request shown earlier can no
+ * longer pay, and whether it did has stayed unreadable (#950).
+ */
+export const EARLIER_PAYMENT_UNREADABLE_ERROR = 'Your earlier payment request may have gone through. Check your balance before paying again.'
+
+/** Shown once per earlier request, then it stops holding payments back (`wallet-receipts.ts`). */
+export const EARLIER_PAYMENT_NOTICES: readonly string[] = [EARLIER_PAYMENT_PAID_ERROR, EARLIER_PAYMENT_UNREADABLE_ERROR]
+
 /** Why a payment was held back without anything being sent, each shown to the user as it stands. */
-export const HELD_PAYMENT_ERRORS: readonly string[] = [PAYMENT_PENDING_ERROR, EARLIER_PAYMENT_PAID_ERROR, EARLIER_PAYMENT_UNCHECKED_ERROR]
+export const HELD_PAYMENT_ERRORS: readonly string[] = [PAYMENT_PENDING_ERROR, EARLIER_PAYMENT_UNCHECKED_ERROR, ...EARLIER_PAYMENT_NOTICES]
 
 /**
  * Why a write was not sent at all: this browser's storage would not record

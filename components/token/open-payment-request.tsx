@@ -44,14 +44,17 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
   }
 
   const review = async (cancelled: VoidOutcome | null) => {
-    const { paid, live, unknown } = await reviewEarlierRequests(identityId, YAPPR_CONTRACT_ID)
+    const { paid, maybe, live, unknown } = await reviewEarlierRequests(identityId, YAPPR_CONTRACT_ID)
+    // Each one paid, or spent with its record unreadable for good, is said once and then forgotten.
+    const told = [...paid, ...maybe]
+    const notice = paid.length > 0 ? EARLIER_PAID_NOTICE : NO_LONGER_OPEN_NOTICE
     if (!mounted.current) return
     // The success screen says nothing about other requests that paid: they stay to be shown next time.
     if (shown && paid.includes(shown.nonce)) return onShownPaid()
     if (live.length > 0 || cancelled === 'open') {
       setChecking(false)
-      if (paid.length > 0) forget(paid)
-      setMessage(paid.length > 0 ? `${EARLIER_PAID_NOTICE} ${OPEN_MESSAGE}` : OPEN_MESSAGE)
+      if (told.length > 0) forget(told)
+      setMessage(told.length > 0 ? `${notice} ${OPEN_MESSAGE}` : OPEN_MESSAGE)
       return
     }
     if (unknown.length > 0) {
@@ -59,9 +62,9 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
       setMessage(UNKNOWN_MESSAGE)
       return
     }
-    if (paid.length > 0) {
-      forget(paid)
-      return onCancelled(EARLIER_PAID_NOTICE)
+    if (told.length > 0) {
+      forget(told)
+      return onCancelled(notice)
     }
     onCancelled(cancelled === 'unknown' ? NO_LONGER_OPEN_NOTICE : REQUEST_CANCELLED_NOTICE)
   }

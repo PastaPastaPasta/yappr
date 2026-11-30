@@ -94,9 +94,10 @@ export async function buildUnsignedTokenBatch<P extends WalletPayment>(
       throw error;
     }
     // Never shown to a wallet, so never signed: its nonce was not taken.
+    // The receipt goes first: one left without its reservation would be reserved again as an open request.
     const discard = () => withIdentityWriteLock(ownerId, YAPPR_CONTRACT_ID, async () => {
-      releaseNonce(ownerId, YAPPR_CONTRACT_ID, entry);
       saveReceipts(ownerId, YAPPR_CONTRACT_ID, loadReceipts(ownerId, YAPPR_CONTRACT_ID).filter((r) => r.nonce !== nonce));
+      releaseNonce(ownerId, YAPPR_CONTRACT_ID, entry);
     });
     return { bytes, nonce, discard, payment };
   });

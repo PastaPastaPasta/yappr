@@ -121,7 +121,7 @@ export const forgetWalletRequests = async (...[, , nonces]: [string, string, big
 }
 /** The last request built (this modal's own, `outcome`) and every one a cancel found taken (`earlierOutcome`). */
 export const reviewEarlierRequests = async () => {
-  const result = { paid: [] as bigint[], live: [] as bigint[], unknown: [] as bigint[] }
+  const result = { paid: [] as bigint[], maybe: [] as bigint[], live: [] as bigint[], unknown: [] as bigint[] }
   const own = state.builds.length > 0 ? BigInt(100 + state.builds.length) : null
   const sort = (nonce: bigint, outcome: Outcome) => {
     if (outcome === 'paid') result.paid.push(nonce)
