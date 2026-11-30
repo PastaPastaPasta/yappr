@@ -4,7 +4,7 @@ A decentralized social network and marketplace on Dash Platform. Posts, profiles
 
 <img src="public/yappr.png" alt="Yappr" width="200">
 
-Live at [yap.pr](https://yap.pr). A second copy at [yap.pr/testing](https://yap.pr/testing/) runs the same code against dedicated test contracts and is what the end-to-end suite drives; [yap.pr/staging](https://yap.pr/staging/) runs the staging branch against the testnet release set. The [testnet release record](docs/TESTNET_RELEASE.md) tracks the planned clean-start release and its cut-over gates.
+Live at [yap.pr](https://yap.pr). A second copy at [yap.pr/testing](https://yap.pr/testing/) runs the same code against dedicated test contracts and is what the end-to-end suite drives; [yap.pr/staging](https://yap.pr/staging/) serves the same master build under its own path and storage scope, for the staging mobile builds' web links. The [testnet release record](docs/TESTNET_RELEASE.md) tracks the planned clean-start release and its cut-over gates.
 
 ## What it does
 

@@ -5,13 +5,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseEnv } from 'node:util';
 
-// D20: /staging builds the staging checkout from the same release file as root.
+// D20: /staging builds the same master commit from the same release file as root.
 export const NETWORKS = { production: '.env.testnet', staging: '.env.testnet', testing: '.env.testing' };
 export const SITES = [
-  { name: 'production', url: 'https://yap.pr/', network: 'production', source: 'master' },
-  { name: 'testing', url: 'https://yap.pr/testing/', network: 'testing', source: 'master' },
-  { name: 'staging', url: 'https://yap.pr/staging/', network: 'staging', source: 'staging' },
-  { name: 'mirror', url: 'https://yappr.pages.dev/', network: 'production', source: 'master' },
+  { name: 'production', url: 'https://yap.pr/', network: 'production' },
+  { name: 'testing', url: 'https://yap.pr/testing/', network: 'testing' },
+  { name: 'staging', url: 'https://yap.pr/staging/', network: 'staging' },
+  { name: 'mirror', url: 'https://yappr.pages.dev/', network: 'production' },
 ];
 
 function isIdentifier(id) {

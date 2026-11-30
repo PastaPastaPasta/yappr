@@ -6,7 +6,7 @@ name: Mobile engine
 # mobile/engine/build.mjs, which fails the build if the bundle reaches any other.
 on:
   push:
-    branches: [master, staging]
+    branches: [master]
     paths:
       - 'mobile/engine/**'
       - 'lib/**'

@@ -8,8 +8,8 @@ name: Mobile E2E
 #  - full (manual "full", or nightly when the secret exists): smoke plus the
 #    signed-in flows, which WRITE to devnet sakura as two pool personas.
 #    Needs the secret YAPPR_E2E_PERSONAS_JSON in the `mobile-e2e` environment
-#    (restrict that environment to master and staging, so a dispatch from any
-#    other branch can't read it): a subset of the sakura ops identities.json
+#    (restrict that environment to master, so a dispatch from any other
+#    branch can't read it): a subset of the sakura ops identities.json
 #    holding only the two personas, for example
 #      {"network": "devnet-sakura", "identities": [
 #        {"personaIdx": 97, "identityId": "...", "handle": "...", "identityKeys": [...]},
@@ -85,10 +85,10 @@ jobs:
             echo "::error::The full suite needs the YAPPR_E2E_PERSONAS_JSON secret (see the header of this workflow)."
             exit 1
           fi
-          # The personas' keys reach run.sh only on master and staging (the Personas step checks
+          # The personas' keys reach run.sh only on master (the Personas step checks
           # it too), whatever the environment's own rules say.
-          if [ "$suite" = full ] && [ "$GITHUB_REF" != refs/heads/master ] && [ "$GITHUB_REF" != refs/heads/staging ]; then
-            echo "::error::The full suite runs from master or staging only, not $GITHUB_REF."
+          if [ "$suite" = full ] && [ "$GITHUB_REF" != refs/heads/master ]; then
+            echo "::error::The full suite runs from master only, not $GITHUB_REF."
             exit 1
           fi
           echo "E2E_SUITE=$suite" >> "$GITHUB_ENV"
@@ -134,7 +134,7 @@ jobs:
           echo "E2E_UDID=$udid" >> "$GITHUB_ENV"
 
       - name: Personas (full suite)
-        if: env.E2E_SUITE == 'full' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/staging')
+        if: env.E2E_SUITE == 'full' && github.ref == 'refs/heads/master'
         env:
           PERSONAS_JSON: ${{ secrets.YAPPR_E2E_PERSONAS_JSON }}
         run: |

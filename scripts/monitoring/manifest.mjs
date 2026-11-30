@@ -27,16 +27,15 @@ export async function expectations(root, name) {
 }
 
 async function main() {
-  const [masterRoot, stagingRoot, output, exportRoot = 'site'] = process.argv.slice(2);
-  if (!output) throw new Error('Usage: manifest.mjs <master checkout> <staging checkout> <output.json> [combined site export]');
-  const sources = { master: resolve(masterRoot), staging: resolve(stagingRoot) };
+  const [checkout, output, exportRoot = 'site'] = process.argv.slice(2);
+  if (!output) throw new Error('Usage: manifest.mjs <master checkout> <output.json> [combined site export]');
+  const root = resolve(checkout);
+  const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  const buildId = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
   const sites = [];
   const networks = {};
-  for (const name of ['production', 'testing', 'staging']) networks[name] = await expectations(sources[name === 'staging' ? 'staging' : 'master'], name);
+  for (const name of ['production', 'testing', 'staging']) networks[name] = await expectations(root, name);
   for (const site of SITES) {
-    const root = sources[site.source];
-    const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-    const buildId = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
     const basePath = new URL(site.url).pathname;
     const chunksRoot = join(exportRoot, basePath, '_next/static/chunks');
     const bundlePaths = existsSync(chunksRoot) ? readdirSync(chunksRoot, { recursive: true }).filter(path => path.endsWith('.js')).map(path => `${basePath}_next/static/chunks/${path}`) : [];

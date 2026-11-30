@@ -1,50 +1,49 @@
 name: Deploy to GitHub Pages
 
-# Unified deploy: the Pages artifact always contains the production site
-# (built from master, served at the root / yap.pr), the testing site (built
-# from the same master commit against the test contracts, served under
-# /testing), the staging site (built from the staging branch, served under
-# /staging), the staging-old site (the same staging commit built against the
-# retired D36 rehearsal set in .env.staging-old, served under /staging-old for
-# QA on its seeded data) and the beta site (the same staging commit built
-# against that rehearsal group's "hide, don't delete" v18 members in .env.beta,
-# served under /beta). A push to either branch rebuilds all five so no deploy
-# can wipe another. The archived Yappr Dev policy pages in site-archive/devnet
-# are copied in from staging as they are. The artifact is assembled from an
-# empty directory each run, so a deployment dropped from this list disappears
-# from the site on the next deploy.
+# Master is the only integration branch, and every site in the Pages artifact
+# is built from one master commit:
+#   - production at the root (yap.pr), from .env.testnet
+#   - /testing, against the test contracts in .env.testing
+#   - /staging, the same release set as root under its own base path and
+#     storage scope (D20). Installed staging-testnet mobile builds open their
+#     web handoffs under https://yap.pr/staging, so it stays served.
+#   - /staging-old, against the retired D36 rehearsal set in .env.staging-old
+#   - /beta, against that rehearsal group's "hide, don't delete" v18 members
+#     in .env.beta
+# The archived Yappr Dev policy pages in site-archive/devnet are copied in as
+# they are. The artifact is assembled from an empty directory each run, so a
+# deployment dropped from this list disappears from the site on the next
+# deploy.
 #
-# The production and testing sites are never built from an unchecked master
-# tip. A run that follows a master CI run builds exactly that run's commit; a
-# staging push or a manual dispatch builds the newest master commit whose CI
-# run passed, so a master merge that failed CI cannot reach yap.pr through the
-# next staging push. A manual dispatch can instead name any branch, tag or
-# commit as `production_ref`, which is the rollback path:
+# Nothing is built from an unchecked master tip. A run that follows a master
+# CI run builds exactly that run's commit, and a manual dispatch builds the
+# newest master commit whose CI run passed. A manual dispatch can instead name
+# any branch, tag or commit as `production_ref`, which is the rollback path:
 #
 #   gh workflow run deploy.yml -f production_ref=legacy-testnet-f42ce65
 #
-# A rollback holds only until the next deploy: the next staging push or master
-# CI run rebuilds production from master again.
+# A rollback replaces root and /testing only. /staging, /staging-old, /beta,
+# the archived pages, the 404 fallback and the monitoring expectations still
+# come from the newest green master commit, so an old ref without those
+# scripts cannot take them down. A rollback holds only until the next master
+# CI run rebuilds from master.
 
 on:
-  # Master deploys are gated on CI: CI runs on every push to master, and this
-  # workflow starts once that run completes (see the job-level `if`). Staging
-  # pushes are not gated — they deploy directly, as before.
+  # Deploys are gated on CI: CI runs on every push to master, and this
+  # workflow starts once that run completes (see the job-level `if`).
   workflow_run:
     workflows: ["CI"]
     types: [completed]
     branches: [master]
-  push:
-    branches: [staging]
   workflow_dispatch:
     inputs:
       production_ref:
         description: >-
-          Tag, branch or full 40-character commit SHA to build production (/)
-          and /testing from, for example a release tag when rolling back. A
-          ref other than master is deployed as given, without a CI check, and
-          must contain the build:testing script. Leave as master to deploy the
-          newest master commit whose CI passed.
+          Tag, branch or full 40-character commit SHA to build every site
+          from, for example a release tag when rolling back. A ref other than
+          master is deployed as given, without a CI check, and must contain
+          the build:testing script. Leave as master to deploy the newest
+          master commit whose CI passed.
         required: false
         default: master
         type: string
@@ -64,20 +63,20 @@ jobs:
     runs-on: ubuntu-latest
     # workflow_run runs only proceed when the CI run they follow passed and was
     # a real push to master (a fork PR whose head branch happens to be named
-    # "master" also matches the branch filter). Staging pushes and manual
-    # dispatches are unconditional.
+    # "master" also matches the branch filter). Manual dispatches are
+    # unconditional.
     if: >-
       ${{ github.event_name != 'workflow_run'
           || (github.event.workflow_run.conclusion == 'success'
               && github.event.workflow_run.event == 'push') }}
-    outputs:
-      staging_ok: ${{ steps.staging-build.outcome }}
     steps:
-      # Decides which commit the production and testing sites are built from:
+      # Decides which commit root and /testing are built from (ref), and which
+      # one every other site is built from (site_ref, the same commit unless
+      # this is a rollback, when it is the newest green master commit):
       #   - workflow_run: the commit of the CI run that just passed.
       #   - workflow_dispatch naming a ref other than master: that ref, as asked
       #     (rollback or an emergency redeploy).
-      #   - staging push, or dispatch left at master: the newest master commit
+      #   - dispatch left at master: the newest master commit
       #     whose CI run on a push succeeded. Failing here, rather than falling
       #     back to the master tip, keeps an unchecked commit from shipping.
       # Inputs reach the shell through env so a ref name is never parsed as script.
@@ -121,36 +120,48 @@ jobs:
             echo "::error::The production ref contains characters that are not valid in a git ref."
             exit 1
           fi
+          site_ref="$ref"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$REQUESTED_REF" ] && [ "$REQUESTED_REF" != "master" ]; then
+            site_ref=$(latest_green)
+            if [ -z "$site_ref" ]; then
+              echo "::error::No master commit with a passing CI run was found to build the other sites from."
+              exit 1
+            fi
+          fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-          echo "Production and /testing build from $ref ($why)."
+          echo "site_ref=$site_ref" >> "$GITHUB_OUTPUT"
+          echo "Root and /testing build from $ref ($why); every other site builds from $site_ref."
 
-      # Both checkouts pin an explicit ref, so they resolve identically for
-      # push, workflow_dispatch and workflow_run events (for workflow_run,
-      # github.ref points at the default branch, never at the triggering run's
-      # head — nothing here relies on it). The master checkout is whatever the
-      # step above resolved; staging is always the branch tip.
-      - name: Checkout master
+      # The checkouts pin explicit refs, so they resolve identically for
+      # workflow_dispatch and workflow_run events (for workflow_run, github.ref
+      # points at the default branch, never at the triggering run's head).
+      # sites/ is a second checkout only during a rollback.
+      - name: Checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ steps.production.outputs.ref }}
           path: master
 
-      - name: Checkout staging
+      - name: Checkout green master for the other sites (rollback)
+        if: steps.production.outputs.site_ref != steps.production.outputs.ref
         uses: actions/checkout@v4
         with:
-          ref: staging
-          path: staging
+          ref: ${{ steps.production.outputs.site_ref }}
+          path: sites
+
+      - name: Choose the other sites' checkout
+        env:
+          ROLLBACK: ${{ steps.production.outputs.site_ref != steps.production.outputs.ref }}
+        run: echo "SITES_DIR=$([ "$ROLLBACK" = true ] && echo sites || echo master)" >> "$GITHUB_ENV"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'npm'
-          cache-dependency-path: |
-            master/package-lock.json
-            staging/package-lock.json
+          cache-dependency-path: master/package-lock.json
 
-      - name: Build production (master)
+      - name: Build production
         working-directory: master
         run: |
           npm ci
@@ -160,111 +171,106 @@ jobs:
           # Leave unset for root deployments (custom domains), set to /repo-name for subpath deployments
           BASE_PATH: ${{ vars.BASE_PATH }}
 
-      # Cloudflare Pages rejects any file over 25 MiB. master/ may be an older
-      # ref that predates the script, so skip rather than fail in that case.
+      # Cloudflare Pages rejects any file over 25 MiB. An older rollback ref may
+      # predate the script, so skip rather than fail in that case.
       - name: Check production export file sizes
         working-directory: master
         run: |
           if [ -f scripts/check-export-sizes.mjs ]; then
             node scripts/check-export-sizes.mjs
           else
-            echo "::notice::scripts/check-export-sizes.mjs is not in this production ref; skipping the size check"
+            echo "::notice::scripts/check-export-sizes.mjs is not in this ref; skipping the size check"
           fi
 
-      # continue-on-error so a broken staging build can never block a
-      # production deploy; the deploy job re-raises the failure when the
-      # push that triggered this run was to staging itself.
-      - name: Build staging
-        id: staging-build
-        continue-on-error: true
-        working-directory: staging
-        run: |
-          npm ci
-          npm run build:staging
-          mv out out-staging
-        env:
-          BASE_PATH: /staging
-
-      # Same staging checkout and commit again, against the D36 rehearsal set
-      # (.env.staging-old) and its own contract snapshot. BASE_PATH=/staging-old
-      # and its own STORAGE_EPOCH keep its storage apart from every other site.
-      # continue-on-error: a QA copy must never hold back /staging.
-      - name: Build staging-old (staging)
-        id: staging-old-build
-        if: steps.staging-build.outcome == 'success'
-        continue-on-error: true
-        working-directory: staging
-        run: |
-          rm -rf .next
-          npm run build:staging-old
-          mv out out-staging-old
-
-      # Same staging checkout and commit again, against the rehearsal group's
-      # v18 members (.env.beta) and their own snapshot, under /beta with its own
-      # STORAGE_EPOCH. continue-on-error: a QA copy must never hold back /staging.
-      - name: Build beta (staging)
-        id: beta-build
-        if: steps.staging-build.outcome == 'success'
-        continue-on-error: true
-        working-directory: staging
-        run: |
-          rm -rf .next
-          npm run build:beta
-          mv out out-beta
-
-      # Same master checkout and the same commit as the production build, so no
-      # second `npm ci` — but the production output has to be moved aside first
-      # and .next dropped so the /testing build cannot inherit its artifacts.
-      # Not continue-on-error: identical code must build both ways.
-      - name: Build testing (master)
+      # Each later build drops .next so it cannot inherit an earlier build's
+      # artifacts. /testing and /staging are not continue-on-error: CI built
+      # both on this commit, and installed staging-testnet mobile builds open
+      # /staging. The QA copies are: they must never hold back production.
+      - name: Build testing
         working-directory: master
         run: |
           mv out out-production
           rm -rf .next
           npm run build:testing
+          mv out out-testing
+
+      - name: Install dependencies for the other sites (rollback)
+        if: env.SITES_DIR == 'sites'
+        working-directory: sites
+        run: npm ci
+
+      - name: Build staging
+        working-directory: ${{ env.SITES_DIR }}
+        run: |
+          rm -rf .next
+          npm run build:staging
+          mv out out-staging
+        env:
+          BASE_PATH: /staging
+
+      # Against the D36 rehearsal set (.env.staging-old) and its own contract
+      # snapshot. BASE_PATH=/staging-old and its own STORAGE_EPOCH keep its
+      # storage apart from every other site.
+      - name: Build staging-old
+        id: staging-old-build
+        continue-on-error: true
+        working-directory: ${{ env.SITES_DIR }}
+        run: |
+          rm -rf .next
+          npm run build:staging-old
+          mv out out-staging-old
+
+      # Against the rehearsal group's v18 members (.env.beta) and their own
+      # snapshot, under /beta with its own STORAGE_EPOCH.
+      - name: Build beta
+        id: beta-build
+        continue-on-error: true
+        working-directory: ${{ env.SITES_DIR }}
+        run: |
+          rm -rf .next
+          npm run build:beta
+          mv out out-beta
 
       - name: Combine site artifact
         run: |
-          echo "Production and /testing: $(git -C master rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Root and /testing: $(git -C master rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Other sites: $(git -C "$SITES_DIR" rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           mkdir -p site
           cp -R master/out-production/. site/
           mkdir -p site/testing
-          cp -R master/out/. site/testing/
-          if [ "${{ steps.staging-build.outcome }}" = "success" ] && [ -d staging/out-staging ]; then
-            mkdir -p site/staging
-            cp -R staging/out-staging/. site/staging/
-          else
-            echo "::warning::staging build failed — deploying without an updated /staging"
-          fi
-          if [ "${{ steps.staging-old-build.outcome }}" = "success" ] && [ -d staging/out-staging-old ]; then
+          cp -R master/out-testing/. site/testing/
+          mkdir -p site/staging
+          cp -R "$SITES_DIR"/out-staging/. site/staging/
+          if [ "${{ steps.staging-old-build.outcome }}" = "success" ] && [ -d "$SITES_DIR"/out-staging-old ]; then
             mkdir -p site/staging-old
-            cp -R staging/out-staging-old/. site/staging-old/
+            cp -R "$SITES_DIR"/out-staging-old/. site/staging-old/
           else
-            echo "::warning::staging-old build failed or was skipped — deploying without /staging-old"
+            echo "::warning::staging-old build failed — deploying without /staging-old"
           fi
-          if [ "${{ steps.beta-build.outcome }}" = "success" ] && [ -d staging/out-beta ]; then
+          if [ "${{ steps.beta-build.outcome }}" = "success" ] && [ -d "$SITES_DIR"/out-beta ]; then
             mkdir -p site/beta
-            cp -R staging/out-beta/. site/beta/
+            cp -R "$SITES_DIR"/out-beta/. site/beta/
           else
-            echo "::warning::beta build failed or was skipped — deploying without /beta"
+            echo "::warning::beta build failed — deploying without /beta"
           fi
           # Yappr Dev is retired, but installed builds still open its policy pages.
-          cp -R staging/site-archive/devnet site/
+          cp -R "$SITES_DIR"/site-archive/devnet site/
 
-      # Pages serves only site/404.html for every missing path. Generate it from
-      # staging even while master still contains the older application's 404.
+      # Pages serves only site/404.html for every missing path.
       - name: Install network-free deployment-aware fallback
         env:
           BASE_PATH: ${{ vars.BASE_PATH }}
         run: |
-          node staging/scripts/write-static-404.mjs site "$BASE_PATH"
-          node staging/scripts/write-static-404.mjs site/testing /testing
+          node "$SITES_DIR"/scripts/write-static-404.mjs site "$BASE_PATH"
+          node "$SITES_DIR"/scripts/write-static-404.mjs site/testing /testing
 
       # Expectations are kept outside the public site: they describe exactly
-      # which commits, env files and snapshot hashes this deploy built.
+      # which commit, env files and snapshot hashes this deploy built. During
+      # a rollback they describe the green master commit, so monitoring flags
+      # root and /testing as off-expectation until the rollback ends.
       - name: Record monitoring expectations
         continue-on-error: true
-        run: node staging/scripts/monitoring/manifest.mjs master staging monitoring-expectations.json
+        run: node "$SITES_DIR"/scripts/monitoring/manifest.mjs "$SITES_DIR" monitoring-expectations.json
 
       - name: Save monitoring expectations
         continue-on-error: true
@@ -295,9 +301,3 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
-
-      - name: Fail if the staging push did not deploy
-        if: github.ref_name == 'staging' && needs.build.outputs.staging_ok != 'success'
-        run: |
-          echo "This run was triggered from staging but the staging build failed."
-          exit 1

@@ -16,6 +16,10 @@ npm run lint:dead  # knip: unused files, exports, and dependencies
 
 When completing a task, commit the changes automatically unless directed otherwise.
 
+### Branches
+
+`master` is the only integration branch: branch from it and open every PR against it. Merging into master runs CI, and once CI passes, the Pages deploy rebuilds every site (root, `/testing`, `/staging`, `/staging-old`, `/beta`) from that one commit. The `staging` branch is frozen. Don't open PRs into it or build on it.
+
 ## Validating Changes
 
 **Always validate your changes before committing.** Follow this checklist:
@@ -177,16 +181,13 @@ the password-era vault, key backup, key exchange or DM v4 for the release
 
 **Keep deployment states separate.** The v19 set was registered on testnet on
 2026-11-12 from a new maker, app and group (D46); the checked-in `.env.testnet`
-names it, and `npm run build` loads it for `/staging` (D20) and, once the owner
-merges staging into master, for root. The 2026-10-21 v17 set (group
+names it, and `npm run build` loads it for root and `/staging` (D20). The 2026-10-21 v17 set (group
 `4MjVAxDY…`) is retired: nothing points at it, and its contracts and the v17
 file stay as registered. Social v18, blog
 v10 and storefront v11 ("hide, don't delete",
 [docs/SOCIAL_V18.md](docs/SOCIAL_V18.md), D42–D44) were an experiment: a
 rehearsal copy runs at `/beta`, and they are not part of the mainnet set
-(D45). Until the staging merge, master's root still selects
-social **v2**, DM **v3**, the old feature contracts and legacy login, and
-`/testing` still runs v2 through the `lib/constants.ts` defaults.
+(D45). `/testing` runs its own test set from `.env.testing`.
 `.env.devnet` selects Sakura's release rehearsal set: **social v17**, blog
 **v9**, storefront **v10**, pollr **v8**, DM **v5**, the passkey vault and App
 Connect; it feeds local devnet builds

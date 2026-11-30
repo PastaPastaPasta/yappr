@@ -1,13 +1,14 @@
 name: CI
 
 on:
-  # Staging pushes run CI too: two PRs that each pass on their own can break
-  # staging once both merge (#1003 made a field required that #1005's fixture
-  # left out), and only a run on the merged tip catches that.
+  # Master is the only integration branch. Pushes run CI too: two PRs that each
+  # pass on their own can break master once both merge (#1003 made a field
+  # required that #1005's fixture left out), and only a run on the merged tip
+  # catches that. The deploy is gated on this run.
   push:
-    branches: [master, staging]
+    branches: [master]
   # No base-branch filter: every PR gets lint/typecheck/build regardless of its
-  # target (previously PRs into staging or feature branches ran no CI at all).
+  # target.
   pull_request:
 
 # Pushes keep one run per commit, so a failing run names the merge that broke
@@ -204,10 +205,9 @@ jobs:
     name: End-to-End
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Only for master and master-bound changes: the suite runs against the test
-    # contracts registered from master's schemas (.env.testing), so a staging
-    # push or a PR into staging or another branch could pair diverged app code
-    # with mismatched contracts.
+    # Only for master and master-bound changes: the suite writes to the test
+    # contracts in .env.testing, so a PR into another branch could pair
+    # diverged app code with mismatched contracts.
     if: >-
       ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master')
           || (github.event_name == 'pull_request' && github.base_ref == 'master') }}

@@ -6,7 +6,7 @@ name: Mobile
 # uses the web theme as its Tailwind preset.
 on:
   push:
-    branches: [master, staging]
+    branches: [master]
     paths:
       - 'mobile/**'
       - 'lib/**'

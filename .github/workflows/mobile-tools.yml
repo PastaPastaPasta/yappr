@@ -4,7 +4,7 @@ name: Mobile tools
 # a change there must keep the offline wallet round trip green.
 on:
   push:
-    branches: [master, staging]
+    branches: [master]
     paths:
       - 'mobile/tools/**'
       - 'vendor/platform-auth/**'
