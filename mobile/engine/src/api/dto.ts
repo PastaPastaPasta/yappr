@@ -309,9 +309,8 @@ export interface CapabilitiesDTO {
    */
   walletSignIn: 'app-connect' | 'legacy'
   /**
-   * The link schemes this build's wallet sign-in emits, default first: the configured App Connect
-   * carriers (`NEXT_PUBLIC_APP_CONNECT_CARRIER`; `dashpay` only on mainnet), or `dash-key` for the
-   * legacy key exchange. A wallet counts as installed only if it handles one of them.
+   * The link schemes this build's wallet sign-in emits, default first: `dashpay` on App Connect
+   * builds (every network), or `dash-key` for the legacy key exchange. A wallet counts as installed only if it handles one of them.
    */
   walletCarriers: ReadonlyArray<'dash-key' | 'dashpay'>
   /**

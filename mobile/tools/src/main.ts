@@ -2,7 +2,7 @@
  * CLI and HTTP front end of the test-wallet responder (ADR-001 E5.4,
  * EXECUTION.md M3). See mobile/tools/README.md.
  *
- *   node mobile/tools/test-wallet-responder.mjs --uri '<dash-key:…|dash-st:…>' --persona 90 [--fault <f>]…
+ *   node mobile/tools/test-wallet-responder.mjs --uri '<dashpay://connect…|dash-key:…|dash-st:…>' --persona 90 [--fault <f>]…
  *   node mobile/tools/test-wallet-responder.mjs --revoke --persona 90 --app-id <id> [--connection-id <hex>]
  *   node mobile/tools/test-wallet-responder.mjs --serve 127.0.0.1:8789
  *

@@ -1,7 +1,8 @@
 /**
- * Answers one `dash-key:` or `dash-st:` URI for one pool persona: App Connect
- * request v2 (`dash-key:…&v=2`, app-connect/wallet.ts), the legacy key
- * exchange (`v=1`) or a `dash-st:` IdentityUpdate. Platform access goes
+ * Answers one wallet URI for one pool persona: App Connect request v2
+ * (`dashpay://connect`, or the transitional `dash-key:…&v=2`;
+ * app-connect/wallet.ts), the legacy key exchange (`dash-key:…&v=1`) or a
+ * `dash-st:` IdentityUpdate. Platform access goes
  * through the {@link ResponderPorts} so the whole exchange runs in unit tests
  * with the write and the broadcast stubbed.
  */

@@ -18,15 +18,14 @@ export type AppConnectCarrierUris = readonly [AppConnectCarrierUri, ...AppConnec
 
 /** What the carrier switch says about each carrier. */
 export const APP_CONNECT_CARRIER_LABELS: Record<AppConnectCarrier, { name: string; audience: string }> = {
-  'dash-key': { name: 'dash-key:', audience: 'current wallets' },
-  dashpay: { name: 'dashpay://connect', audience: 'new wallets' },
+  dashpay: { name: 'dashpay://connect', audience: 'standard' },
+  'dash-key': { name: 'dash-key:', audience: 'older wallets' },
 }
 
 /**
  * The URI to show: the one of the `wanted` carrier when the request has it,
- * else the first, which is the build's default (`dash-key:` where both are
- * offered, as that is what the wallets in circulation accept). Only the
- * rendering changes with the choice, never the request.
+ * else the first, which is the build's default (`dashpay://connect` where both
+ * are offered). Only the rendering changes with the choice, never the request.
  */
 export function selectCarrierUri(uris: AppConnectCarrierUris, wanted: AppConnectCarrier | null): AppConnectCarrierUri {
   return uris.find((entry) => entry.carrier === wanted) ?? uris[0]

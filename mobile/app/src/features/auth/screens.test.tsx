@@ -186,7 +186,7 @@ describe('private key sign-in (AUTH-08)', () => {
     };
 
     it('signs in with the CRITICAL key typed, and keeps this engine: a reload would drop that session-only key', async () => {
-      act(() => fakeEngine.setStatus({ info: { capabilities: { walletSignIn: 'app-connect', walletCarriers: ['dash-key', 'dashpay'] as CapabilitiesDTO['walletCarriers'] } as CapabilitiesDTO } }));
+      act(() => fakeEngine.setStatus({ info: { capabilities: { walletSignIn: 'app-connect', walletCarriers: ['dashpay'] as CapabilitiesDTO['walletCarriers'] } as CapabilitiesDTO } }));
       parkedWithoutKey(1);
       await typeKeyAndSwitch();
       expect(fakeEngine.method('session.switchAccount')).toHaveBeenCalledWith(alice.identityId);
@@ -196,7 +196,7 @@ describe('private key sign-in (AUTH-08)', () => {
     });
 
     it('reloads after signing in with a HIGH key, which survives it, to load the other stored keys', async () => {
-      act(() => fakeEngine.setStatus({ info: { capabilities: { walletSignIn: 'app-connect', walletCarriers: ['dash-key', 'dashpay'] as CapabilitiesDTO['walletCarriers'] } as CapabilitiesDTO } }));
+      act(() => fakeEngine.setStatus({ info: { capabilities: { walletSignIn: 'app-connect', walletCarriers: ['dashpay'] as CapabilitiesDTO['walletCarriers'] } as CapabilitiesDTO } }));
       parkedWithoutKey(2);
       await typeKeyAndSwitch();
       expect(fakeEngine.method('session.signInWithKey')).toHaveBeenCalledWith({ key: KEY });
@@ -256,7 +256,7 @@ describe('private key sign-in (AUTH-08)', () => {
 describe('sign-in methods (AUTH-03, AUTH-05)', () => {
   const walletSignIn = (
     kind: 'legacy' | 'app-connect',
-    walletCarriers: CapabilitiesDTO['walletCarriers'] = kind === 'legacy' ? ['dash-key'] : ['dash-key', 'dashpay'],
+    walletCarriers: CapabilitiesDTO['walletCarriers'] = kind === 'legacy' ? ['dash-key'] : ['dashpay'],
   ) => act(() => fakeEngine.setStatus({ info: { capabilities: { walletSignIn: kind, walletCarriers } as CapabilitiesDTO } }));
   beforeEach(() => walletSignIn('legacy'));
 
@@ -312,8 +312,8 @@ describe('sign-in methods (AUTH-03, AUTH-05)', () => {
     expect(router.push).toHaveBeenCalledWith('/sign-in/key');
   });
 
-  it.each([['dashpay://connect'], ['dash-key:yappr']])('counts a wallet that answers only for %s for App Connect', async (scheme) => {
-    jest.spyOn(Linking, 'canOpenURL').mockImplementation(async (url) => url === scheme);
+  it('counts a wallet that answers for dashpay://connect for App Connect', async () => {
+    jest.spyOn(Linking, 'canOpenURL').mockImplementation(async (url) => url === 'dashpay://connect');
     walletSignIn('app-connect');
     render(<SignInScreen />);
     await act(async () => {});
@@ -321,9 +321,9 @@ describe('sign-in methods (AUTH-03, AUTH-05)', () => {
     expect(screen.queryByTestId('sign-in-no-wallet')).toBeNull();
   });
 
-  it('does not count a dash-key:-only wallet when the build emits only dashpay://connect', async () => {
+  it('does not count a dash-key:-only wallet for App Connect, which emits only dashpay://connect', async () => {
     jest.spyOn(Linking, 'canOpenURL').mockImplementation(async (url) => url === 'dash-key:yappr');
-    walletSignIn('app-connect', ['dashpay']);
+    walletSignIn('app-connect');
     render(<SignInScreen />);
     await act(async () => {});
     expect(screen.getByTestId('sign-in-no-wallet')).toBeTruthy();

@@ -110,23 +110,23 @@ test('login page shows the login affordance', async ({ page }) => {
   // The deep link is offered on desktop too (Dash Evo Tool runs on the same
   // machine), with copy-the-link as the manual fallback.
   const openWallet = dialog.getByRole('link', { name: 'Open in wallet app' })
-  await expect(openWallet).toHaveAttribute('href', /^dash-key:/)
+  await expect(openWallet).toHaveAttribute('href', /^dashpay:\/\/connect\?/)
   await expect(dialog.getByRole('img', { name: 'QR code to scan with your Dash wallet' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Copy link' })).toBeVisible()
   await expect(dialog.getByText(/Nothing opened\?/)).toHaveCount(0)
   // DashPay Desktop opens only dashpay://connect itself; a dash-key: link it takes pasted.
   const pasteHint = dialog.getByText('Using DashPay Desktop? Copy the link and paste it into App Connect.')
-  await expect(pasteHint).toBeVisible()
-  const dashpayCarrier = dialog.getByTestId('app-connect-carrier-dashpay')
-  if (await dashpayCarrier.count()) {
-    await dashpayCarrier.click()
-    await expect(openWallet).toHaveAttribute('href', /^dashpay:\/\/connect/)
-    await expect(pasteHint).toHaveCount(0)
-    await dialog.getByTestId('app-connect-carrier-dash-key').click()
+  await expect(pasteHint).toHaveCount(0)
+  const dashKeyCarrier = dialog.getByTestId('app-connect-carrier-dash-key')
+  if (await dashKeyCarrier.count()) {
+    await dashKeyCarrier.click()
     await expect(openWallet).toHaveAttribute('href', /^dash-key:/)
+    await expect(pasteHint).toBeVisible()
+    await dialog.getByTestId('app-connect-carrier-dashpay').click()
+    await expect(openWallet).toHaveAttribute('href', /^dashpay:\/\/connect\?/)
   }
 
-  // No wallet is registered for dash-key: in the test browser. Keep the page
+  // No wallet is registered for dashpay: in the test browser. Keep the page
   // from navigating to the custom scheme while the app still sees the click,
   // then check the desktop fallback hint appears.
   await page.evaluate(() => {
@@ -134,7 +134,7 @@ test('login page shows the login affordance', async ({ page }) => {
       'click',
       (event) => {
         const target = event.target
-        if (target instanceof Element && target.closest('a[href^="dash-key:"]')) {
+        if (target instanceof Element && target.closest('a[href^="dashpay:"]')) {
           event.preventDefault()
         }
       },
