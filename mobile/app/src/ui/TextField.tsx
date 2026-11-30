@@ -145,16 +145,18 @@ export function TextField({
           !editable && 'opacity-50',
         )}
       >
-        {retiring ? (
-          // The input a reset replaced, until the fresh one has the focus: hidden by its slot alone.
-          <InputSlot key={retiring.key} retired>
-            {field(retiring.inputProps, false)}
-          </InputSlot>
-        ) : null}
-        <InputSlot key={inputKey} style={INPUT_SLOT}>
-          {field(inputProps, true)}
-          {multiline ? <GrowMirror text={value ?? ''} style={MULTILINE_TEXT} onLayout={grow.onMirrorLayout} /> : null}
-        </InputSlot>
+        {/* The inputs a reset replaced, until the fresh one has the focus, hidden by their slots alone; one keyed list with the live slot, so an input keeps its native view as it retires. */}
+        {[
+          ...retiring.map((old) => (
+            <InputSlot key={old.key} retired>
+              {field(old.inputProps, false)}
+            </InputSlot>
+          )),
+          <InputSlot key={inputKey} style={INPUT_SLOT}>
+            {field(inputProps, true)}
+            {multiline ? <GrowMirror text={value ?? ''} style={MULTILINE_TEXT} onLayout={grow.onMirrorLayout} /> : null}
+          </InputSlot>,
+        ]}
         {secure ? (
           <IconButton
             icon={revealed ? EyeSlashIcon : EyeIcon}

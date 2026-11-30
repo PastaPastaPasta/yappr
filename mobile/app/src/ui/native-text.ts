@@ -63,8 +63,8 @@ interface Mount {
   /** Whether the input it replaced had focus, so the new one takes it. */
   refocus: boolean;
   focused: boolean;
-  /** The input `clear()` replaced while it had the focus, kept until the new one has taken it. */
-  retiring: { generation: number; initial: string | undefined } | null;
+  /** The inputs replaced since one last had the focus, oldest first, kept until the new one has taken it. */
+  retiring: { generation: number; initial: string | undefined }[];
 }
 
 /** How long a replaced input waits for the new one to take the focus before it goes anyway. */
@@ -84,7 +84,7 @@ export const RENDER_LAG_MS = 10_000;
 
 /** The native field's text as JS hears of it, and the input it renders. */
 function createField(value: string | undefined, autoFocus: boolean, resetToken: unknown) {
-  let mount: Mount = { initial: value, generation: 0, refocus: false, focused: false, retiring: null };
+  let mount: Mount = { initial: value, generation: 0, refocus: false, focused: false, retiring: [] };
   let input: ClearableInput | null = null;
   /**
    * The first input was mounted to take the focus and has not said either way
@@ -109,6 +109,10 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
   let behind: { text: string; at: number }[] = [];
   /** Each input replaced since the live one was heard from (by its mount), with the text it last reported. */
   const replaced = new Map<number, string>();
+  /** The live input was cleared in place, which Android may have dropped: what it holds is not known. */
+  let clearedInPlace = false;
+  /** The live input has reported a focus or a blur. */
+  let focusHeard = false;
   const listeners = new Set<() => void>();
   let retireTimer: ReturnType<typeof setTimeout> | null = null;
   const cancelRetirement = () => {
@@ -135,27 +139,29 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
    * Android or iOS drop) never bring its text back: they carry on only what
    * it grew by (`typed`). While the old one has the focus it
    * stays, hidden, until the fresh one has taken it (`retiring`). A swap made
-   * before that happened (a failed message put back right after Send)
-   * carries the handoff on: the input holding the keyboard stays the one
-   * retiring, and the newest input takes the focus from it.
+   * before that happened (a failed message put back, a keystroke carried
+   * over) carries the handoff on: an input mounted to take the focus may
+   * hold it natively before JS hears so, so it retires too, and every input
+   * that may hold the keyboard stays until the newest one takes it.
    */
   const swap = (next: string) => {
     cancelRetirement();
-    if (text !== undefined) replaced.set(mount.generation, text);
+    if (text !== undefined && !clearedInPlace) replaced.set(mount.generation, text);
+    clearedInPlace = false;
     text = next;
     behind = [];
-    const handoff = mount.retiring !== null && !mount.focused ? mount.retiring : null;
-    const hadFocus = mount.focused || focusExpected || (handoff !== null && mount.refocus);
+    const hadFocus = mount.focused || focusExpected || (mount.refocus && !focusHeard);
     focusExpected = false;
+    focusHeard = false;
     const refocus = hadFocus && editable;
-    const retiring = refocus ? (handoff ?? { generation: mount.generation, initial: mount.initial }) : null;
+    const retiring = refocus ? [...mount.retiring, { generation: mount.generation, initial: mount.initial }] : [];
     const generation = mount.generation + 1;
     publish({ initial: next, generation, refocus, focused: false, retiring });
     // The new input may never say it took the focus (the app went to the background).
-    if (retiring) {
+    if (retiring.length > 0) {
       retireTimer = setTimeout(() => {
         retireTimer = null;
-        if (mount.generation === generation && mount.retiring) publish({ ...mount, retiring: null });
+        if (mount.generation === generation && mount.retiring.length > 0) publish({ ...mount, retiring: [] });
       }, RETIRE_MS);
     }
   };
@@ -186,6 +192,7 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
         return text ?? null;
       }
       replaced.clear();
+      clearedInPlace = false;
       if (next === text) return next;
       const now = performance.now();
       dropExpired(now);
@@ -203,11 +210,12 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
     focus: (focused: boolean, generation: number): boolean => {
       if (generation !== mount.generation) return false;
       focusExpected = false;
+      focusHeard = true;
       if (focused) replaced.clear();
       // The new input has the focus: the one it replaced can go now, without the keyboard closing.
-      if (focused && mount.retiring) {
+      if (focused && mount.retiring.length > 0) {
         cancelRetirement();
-        publish({ ...mount, focused, retiring: null });
+        publish({ ...mount, focused, retiring: [] });
       } else if (mount.focused !== focused) publish({ ...mount, focused });
       return true;
     },
@@ -234,6 +242,7 @@ function createField(value: string | undefined, autoFocus: boolean, resetToken: 
         // keyboard, and the caller hears no blur and focus.
         input.clear();
         text = '';
+        clearedInPlace = true;
         behind = [];
       } else {
         swap(value);
@@ -260,18 +269,18 @@ export interface NativeText {
    * Sets the text for an action of the user's (Clear, a recent search,
    * Randomize), then the caller updates its own value to it: a `value`
    * change alone can be taken for a late render of typing. A caller renders
-   * `retiring` while there is one.
+   * `retiring` too.
    */
   reset: (value: string) => void;
   /** Spread on the TextInput (in place of `value`). Its own `onChangeText`, `onFocus` and `onBlur` are these. */
   inputProps: InputProps;
   /**
-   * The input a reset replaced, while the new one has not taken the focus
-   * yet: render it as well, before the new one, with its own `key`, no `ref`
-   * and its props as they were, in a retired `InputSlot` (each input sits in
-   * its own slot, keyed by its mount).
+   * The inputs a reset replaced, oldest first, while the new one has not
+   * taken the focus yet: render them as well, before the new one, each with
+   * its own `key`, no `ref` and its props as they were, in a retired
+   * `InputSlot` (each input sits in its own slot, keyed by its mount).
    */
-  retiring: { key: number; inputProps: InputProps } | null;
+  retiring: { key: number; inputProps: InputProps }[];
   focused: boolean;
 }
 
@@ -318,8 +327,8 @@ export function useNativeText({ value, onChangeText, onFocus, onBlur, autoFocus,
     attach: field.attach,
     clear: () => field.reset(''),
     reset: field.reset,
-    focused: mount.focused || retiring !== null,
+    focused: mount.focused || retiring.length > 0,
     inputProps: propsFor(generation, mount.initial, generation === 0 ? autoFocus : mount.refocus),
-    retiring: retiring ? { key: retiring.generation, inputProps: propsFor(retiring.generation, retiring.initial, false) } : null,
+    retiring: retiring.map((old) => ({ key: old.generation, inputProps: propsFor(old.generation, old.initial, false) })),
   };
 }

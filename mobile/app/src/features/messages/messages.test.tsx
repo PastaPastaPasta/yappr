@@ -680,6 +680,8 @@ describe('Conversation (DM-03, DM-04)', () => {
       fireEvent.changeText(composer(), 'hello');
     }
     const sentTexts = () => fakeEngine.method('dm.send').mock.calls.map((call) => call[1]);
+    /** The inputs kept, hidden, until the fresh box has the focus, oldest first. */
+    const retiringNow = () => screen.queryAllByTestId('dm-composer-retiring', { includeHiddenElements: true });
     /** The change handler of the input in the box now, to deliver its events late. */
     const changeHandlerNow = (): ((text: string) => void) => composer().props.onChangeText;
 
@@ -721,19 +723,28 @@ describe('Conversation (DM-03, DM-04)', () => {
       const lateChange = changeHandlerNow();
       fireEvent.press(screen.getByTestId('dm-send'));
       const holding = screen.getByTestId('dm-composer-retiring', { includeHiddenElements: true });
-      // The box the first keystroke made, which may take keystrokes of its own before it is replaced.
+      // The fresh box from Send may hold the keyboard already, its focus not yet heard.
+      const fresh = composer();
       act(() => lateChange('helloo'));
+      // The box the first keystroke made, which may take keystrokes of its own before it is replaced.
       const firstCarry = changeHandlerNow();
       act(() => lateChange('hellook'));
       expect(composer()).toHaveDisplayValue('ok');
       act(() => firstCarry('o!'));
       expect(composer()).toHaveDisplayValue('ok!');
       expect(draftNow()).toBe('ok!');
-      // The input holding the keyboard stays it, and the newest box takes the focus from it.
-      expect(screen.getByTestId('dm-composer-retiring', { includeHiddenElements: true })).toBe(holding);
+      // Every input that may hold the keyboard stays, hidden, until the newest box takes the focus.
+      const kept = retiringNow();
+      expect(kept).toHaveLength(4);
+      expect(kept[0]).toBe(holding);
+      expect(kept[1]).toBe(fresh);
       expect(composer().props.autoFocus).toBe(true);
+      // Their focus and blur, as the focus moves through them, change nothing.
+      fireEvent(fresh, 'focus');
+      fireEvent(fresh, 'blur');
+      expect(retiringNow()).toHaveLength(4);
       fireEvent(composer(), 'focus');
-      expect(screen.queryByTestId('dm-composer-retiring', { includeHiddenElements: true })).toBeNull();
+      expect(retiringNow()).toHaveLength(0);
       fireEvent.changeText(composer(), 'ok!?');
       fireEvent.press(screen.getByTestId('dm-send'));
       await act(async () => {});
@@ -758,6 +769,22 @@ describe('Conversation (DM-03, DM-04)', () => {
       // What is typed past the edited text still comes over.
       act(() => lateChange('Hello w'));
       expect(composer()).toHaveDisplayValue('w');
+    });
+
+    it('keeps the keyboard for a keystroke carried after the old field went, its focus not yet heard', async () => {
+      await typeHello();
+      const lateChange = changeHandlerNow();
+      fireEvent.press(screen.getByTestId('dm-send'));
+      act(() => {
+        jest.advanceTimersByTime(RETIRE_MS);
+      });
+      expect(retiringNow()).toHaveLength(0);
+      const fresh = composer();
+      act(() => lateChange('hellox'));
+      expect(composer()).toHaveDisplayValue('x');
+      expect(composer().props.autoFocus).toBe(true);
+      expect(retiringNow()).toHaveLength(1);
+      expect(retiringNow()[0]).toBe(fresh);
     });
 
     it('stops hearing the old field once the fresh box has the focus', async () => {
@@ -793,7 +820,9 @@ describe('Conversation (DM-03, DM-04)', () => {
       fireEvent(retiring, 'blur');
       fireEvent.changeText(retiring, 'hellox');
       expect(draftNow()).toBe('x');
-      expect(screen.getByTestId('dm-composer-retiring', { includeHiddenElements: true })).toBe(live);
+      // The one that held "hello" stays, and so does the fresh box the keystroke replaced.
+      expect(retiringNow()).toHaveLength(2);
+      expect(retiringNow()[0]).toBe(live);
       // The fresh box has the focus: only now does the old one go.
       fireEvent(composer(), 'focus');
       expect(screen.queryByTestId('dm-composer-retiring', { includeHiddenElements: true })).toBeNull();
@@ -961,8 +990,10 @@ describe('Conversation (DM-03, DM-04)', () => {
       await act(async () => refuse());
       expect(composer()).toHaveDisplayValue('hello');
       expect(composer().props.autoFocus).toBe(true);
-      // The input holding the keyboard stays until the box with the message takes it.
-      expect(screen.getByTestId('dm-composer-retiring', { includeHiddenElements: true })).toBe(holding);
+      // The input holding the keyboard stays until the box with the message takes it, and so does the
+      // fresh box, which may have taken the keyboard before its focus was heard.
+      expect(retiringNow()[0]).toBe(holding);
+      expect(retiringNow()).toHaveLength(2);
       fireEvent(composer(), 'focus');
       expect(screen.queryByTestId('dm-composer-retiring', { includeHiddenElements: true })).toBeNull();
     });

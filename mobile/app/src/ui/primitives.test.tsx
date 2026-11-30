@@ -430,6 +430,51 @@ describe('TextField', () => {
       expect(screen.getByTestId('held')).toHaveTextContent('xavier');
     });
 
+    it('carries nothing from an input cleared in place, whose clear Android may have dropped', () => {
+      const field = createRef<TextResetHandle>();
+      function Emptied() {
+        const [name, setName] = useState('');
+        return (
+          <>
+            <TextField ref={field} label="Name" value={name} onChangeText={setName} />
+            <Button label="Empty" onPress={() => setName('')} />
+            <Button label="Randomize" onPress={() => { field.current?.reset('k3x9'); setName('k3x9'); }} />
+            <Text testID="held">{name}</Text>
+          </>
+        );
+      }
+      render(<Emptied />);
+      fireEvent(input(), 'focus');
+      fireEvent.changeText(input(), 'secret');
+      const late = input().props.onChangeText as (text: string) => void;
+      fireEvent.press(screen.getByRole('button', { name: 'Empty' }));
+      fireEvent.press(screen.getByRole('button', { name: 'Randomize' }));
+      act(() => late('secretx'));
+      expect(screen.getByTestId('held')).toHaveTextContent('k3x9');
+      expect(input()).toHaveDisplayValue('k3x9');
+    });
+
+    it('does not take the focus back for a reset after the field was left', () => {
+      const field = createRef<TextResetHandle>();
+      function Left() {
+        const [name, setName] = useState('');
+        return (
+          <>
+            <TextField ref={field} label="Name" value={name} onChangeText={setName} />
+            <Button label="Randomize" onPress={() => { field.current?.reset('k3x9'); setName('k3x9'); }} />
+          </>
+        );
+      }
+      render(<Left />);
+      fireEvent(input(), 'focus');
+      fireEvent.press(screen.getByRole('button', { name: 'Randomize' }));
+      expect(input().props.autoFocus).toBe(true);
+      fireEvent(input(), 'focus');
+      fireEvent(input(), 'blur');
+      fireEvent.press(screen.getByRole('button', { name: 'Randomize' }));
+      expect(input().props.autoFocus).toBe(false);
+    });
+
     it('does not hand the focus back to a locked field it resets (a sign-in going through)', () => {
       const { rerender } = render(<TextField label="Name" value="key" onChangeText={jest.fn()} />);
       fireEvent(input(), 'focus');

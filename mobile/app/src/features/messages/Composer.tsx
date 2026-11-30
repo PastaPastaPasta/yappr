@@ -108,17 +108,20 @@ export function Composer({ value, onChangeText, onSend, disabled = false, restor
           tw.bg,
         )}
       >
-        {retiring ? (
-          // The input that held the sent text, until the fresh one below has the focus. Hidden by its
-          // slot only: its own props stay as they were, so it keeps the keyboard until then.
-          <InputSlot key={retiring.key} retired>
-            {field(retiring.inputProps, retiring.key, 'dm-composer-retiring')}
-          </InputSlot>
-        ) : null}
-        <InputSlot key={inputKey}>
-          {field(inputProps, inputKey, 'dm-composer', attach)}
-          <GrowMirror text={value} style={textStyle} onLayout={grow.onMirrorLayout} testID="dm-composer-mirror" />
-        </InputSlot>
+        {/* The input that held the sent text (and any a keystroke carried over from), until the newest has the
+            focus. Hidden by their slots only: their own props stay as they were, so they keep the keyboard. One
+            keyed list with the live slot, so an input keeps its native view as it retires. */}
+        {[
+          ...retiring.map((old) => (
+            <InputSlot key={old.key} retired>
+              {field(old.inputProps, old.key, 'dm-composer-retiring')}
+            </InputSlot>
+          )),
+          <InputSlot key={inputKey}>
+            {field(inputProps, inputKey, 'dm-composer', attach)}
+            <GrowMirror text={value} style={textStyle} onLayout={grow.onMirrorLayout} testID="dm-composer-mirror" />
+          </InputSlot>,
+        ]}
         <LinesMirror
           lines={MAX_LINES}
           style={textStyle}
