@@ -28,7 +28,9 @@ for (const kind of ['followers', 'following'] as const) {
     await page.goto(appUrl(`/${kind}/?id=${identityId}`))
 
     const title = kind === 'followers' ? 'Followers' : 'Following'
-    await expect(page.getByRole('heading', { name: new RegExp(`^@.+'s ${title}$`) })).toBeVisible()
+    const content = page.getByRole('main')
+    await expect(content.getByRole('navigation', { name: 'Connections' }).getByRole('link', { name: title })).toHaveAttribute('aria-current', 'page')
+    await expect(content.getByText(kind === 'followers' ? /^\d+\+? followers?$/ : /^\d+\+? following$/)).toBeVisible()
     await expect(page.getByRole('heading', { name: `Sign in to view your ${kind}` })).toHaveCount(0)
     await expect(page.getByRole('dialog', { name: /Sign in to Yappr/ })).toHaveCount(0)
   })
