@@ -33,7 +33,7 @@ export interface EarlierRequests {
 }
 
 /** After this many reads in a row find a spent request's record unreadable, it is shown as "may have gone through". */
-export const UNREADABLE_AFTER = 3;
+const UNREADABLE_AFTER = 3;
 
 /** Paid receipts this tab told the user about, per identity and contract, which a modal then acknowledges. */
 const announced = new Map<string, bigint[]>();

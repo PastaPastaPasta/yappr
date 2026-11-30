@@ -41,7 +41,7 @@
  */
 import { Identifier } from '@dashevo/wasm-sdk';
 import { logger } from '@/lib/logger';
-import { NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR, isConsensusRefusal, isIdentityNonceConflictError, isNonceSpentRefusal, sentWriteOutcomeUnknown } from '@/lib/error-utils';
+import { EARLIER_PAYMENT_UNCHECKED_ERROR, NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR, isConsensusRefusal, isIdentityNonceConflictError, isNonceSpentRefusal, sentWriteOutcomeUnknown } from '@/lib/error-utils';
 import { allocateIdentityContractNonce, identityContractNonceConsumed, nextIdentityContractNonce } from '@/lib/document-id';
 import { lastAcceptedNonce, nonceAdmissible } from '@/lib/nonce-rules.mjs';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
@@ -562,7 +562,9 @@ export async function awaitPaymentNonce<T>(
 ): Promise<{ current: bigint | undefined; value: T }> {
   // Loaded here, not at the top: it reads the token service, which writes through this module.
   const settleReceipts = contractId === YAPPR_CONTRACT_ID ? (await import('./wallet-receipts')).settleReceipts : null;
-  for (;;) {
+  for (let round = 0; ; round++) {
+    // Nodes that disagree about a spent nonce could keep this going: a few rounds, then it says it couldn't check.
+    if (round >= RECEIPT_ROUNDS) throw new Error(EARLIER_PAYMENT_UNCHECKED_ERROR);
     // Earlier requests still open when read: one that goes while this waits is read again before anything is sent.
     const open = settleReceipts ? await settleReceipts(ownerId, contractId) : [];
     let held = false;
@@ -581,6 +583,9 @@ export async function awaitPaymentNonce<T>(
     }
   }
 }
+
+/** How many times a payment reads the receipts again because an open request went while it waited. */
+const RECEIPT_ROUNDS = 3;
 
 /** An earlier wallet request that was open when its receipt was read went while a payment waited (#950). */
 class RequestWentWhileWaiting extends Error {}
