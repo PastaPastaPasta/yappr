@@ -93,9 +93,7 @@ export const cancelWalletRequests = async () => {
   if (state.cancelOutcome !== 'open') state.hold = 'gone'
   // A request the no-op took never paid.
   if (state.cancelOutcome === 'cancelled') state.outcome = 'not-paid'
-  const spent = state.cancelOutcome === 'executed' || state.cancelOutcome === 'unknown'
-    ? state.cancelSpent ?? [BigInt(100 + state.builds.length)]
-    : []
+  const spent = state.cancelSpent ?? (state.cancelOutcome === 'executed' || state.cancelOutcome === 'unknown' ? [BigInt(100 + state.builds.length)] : [])
   return { outcome: state.cancelOutcome, spent }
 }
 

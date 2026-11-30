@@ -250,6 +250,17 @@ test.describe('a wallet purchase request left open (#777, #950)', () => {
     expect((await paymentState(page)).builds).toHaveLength(1)
   })
 
+  test('looks up a request found used by a cancel that left another open, once the next cancel ends that one', async ({ page }) => {
+    await heldBehindEarlierRequest(page)
+    await setTest(page, { cancelOutcome: 'open', cancelSpent: [55], earlierOutcome: 'paid' })
+    await cancelEarlier(page)
+    await expect(page.getByText('couldn’t be cancelled right now')).toBeVisible()
+    await setTest(page, { cancelOutcome: 'cancelled', cancelSpent: [] })
+    await cancelEarlier(page)
+    await expect(page.getByText('Your earlier payment request went through. Check your balance before paying again.')).toBeVisible()
+    await expect(page.getByText('You can pay now')).toHaveCount(0)
+  })
+
   test('offers to cancel again while the earlier request is still open', async ({ page }) => {
     await heldBehindEarlierRequest(page)
     await setTest(page, { cancelOutcome: 'open' })

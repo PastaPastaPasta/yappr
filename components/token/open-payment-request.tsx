@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { logger } from '@/lib/logger'
 import { PAYMENT_PENDING_ERROR } from '@/lib/error-utils'
 import { YAPPR_CONTRACT_ID } from '@/lib/constants'
-import { cancelWalletRequests } from '@/lib/services/identity-nonce'
+import { cancelWalletRequests, holdWalletRequest } from '@/lib/services/identity-nonce'
 import { earlierRequestOutcome, walletPaymentOutcome, type WalletPayment, type WalletPaymentOutcome } from '@/lib/services/wallet-payment-outcome'
 import { Button } from '@/components/ui/button'
 
@@ -34,13 +34,16 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
   const [message, setMessage] = useState<string | null>(null)
   // Nonces whose requests were taken before the cancel and still need looking up.
   const [spent, setSpent] = useState<bigint[] | null>(null)
+  // Every nonce a cancel found taken, kept across cancels: the request it belonged to is no longer stored, so a
+  // later cancel can't report it again, and it must be looked up before anything is offered.
+  const taken = useRef<bigint[]>([])
   const mounted = useRef(true)
   useEffect(() => () => { mounted.current = false }, [])
 
   // The requests taken before the cancel, and this modal's own request whatever the cancel found: one whose
   // reservation was lost may still execute, and nothing may be offered beside it.
-  const resolve = async (taken: bigint[]) => {
-    const nonces = shown && !taken.includes(shown.nonce) ? [...taken, shown.nonce] : taken
+  const resolve = async () => {
+    const nonces = shown && !taken.current.includes(shown.nonce) ? [...taken.current, shown.nonce] : taken.current
     if (nonces.length === 0) return onCancelled(NO_LONGER_OPEN_NOTICE)
     const outcomes: WalletPaymentOutcome[] = []
     for (const nonce of nonces) {
@@ -56,12 +59,12 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
       outcomes.push(outcome)
     }
     if (outcomes.some(outcome => outcome === 'open' || outcome === 'unknown')) {
-      setSpent(taken)
+      setSpent(taken.current)
       setMessage(UNKNOWN_MESSAGE)
       return
     }
     if (outcomes.includes('paid')) onCancelled(EARLIER_PAID_NOTICE)
-    else onCancelled(taken.length === 0 && !shown ? NO_LONGER_OPEN_NOTICE : REQUEST_CANCELLED_NOTICE)
+    else onCancelled(REQUEST_CANCELLED_NOTICE)
   }
 
   const run = (step: () => Promise<void>) => {
@@ -78,14 +81,18 @@ export function OpenPaymentRequest({ identityId, shown, onCancelled, onShownPaid
   }
 
   const cancel = () => run(async () => {
+    // This modal's own request is reserved again first when it lost its reservation, so the cancel voids it too.
+    if (shown) await holdWalletRequest(identityId, YAPPR_CONTRACT_ID, shown.nonce)
     const result = await cancelWalletRequests(identityId, YAPPR_CONTRACT_ID)
     if (!mounted.current) return
+    taken.current = [...taken.current, ...result.spent.filter(nonce => !taken.current.includes(nonce))]
     if (result.outcome === 'open') setMessage(OPEN_MESSAGE)
-    else if (result.outcome === 'cancelled' && !shown) onCancelled(REQUEST_CANCELLED_NOTICE)
-    else await resolve(result.spent)
+    else if (result.outcome === 'unknown' && taken.current.length === 0 && !shown) onCancelled(NO_LONGER_OPEN_NOTICE)
+    else if (result.outcome === 'cancelled' && taken.current.length === 0 && !shown) onCancelled(REQUEST_CANCELLED_NOTICE)
+    else await resolve()
   })
 
-  const checkAgain = () => run(() => resolve(spent ?? []))
+  const checkAgain = () => run(resolve)
 
   return (
     <div className="space-y-2">
