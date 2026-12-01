@@ -86,8 +86,8 @@ describe.each(Object.keys(VARIANTS) as Variant[])('app.config for %s (store read
     });
   });
 
-  it('never declares the encryption exempt, and declares it non-exempt only with a compliance code', () => {
-    expect(config.ios?.config?.usesNonExemptEncryption).toBeUndefined();
+  it('declares encryption exempt from export documentation without a compliance code', () => {
+    expect(config.ios?.config?.usesNonExemptEncryption).toBe(false);
     expect(config.ios?.infoPlist?.ITSAppUsesNonExemptEncryption).toBeUndefined();
     expect(config.ios?.infoPlist?.ITSEncryptionExportComplianceCode).toBeUndefined();
   });
@@ -151,10 +151,14 @@ describe('YAPPR_IOS_EXPORT_COMPLIANCE_CODE (ITMS-90592)', () => {
     expect(config.ios?.config?.usesNonExemptEncryption).toBe(true);
   });
 
-  it('leaves Info.plist alone when unset or empty', () => {
+  it('declares no documentation needed when unset or empty', () => {
     expect(resolveExportComplianceCode(undefined)).toBeUndefined();
     expect(resolveExportComplianceCode('')).toBeUndefined();
-    expect(configFor('testnet').ios?.infoPlist).toBeUndefined();
+    for (const env of [{}, { YAPPR_IOS_EXPORT_COMPLIANCE_CODE: '' }] as Record<string, string>[]) {
+      const config = configFor('testnet', env);
+      expect(config.ios?.infoPlist).toBeUndefined();
+      expect(config.ios?.config?.usesNonExemptEncryption).toBe(false);
+    }
   });
 
   it.each(['a b', 'x;y', '<code>'])('refuses %p', (code) => {
