@@ -121,8 +121,9 @@ const RELEASE_ATS = { NSAppTransportSecurity: { NSAllowsArbitraryLoads: false } 
  * Export compliance (COMPLIANCE.md, Encryption export). The app uses standard
  * algorithms that iOS does not provide (secp256k1, XChaCha20-Poly1305, AES-GCM)
  * from libraries. Outside France that needs no export compliance documentation,
- * which is what `ITSAppUsesNonExemptEncryption = NO` declares, so builds skip
- * App Store Connect's questionnaire. Once the app record has approved
+ * which is what `ITSAppUsesNonExemptEncryption = NO` declares. The owner gave
+ * those answers for the testnet record (Yappr Beta) only, so only testnet builds
+ * declare NO; other records answer per build until confirmed. Once a record has approved
  * documentation (the French declaration), its code is configured and the build
  * declares YES with it: YES without the code is refused at upload (ITMS-90592).
  */
@@ -165,7 +166,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         dark: `${icons}/ios-dark.png`,
         tinted: `${icons}/ios-tinted.png`,
       },
-      config: { usesNonExemptEncryption: exportComplianceCode !== undefined },
+      ...(exportComplianceCode || variant === 'testnet'
+        ? { config: { usesNonExemptEncryption: exportComplianceCode !== undefined } }
+        : null),
       privacyManifests: PRIVACY_MANIFEST,
       ...(Object.keys(infoPlist).length > 0 ? { infoPlist } : null),
     },

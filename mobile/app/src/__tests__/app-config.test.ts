@@ -86,8 +86,8 @@ describe.each(Object.keys(VARIANTS) as Variant[])('app.config for %s (store read
     });
   });
 
-  it('declares encryption exempt from export documentation without a compliance code', () => {
-    expect(config.ios?.config?.usesNonExemptEncryption).toBe(false);
+  it('declares encryption exempt from export documentation without a code on the testnet record only', () => {
+    expect(config.ios?.config?.usesNonExemptEncryption).toBe(variant === 'testnet' ? false : undefined);
     expect(config.ios?.infoPlist?.ITSAppUsesNonExemptEncryption).toBeUndefined();
     expect(config.ios?.infoPlist?.ITSEncryptionExportComplianceCode).toBeUndefined();
   });

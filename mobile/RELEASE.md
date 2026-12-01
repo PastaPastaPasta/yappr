@@ -105,9 +105,11 @@ dark surface (`#171717`) in dark mode.
     modules as precompiled frameworks with empty privacy bundles, so the app
     manifest declares their reasons. Check the first TestFlight upload's
     email for ITMS-91053/91061.
-  - Export compliance (COMPLIANCE C8): without a code the build writes
-    `ITSAppUsesNonExemptEncryption = NO` (standard algorithms, France
-    excluded: no documentation needed), so App Store Connect asks nothing.
+  - Export compliance (COMPLIANCE C8): without a code a testnet build
+    writes `ITSAppUsesNonExemptEncryption = NO` (standard algorithms, France
+    excluded on Yappr Beta: no documentation needed), so App Store Connect
+    asks nothing. Other variants write neither key and answer per build
+    until their record's answers are confirmed.
     With the app record's approved documentation code
     (`YAPPR_IOS_EXPORT_COMPLIANCE_CODE`) it writes YES and the code; App
     Store Connect refuses YES without it (ITMS-90592), and so does the
@@ -273,12 +275,14 @@ the signing gate, and then, unless `dry_run`:
    key (never an Apple ID or an Xcode account);
 2. waits up to 45 minutes for processing (`scripts/asc-testflight.mjs`, the
    API key's JWT);
-3. attaches an existing **approved, non-exempt** export compliance declaration with the
-   standard-algorithm answers. It never answers "no encryption" and never
-   creates one, because the French store answer is the owner's call
-   (COMPLIANCE C8). If approved declarations disagree on the French store,
-   none is picked. Without one the build stays in Missing Compliance and the
-   summary lists the clicks;
+3. a testnet build without a compliance code already answers
+   `ITSAppUsesNonExemptEncryption = NO`, so nothing is attached. A build that
+   declares YES gets an existing **approved, non-exempt** export compliance
+   declaration with the standard-algorithm answers. It never creates one,
+   because the French store answer is the owner's call (COMPLIANCE C8). If
+   approved declarations disagree on the French store, none is picked.
+   Without one the build stays in Missing Compliance and the summary lists
+   the clicks;
 4. sets What to Test and adds the build to the internal group **Yappr
    Internal**, creating it if missing.
 
