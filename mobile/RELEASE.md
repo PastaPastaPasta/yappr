@@ -105,14 +105,16 @@ dark surface (`#171717`) in dark mode.
     modules as precompiled frameworks with empty privacy bundles, so the app
     manifest declares their reasons. Check the first TestFlight upload's
     email for ITMS-91053/91061.
-  - Export compliance (COMPLIANCE C8): `ITSAppUsesNonExemptEncryption = YES`
-    is written only together with the app record's approved documentation
-    code (`YAPPR_IOS_EXPORT_COMPLIANCE_CODE`), since App Store Connect refuses
-    YES without it (ITMS-90592). Without the code neither key is written and
-    each build asks the compliance question in App Store Connect; the plist
-    never claims exemption. The signing gate refuses YES without a code.
-    Before launch in France, file the French encryption declaration, or
-    leave France out.
+  - Export compliance (COMPLIANCE C8): without a code a testnet build
+    writes `ITSAppUsesNonExemptEncryption = NO` (standard algorithms, France
+    excluded on Yappr Beta: no documentation needed), so App Store Connect
+    asks nothing. Other variants write neither key and answer per build
+    until their record's answers are confirmed.
+    With the app record's approved documentation code
+    (`YAPPR_IOS_EXPORT_COMPLIANCE_CODE`) it writes YES and the code; App
+    Store Connect refuses YES without it (ITMS-90592), and so does the
+    signing gate. Before adding France, file the French encryption
+    declaration and configure its code.
   - Face ID is the only usage description. expo-dev-launcher's local-network
     keys (`NSLocalNetworkUsageDescription`, `NSBonjourServices`) are removed
     from Release builds by its own script phase. That phase can be skipped on
@@ -273,12 +275,14 @@ the signing gate, and then, unless `dry_run`:
    key (never an Apple ID or an Xcode account);
 2. waits up to 45 minutes for processing (`scripts/asc-testflight.mjs`, the
    API key's JWT);
-3. attaches an existing **approved, non-exempt** export compliance declaration with the
-   standard-algorithm answers. It never answers "no encryption" and never
-   creates one, because the French store answer is the owner's call
-   (COMPLIANCE C8). If approved declarations disagree on the French store,
-   none is picked. Without one the build stays in Missing Compliance and the
-   summary lists the clicks;
+3. a testnet build without a compliance code already answers
+   `ITSAppUsesNonExemptEncryption = NO`, so nothing is attached. A build that
+   declares YES gets an existing **approved, non-exempt** export compliance
+   declaration with the standard-algorithm answers. It never creates one,
+   because the French store answer is the owner's call (COMPLIANCE C8). If
+   approved declarations disagree on the French store, none is picked.
+   Without one the build stays in Missing Compliance and the summary lists
+   the clicks;
 4. sets What to Test and adds the build to the internal group **Yappr
    Internal**, creating it if missing.
 
@@ -322,7 +326,7 @@ Values are never committed.
 | `APPLE_EXPECTED_ORG_NAME` | variable | `The Dash Foundation, Inc.` |
 | `SIGNING_NAME_DENYLIST` | secret | optional; comma-separated names that must never appear in signing metadata. A secret, not a variable: run logs print variables unmasked, and the run refuses a variable-only denylist |
 | `YAPPR_IOS_BUNDLE_ID` | variable | optional, `testnet` runs only; see below |
-| `YAPPR_IOS_EXPORT_COMPLIANCE_CODE` | variable | optional, `testnet` runs only: the code of the app record's approved export compliance documentation (App Store Connect → App Information → App Encryption Documentation). Set, the build declares non-exempt encryption with that code; unset, each build answers compliance in App Store Connect |
+| `YAPPR_IOS_EXPORT_COMPLIANCE_CODE` | variable | optional, `testnet` runs only: the code of the app record's approved export compliance documentation (App Store Connect → App Information → App Encryption Documentation). Set, the build declares non-exempt encryption with that code; unset, it declares `ITSAppUsesNonExemptEncryption = NO` (standard algorithms, France excluded) |
 
 **Bundle id fallback.** If the App Store record has to live under another id
 (for example `org.dashfoundation.yappr.beta`), set `YAPPR_IOS_BUNDLE_ID` and

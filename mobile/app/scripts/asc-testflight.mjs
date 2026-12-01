@@ -154,17 +154,23 @@ async function waitForBuild(appId, version, buildNumber, timeoutMs) {
 
 const COMPLIANCE_MANUAL = [
   'App Store Connect → Apps → the app → TestFlight → this build → Manage (Missing Compliance).',
-  'Does your app use encryption? Yes (it ships its own end-to-end encryption; never answer No).',
+  'Does your app use encryption? Yes (it ships its own end-to-end encryption).',
   'Proprietary or non-standard algorithms? No: standard algorithms (secp256k1, XChaCha20-Poly1305, AES-GCM) from third-party libraries, not provided by Apple.',
   'Available on the French App Store? The owner decides (COMPLIANCE.md C8: French declaration filed, or France excluded).',
 ];
 
-// The build only ever answers that it uses non-exempt encryption (never exempt). The
-// truthful answers are known except one: availability on the French store is the owner's call
+// Without a compliance code a testnet Info.plist answers NO (standard algorithms, no French store) and
+// nothing is attached. A build that declares YES needs an approved declaration: the truthful
+// answers are known except one, availability on the French store, which is the owner's call
 // (COMPLIANCE.md C8). So a declaration is only reused, never created: the approved ones with the
 // standard-algorithm answers, and only when they all give the same French-store answer.
-async function exportCompliance(appId, buildId) {
+async function exportCompliance(appId, build) {
   out('### Export compliance');
+  const buildId = build.id;
+  if (build.attributes.usesNonExemptEncryption === false) {
+    field('Info.plist', 'ITSAppUsesNonExemptEncryption = NO (standard algorithms, not on the French store: no documentation needed)');
+    return;
+  }
   let current = null;
   try {
     current = (await api('GET', `/v1/builds/${buildId}/appEncryptionDeclaration`)).data ?? null;
@@ -298,7 +304,7 @@ async function post() {
     fail(`the build finished processing as ${build.attributes.processingState}`);
     return;
   }
-  await exportCompliance(app.id, build.id);
+  await exportCompliance(app.id, build);
   if (process.env.WHAT_TO_TEST) await whatToTest(build.id, process.env.WHAT_TO_TEST);
   await betaGroup(app.id, build.id, groupName);
 }

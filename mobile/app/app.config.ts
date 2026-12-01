@@ -118,13 +118,14 @@ const BLOCKED_ANDROID_PERMISSIONS = [
 const RELEASE_ATS = { NSAppTransportSecurity: { NSAllowsArbitraryLoads: false } };
 
 /**
- * Export compliance (COMPLIANCE.md, Encryption export). The app uses
- * non-exempt standard encryption, but `ITSAppUsesNonExemptEncryption = YES`
- * without an Apple-issued `ITSEncryptionExportComplianceCode` is refused at
- * upload (ITMS-90592). So both keys are written together, only once the app
- * record's approved documentation code is configured; until then neither is,
- * and App Store Connect asks the compliance question for each build. The
- * plist never says the app is exempt.
+ * Export compliance (COMPLIANCE.md, Encryption export). The app uses standard
+ * algorithms that iOS does not provide (secp256k1, XChaCha20-Poly1305, AES-GCM)
+ * from libraries. Outside France that needs no export compliance documentation,
+ * which is what `ITSAppUsesNonExemptEncryption = NO` declares. The owner gave
+ * those answers for the testnet record (Yappr Beta) only, so only testnet builds
+ * declare NO; other records answer per build until confirmed. Once a record has approved
+ * documentation (the French declaration), its code is configured and the build
+ * declares YES with it: YES without the code is refused at upload (ITMS-90592).
  */
 export function resolveExportComplianceCode(raw: string | undefined): string | undefined {
   if (raw === undefined || raw === '') return undefined;
@@ -165,8 +166,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         dark: `${icons}/ios-dark.png`,
         tinted: `${icons}/ios-tinted.png`,
       },
-      // secp256k1, XChaCha20-Poly1305 and AES-GCM from libraries, not iOS (resolveExportComplianceCode above).
-      ...(exportComplianceCode ? { config: { usesNonExemptEncryption: true } } : null),
+      ...(exportComplianceCode || variant === 'testnet'
+        ? { config: { usesNonExemptEncryption: exportComplianceCode !== undefined } }
+        : null),
       privacyManifests: PRIVACY_MANIFEST,
       ...(Object.keys(infoPlist).length > 0 ? { infoPlist } : null),
     },
