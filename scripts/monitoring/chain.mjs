@@ -62,6 +62,8 @@ export function activityFilters(schema) {
   const indexes = schema.indices ?? [];
   for (const partial of [false, true]) {
     for (const index of indexes) {
+      // Bucketed indexes answer range selections, not a raw `$createdAt >=` clause.
+      if (index.timeRange || index.integerRange) continue;
       const [field, next] = index.properties.map(fieldOf);
       const dropped = droppedFields(schema, index);
       if (dropped.length && (!partial || field === '$createdAt' || dropped.some(name => name !== field))) continue;
@@ -250,7 +252,7 @@ async function main() {
     for (const type of ['post', 'report']) {
       const schema = json.documentSchemas?.[type];
       if (!schema) continue;
-      if (!activityFilters(schema)) {
+      if (name === 'testing' && !activityFilters(schema)) {
         console.log(JSON.stringify({ key: `chain/${name}/rate/${pin.id}/${type}`, status: 'skip', detail: `${type} has no bounded time index to count from` }));
         continue;
       }

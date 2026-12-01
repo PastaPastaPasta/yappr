@@ -89,6 +89,7 @@ it('counts v17+ posts through the live timeline, never a time-first index that d
   };
   expect(activityFilters(post)).toEqual({ partial: true, field: 'live', filters: [[['live', '==', true]]] });
   expect(activityFilters({ ...post, indices: [...post.indices, { properties: [{ $createdAt: 'asc' }] }] })).toEqual({ partial: false, filters: [[]] });
+  expect(activityFilters({ ...post, indices: [{ properties: [{ $createdAt: 'asc' }], timeRange: { bucket: 3600 } }, ...post.indices] }).field).toBe('live');
   expect(activityFilters({ ...post, indices: [post.indices[0]] })).toBeNull();
   expect(activityFilters({ required: ['$createdAt', 'language'], properties: post.properties, indices: [{ properties: [{ language: 'asc' }, { $createdAt: 'asc' }] }] })).toBeNull();
 });

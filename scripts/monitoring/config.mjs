@@ -63,11 +63,12 @@ export function schemaHash(json) {
 
 const RECORDED_LEADERS = JSON.parse(readFileSync(new URL('./charter-leaders.json', import.meta.url), 'utf8'));
 
-// Approved team leaders per network set and target contract: the seated teams
-// in docs/TESTNET_RELEASE.md, unless MONITOR_CHARTER_LEADERS names the contract.
+// Approved team leaders per target contract on the release set's network (production
+// and /staging read one testnet election): the seated teams in
+// docs/TESTNET_RELEASE.md, unless MONITOR_CHARTER_LEADERS names the contract.
 export function charterLeaders(network, contractId, env = process.env) {
   const configured = JSON.parse(env.MONITOR_CHARTER_LEADERS || '{}');
-  return configured[network]?.[contractId] ?? RECORDED_LEADERS[network]?.[contractId];
+  return configured[network]?.[contractId] ?? (NETWORKS[network] === '.env.testnet' ? RECORDED_LEADERS.testnet[contractId] : undefined);
 }
 
 export function thresholds(env = process.env) {
