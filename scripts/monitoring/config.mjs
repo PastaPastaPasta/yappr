@@ -61,6 +61,15 @@ export function schemaHash(json) {
   return createHash('sha256').update(JSON.stringify(canonical(json))).digest('hex');
 }
 
+const RECORDED_LEADERS = JSON.parse(readFileSync(new URL('./charter-leaders.json', import.meta.url), 'utf8'));
+
+// Approved team leaders per network set and target contract: the seated teams
+// in docs/TESTNET_RELEASE.md, unless MONITOR_CHARTER_LEADERS names the contract.
+export function charterLeaders(network, contractId, env = process.env) {
+  const configured = JSON.parse(env.MONITOR_CHARTER_LEADERS || '{}');
+  return configured[network]?.[contractId] ?? RECORDED_LEADERS[network]?.[contractId];
+}
+
 export function thresholds(env = process.env) {
   const configured = JSON.parse(env.MONITOR_THRESHOLDS || '{}');
   const defaults = { MAKER_MIN_CREDITS: 200e9, POT_MIN_CREDITS: 0, POT_MAX_CREDITS: 1e12, WINDOW_MINUTES: 30, POST_MAX: 1000, REPORT_MAX: 100, NODE_SAMPLE: 3, NODE_MIN: 2, MIN_PROTOCOL: 14, MAX_PROOF_AGE_SECONDS: 600 };

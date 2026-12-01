@@ -70,12 +70,36 @@ it('rejects stale proofs and old protocol data', () => {
 const reportSchema = { indices: [{ properties: [{ status: 'asc' }, { $createdAt: 'asc' }] }], properties: { status: { type: 'integer', minimum: 1, maximum: 3 } } };
 it('covers every report status and follows activity pages until the threshold is exceeded', async () => {
   expect(activityFilters({ ...reportSchema, indices: [{ properties: [{ $ownerId: 'asc' }, { $createdAt: 'asc' }] }, ...reportSchema.indices] })).toEqual(activityFilters(reportSchema));
-  expect(activityFilters(reportSchema)).toEqual([[[ 'status', '==', null ]], [[ 'status', '==', 1 ]], [[ 'status', '==', 2 ]], [[ 'status', '==', 3 ]]]);
+  expect(activityFilters(reportSchema).filters).toEqual([[[ 'status', '==', null ]], [[ 'status', '==', 1 ]], [[ 'status', '==', 2 ]], [[ 'status', '==', 3 ]]]);
   const document = n => ({ id: { toBase58: () => String(n) }, free: vi.fn() });
   const page = new Map(Array.from({ length: 100 }, (_, i) => [String(i), document(i)]));
   const query = vi.fn().mockResolvedValueOnce(page).mockResolvedValueOnce(new Map([['100', document(100)]]));
   await expect(countActivity({ documents: { query } }, id, 'post', { indices: [{ properties: [{ $createdAt: 'asc' }] }] }, 1000, 100)).rejects.toThrow('at least 101');
   expect(query.mock.calls[1][0]).toMatchObject({ startAfter: '99', where: [['$createdAt', '>=', 1000]] });
+});
+
+it('counts v17+ posts through the live timeline, never a time-first index that drops documents', () => {
+  const post = {
+    required: ['$createdAt'],
+    properties: { live: { type: 'boolean', const: true }, quotedPostOwnerId: { type: 'array' }, language: { type: 'string' } },
+    indices: [
+      { properties: [{ $createdAt: 'asc' }, { quotedPostOwnerId: 'asc' }], skipIfAbsent: true },
+      { properties: [{ live: 'asc' }, { $createdAt: 'asc' }], skipIfAbsent: true },
+    ],
+  };
+  expect(activityFilters(post)).toEqual({ partial: true, field: 'live', filters: [[['live', '==', true]]] });
+  expect(activityFilters({ ...post, indices: [...post.indices, { properties: [{ $createdAt: 'asc' }] }] })).toEqual({ partial: false, filters: [[]] });
+  expect(activityFilters({ ...post, indices: [post.indices[0]] })).toBeNull();
+  expect(activityFilters({ required: ['$createdAt', 'language'], properties: post.properties, indices: [{ properties: [{ language: 'asc' }, { $createdAt: 'asc' }] }] })).toBeNull();
+});
+
+it('takes approved charter leaders from the release record unless configured', async () => {
+  const { charterLeaders } = await import('./config.mjs');
+  const social = '63JuBhMjZKyBVJzj7ubCmGEacPsa8VtvgQomMsVrd36D';
+  expect(charterLeaders('production', social, {})).toEqual(['CcgaYFrJW44g1ANN9CzG37LnS76YxWnWa1iB4Qn98uYB']);
+  expect(charterLeaders('staging', social, {})).toEqual(charterLeaders('production', social, {}));
+  expect(charterLeaders('production', social, { MONITOR_CHARTER_LEADERS: JSON.stringify({ production: { [social]: [id] } }) })).toEqual([id]);
+  expect(charterLeaders('testing', social, {})).toBeUndefined();
 });
 
 it('validates loaded subpath bundles and buildId against trusted expectations', async () => {
@@ -189,7 +213,7 @@ it('proves and pages every group member kind; rejects expansions with unchanged 
 
 it('uses the actual v16 report schema to count unresolved and resolved reports', async () => {
   const schema = JSON.parse(readFileSync(new URL('../../contracts/yappr-social-contract-v16.json', import.meta.url), 'utf8')).documentSchemas.report;
-  expect(activityFilters(schema)).toEqual([null, 1, 2, 3].map(status => [['status', '==', status]]));
+  expect(activityFilters(schema).filters).toEqual([null, 1, 2, 3].map(status => [['status', '==', status]]));
   const document = n => ({ id: { toBase58: () => String(n) }, free: vi.fn() });
   const documents = Array.from({ length: 102 }, (_, n) => ({ status: n === 101 ? 1 : null, document: document(n) }));
   const query = vi.fn(async ({ where, startAfter }) => {
@@ -201,7 +225,7 @@ it('uses the actual v16 report schema to count unresolved and resolved reports',
   await expect(countActivity({ documents: { query } }, id, 'report', schema, 1000, 200)).resolves.toContain('102 retained');
   const index = schema.indices.find(index => index.name === 'byStatus');
   index.skipIfAbsent = true;
-  expect(() => activityFilters(schema)).toThrow('No usable bounded time index');
+  expect(activityFilters(schema)).toBeNull();
 });
 
 it('rejects App Connect pins rejected by browser login before probing any group', async () => {

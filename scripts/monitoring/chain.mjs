@@ -6,11 +6,13 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expectations } from './manifest.mjs';
-import { appConnectConfig, schemaHash, thresholds } from './config.mjs';
+import { appConnectConfig, charterLeaders, schemaHash, thresholds } from './config.mjs';
 import { fetchText } from './sites.mjs';
 
 const CHARTERS = 'EG7RGfV8fDTayC2FyVr8HwdpJh3fXDbVztcfE94UmN88';
 const DPNS = 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec';
+// System contracts (DPNS, DashPay, token history) are owned by the all-zero identifier, which holds no credits.
+const SYSTEM_OWNER = '11111111111111111111111111111111';
 
 function installPathShim(addresses) {
   const origins = new Set(addresses.map(address => new URL(address).origin));
@@ -32,28 +34,57 @@ export function checkFresh(metadata, limits, now = Date.now()) {
   if (metadata.protocolVersion < limits.MIN_PROTOCOL) throw new Error(`Proved protocol ${metadata.protocolVersion} below ${limits.MIN_PROTOCOL}`);
 }
 
+const fieldOf = property => Object.keys(property)[0];
+
+// Fields whose absence keeps a document out of the index.
+function droppedFields(schema, index) {
+  if (!index.skipIfAbsent) return [];
+  const fields = Array.isArray(index.skipIfAbsent) ? index.skipIfAbsent : index.properties.map(fieldOf);
+  return fields.filter(field => !field.startsWith('$') && !schema.required?.includes(field));
+}
+
+function boundedValues(property) {
+  if (property?.enum) return property.enum;
+  if (property?.const !== undefined) return [property.const];
+  const { type, minimum, maximum } = property ?? {};
+  if (type !== 'integer' || !Number.isInteger(minimum) || !Number.isInteger(maximum) || maximum < minimum || maximum - minimum > 20) return null;
+  return Array.from({ length: maximum - minimum + 1 }, (_, i) => minimum + i);
+}
+
+/**
+ * Equality prefixes that, each followed by a `$createdAt` range, cover a
+ * document type's recent writes. An index that drops documents without one of
+ * its optional fields can't count them all; one whose only dropped field is the
+ * leading `const` marker is used as a last resort and marked `partial`
+ * (social v17+ posts leave the `live` timeline once removed).
+ */
 export function activityFilters(schema) {
   const indexes = schema.indices ?? [];
-  if (indexes.some(index => Object.keys(index.properties[0])[0] === '$createdAt')) return [[]];
-  for (const index of indexes) {
-    if (index.properties.length < 2 || Object.keys(index.properties[1])[0] !== '$createdAt') continue;
-    const field = Object.keys(index.properties[0])[0];
-    const property = schema.properties[field];
-    const boundedIntegers = property?.type === 'integer' && Number.isInteger(property.minimum) && Number.isInteger(property.maximum) && property.maximum >= property.minimum && property.maximum - property.minimum <= 20;
-    const values = property?.enum ?? (property?.const !== undefined ? [property.const] : boundedIntegers ? Array.from({ length: property.maximum - property.minimum + 1 }, (_, i) => property.minimum + i) : null);
-    if (!values?.length) continue;
-    const optional = !schema.required?.includes(field);
-    // An index that drops an optional field cannot establish a complete count.
-    if (optional && index.skipIfAbsent) continue;
-    return [...new Set([...(optional ? [null] : []), ...values])].map(value => [[field, '==', value]]);
+  for (const partial of [false, true]) {
+    for (const index of indexes) {
+      const [field, next] = index.properties.map(fieldOf);
+      const dropped = droppedFields(schema, index);
+      if (dropped.length && (!partial || field === '$createdAt' || dropped.some(name => name !== field))) continue;
+      if (field === '$createdAt') return { partial, filters: [[]] };
+      if (next !== '$createdAt') continue;
+      const property = schema.properties?.[field];
+      // A partial count is a spam signal only through a marker every write sets.
+      if (dropped.length && property?.const === undefined) continue;
+      const values = boundedValues(property);
+      if (!values?.length) continue;
+      const absent = !schema.required?.includes(field) && !dropped.length ? [null] : [];
+      return { partial, field, filters: [...new Set([...absent, ...values])].map(value => [[field, '==', value]]) };
+    }
   }
-  throw new Error('No usable bounded time index for activity signal');
+  return null;
 }
 
 export async function countActivity(sdk, id, type, schema, since, max) {
+  const activity = activityFilters(schema);
+  if (!activity) throw new Error('No usable bounded time index for activity signal');
   // Moderation can move a report between partitions while these reads run.
   const observed = new Set();
-  for (const prefix of activityFilters(schema)) {
+  for (const prefix of activity.filters) {
     let startAfter;
     while (observed.size <= max) {
       const page = await sdk.documents.query({ dataContractId: id, documentTypeName: type, where: [...prefix, ['$createdAt', '>=', since]], orderBy: [['$createdAt', 'asc']], limit: 100, ...(startAfter ? { startAfter } : {}) });
@@ -68,7 +99,7 @@ export async function countActivity(sdk, id, type, schema, since, max) {
     if (observed.size > max) break;
   }
   if (observed.size > max) throw new Error(`${type}: at least ${observed.size} documents in window; threshold ${max}`);
-  return `${type}: ${observed.size} retained documents in window (threshold ${max})`;
+  return `${type}: ${observed.size} ${activity.partial ? `documents with ${activity.field}` : 'retained documents'} in window (threshold ${max})`;
 }
 
 export async function checkAppConnectGroup(sdk, env, limits) {
@@ -180,7 +211,8 @@ async function main() {
       const contract = await sdk.contracts.fetch(pin.id);
       if (!contract) throw new Error(`Contract ${pin.id} missing`);
       try {
-        owners.add(contract.ownerId.toBase58());
+        const owner = contract.ownerId.toBase58();
+        if (owner !== SYSTEM_OWNER) owners.add(owner);
         json = contract.toJSON(pv);
         const hash = schemaHash(json);
         if (pin.error) throw new Error(pin.error);
@@ -198,7 +230,7 @@ async function main() {
         return `${credits} credits; last claim epoch ${pots.moderators.lastClaimEpoch ?? 'never'}`;
       });
       await record(`charter/${pin.id}`, async () => {
-        const allowed = JSON.parse(process.env.MONITOR_CHARTER_LEADERS || '{}')[name]?.[pin.id] ?? [json.ownerId];
+        const allowed = charterLeaders(name, pin.id) ?? [json.ownerId];
         if (!Array.isArray(allowed) || !allowed.length || allowed.some(id => typeof id !== 'string')) throw new Error('Charter leader allowlist must be a nonempty array of identity ids');
         const state = await sdk.voting.contestedResourceVoteState({ dataContractId: CHARTERS, documentTypeName: 'electedCharter', indexName: 'byTargetContract', indexValues: [pin.id], resultType: 'documentsAndVoteTally', limit: 100 });
         try {
@@ -218,6 +250,10 @@ async function main() {
     for (const type of ['post', 'report']) {
       const schema = json.documentSchemas?.[type];
       if (!schema) continue;
+      if (!activityFilters(schema)) {
+        console.log(JSON.stringify({ key: `chain/${name}/rate/${pin.id}/${type}`, status: 'skip', detail: `${type} has no bounded time index to count from` }));
+        continue;
+      }
       await record(`rate/${pin.id}/${type}`, () => countActivity(sdk, pin.id, type, schema, Date.now() - limits.WINDOW_MINUTES * 60000, type === 'post' ? limits.POST_MAX : limits.REPORT_MAX));
     }
   }
