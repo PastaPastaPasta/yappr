@@ -2,7 +2,9 @@
 
 The UI end-to-end suite of ADR-001 E8 (EXECUTION M9), on the iOS simulator and
 the Android emulator. `run.sh` runs it on one device; CI runs the smoke suite
-nightly (`.github/workflows/mobile-e2e.yml`).
+nightly on the testnet variant, the build TestFlight ships
+(`.github/workflows/mobile-e2e.yml`). Sakura was retired on 2026-11-24, so the
+`full` suite has no network to write to until it moves to testnet.
 
 | Suite | Flows | Needs |
 | --- | --- | --- |
