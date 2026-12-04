@@ -30,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: 'smoke: signed out, read only. full: also the signed-in flows (needs YAPPR_E2E_PERSONAS_JSON).'
+        description: 'smoke: signed out, read only, on testnet. full: unavailable while devnet sakura is retired.'
         type: choice
         options: [smoke, full]
         default: smoke
