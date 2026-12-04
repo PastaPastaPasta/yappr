@@ -21,8 +21,8 @@ import { hasVisibleContent } from './limits';
 import {
   editPending,
   MEDIA_UNREADABLE_TEXT,
-  QUOTE_FAILURE_TEXT,
   POST_UNCONFIRMED_TEXT,
+  QUOTE_FAILURE_TEXT,
   pendingStatus,
   publishPost,
   retryPending,
@@ -338,6 +338,20 @@ it.each([
   expect(pendingStatus(only()!)).toEqual({ state: 'failed' });
   expect(toastMessage()).toBe(text);
   expect(useToastStore.getState().current?.action).toBeUndefined();
+});
+
+it('a quote of a post deleted meanwhile says so (the engine read finds it gone)', async () => {
+  const quoted = fixturePost({ id: 'quoted-5', author: AUTHORS.bob });
+  const t = publishTicket();
+  fakeEngine.method('posts.publish').mockResolvedValue(t);
+  publish(['My take'], { mode: 'quote', targetId: 'quoted-5' }, quoted);
+  await settle();
+
+  const userMessage = 'Failed to create post: The post you are responding to was not found. It may have been deleted.';
+  const error = { code: 'UNKNOWN', consensusCode: null, outcome: 'not-sent', retryable: true, userMessage } as const;
+  act(() => fakeEngine.emit('write.status', advance(t, { state: 'failed', error })));
+
+  expect(toastMessage()).toBe(QUOTE_FAILURE_TEXT.GONE);
 });
 
 it('a quote that failed for another reason keeps the generic sentence', async () => {

@@ -421,13 +421,13 @@ export const POST_UNCONFIRMED_TEXT = "We couldn't confirm your post. Check your 
 
 /** Why a quote was refused, by the engine's code: a retry of the same quote fails the same way. */
 export const QUOTE_FAILURE_TEXT = {
-  DUPLICATE: "You've already reposted or quoted this post. Undo that first to quote it.",
+  DUPLICATE: "You've already reposted or quoted this post. Undo your repost or delete your quote first.",
   GONE: "This post was deleted, so it can't be quoted.",
   PRIVATE: "Private posts can't be quoted.",
   UNCONFIRMED: "The post you're quoting hasn't finished posting yet. Try again in a moment.",
 } as const;
 
-/** A reply or quote whose target never showed up (`PARENT_UNCONFIRMED`). */
+/** A reply whose parent never showed up (`PARENT_UNCONFIRMED`). */
 const REPLY_TARGET_UNCONFIRMED = "The post you're replying to hasn't finished posting yet. Try again in a moment.";
 
 /**
@@ -442,7 +442,7 @@ function failureTextFor(ticket: WriteTicket, entry: PendingPost | undefined): st
   const code = ticket.error?.code;
   // Posting the same link again fails the same way: say what to fix (QA D-L3a-012).
   if (code === 'MEDIA_UNREADABLE') return MEDIA_UNREADABLE_TEXT;
-  // The engine's sentence for a private thread's refusal is written for the user (`PRIVATE_FEED`).
+  // The engine's sentence for a refused private post or reply is written for the user (`PRIVATE_FEED`).
   if (code === 'PRIVATE_FEED' && ticket.error?.userMessage) return ticket.error.userMessage;
   const raw = ticket.error?.userMessage ?? '';
   const known = ticket.error?.outcome !== 'unknown';
