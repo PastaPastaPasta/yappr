@@ -81,6 +81,10 @@ jobs:
           REQUESTED: ${{ inputs.suite }}
         run: |
           suite="${REQUESTED:-smoke}"
+          if [ "$suite" = full ]; then
+            echo "::error::The full suite writes to devnet sakura, which was retired on 2026-11-24."
+            exit 1
+          fi
           if [ "$suite" = full ] && [ "$HAS_PERSONAS" != true ]; then
             echo "::error::The full suite needs the YAPPR_E2E_PERSONAS_JSON secret (see the header of this workflow)."
             exit 1

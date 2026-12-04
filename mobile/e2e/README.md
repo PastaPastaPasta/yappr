@@ -109,4 +109,7 @@ never argv. Never commit a key, and don't run a flow that types one outside
   element whose label holds the author and the text, so match text with
   `.*…*`, which works on both platforms.
 - Never retry a step to hide a failure: wait for the state you expect with
-  `extendedWaitUntil`, and fix flakes at their cause.
+  `extendedWaitUntil`, and fix flakes at their cause. The one exception is
+  `subflows/open-link.yaml`: iOS sometimes loses a link on its way to the
+  simulator, so given `EXPECT` (the screen the link opens, never its data) it
+  opens the link again.
