@@ -2,7 +2,9 @@
 
 The UI end-to-end suite of ADR-001 E8 (EXECUTION M9), on the iOS simulator and
 the Android emulator. `run.sh` runs it on one device; CI runs the smoke suite
-nightly (`.github/workflows/mobile-e2e.yml`).
+nightly on the testnet variant, the build TestFlight ships
+(`.github/workflows/mobile-e2e.yml`). Sakura was retired on 2026-11-24, so the
+`full` suite has no network to write to until it moves to testnet.
 
 | Suite | Flows | Needs |
 | --- | --- | --- |
@@ -107,4 +109,7 @@ never argv. Never commit a key, and don't run a flow that types one outside
   element whose label holds the author and the text, so match text with
   `.*…*`, which works on both platforms.
 - Never retry a step to hide a failure: wait for the state you expect with
-  `extendedWaitUntil`, and fix flakes at their cause.
+  `extendedWaitUntil`, and fix flakes at their cause. The one exception is
+  `subflows/open-link.yaml`: iOS sometimes loses a link on its way to the
+  simulator, so given `EXPECT` (the screen the link opens, never its data) it
+  opens the link again.

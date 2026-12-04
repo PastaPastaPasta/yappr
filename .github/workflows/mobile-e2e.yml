@@ -1,12 +1,15 @@
 name: Mobile E2E
 
 # The Maestro regression suite (mobile/e2e, ADR-001 E8) on an iOS simulator.
-# It builds the devnet variant in the Release configuration (no Metro, no dev
-# menu), boots a simulator and runs mobile/e2e/run.sh.
+# It builds the app in the Release configuration (no Metro, no dev menu), boots
+# a simulator and runs mobile/e2e/run.sh.
 #
-#  - smoke (every run): the signed-out flows. Read only, no secrets.
-#  - full (manual "full", or nightly when the secret exists): smoke plus the
-#    signed-in flows, which WRITE to devnet sakura as two pool personas.
+#  - smoke (nightly and the default): the signed-out flows on the testnet
+#    variant, the build TestFlight ships (Yappr Beta). Read only, no secrets.
+#  - full (manual "full" only): smoke plus the signed-in flows, which WRITE to
+#    devnet sakura as two pool personas, on the devnet variant. Sakura was
+#    retired on 2026-11-24, so this has no network to run on until the write
+#    suite moves to testnet; the nightly no longer picks it.
 #    Needs the secret YAPPR_E2E_PERSONAS_JSON in the `mobile-e2e` environment
 #    (restrict that environment to master, so a dispatch from any other
 #    branch can't read it): a subset of the sakura ops identities.json
@@ -19,7 +22,7 @@ name: Mobile E2E
 #    pick them. The keys only ever reach run.sh, which scrubs them from its
 #    output; never print the secret in a step.
 #
-# Nightly on purpose, with no path filter: sakura changes under the app.
+# Nightly on purpose, with no path filter: testnet changes under the app.
 # GitHub runs schedules from the default branch (master) only, so the nightly
 # starts once this file reaches master; until then, dispatch it by hand.
 # Not here yet: the engine's sakura write suite (it needs all ten pool personas).
@@ -27,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: 'smoke: signed out, read only. full: also the signed-in flows (needs YAPPR_E2E_PERSONAS_JSON).'
+        description: 'smoke: signed out, read only, on testnet. full: unavailable while devnet sakura is retired.'
         type: choice
         options: [smoke, full]
         default: smoke
@@ -43,7 +46,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  APP_VARIANT: devnet
   MAESTRO_VERSION: '2.11.0'
   E2E_PERSONA: '97'
   E2E_PEER_PERSONA: '98'
@@ -79,8 +81,10 @@ jobs:
           REQUESTED: ${{ inputs.suite }}
         run: |
           suite="${REQUESTED:-smoke}"
-          # Nightly: the full suite when the personas are configured.
-          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$HAS_PERSONAS" = true ]; then suite=full; fi
+          if [ "$suite" = full ]; then
+            echo "::error::The full suite writes to devnet sakura, which was retired on 2026-11-24."
+            exit 1
+          fi
           if [ "$suite" = full ] && [ "$HAS_PERSONAS" != true ]; then
             echo "::error::The full suite needs the YAPPR_E2E_PERSONAS_JSON secret (see the header of this workflow)."
             exit 1
@@ -92,6 +96,9 @@ jobs:
             exit 1
           fi
           echo "E2E_SUITE=$suite" >> "$GITHUB_ENV"
+          # run.sh writes only on the devnet variant; everything else runs on testnet.
+          if [ "$suite" = full ]; then variant=devnet; else variant=testnet; fi
+          echo "APP_VARIANT=$variant" >> "$GITHUB_ENV"
 
       # The engine bundle (built at prebuild) needs the root and engine dependencies;
       # the full suite's responder and peer harness need the root and tools ones.

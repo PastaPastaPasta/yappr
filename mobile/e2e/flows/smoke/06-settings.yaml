@@ -13,6 +13,7 @@ tags:
     file: ../../subflows/open-link.yaml
     env:
       LINK: ${SCHEME}://settings
+      EXPECT: settings-root
 - extendedWaitUntil:
     visible:
       id: settings-root

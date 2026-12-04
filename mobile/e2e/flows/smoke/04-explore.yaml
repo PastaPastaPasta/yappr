@@ -136,6 +136,7 @@ env:
     file: ../../subflows/open-link.yaml
     env:
       LINK: ${SCHEME}://hashtag?tag=${TAG}
+      EXPECT: "hashtag-posts|hashtag-posts-empty|hashtag-posts-loading"
 - extendedWaitUntil:
     visible:
       id: "more-btn-.*|hashtag-posts-empty"
