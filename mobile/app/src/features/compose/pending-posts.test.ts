@@ -10,6 +10,7 @@ import { advance, fakeEngine, ticket } from '~/data/testing/fake-engine';
 import { queryClient } from '~/state/query-client';
 import { syncStorage } from '~/state/storage';
 import { AUTHORS, VIEWER_ID, fixturePost } from '~/ui/post/fixtures';
+import { copy as privateFeedCopy } from '~/features/private-feed/copy';
 import { useToastStore } from '~/ui/toast';
 
 import { useRemovedPosts } from '~/data/optimistic';
@@ -393,6 +394,22 @@ it('a reply refused by its private thread shows the engine sentence written for 
 
   expect(toastMessage()).toBe(userMessage);
 });
+
+it.each(['NO_MESSAGING_KEY', 'PRIVATE_FEED_SYNC_REQUIRED'] as const)(
+  'a private reply refused with %s says how to restore the messaging key',
+  async (code) => {
+    const parent = fixturePost({ id: `parent-${code}`, author: AUTHORS.bob });
+    const t = publishTicket();
+    fakeEngine.method('posts.publish').mockResolvedValue(t);
+    publish(['Nice'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+
+    const error = { code, consensusCode: null, outcome: 'local', retryable: false, userMessage: 'x' } as const;
+    act(() => fakeEngine.emit('write.status', advance(t, { state: 'failed', error })));
+
+    expect(toastMessage()).toBe(privateFeedCopy.messagingKey.needed);
+  },
+);
 
 it('a reply goes under its parent in the thread and moves its reply count', async () => {
   const parent = fixturePost({ id: 'parent-1', author: AUTHORS.bob });

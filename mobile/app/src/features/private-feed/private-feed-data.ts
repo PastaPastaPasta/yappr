@@ -116,7 +116,7 @@ const aboutIdentity = (ticket: WriteTicket) => (ticket.target as { identityId?: 
  * moving, withdrawn, ...), or the missing messaging key; otherwise the
  * spec's own sentence.
  */
-function feedFailureText(ticket: WriteTicket): string | null {
+export function feedFailureText(ticket: WriteTicket): string | null {
   const error = ticket.error;
   if (error?.code === 'PRIVATE_FEED') return error.userMessage;
   if (error?.code === 'NO_MESSAGING_KEY' || error?.code === 'PRIVATE_FEED_SYNC_REQUIRED') return copy.messagingKey.needed;

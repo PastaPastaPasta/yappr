@@ -10,6 +10,7 @@ import { onEngineEvent } from '~/data/events';
 import { forgetBlogDrafts } from '~/features/blog/blog-writes';
 import { forgetDmDrafts } from '~/features/messages/drafts';
 import { forgetDeliveredFiles } from '~/features/store/delivered-files';
+import { feedFailureText } from '~/features/private-feed/private-feed-data';
 import { queryKeys } from '~/data/keys';
 import { EMPTY_VIEWER, holdOwnQuote, updateCachedPosts, useRemovedPosts } from '~/data/optimistic';
 import { reconcile, stopReconciling, ticketJob, useReconcileStore } from '~/data/reconcile';
@@ -442,8 +443,9 @@ function failureTextFor(ticket: WriteTicket, entry: PendingPost | undefined): st
   const code = ticket.error?.code;
   // Posting the same link again fails the same way: say what to fix (QA D-L3a-012).
   if (code === 'MEDIA_UNREADABLE') return MEDIA_UNREADABLE_TEXT;
-  // The engine's sentence for a refused private post or reply is written for the user (`PRIVATE_FEED`).
-  if (code === 'PRIVATE_FEED' && ticket.error?.userMessage) return ticket.error.userMessage;
+  // A refused private post or reply: the engine's own sentence, or how to restore the messaging key.
+  const privateFeed = feedFailureText(ticket);
+  if (privateFeed) return privateFeed;
   const raw = ticket.error?.userMessage ?? '';
   const known = ticket.error?.outcome !== 'unknown';
   const gone = code === 'TARGET_GONE' || /not found|deleted/i.test(raw);
