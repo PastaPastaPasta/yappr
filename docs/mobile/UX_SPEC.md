@@ -1618,7 +1618,12 @@ No age line and no moderation lecture in the gate (2026-10-20 launch polish): th
 | toast.postFailed | Couldn't post. Try again. (a refusal, and a post a check proved absent; with Retry when the engine allows one) |
 | toast.postUnconfirmed | We couldn't confirm your post. Check your profile before posting it again. (once, when the automatic checks ran out) |
 | toast.threadPartial | Thread partly posted. Post {n} didn't go through. (the engine's reason goes to diagnostics; a code with mobile copy, §5.4.1, says that instead: "Thread partly posted. You don't have enough credits…") |
-| toast.alreadyQuoted | You have already quoted this. **(web)** |
+| toast.quoteSlotTaken | You've already reposted or quoted this post. Undo your repost or delete your quote first. (the engine's `DUPLICATE` on a quote: the one repost slot, v10+) |
+| toast.quoteTargetGone | This post was deleted, so it can't be quoted. |
+| toast.quotePrivate | Private posts can't be quoted. (the engine's `NOT_SUPPORTED` on a quote) |
+| toast.quoteTargetUnconfirmed | The post you're quoting hasn't finished posting yet. Try again in a moment. (`PARENT_UNCONFIRMED`) |
+| toast.replyTargetUnconfirmed | The post you're replying to hasn't finished posting yet. Try again in a moment. (`PARENT_UNCONFIRMED`) |
+| toast.privatePostRefused | The engine's own sentence for `PRIVATE_FEED` (written for the user) |
 | toast.mediaUnreadable | That image link didn't work. Edit the post to fix or remove it. (action: Edit; the engine's `MEDIA_UNREADABLE`) |
 | probe.unclear | Check your profile to see whether part {n} posted. (diagnostics: why a check could not settle a part) |
 
