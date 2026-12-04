@@ -21,6 +21,7 @@ import { hasVisibleContent } from './limits';
 import {
   editPending,
   MEDIA_UNREADABLE_TEXT,
+  QUOTE_FAILURE_TEXT,
   POST_UNCONFIRMED_TEXT,
   pendingStatus,
   publishPost,
@@ -317,6 +318,66 @@ it('a quote off v10 leaves the repost mark alone: there a quote is not a repost'
     stats: { quotes: quoted.stats.quotes + 1 },
     viewer: { reposted: false, ownQuoteId: null },
   });
+});
+
+it.each([
+  ['DUPLICATE', 'refused', QUOTE_FAILURE_TEXT.DUPLICATE],
+  ['TARGET_GONE', 'refused', QUOTE_FAILURE_TEXT.GONE],
+  ['NOT_SUPPORTED', 'local', QUOTE_FAILURE_TEXT.PRIVATE],
+  ['PARENT_UNCONFIRMED', 'local', QUOTE_FAILURE_TEXT.UNCONFIRMED],
+] as const)('a quote refused with %s says why', async (code, outcome, text) => {
+  const quoted = fixturePost({ id: 'quoted-3', author: AUTHORS.bob });
+  const t = publishTicket();
+  fakeEngine.method('posts.publish').mockResolvedValue(t);
+  publish(['My take'], { mode: 'quote', targetId: 'quoted-3' }, quoted);
+  await settle();
+
+  const error = { code, consensusCode: null, outcome, retryable: false, userMessage: 'Engine diagnostics.' } as const;
+  act(() => fakeEngine.emit('write.status', advance(t, { state: 'failed', error })));
+
+  expect(pendingStatus(only()!)).toEqual({ state: 'failed' });
+  expect(toastMessage()).toBe(text);
+  expect(useToastStore.getState().current?.action).toBeUndefined();
+});
+
+it('a quote that failed for another reason keeps the generic sentence', async () => {
+  const quoted = fixturePost({ id: 'quoted-4', author: AUTHORS.bob });
+  const t = publishTicket();
+  fakeEngine.method('posts.publish').mockResolvedValue(t);
+  publish(['My take'], { mode: 'quote', targetId: 'quoted-4' }, quoted);
+  await settle();
+
+  const error = { code: 'UNKNOWN', consensusCode: null, outcome: 'refused', retryable: true, userMessage: 'Broke.' } as const;
+  act(() => fakeEngine.emit('write.status', advance(t, { state: 'failed', error })));
+
+  expect(toastMessage()).toBe("Couldn't post. Try again.");
+});
+
+it('a reply whose parent never showed up says so', async () => {
+  const parent = fixturePost({ id: 'parent-9', author: AUTHORS.bob });
+  const t = publishTicket();
+  fakeEngine.method('posts.publish').mockResolvedValue(t);
+  publish(['Nice'], { mode: 'reply', targetId: 'parent-9' }, parent);
+  await settle();
+
+  const error = { code: 'PARENT_UNCONFIRMED', consensusCode: null, outcome: 'local', retryable: false, userMessage: 'x' } as const;
+  act(() => fakeEngine.emit('write.status', advance(t, { state: 'failed', error })));
+
+  expect(toastMessage()).toBe("The post you're replying to hasn't finished posting yet. Try again in a moment.");
+});
+
+it('a reply refused by its private thread shows the engine sentence written for the user', async () => {
+  const parent = fixturePost({ id: 'parent-10', author: AUTHORS.bob });
+  const t = publishTicket();
+  fakeEngine.method('posts.publish').mockResolvedValue(t);
+  publish(['Nice'], { mode: 'reply', targetId: 'parent-10' }, parent);
+  await settle();
+
+  const userMessage = 'This reply would not be private, so nothing was posted. Open the post again.';
+  const error = { code: 'PRIVATE_FEED', consensusCode: null, outcome: 'local', retryable: false, userMessage } as const;
+  act(() => fakeEngine.emit('write.status', advance(t, { state: 'failed', error })));
+
+  expect(toastMessage()).toBe(userMessage);
 });
 
 it('a reply goes under its parent in the thread and moves its reply count', async () => {

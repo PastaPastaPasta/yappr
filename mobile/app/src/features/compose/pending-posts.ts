@@ -419,20 +419,44 @@ const POST_FAILED = "Couldn't post. Try again.";
 /** Its automatic checks ran out with the outcome still unknown (UX_SPEC §5.4 toast.postUnconfirmed). */
 export const POST_UNCONFIRMED_TEXT = "We couldn't confirm your post. Check your profile before posting it again.";
 
+/** Why a quote was refused, by the engine's code: a retry of the same quote fails the same way. */
+export const QUOTE_FAILURE_TEXT = {
+  DUPLICATE: "You've already reposted or quoted this post. Undo that first to quote it.",
+  GONE: "This post was deleted, so it can't be quoted.",
+  PRIVATE: "Private posts can't be quoted.",
+  UNCONFIRMED: "The post you're quoting hasn't finished posting yet. Try again in a moment.",
+} as const;
+
+/** A reply or quote whose target never showed up (`PARENT_UNCONFIRMED`). */
+const REPLY_TARGET_UNCONFIRMED = "The post you're replying to hasn't finished posting yet. Try again in a moment.";
+
 /**
- * "Thread partly posted. Post {n} didn't go through." (UX_SPEC §5.4), or the
- * deleted-target line for a reply. The engine's own reason goes to
+ * "Thread partly posted. Post {n} didn't go through." (UX_SPEC §5.4), or why
+ * a reply or quote was refused (its target deleted, private or not posted
+ * yet, the quote slot already held). The engine's own reason goes to
  * diagnostics only (`data/writes.ts`), unless its code has mobile copy (out
  * of credits), which then says why instead.
  */
 function failureTextFor(ticket: WriteTicket, entry: PendingPost | undefined): string | null {
   if (!entry) return null;
+  const code = ticket.error?.code;
   // Posting the same link again fails the same way: say what to fix (QA D-L3a-012).
-  if (ticket.error?.code === 'MEDIA_UNREADABLE') return MEDIA_UNREADABLE_TEXT;
+  if (code === 'MEDIA_UNREADABLE') return MEDIA_UNREADABLE_TEXT;
+  // The engine's sentence for a private thread's refusal is written for the user (`PRIVATE_FEED`).
+  if (code === 'PRIVATE_FEED' && ticket.error?.userMessage) return ticket.error.userMessage;
   const raw = ticket.error?.userMessage ?? '';
-  const gone = ticket.error?.code === 'TARGET_GONE' || /not found|deleted/i.test(raw);
-  if (entry.draft.replyTo && gone && ticket.error?.outcome !== 'unknown') {
-    return "This post was deleted, so it can't be replied to.";
+  const known = ticket.error?.outcome !== 'unknown';
+  const gone = code === 'TARGET_GONE' || /not found|deleted/i.test(raw);
+  if (entry.draft.replyTo && known) {
+    if (gone) return "This post was deleted, so it can't be replied to.";
+    if (code === 'PARENT_UNCONFIRMED') return REPLY_TARGET_UNCONFIRMED;
+  }
+  if (entry.draft.quote && known) {
+    // The one repost slot (social v10+): a repost or an earlier quote of this post already holds it.
+    if (code === 'DUPLICATE') return QUOTE_FAILURE_TEXT.DUPLICATE;
+    if (gone) return QUOTE_FAILURE_TEXT.GONE;
+    if (code === 'NOT_SUPPORTED') return QUOTE_FAILURE_TEXT.PRIVATE;
+    if (code === 'PARENT_UNCONFIRMED') return QUOTE_FAILURE_TEXT.UNCONFIRMED;
   }
   const total = entry.draft.parts.length;
   const posted = postedIds({ ...entry, ticket });
