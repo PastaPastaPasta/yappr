@@ -463,6 +463,35 @@ describe('feed.hashtag', () => {
   })
 })
 
+describe('a bare repost of a quote', () => {
+  it.each([
+    ['a reply', { quotedReplyId: id('NestedReply') }, { ...post('NestedReply', 0), targetKind: 'reply' as const }],
+    ['a post', { quotedPostId: id('NestedPost') }, post('NestedPost', 0)],
+  ])('shows the quote with what it quotes when that is %s', async (_, field, nested) => {
+    m.topology = { hashtagsAreInline: true, repostsAreQuotes: true }
+    const quote = post('Quote', 1, field)
+    m.postService.queryForDisplay.mockResolvedValue({
+      documents: [post('Repost', 2, { content: '', quotedPostId: quote.id, quotedPost: quote })],
+    })
+    m.postService.fetchQuotedTargets.mockResolvedValue([nested])
+    m.postService.fetchPostsOrReplies.mockResolvedValue([nested])
+
+    const { items } = await feed.hashtag({ tag: 'dash' })
+
+    expect(items[0]).toMatchObject({ bareRepost: true, quoted: { id: quote.id, quoted: { id: nested.id, content: nested.content } } })
+    expect(validate(page(postDTO), { items, cursor: null, hasMore: false })).toEqual([])
+    // The page's own objects keep what they had.
+    expect(quote.quotedPost).toBeUndefined()
+
+    // Deleted since: the next load reads it again rather than showing the cached text.
+    m.postService.fetchQuotedTargets.mockResolvedValue([])
+    m.postService.fetchPostsOrReplies.mockResolvedValue([])
+    const again = await feed.hashtag({ tag: 'dash' })
+    expect(again.items[0].quoted).toMatchObject({ id: quote.id })
+    expect(again.items[0].quoted?.quoted).toBeUndefined()
+  })
+})
+
 describe('Top sorts', () => {
   it('rejects without rankings, widens K and returns only unseen ids, and ties cursors to the window', async () => {
     await expect(feed.home({ tab: 'forYou', sort: 'top' })).rejects.toMatchObject({ code: 'NOT_SUPPORTED' })
