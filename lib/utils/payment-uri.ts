@@ -49,6 +49,9 @@ const DESTINATION_SHAPES: Record<string, RegExp> = {
   'cardano:': new RegExp(`^(${bech32(['addr', 'addr_test'], 50)}|${BASE58}{50,130})$`),
   // A BOLT11 invoice or LNURL, or a Lightning address (user@domain).
   'lightning:': /^((ln|LN)[a-zA-Z0-9]{10,}|[^\s@]+@[^\s@]+\.[^\s@]+)$/,
+  // nano_ (or the legacy xrb_) prefix, then 60 characters of Nano's base32: a
+  // 52-character public key that starts with 1 or 3 and an 8-character checksum.
+  'nano:': /^(nano|xrb)_[13][13456789abcdefghijkmnopqrstuwxyz]{59}$/,
 }
 
 /**
@@ -73,7 +76,7 @@ export function isValidPaymentAddress(scheme: string, address: string, network: 
 export const APPROVED_PAYMENT_SCHEMES = [
   'dash:', 'tdash:', 'bitcoin:', 'litecoin:', 'ethereum:', 'monero:',
   'dogecoin:', 'bitcoincash:', 'zcash:', 'stellar:', 'ripple:', 'solana:',
-  'cardano:', 'polkadot:', 'tron:', 'lightning:',
+  'cardano:', 'polkadot:', 'tron:', 'lightning:', 'nano:',
 ] as const
 
 const PAYMENT_LABELS: Record<typeof APPROVED_PAYMENT_SCHEMES[number], string> = {
@@ -82,6 +85,29 @@ const PAYMENT_LABELS: Record<typeof APPROVED_PAYMENT_SCHEMES[number], string> = 
   'bitcoincash:': 'Bitcoin Cash', 'zcash:': 'Zcash', 'stellar:': 'Stellar',
   'ripple:': 'XRP', 'solana:': 'Solana', 'cardano:': 'Cardano',
   'polkadot:': 'Polkadot', 'tron:': 'Tron', 'lightning:': 'Lightning',
+  'nano:': 'Nano',
+}
+
+/**
+ * A decimal coin amount in raw, Nano's smallest unit (1 XNO = 10^30 raw), as an
+ * integer string. Works on the decimal text so no digit is lost to floating point.
+ */
+export function nanoToRaw(amount: string): string {
+  const match = /^(\d+)(?:\.(\d{0,30}))?$/.exec(amount.trim())
+  if (!match) throw new Error(`Not a Nano amount: ${amount}`)
+  return (match[1] + (match[2] ?? '').padEnd(30, '0')).replace(/^0+(?=\d)/, '')
+}
+
+/**
+ * The payment URI asking for `amount` coins. BIP-21 style URIs take `amount=` in
+ * coins; a `nano:` URI takes it in raw, so 0.5 XNO is `amount=` 5 followed by 29 zeros.
+ */
+export function paymentUriWithAmount(uri: string, scheme: string, amount: number | null): string {
+  if (!amount || amount <= 0) return uri
+  const separator = uri.includes('?') ? '&' : '?'
+  const coins = amount.toFixed(8)
+  const value = scheme.toLowerCase() === 'nano:' ? nanoToRaw(coins) : coins
+  return `${uri}${separator}amount=${value}`
 }
 
 /** Validate an untrusted URI (or stored record) and rebuild all display metadata. */
