@@ -3,7 +3,7 @@ import type { MessagingKeyDTO, PostDTO, PrivatePostDTO, WriteTicket } from '@eng
 import { queryKeys } from '~/data/keys';
 import { useEngineQuery } from '~/data/queries';
 import { requireAuth } from '~/data/require-auth';
-import { useCapabilities, useViewerId } from '~/data/session';
+import { useCapabilities, useSessionStore, useViewerId } from '~/data/session';
 import { sendWrite, type WriteSpec } from '~/data/writes';
 import { queryClient } from '~/state/query-client';
 import { confirmAlert } from '~/ui/Dialog';
@@ -114,13 +114,15 @@ const aboutIdentity = (ticket: WriteTicket) => (ticket.target as { identityId?: 
 /**
  * A private-feed refusal the engine words itself (`PRIVATE_FEED`: full,
  * moving, withdrawn, ...), or the missing messaging key; otherwise the
- * spec's own sentence.
+ * spec's own sentence. Only a wallet sign-in can get the key by renewing:
+ * any other sign-in has to sign in with the wallet first.
  */
 export function feedFailureText(ticket: WriteTicket): string | null {
   const error = ticket.error;
   if (error?.code === 'PRIVATE_FEED') return error.userMessage;
-  if (error?.code === 'NO_MESSAGING_KEY' || error?.code === 'PRIVATE_FEED_SYNC_REQUIRED') return copy.messagingKey.needed;
-  return null;
+  if (error?.code !== 'NO_MESSAGING_KEY' && error?.code !== 'PRIVATE_FEED_SYNC_REQUIRED') return null;
+  const walletSession = useSessionStore.getState().session?.method === 'app-connect';
+  return walletSession ? copy.messagingKey.needed : copy.messagingKey.signInWithWallet;
 }
 
 /** Ask an owner for access (following them first, as web does); also how a removed follower asks again. */
