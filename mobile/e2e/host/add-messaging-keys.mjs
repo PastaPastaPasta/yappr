@@ -33,8 +33,8 @@ const masterHex = (index) => {
 const anchorKeys = (identity) => identity.publicKeys
   .map((key) => key.toJSON())
   .filter((key) => key.purpose === 1 && key.type === 0 && key.contractBounds?.$type === 'singleContract' && key.contractBounds.id === anchorId)
-// The one messages use: the enabled key with the highest id (lib/crypto/encryption-key-lookup.ts).
-const currentKey = (keys) => keys.filter((key) => !key.disabledAt).sort((a, b) => b.id - a.id)[0]
+// The newest anchor key, which Platform's latest pointer names: messages work only when it is enabled.
+const newestKey = (keys) => [...keys].sort((a, b) => b.id - a.id)[0]
 const pubHex = (key) => Buffer.from(key.data, 'base64').toString('hex')
 
 const sdk = await connectSdk()
@@ -44,20 +44,19 @@ for (const index of personas) {
   const privateHex = anchorKeyHex(authHex, identityId, anchorId)
   const publicHex = Buffer.from(secp.getPublicKey(Buffer.from(privateHex, 'hex'), true)).toString('hex')
   let identity = await sdk.identities.fetch(identityId)
-  const keys = anchorKeys(identity)
-  const current = currentKey(keys)
-  if (current && pubHex(current) === publicHex) {
-    console.log(`persona ${index} (${identityId}): has its messaging key for ${anchorId} already (key ${current.id})`)
-    continue
-  }
-  if (current) {
-    console.error(`persona ${index} (${identityId}): another key (${current.id}) is current for ${anchorId}; not adding a second`)
+  const newest = newestKey(anchorKeys(identity))
+  if (newest?.disabledAt) {
+    // Platform keeps a disabled key's record and never brings it back: messages need a new rotation.
+    console.error(`persona ${index} (${identityId}): the newest anchor key for ${anchorId} (${newest.id}) is disabled; not ready`)
     failed = true
     continue
   }
-  if (keys.length > 0) {
-    // Platform keeps a disabled key's record and never brings it back: messages need a new rotation.
-    console.error(`persona ${index} (${identityId}): its anchor key for ${anchorId} is disabled (${keys.map((key) => key.id).join(', ')}); not ready`)
+  if (newest && pubHex(newest) === publicHex) {
+    console.log(`persona ${index} (${identityId}): has its messaging key for ${anchorId} already (key ${newest.id})`)
+    continue
+  }
+  if (newest) {
+    console.error(`persona ${index} (${identityId}): another key (${newest.id}) is current for ${anchorId}; not adding a second`)
     failed = true
     continue
   }
@@ -78,8 +77,8 @@ for (const index of personas) {
   for (let attempt = 0; attempt < 10 && !landed; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 3000))
     identity = await sdk.identities.fetch(identityId)
-    const now = currentKey(anchorKeys(identity))
-    landed = now !== undefined && pubHex(now) === publicHex
+    const now = newestKey(anchorKeys(identity))
+    landed = now !== undefined && !now.disabledAt && pubHex(now) === publicHex
   }
   console.log(`persona ${index} (${identityId}): messaging key ${landed ? `added as key ${keyId}` : 'NOT on the identity'} (${publicHex})`)
   if (!landed) failed = true
