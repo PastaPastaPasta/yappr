@@ -395,10 +395,16 @@ it('a reply refused by its private thread shows the engine sentence written for 
   expect(toastMessage()).toBe(userMessage);
 });
 
-it.each(['NO_MESSAGING_KEY', 'PRIVATE_FEED_SYNC_REQUIRED'] as const)(
-  'a private reply refused with %s says how to restore the messaging key',
-  async (code) => {
-    const parent = fixturePost({ id: `parent-${code}`, author: AUTHORS.bob });
+it.each([
+  ['NO_MESSAGING_KEY', 'app-connect', privateFeedCopy.messagingKey.needed],
+  ['PRIVATE_FEED_SYNC_REQUIRED', 'app-connect', privateFeedCopy.messagingKey.needed],
+  ['NO_MESSAGING_KEY', 'key', privateFeedCopy.messagingKey.signInWithWallet],
+  ['PRIVATE_FEED_SYNC_REQUIRED', 'key', privateFeedCopy.messagingKey.signInWithWallet],
+] as const)(
+  'a private reply refused with %s in a %s sign-in says how to get the messaging key',
+  async (code, method, expected) => {
+    useSessionStore.setState({ session: { ...viewer, method } });
+    const parent = fixturePost({ id: `parent-${code}-${method}`, author: AUTHORS.bob });
     const t = publishTicket();
     fakeEngine.method('posts.publish').mockResolvedValue(t);
     publish(['Nice'], { mode: 'reply', targetId: parent.id }, parent);
@@ -407,9 +413,24 @@ it.each(['NO_MESSAGING_KEY', 'PRIVATE_FEED_SYNC_REQUIRED'] as const)(
     const error = { code, consensusCode: null, outcome: 'local', retryable: false, userMessage: 'x' } as const;
     act(() => fakeEngine.emit('write.status', advance(t, { state: 'failed', error })));
 
-    expect(toastMessage()).toBe(privateFeedCopy.messagingKey.needed);
+    expect(toastMessage()).toBe(expected);
   },
 );
+
+it('words the missing messaging key for the account that made the write', async () => {
+  const signer: AccountDTO = { identityId: VIEWER_ID, username: null, method: 'app-connect', lastUsedAt: new Date(0), active: true };
+  useSessionStore.setState({ accounts: [signer] });
+  const parent = fixturePost({ id: 'parent-signer', author: AUTHORS.bob });
+  const t = publishTicket();
+  fakeEngine.method('posts.publish').mockResolvedValue(t);
+  publish(['Nice'], { mode: 'reply', targetId: parent.id }, parent);
+  await settle();
+
+  const error = { code: 'NO_MESSAGING_KEY', consensusCode: null, outcome: 'local', retryable: false, userMessage: 'x' } as const;
+  act(() => fakeEngine.emit('write.status', advance(t, { state: 'failed', error })));
+
+  expect(toastMessage()).toBe(privateFeedCopy.messagingKey.needed);
+});
 
 it('a reply goes under its parent in the thread and moves its reply count', async () => {
   const parent = fixturePost({ id: 'parent-1', author: AUTHORS.bob });
