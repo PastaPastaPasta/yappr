@@ -94,8 +94,9 @@ export async function avatarOf(id: string): Promise<AvatarDTO> {
 /**
  * A bare repost is shown as its target, so a target that is itself a quote
  * needs its own quote too, or its card says the quoted post is unavailable
- * (web's card resolves it on its own). The repost and its target are copied:
- * lists and lib's quote cache keep the objects they hand out.
+ * (web's card resolves it on its own), read fresh like a page's own quote
+ * targets. The repost and its target are copied: lists and lib's quote cache
+ * keep the objects they hand out.
  */
 async function withRepostedQuotes(posts: Post[]): Promise<Post[]> {
   const targets: Post[] = []
@@ -106,6 +107,8 @@ async function withRepostedQuotes(posts: Post[]): Promise<Post[]> {
     targets.push(copy)
     return { ...post, quotedPost: copy }
   })
+  // A page forgets only its own quote targets (RC16-I-04), so these are read again here.
+  rereadQuotedPosts(quoteTargetIds(targets))
   await attachQuotedPosts(targets)
   return shown
 }

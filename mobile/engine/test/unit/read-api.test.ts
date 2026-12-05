@@ -482,6 +482,13 @@ describe('a bare repost of a quote', () => {
     expect(validate(page(postDTO), { items, cursor: null, hasMore: false })).toEqual([])
     // The page's own objects keep what they had.
     expect(quote.quotedPost).toBeUndefined()
+
+    // Deleted since: the next load reads it again rather than showing the cached text.
+    m.postService.fetchQuotedTargets.mockResolvedValue([])
+    m.postService.fetchPostsOrReplies.mockResolvedValue([])
+    const again = await feed.hashtag({ tag: 'dash' })
+    expect(again.items[0].quoted).toMatchObject({ id: quote.id })
+    expect(again.items[0].quoted?.quoted).toBeUndefined()
   })
 })
 
