@@ -14,13 +14,13 @@ import { getEvoSdk } from '@/lib/services/evo-sdk-service'
 import { loadPoolPersonas, type PoolPersona } from '../../../harness/pool'
 import type { ConversationDTO, DmEvents, WriteTicket } from '../../../src/api'
 import { connectEngine } from '../engine'
-import { devnetEnv, writeSuiteSkipReason } from './env'
+import { writeEnv, writeEnvFile, writeSuiteSkipReason } from './env'
 
 function skipReason(): string | null {
   const reason = writeSuiteSkipReason()
   if (reason) return reason
-  const env = devnetEnv()
-  return env.NEXT_PUBLIC_DM_TOPOLOGY === 'v5' && env.NEXT_PUBLIC_YAPPR_DM_V5_CONTRACT_ID ? null : '.env.devnet does not configure DM v5'
+  const env = writeEnv()
+  return env.NEXT_PUBLIC_DM_TOPOLOGY === 'v5' && env.NEXT_PUBLIC_YAPPR_DM_V5_CONTRACT_ID ? null : `${writeEnvFile()} does not configure DM v5`
 }
 
 const skip = skipReason()

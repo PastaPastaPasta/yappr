@@ -1,6 +1,6 @@
 # Sign in with a private key (PRD AUTH-08), from the open sign-in sheet
 # (sign-in-screen), through the terms gate when it shows (AUTH-09).
-#   MAESTRO_SIGN_IN_KEY_1..4  a devnet pool persona's AUTHENTICATION/HIGH key (WIF
+#   MAESTRO_SIGN_IN_KEY_1..4  a pool persona's AUTHENTICATION/HIGH key (WIF
 #                or hex) in four parts. Only ever from the environment (run.sh reads it
 #                from a key file and exports the parts); never commit or print one.
 appId: ${APP_ID}

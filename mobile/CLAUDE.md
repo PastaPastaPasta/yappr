@@ -189,6 +189,7 @@ side-by-side installs never compete for a link or a wallet callback.
 | --- | --- | --- | --- | --- |
 | `devnet` | Yappr Dev | `pr.yap.app.dev` | `yappr-dev` | `devnet` (sakura) |
 | `testnet` | Yappr Beta | `pr.yap.app.beta` | `yappr-beta` | `testnet` |
+| `e2e` | Yappr E2E | `pr.yap.app.e2e` | `yappr-e2e` | `testnet` (the write suite's own set, `.env.testnet-e2e`; never shipped) |
 | `production` | Yappr | `pr.yap.app` | `yappr` | `mainnet` (requires `YAPPR_ALLOW_PRODUCTION=1` until the Rust engine) |
 
 Switching variants changes the bundle id, so prebuild again with
@@ -318,8 +319,9 @@ The root `npm run lint`, `npm run test` and `npm run build` don't look at
 `mobile/`. Run them anyway if you touched a root file.
 
 **UI end to end (Maestro):** `mobile/e2e/run.sh` runs the regression suite
-on one device: `--suite smoke` (signed out, read only) or `--suite full`
-(signed-in flows that write to sakura as pool personas). See
+on one device: `--suite smoke` (signed out, read only), `--suite write`
+(signed-in flows that write as pool personas, on the e2e variant's testnet set
+or sakura) or `--suite full` (both). See
 `mobile/e2e/README.md`. A screen PR extends the suite's flows for its screen,
 and gives new tappable elements a `testID`.
 

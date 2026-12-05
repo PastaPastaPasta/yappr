@@ -1,38 +1,36 @@
 name: Mobile E2E
 
 # The Maestro regression suite (mobile/e2e, ADR-001 E8) on an iOS simulator.
-# It builds the app in the Release configuration (no Metro, no dev menu), boots
-# a simulator and runs mobile/e2e/run.sh.
+# Each run builds the app in the Release configuration (no Metro, no dev menu),
+# boots a simulator and runs mobile/e2e/run.sh:
 #
-#  - smoke (nightly and the default): the signed-out flows on the testnet
-#    variant, the build TestFlight ships (Yappr Beta). Read only, no secrets.
-#  - full (manual "full" only): smoke plus the signed-in flows, which WRITE to
-#    devnet sakura as two pool personas, on the devnet variant. Sakura was
-#    retired on 2026-11-24, so this has no network to run on until the write
-#    suite moves to testnet; the nightly no longer picks it.
-#    Needs the secret YAPPR_E2E_PERSONAS_JSON in the `mobile-e2e` environment
-#    (restrict that environment to master, so a dispatch from any other
-#    branch can't read it): a subset of the sakura ops identities.json
-#    holding only the two personas, for example
-#      {"network": "devnet-sakura", "identities": [
-#        {"personaIdx": 97, "identityId": "...", "handle": "...", "identityKeys": [...]},
-#        {"personaIdx": 98, "identityId": "...", "handle": "...", "identityKeys": [...]}]}
-#    (personaIdx, identityId, handle and identityKeys, as in the full file; the
-#    full file is too big for a secret). E2E_PERSONA / E2E_PEER_PERSONA below
-#    pick them. The keys only ever reach run.sh, which scrubs them from its
-#    output; never print the secret in a step.
+#  - smoke: the signed-out flows on the testnet variant, the build TestFlight
+#    ships (Yappr Beta). Read only, no secrets.
+#  - write: the signed-in flows, which WRITE as two pool personas, on the e2e
+#    variant: the testnet set in .env.testnet-e2e that only this suite uses, so
+#    no automated write reaches the release set yap.pr and Yappr Beta run.
+#    Master only. Needs the secret YAPPR_E2E_PERSONAS_JSON in the `mobile-e2e`
+#    environment (restrict that environment to master, so a dispatch from any
+#    other branch can't read it; only the write leg uses it): a pool file in
+#    run.sh's shape holding only the two personas,
+#      {"network": "testnet", "identities": [
+#        {"personaIdx": 90, "identityId": "...", "handle": "...", "identityKeys": [...]},
+#        {"personaIdx": 91, "identityId": "...", "handle": "...", "identityKeys": [...]}]}
+#    E2E_PERSONA / E2E_PEER_PERSONA below pick them. Each persona needs its
+#    messaging key on the e2e set once (mobile/e2e/host/add-messaging-keys.mjs).
+#    Without the secret the nightly skips this job with a notice. The keys only
+#    ever reach run.sh, which scrubs them from its output; never print the
+#    secret in a step.
 #
-# Nightly on purpose, with no path filter: testnet changes under the app.
-# GitHub runs schedules from the default branch (master) only, so the nightly
-# starts once this file reaches master; until then, dispatch it by hand.
-# Not here yet: the engine's sakura write suite (it needs all ten pool personas).
+# Nightly on purpose, with no path filter: testnet changes under the app. The
+# nightly runs both; a dispatch picks one or both.
 on:
   workflow_dispatch:
     inputs:
       suite:
-        description: 'smoke: signed out, read only, on testnet. full: unavailable while devnet sakura is retired.'
+        description: 'smoke: signed out, read only, on testnet. write: signed in, on the e2e testnet set (master only).'
         type: choice
-        options: [smoke, full]
+        options: [smoke, write, both]
         default: smoke
   schedule:
     - cron: '17 4 * * *'
@@ -40,32 +38,87 @@ on:
 permissions:
   contents: read
 
-# One run at a time across all branches: every run signs in as the same personas.
+# One run at a time across all branches: every write run signs in as the same personas.
 concurrency:
   group: mobile-e2e
   cancel-in-progress: false
 
 env:
   MAESTRO_VERSION: '2.11.0'
-  E2E_PERSONA: '97'
-  E2E_PEER_PERSONA: '98'
+  E2E_PERSONA: '90'
+  E2E_PEER_PERSONA: '91'
 
 jobs:
+  # Which suites this run takes: the write suite only from master. Whether its secret is set is
+  # known only inside its environment, so the write leg checks that itself.
+  plan:
+    name: Pick the suites
+    runs-on: ubuntu-latest
+    outputs:
+      runs: ${{ steps.pick.outputs.runs }}
+    steps:
+      - name: Pick
+        id: pick
+        env:
+          REQUESTED: ${{ inputs.suite || 'both' }}
+          EXPLICIT: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          smoke='{"suite":"smoke","variant":"testnet","environment":""}'
+          write='{"suite":"write","variant":"e2e","environment":"mobile-e2e"}'
+          case "$REQUESTED" in
+            smoke) runs="[$smoke]" ;;
+            write|both)
+              if [ "$GITHUB_REF" = refs/heads/master ]; then
+                runs="$([ "$REQUESTED" = both ] && echo "[$smoke,$write]" || echo "[$write]")"
+              elif [ "$REQUESTED" = write ]; then
+                echo "::error::The write suite runs from master only, not $GITHUB_REF."
+                exit 1
+              else
+                [ "$EXPLICIT" = true ] && echo "::notice::Skipping the write suite: it runs from master only, not $GITHUB_REF."
+                runs="[$smoke]"
+              fi
+              ;;
+            *) echo "::error::Unknown suite $REQUESTED"; exit 1 ;;
+          esac
+          echo "runs=$runs" >> "$GITHUB_OUTPUT"
+
   ios:
-    name: iOS simulator (${{ inputs.suite || 'nightly' }})
+    name: iOS simulator (${{ matrix.suite }}, ${{ matrix.variant }})
+    needs: plan
     runs-on: macos-26
     timeout-minutes: 120
-    environment: mobile-e2e
+    # Only the write leg reads the personas' secret.
+    environment: ${{ matrix.environment }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.runs) }}
     env:
-      # Only whether the secret exists; its value reaches the one step that writes it to a file.
-      HAS_PERSONAS: ${{ secrets.YAPPR_E2E_PERSONAS_JSON != '' }}
+      E2E_SUITE: ${{ matrix.suite }}
+      APP_VARIANT: ${{ matrix.variant }}
     steps:
+      # Without the personas' secret the write leg stops here: green with a notice on the nightly
+      # (or a `both` dispatch), an error when the write suite alone was asked for.
+      - name: Personas' secret (write suite)
+        if: matrix.suite == 'write'
+        env:
+          HAS_PERSONAS: ${{ secrets.YAPPR_E2E_PERSONAS_JSON != '' }}
+          REQUESTED: ${{ inputs.suite || 'both' }}
+        run: |
+          if [ "$HAS_PERSONAS" = true ]; then exit 0; fi
+          why="the YAPPR_E2E_PERSONAS_JSON secret is not set in the mobile-e2e environment (see the header of this workflow)"
+          if [ "$REQUESTED" = write ]; then echo "::error::Can't run the write suite: $why."; exit 1; fi
+          echo "::notice::Skipping the write suite: $why."
+          echo "E2E_SKIP=true" >> "$GITHUB_ENV"
+
       - name: Checkout
+        if: env.E2E_SKIP != 'true'
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
       - name: Setup Node.js
+        if: env.E2E_SKIP != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -76,33 +129,10 @@ jobs:
             mobile/app/package-lock.json
             mobile/tools/package-lock.json
 
-      - name: Pick the suite
-        env:
-          REQUESTED: ${{ inputs.suite }}
-        run: |
-          suite="${REQUESTED:-smoke}"
-          if [ "$suite" = full ]; then
-            echo "::error::The full suite writes to devnet sakura, which was retired on 2026-11-24."
-            exit 1
-          fi
-          if [ "$suite" = full ] && [ "$HAS_PERSONAS" != true ]; then
-            echo "::error::The full suite needs the YAPPR_E2E_PERSONAS_JSON secret (see the header of this workflow)."
-            exit 1
-          fi
-          # The personas' keys reach run.sh only on master (the Personas step checks
-          # it too), whatever the environment's own rules say.
-          if [ "$suite" = full ] && [ "$GITHUB_REF" != refs/heads/master ]; then
-            echo "::error::The full suite runs from master only, not $GITHUB_REF."
-            exit 1
-          fi
-          echo "E2E_SUITE=$suite" >> "$GITHUB_ENV"
-          # run.sh writes only on the devnet variant; everything else runs on testnet.
-          if [ "$suite" = full ]; then variant=devnet; else variant=testnet; fi
-          echo "APP_VARIANT=$variant" >> "$GITHUB_ENV"
-
       # The engine bundle (built at prebuild) needs the root and engine dependencies;
-      # the full suite's responder and peer harness need the root and tools ones.
+      # the write suite's responder and peer harness need the root and tools ones.
       - name: Install dependencies
+        if: env.E2E_SKIP != 'true'
         run: |
           npm ci
           npm ci --prefix mobile/engine
@@ -111,21 +141,25 @@ jobs:
 
       # The Maestro CLI runs on the JVM.
       - name: Setup Java
+        if: env.E2E_SKIP != 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Install Maestro
+        if: env.E2E_SKIP != 'true'
         run: |
           curl -fsSL "https://get.maestro.mobile.dev" | MAESTRO_VERSION="$MAESTRO_VERSION" bash
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
 
       - name: Build the app (Release, simulator)
+        if: env.E2E_SKIP != 'true'
         working-directory: mobile/app
         run: scripts/release-ios.sh simulator
 
       - name: Boot a simulator and install the app
+        if: env.E2E_SKIP != 'true'
         run: |
           # The newest installed iOS runtime that has an iPhone 17.
           runtime="$(xcrun simctl list runtimes -j | node -e '
@@ -140,8 +174,8 @@ jobs:
           xcrun simctl install "$udid" mobile/app/build/release/*-simulator.app
           echo "E2E_UDID=$udid" >> "$GITHUB_ENV"
 
-      - name: Personas (full suite)
-        if: env.E2E_SUITE == 'full' && github.ref == 'refs/heads/master'
+      - name: Personas (write suite)
+        if: matrix.suite == 'write' && github.ref == 'refs/heads/master' && env.E2E_SKIP != 'true'
         env:
           PERSONAS_JSON: ${{ secrets.YAPPR_E2E_PERSONAS_JSON }}
         run: |
@@ -149,19 +183,23 @@ jobs:
           file="$RUNNER_TEMP/personas/identities.json"
           mkdir -p "$(dirname "$file")" && chmod 700 "$(dirname "$file")"
           (umask 077 && printf '%s' "$PERSONAS_JSON" > "$file")
-          # GitHub masks the JSON secret as a whole, not the keys inside it: mask every key, in
-          # each form a log could show (hex, WIF, the parts run.sh types), before anything runs.
-          node mobile/e2e/host/persona-secrets.mjs "$file" "$E2E_PERSONA" "$E2E_PEER_PERSONA" \
+          # GitHub masks the JSON secret as a whole, not the keys inside it: mask every key and the
+          # personas' anchor messaging keys, in each form a log could show (hex, WIF, the parts
+          # run.sh types), before anything runs.
+          anchor="$(node -p "require('node:util').parseEnv(require('fs').readFileSync('.env.testnet-e2e', 'utf8')).NEXT_PUBLIC_APP_CONNECT_APP_ID")"
+          case "$anchor" in ''|undefined) echo "::error::.env.testnet-e2e names no App Connect anchor"; exit 1 ;; esac
+          node mobile/e2e/host/persona-secrets.mjs --anchor "$anchor" "$file" "$E2E_PERSONA" "$E2E_PEER_PERSONA" \
             | while IFS= read -r value; do echo "::add-mask::$value"; done
           echo "YAPPR_SAKURA_IDENTITIES=$file" >> "$GITHUB_ENV"
 
       - name: Run the suite
+        if: env.E2E_SKIP != 'true'
         run: |
           mobile/e2e/run.sh --platform ios --device "$E2E_UDID" --variant "$APP_VARIANT" \
             --suite "$E2E_SUITE" --out "$RUNNER_TEMP/e2e"
 
       - name: Summary
-        if: always()
+        if: always() && env.E2E_SKIP != 'true'
         run: |
           if [ -f "$RUNNER_TEMP/e2e/summary.md" ]; then cat "$RUNNER_TEMP/e2e/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
           rm -rf "$RUNNER_TEMP/personas"

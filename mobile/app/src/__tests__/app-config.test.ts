@@ -73,7 +73,7 @@ describe.each(Object.keys(VARIANTS) as Variant[])('app.config for %s (store read
     ];
     expect(icons.every(Boolean)).toBe(true);
     for (const icon of icons) {
-      expect(icon).toContain(`/icons/${variant === 'staging-testnet' ? 'testnet' : variant}/`);
+      expect(icon).toContain(`/icons/${variant === 'staging-testnet' || variant === 'e2e' ? 'testnet' : variant}/`);
       expect(fs.existsSync(path.join(APP_DIR, icon!))).toBe(true);
     }
   });
