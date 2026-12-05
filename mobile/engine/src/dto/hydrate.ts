@@ -1,8 +1,8 @@
 import type { PreloadedEnrichment } from '@/hooks/use-progressive-enrichment'
 import { extractErrorMessage, isRateLimitedError, isTimeoutError } from '@/lib/error-utils'
 import { withoutHiddenTombstones } from '@/lib/feed/hidden-tombstones'
-import { repostedAuthorIdOf } from '@/lib/feed/quote-reposts'
-import { forgetQuotedPosts } from '@/lib/feed/resolve-quoted-posts'
+import { isBareRepost, repostedAuthorIdOf } from '@/lib/feed/quote-reposts'
+import { attachQuotedPosts, forgetQuotedPosts } from '@/lib/feed/resolve-quoted-posts'
 import { quoteTargetOf } from '@/lib/feed/quote-targets'
 import { blockService } from '@/lib/services/block-service'
 import { charterReasonText } from '@/lib/services/charter-reasons'
@@ -91,9 +91,29 @@ export async function avatarOf(id: string): Promise<AvatarDTO> {
   return (await avatarsOf([id])).get(id) ?? avatarFromField(undefined, id)
 }
 
+/**
+ * A bare repost is shown as its target, so a target that is itself a quote
+ * needs its own quote too, or its card says the quoted post is unavailable
+ * (web's card resolves it on its own). The repost and its target are copied:
+ * lists and lib's quote cache keep the objects they hand out.
+ */
+async function withRepostedQuotes(posts: Post[]): Promise<Post[]> {
+  const targets: Post[] = []
+  const shown = posts.map(post => {
+    const target = post.quotedPost
+    if (!target || !isBareRepost(post) || target.quotedPost || !quoteTargetOf(target)) return post
+    const copy = { ...target }
+    targets.push(copy)
+    return { ...post, quotedPost: copy }
+  })
+  await attachQuotedPosts(targets)
+  return shown
+}
+
 /** Map already-enriched posts (and their quoted posts) to DTOs. */
-export async function toPostDTOs(posts: Post[]): Promise<PostDTO[]> {
-  const ids = posts.flatMap(post => [post.author.id, post.quotedPost?.author.id ?? ''])
+export async function toPostDTOs(listed: Post[]): Promise<PostDTO[]> {
+  const posts = await withRepostedQuotes(listed)
+  const ids = posts.flatMap(post => [post.author.id, post.quotedPost?.author.id ?? '', post.quotedPost?.quotedPost?.author.id ?? ''])
   const options = { signedIn: viewerId() !== null, avatars: await avatarsOf(ids) }
   const dtos = posts.map(post => toPostDTO(post, options))
   await withModerationReasons(dtos)
