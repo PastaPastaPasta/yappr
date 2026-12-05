@@ -121,8 +121,11 @@ export function feedFailureText(ticket: WriteTicket): string | null {
   const error = ticket.error;
   if (error?.code === 'PRIVATE_FEED') return error.userMessage;
   if (error?.code !== 'NO_MESSAGING_KEY' && error?.code !== 'PRIVATE_FEED_SYNC_REQUIRED') return null;
-  const walletSession = useSessionStore.getState().session?.method === 'app-connect';
-  return walletSession ? copy.messagingKey.needed : copy.messagingKey.signInWithWallet;
+  // The account that made the write, which an account switch since may have left.
+  const { session, accounts } = useSessionStore.getState();
+  const signer = ticket.identityId ?? session?.identityId;
+  const method = accounts.find((account) => account.identityId === signer)?.method ?? session?.method;
+  return method === 'app-connect' ? copy.messagingKey.needed : copy.messagingKey.signInWithWallet;
 }
 
 /** Ask an owner for access (following them first, as web does); also how a removed follower asks again. */

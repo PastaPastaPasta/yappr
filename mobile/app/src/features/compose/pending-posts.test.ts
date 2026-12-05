@@ -417,6 +417,21 @@ it.each([
   },
 );
 
+it('words the missing messaging key for the account that made the write', async () => {
+  const signer: AccountDTO = { identityId: VIEWER_ID, username: null, method: 'app-connect', lastUsedAt: new Date(0), active: true };
+  useSessionStore.setState({ accounts: [signer] });
+  const parent = fixturePost({ id: 'parent-signer', author: AUTHORS.bob });
+  const t = publishTicket();
+  fakeEngine.method('posts.publish').mockResolvedValue(t);
+  publish(['Nice'], { mode: 'reply', targetId: parent.id }, parent);
+  await settle();
+
+  const error = { code: 'NO_MESSAGING_KEY', consensusCode: null, outcome: 'local', retryable: false, userMessage: 'x' } as const;
+  act(() => fakeEngine.emit('write.status', advance(t, { state: 'failed', error })));
+
+  expect(toastMessage()).toBe(privateFeedCopy.messagingKey.needed);
+});
+
 it('a reply goes under its parent in the thread and moves its reply count', async () => {
   const parent = fixturePost({ id: 'parent-1', author: AUTHORS.bob });
   const thread: ThreadDTO = {

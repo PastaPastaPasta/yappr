@@ -53,7 +53,7 @@ export const copy = {
     unavailable: 'Private posts use the messaging key from your Dash wallet. Sign in with your wallet to use them on this phone.',
     renew: 'Renew in your wallet',
     needed: 'This needs your messaging key. Allow messaging in your Dash wallet, then try again.',
-    signInWithWallet: 'This needs your messaging key, which comes from your DashPay wallet. Sign in with your DashPay wallet first, then try again.',
+    signInWithWallet: 'This needs the messaging key from your DashPay wallet. Sign out, sign in with your DashPay wallet first, then try again.',
   },
   settings: {
     title: 'Private feed',
