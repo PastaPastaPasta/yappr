@@ -7,7 +7,7 @@
 #                                                         or a signed .xcarchive (below)
 #
 # Environment:
-#   APP_VARIANT          devnet (default) | staging-testnet | testnet | production
+#   APP_VARIANT          devnet (default) | staging-testnet | testnet | e2e | production
 #   YAPPR_BUILD_NUMBER   CFBundleVersion (default 1); CI passes its run number
 #   YAPPR_SKIP_PREBUILD  1 to reuse the existing ios/ project (pods installed)
 #   YAPPR_IOS_BUNDLE_ID  bundle id override (app.config.ts); default the variant's id

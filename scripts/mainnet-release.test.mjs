@@ -12,7 +12,7 @@ import { APP_CONNECT_ENTRIES, appConnectEnvLines, planAppConnectSet } from './ap
 
 const read = file => parseEnv(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'))
 const template = read('.env.mainnet.template')
-const otherFiles = ['.env.testnet', '.env.beta', '.env.staging-old', '.env.testing', '.env.devnet']
+const otherFiles = ['.env.testnet', '.env.testnet-e2e', '.env.beta', '.env.staging-old', '.env.testing', '.env.devnet']
 const systemKeys = ['NEXT_PUBLIC_YAPPR_PROFILE_CONTRACT_ID', 'NEXT_PUBLIC_DPNS_CONTRACT_ID', 'NEXT_PUBLIC_TOKEN_HISTORY_CONTRACT_ID']
 const memberKeys = APP_CONNECT_ENTRIES.map(entry => entry.envKey)
 const idKeys = [...memberKeys, ...['APP_CONNECT_GROUP_ID', 'APP_CONNECT_GROUP_OWNER', 'YAPP_TOKEN_ID', 'YAPP_TOKEN_AUTHORITY_ID']

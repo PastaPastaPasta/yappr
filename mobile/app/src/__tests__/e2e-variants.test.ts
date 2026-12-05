@@ -16,7 +16,7 @@ const RUN_SH = path.join(__dirname, '../../../e2e/run.sh');
 
 function runShVariants(): Record<string, { applicationId: string; scheme: string }> {
   const table: Record<string, { applicationId: string; scheme: string }> = {};
-  const line = /^\s+([a-z-]+)\) app_id=(\S+); scheme=(\S+) ;;$/gm;
+  const line = /^\s+([a-z0-9-]+)\) app_id=(\S+); scheme=(\S+) ;;$/gm;
   for (const [, variant, applicationId, scheme] of fs.readFileSync(RUN_SH, 'utf8').matchAll(line)) {
     table[variant] = { applicationId, scheme };
   }
@@ -44,9 +44,9 @@ describe('mobile/e2e/run.sh variants', () => {
   it('lists every variant in its usage text and its error message', () => {
     const script = fs.readFileSync(RUN_SH, 'utf8');
     const names = Object.keys(VARIANTS).sort();
-    const usage = /^#\s+--variant ([a-z|-]+)\s/m.exec(script)?.[1].split('|') ?? [];
+    const usage = /^#\s+--variant ([a-z0-9|-]+)\s/m.exec(script)?.[1].split('|') ?? [];
     expect(usage.sort()).toEqual(names);
-    const error = /--variant must be ([a-z, -]+)"/.exec(script)?.[1].split(/, | or /) ?? [];
+    const error = /--variant must be ([a-z0-9, -]+)"/.exec(script)?.[1].split(/, | or /) ?? [];
     expect(error.sort()).toEqual(names);
   });
 });

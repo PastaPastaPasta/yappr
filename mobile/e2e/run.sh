@@ -4,20 +4,24 @@
 #   mobile/e2e/run.sh --platform ios|android --device <udid|serial> [options]
 #
 # Options:
-#   --variant devnet|staging-testnet|testnet|production   the installed app (default devnet)
-#   --suite smoke|full     smoke: signed-out flows only, no secrets, no writes (default).
-#                          full: smoke, then the signed-in flows; devnet (sakura) only.
+#   --variant devnet|staging-testnet|testnet|e2e|production   the installed app (default devnet)
+#   --suite smoke|write|full  smoke: signed-out flows only, no secrets, no writes (default).
+#                          write: the signed-in flows only. full: smoke, then write.
+#                          write and full write, so they run only on devnet (sakura) or e2e
+#                          (the testnet set kept for this suite, .env.testnet-e2e).
 #   --metro-port <port>    a dev client: load the bundle from Metro on localhost:<port>
 #                          (Metro must run with the same APP_VARIANT). Omit for a release build.
 #   --out <dir>            output directory (default mobile/e2e/out/<platform>-<timestamp>)
 #   --only <regex>         run only the flows whose file name matches
 #
-# Full suite inputs (environment; nothing here is ever printed):
-#   YAPPR_SAKURA_IDENTITIES  the sakura ops identities.json (the persona pool)
+# Write and full suite inputs (environment; nothing here is ever printed):
+#   YAPPR_SAKURA_IDENTITIES  the persona pool: the sakura ops identities.json, or on e2e a
+#                          testnet pool in the same shape (its personas need add-messaging-keys.mjs once)
 #   E2E_PERSONA              the app's persona, 90-98 (default 97)
 #   E2E_PEER_PERSONA         the second persona, driven by the engine in Node (default 98)
 #   E2E_KEY_FILE             optional: a file holding E2E_PERSONA's AUTHENTICATION/HIGH key
-#   E2E_DM_KEY_FILE          optional: a file holding its ENCRYPTION key
+#   E2E_DM_KEY_FILE          optional: a file holding its messaging key (on an App Connect set,
+#                            devnet's included, the anchor key derived from its HIGH key; else key 4)
 #                            Without them, the keys are written from the pool into a private
 #                            temp dir ($QA_ROOT/bin/persona-key from the QA kit when QA_ROOT is
 #                            set, else a local equivalent) and deleted on exit.
@@ -52,7 +56,7 @@ while [ $# -gt 0 ]; do
     --metro-port) metro_port="$2"; shift ;;
     --out) out="$2"; shift ;;
     --only) only="$2"; shift ;;
-    -h|--help) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "run.sh: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
@@ -61,22 +65,28 @@ done
 die() { echo "run.sh: $*" >&2; exit 2; }
 case "$platform" in ios|android) ;; *) die "--platform ios|android is required" ;; esac
 [ -n "$device" ] || die "--device is required"
-case "$suite" in smoke|full) ;; *) die "--suite must be smoke or full" ;; esac
+case "$suite" in smoke|write|full) ;; *) die "--suite must be smoke, write or full" ;; esac
 # One line per variant, kept equal to mobile/app/src/variants.ts by
 # mobile/app/src/__tests__/e2e-variants.test.ts.
 case "$variant" in
   devnet) app_id=pr.yap.app.dev; scheme=yappr-dev ;;
   staging-testnet) app_id=pr.yap.app.staging; scheme=yappr-staging ;;
   testnet) app_id=pr.yap.app.beta; scheme=yappr-beta ;;
+  e2e) app_id=pr.yap.app.e2e; scheme=yappr-e2e ;;
   production) app_id=pr.yap.app; scheme=yappr ;;
-  *) die "--variant must be devnet, staging-testnet, testnet or production" ;;
+  *) die "--variant must be devnet, staging-testnet, testnet, e2e or production" ;;
 esac
 # An iOS testnet build signed under YAPPR_IOS_BUNDLE_ID (mobile/RELEASE.md) installs under that id.
 if [ "$platform" = ios ] && [ "$variant" = testnet ] && [ -n "${YAPPR_IOS_BUNDLE_ID:-}" ]; then
   app_id="$YAPPR_IOS_BUNDLE_ID"
 fi
-# The full suite writes: only ever to sakura, with pool personas.
-[ "$suite" = full ] && [ "$variant" != devnet ] && die "the full suite writes, so it runs on the devnet variant (sakura) only"
+# The write and full suites write: only ever to sakura or the e2e set, with pool personas,
+# never to the release set the other variants run.
+writes=""; [ "$suite" = smoke ] || writes=1
+case "$variant" in devnet) env_file="$repo/.env.devnet" ;; e2e) env_file="$repo/.env.testnet-e2e" ;; *) env_file="" ;; esac
+[ -n "$writes" ] && [ -z "$env_file" ] && die "the $suite suite writes, so it runs on the devnet (sakura) or e2e variant only"
+# Smoke reads a busy public feed, which the e2e set does not have: run it on testnet instead.
+[ "$suite" = full ] && [ "$variant" = e2e ] && die "the e2e set has no public feed for smoke: run --suite write on e2e (and smoke on testnet)"
 
 maestro="${MAESTRO_BIN:-$(command -v maestro || echo "$HOME/.maestro/bin/maestro")}"
 [ -x "$maestro" ] || die "maestro not found (install it, or set MAESTRO_BIN)"
@@ -142,9 +152,18 @@ stop_maestro() {
   [ -n "$redact_pid" ] && await_exit 5 "$redact_pid"
   maestro_pid="" redact_pid=""
 }
+# The wallet sign-in's grant: the responder disables the keys it registered for the app persona
+# (each run is a fresh install, so a new connection), so a persistent testnet identity does not
+# keep two more live keys per run. Best effort; the responder logs the result.
+revoke_grants() {
+  [ -n "${anchor_id:-}" ] && [ -n "${responder_addr:-}" ] && [ -n "${persona:-}" ] || return 0
+  curl -s --max-time 180 -X POST -H 'content-type: application/json' \
+    -d "{\"persona\":$persona,\"appId\":\"$anchor_id\"}" "http://$responder_addr/revoke" >/dev/null 2>&1 || true
+}
 # The responder, the peer (which deletes what it posted) and the bridge, in E2E_STOP_TIMEOUT.
 stop_services() {
   [ ${#pids[@]} -gt 0 ] || return 0
+  revoke_grants
   local pid
   for pid in "${pids[@]}"; do kill -TERM "$pid" 2>/dev/null; done
   await_exit "${E2E_STOP_TIMEOUT:-300}" "${pids[@]}"
@@ -226,19 +245,24 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM
 
-if [ "$suite" = full ]; then
+if [ -n "$writes" ]; then
   pool="${YAPPR_SAKURA_IDENTITIES:-}"
-  [ -f "$pool" ] || die "YAPPR_SAKURA_IDENTITIES must name the sakura identities.json"
+  [ -f "$pool" ] || die "YAPPR_SAKURA_IDENTITIES must name the persona pool (identities.json)"
   # 97 and 98 by default: the engine's write suite uses 92-96 (mobile/engine/test/contract/write/slots.json).
   persona="${E2E_PERSONA:-97}" peer_persona="${E2E_PEER_PERSONA:-98}"
   for p in "$persona" "$peer_persona"; do
     case "$p" in 9[0-8]) ;; *) die "personas must be 90-98 (99 holds proof posts and is never written with)" ;; esac
   done
   [ "$persona" != "$peer_persona" ] || die "E2E_PERSONA and E2E_PEER_PERSONA must differ"
-  # Every key the pool holds for both personas, in each form a log could show: redacted too
-  # (the peer and the responder hold them). Through a pipe, never argv.
+  # On an App Connect set messages count only the key bound to its anchor (host/anchor-key.mjs).
+  anchor_id="$(node -e '
+    const env = require("node:util").parseEnv(require("fs").readFileSync(process.argv[1], "utf8"));
+    console.log(env.NEXT_PUBLIC_LOGIN_PROTOCOL === "app-connect" ? env.NEXT_PUBLIC_APP_CONNECT_APP_ID ?? "" : "");' "$env_file")"
+  anchor_args=(); [ -n "$anchor_id" ] && anchor_args=(--anchor "$anchor_id")
+  # Every key the pool holds for both personas (and their anchor keys), in each form a log could
+  # show: redacted too (the peer and the responder hold them). Through a pipe, never argv.
   while IFS= read -r value; do [ -n "$value" ] && secrets+=("$value"); done \
-    < <(node "$here/host/persona-secrets.mjs" "$pool" "$persona" "$peer_persona")
+    < <(node "$here/host/persona-secrets.mjs" "${anchor_args[@]+"${anchor_args[@]}"}" "$pool" "$persona" "$peer_persona")
   [ ${#secrets[@]} -gt 0 ] || die "no keys for personas $persona and $peer_persona in the pool"
 
   # Public metadata only: identity ids and handles.
@@ -254,7 +278,9 @@ if [ "$suite" = full ]; then
   # The keys: from the given files, else written from the pool (never printed).
   write_key() { # <persona> <auth|encryption> <file>
     local kit="${QA_ROOT:+$QA_ROOT/bin/persona-key}"
-    if [ -n "$kit" ] && [ -x "$kit" ]; then
+    if [ "$2" = encryption ] && [ -n "$anchor_id" ]; then
+      (umask 077; node "$here/host/anchor-key.mjs" "$pool" "$1" "$anchor_id" "$3")
+    elif [ -n "$kit" ] && [ -x "$kit" ]; then
       "$kit" "$1" "$3" --purpose "$2" >/dev/null
     else
       (umask 077; node -e '
@@ -283,13 +309,13 @@ if [ "$suite" = full ]; then
   # Each run starts (and stops) its own responder: one already on the port is refused, never
   # reused, so a run never stops a responder it didn't start (another run's, a QA one).
   curl -s --max-time 2 "http://$responder_addr/health" >/dev/null && die "something already listens on $responder_addr (E2E_RESPONDER_ADDR)"
-  YAPPR_SAKURA_IDENTITIES="$pool" node "$repo/mobile/tools/test-wallet-responder.mjs" --serve "$responder_addr" \
+  YAPPR_SAKURA_IDENTITIES="$pool" node "$repo/mobile/tools/test-wallet-responder.mjs" --serve "$responder_addr" --env-file "$env_file" \
     >"$out/logs/responder.log" 2>&1 &
   pids+=($!)
   wait_up "http://$responder_addr/health" 120 responder "$out/logs/responder.log" "$!" || exit 1
   # The peer is signed in as a persona: never reuse one (it could be another persona's).
   curl -s --max-time 2 "http://$peer_addr/health" >/dev/null && die "something already listens on $peer_addr (E2E_PEER_ADDR)"
-  (cd "$repo" && YAPPR_SAKURA_IDENTITIES="$pool" E2E_PEER_PERSONA="$peer_persona" E2E_PEER_ADDR="$peer_addr" \
+  (cd "$repo" && YAPPR_SAKURA_IDENTITIES="$pool" E2E_PEER_PERSONA="$peer_persona" E2E_PEER_ADDR="$peer_addr" E2E_ENV_FILE="${env_file##*/}" \
     exec node_modules/.bin/vite-node --config mobile/engine/vitest.config.ts mobile/engine/harness/e2e-peer.ts) \
     >"$out/logs/peer.raw.log" 2>&1 &
   pids+=($!)
@@ -328,8 +354,8 @@ fi
 
 # --- Flows -------------------------------------------------------------------------------------
 flows=()
-for flow in "$here"/flows/smoke/*.yaml; do flows+=("$flow"); done
-if [ "$suite" = full ]; then for flow in "$here"/flows/full/*.yaml; do flows+=("$flow"); done; fi
+if [ "$suite" != write ]; then for flow in "$here"/flows/smoke/*.yaml; do flows+=("$flow"); done; fi
+if [ -n "$writes" ]; then for flow in "$here"/flows/full/*.yaml; do flows+=("$flow"); done; fi
 if [ -n "$only" ]; then
   picked=()
   for flow in "${flows[@]}"; do [[ "$(basename "$flow" .yaml)" =~ $only ]] && picked+=("$flow"); done

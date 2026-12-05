@@ -1,4 +1,4 @@
-// Answers the wallet request on screen as a sakura pool persona (PERSONA): the QR
+// Answers the wallet request on screen as a pool persona (PERSONA): the QR
 // bridge (mobile/e2e/host/qr-bridge.mjs, BRIDGE_URL) reads the QR code off the device
 // (release builds show the link only as a QR code) and hands it to the test-wallet
 // responder, which grants the keys of the App Connect request (dashpay://connect) or
