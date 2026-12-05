@@ -6,7 +6,7 @@
 //   node mobile/e2e/host/anchor-key.mjs <identities.json> <persona> <anchor id> <out file>
 // writes the key as hex (mode 0600) and prints nothing.
 import { createHash, hkdfSync } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const INFO = 'yappr/app-connect/encryption-key/v1'
@@ -34,6 +34,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   try {
     const { identityId, authHex } = personaAuth(pool, index)
+    // The mode applies only to a new file: narrow an existing one before the key goes in.
+    if (existsSync(out)) chmodSync(out, 0o600)
     writeFileSync(out, anchorKeyHex(authHex, identityId, anchorId), { mode: 0o600 })
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))

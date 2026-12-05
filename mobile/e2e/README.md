@@ -10,7 +10,7 @@ TestFlight ships, and `write` on the e2e variant, whose testnet set
 | --- | --- | --- |
 | `smoke` | `flows/smoke/`: signed-out browse (Home, a thread, a profile), Explore and search, the signed-out tabs, settings toggles (theme, NSFW mode), the network sheet, About and its licenses list, deep links (cold and warm). Read only. | Nothing secret; any variant |
 | `write` | `flows/full/`: wallet sign-in through the test-wallet responder (App Connect request v2), key sign-in, post (deleted again), like and unlike, reply, follow and unfollow, a DM round trip, block and unblock, report, notifications, sign out. | The e2e variant (or devnet) and two pool personas |
-| `full` | `smoke`, then `write`. | As `write`; smoke needs a busy feed, so not the e2e set |
+| `full` | `smoke`, then `write`. | The devnet variant (sakura) and two pool personas; smoke needs a busy feed, so not the e2e set |
 
 The write suite writes as pool personas (90–98; never 99; 97 and 98 by default,
 since the engine's write suite uses 92–96) to one of two sets only: sakura
@@ -48,8 +48,8 @@ mobile/e2e/run.sh --platform ios --device <udid> --variant staging-testnet --sui
 `--variant` is `devnet` (the default), `staging-testnet`, `testnet`, `e2e` or
 `production`; it picks the installed app's id and URL scheme, and
 `mobile/app/src/__tests__/e2e-variants.test.ts` keeps that table equal to
-`mobile/app/src/variants.ts`. Only devnet and e2e take `write` and `full`;
-the others run `smoke` alone, on public fixtures (a name prefix, a hashtag).
+`mobile/app/src/variants.ts`. `write` runs on devnet and e2e, `full` on devnet
+only (smoke needs a busy feed); the others run `smoke` alone, on public fixtures (a name prefix, a hashtag).
 
 On an App Connect set, messages count only an ENCRYPTION key bound to the
 set's anchor. Each persona's is the key the app derives from its
