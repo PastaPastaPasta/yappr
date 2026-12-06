@@ -375,7 +375,7 @@ function postAccessibilityLabel(
   const parts = [`${post.author.displayName}, ${handleOf(post.author)}, ${extras.time}.`];
   if (extras.repostedBy) parts.push(`Reposted by ${extras.repostedBy}.`);
   if (extras.replyingTo) parts.push(`Replying to ${extras.replyingTo}.`);
-  else if (extras.replyParentGone) parts.push('Replying to a post that is unavailable.');
+  else if (extras.replyParentGone && !post.deleted) parts.push('Replying to a post that is unavailable.');
   const moderated = post.moderation ? moderationLabelText(post.moderation) : null;
   if (moderated) parts.push(`${moderated}.`);
   if (post.deleted) parts.push(stubText('deleted', post.kind));
