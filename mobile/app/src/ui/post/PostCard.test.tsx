@@ -105,7 +105,7 @@ describe('PostCard (feed)', () => {
 
   it('summarizes the card for screen readers and exposes its actions', () => {
     const onLike = jest.fn();
-    render(<PostCard post={POSTS.repost} viewerId={VIEWER_ID} replyingTo="carol" actions={{ onLike }} />);
+    render(<PostCard post={POSTS.repost} viewerId={VIEWER_ID} replyingTo="@carol" actions={{ onLike }} />);
     const card = screen.getByTestId('post-card-post-repost');
     expect(card.props.accessibilityLabel).toBe(
       'Bob Builder, @bob, 3 hours ago. Reposted by Carol. Replying to @carol. Reposted into your feed.. 12 replies, 3 reposts, 48 likes.',
@@ -122,7 +122,7 @@ describe('PostCard (feed)', () => {
   });
 
   it('a handle wins over the gone-parent stub', () => {
-    render(<PostCard post={POSTS.reply} replyingTo="carol" replyParentGone />);
+    render(<PostCard post={POSTS.reply} replyingTo="@carol" replyParentGone />);
     expect(screen.queryByTestId('stub-parent-post-reply')).toBeNull();
   });
 

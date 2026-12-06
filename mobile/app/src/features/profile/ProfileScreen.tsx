@@ -65,10 +65,10 @@ const rowType = (row: Row) => {
   return row.post.media.length > 0 ? 'media' : 'text';
 };
 
-/** The handle in "Replying to @x" (the card adds the `@`) for a Replies-tab row, whose parent comes with it. */
+/** Who a Replies-tab row answers ("@x", or the truncated id), whose parent comes with it. */
 const replyingTo = (item: ProfileItem) => {
   const parent = 'parent' in item ? item.parent : undefined;
-  return parent?.author.username ?? undefined;
+  return parent ? handleOf(parent.author) : undefined;
 };
 
 /** The Replies-tab row's parent was proved deleted or removed: the card says so in place of the handle. */

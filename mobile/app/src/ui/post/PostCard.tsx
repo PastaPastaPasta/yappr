@@ -99,7 +99,7 @@ export interface PostCardProps {
   quoteNsfwGated?: boolean;
   /** The quoted author is media-gated for the viewer (their own follow state, not this author's). */
   quoteMediaGated?: boolean;
-  /** The parent's handle, for "Replying to @carol". */
+  /** How to name the parent, for "Replying to @carol" ("@name", or the truncated id `handleOf` gives). */
   replyingTo?: string;
   /** The parent was proved gone: "Replying to" over an unavailable stub, in place of the handle. */
   replyParentGone?: boolean;
@@ -374,7 +374,7 @@ function postAccessibilityLabel(
 ): string {
   const parts = [`${post.author.displayName}, ${handleOf(post.author)}, ${extras.time}.`];
   if (extras.repostedBy) parts.push(`Reposted by ${extras.repostedBy}.`);
-  if (extras.replyingTo) parts.push(`Replying to @${extras.replyingTo}.`);
+  if (extras.replyingTo) parts.push(`Replying to ${extras.replyingTo}.`);
   else if (extras.replyParentGone) parts.push('Replying to a post that is unavailable.');
   const moderated = post.moderation ? moderationLabelText(post.moderation) : null;
   if (moderated) parts.push(`${moderated}.`);
@@ -747,10 +747,10 @@ export const PostCard = memo(function PostCard({
             <Text variant="subhead" tone="secondary" numberOfLines={1}>
               Replying to{' '}
               <Text variant="subhead" tone="link">
-                @{replyingTo}
+                {replyingTo}
               </Text>
             </Text>
-          ) : replyParentGone ? (
+          ) : replyParentGone && !post.deleted ? (
             <View className="mb-1 gap-1">
               <Text variant="subhead" tone="secondary" numberOfLines={1}>
                 Replying to

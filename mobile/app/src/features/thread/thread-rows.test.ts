@@ -87,7 +87,7 @@ describe('buildThreadRows', () => {
     const focus = reply('r1', { parentId: 'root' });
     const rows = buildThreadRows({ thread: thread({ focus, ancestors: [root] }) });
     expect(types(rows)).toEqual(['ancestor', 'focus', 'repliesEmpty']);
-    expect(rows[1]).toMatchObject({ lineAbove: true, replyingTo: 'bob' });
+    expect(rows[1]).toMatchObject({ lineAbove: true, replyingTo: '@bob' });
   });
 
   it('adds the direct parent a flat thread leaves out, or an unavailable stub when it is gone', () => {
@@ -95,7 +95,7 @@ describe('buildThreadRows', () => {
     const parent = reply('r1');
     const withParent = buildThreadRows({ thread: thread({ focus, ancestors: [root] }), parent });
     expect(types(withParent)).toEqual(['ancestor', 'ancestor', 'focus', 'repliesEmpty']);
-    expect(withParent[2]).toMatchObject({ replyingTo: 'carol', lineAbove: true });
+    expect(withParent[2]).toMatchObject({ replyingTo: '@carol', lineAbove: true });
 
     const missing = buildThreadRows({ thread: thread({ focus, ancestors: [root] }), parentMissing: true });
     expect(types(missing)).toEqual(['ancestor', 'ancestorStub', 'focus', 'repliesEmpty']);
@@ -142,7 +142,7 @@ describe('buildThreadRows', () => {
     const rows = buildThreadRows({ thread: thread({}, replies) });
     expect(replyRow(rows, 'r1a')?.replyingTo).toBeUndefined();
     expect(replyRow(rows, 'r1b')?.replyingTo).toBeUndefined();
-    expect(replyRow(rows, 'r1c')?.replyingTo).toBe('carol');
+    expect(replyRow(rows, 'r1c')?.replyingTo).toBe('@carol');
   });
 
   it('adds "Continue thread" under a reply with hidden descendants, never under a deleted stub', () => {
@@ -172,7 +172,7 @@ describe('buildThreadRows', () => {
     const live = buildThreadRows({
       thread: thread({}, [reply('par', { depth: 0 }), reply('other', { depth: 0 }), reply('kid', { depth: 1, parentId: 'par' })]),
     });
-    expect(replyRow(live, 'kid')?.replyingTo).toBe('carol');
+    expect(replyRow(live, 'kid')?.replyingTo).toBe('@carol');
   });
 
   it('marks the ?reply= target', () => {
