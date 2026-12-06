@@ -518,7 +518,7 @@ function PostCardsA() {
         <PostCard post={POSTS.repost} actions={{ onMore: noop }} />
       </Bleed>
       <Bleed title="Reply, nameless author, resolving author">
-        <PostCard post={POSTS.reply} replyingTo="bob" actions={{ onMore: noop }} />
+        <PostCard post={POSTS.reply} replyingTo="@bob" actions={{ onMore: noop }} />
         <PostCard
           post={POSTS.nameless}
           actions={{ onMore: noop, onCopyId: () => toast('Identity ID copied') }}

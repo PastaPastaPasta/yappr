@@ -62,7 +62,7 @@ export interface ThreadRowsInput {
 }
 
 /** "@name" for a reply context line, or nothing when the author has no username. */
-const handleOf = (post: PostDTO | undefined) => post?.author.username ?? undefined;
+const handleOf = (post: PostDTO | undefined) => (post?.author.username ? `@${post.author.username}` : undefined);
 
 function replyRows(replies: ThreadReplyDTO[], highlightId: string | undefined): ThreadRow[] {
   const byId = new Map(replies.map((reply) => [reply.id, reply]));

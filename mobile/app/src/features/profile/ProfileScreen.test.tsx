@@ -409,6 +409,42 @@ describe('ProfileScreen', () => {
     expect(useToastStore.getState().current?.message).toMatch(/temporarily unavailable/);
   });
 
+  it('names what each reply on the Replies tab answers: a handle, a nameless author’s id, or a parent that is gone', async () => {
+    const capabilities = { rankings: true, repostable: { post: true, reply: true }, bookmarkable: { post: true, reply: false } };
+    fakeEngine.setStatus({ info: { capabilities: capabilities as CapabilitiesDTO } });
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    const named = fixturePost({ id: 'p-named' });
+    const nameless = fixturePost({
+      id: 'p-nameless',
+      author: { ...named.author, id: 'NamelessAuthorId1234', username: null, displayName: 'User 1234' },
+    });
+    const reply = (id: string, extra: object) => ({ ...fixturePost({ id, kind: 'reply' }), parentRemoved: false, ...extra }) as PostDTO;
+    fakeEngine.method('profiles.posts').mockResolvedValue({
+      items: [
+        reply('r-named', { parent: named }),
+        reply('r-nameless', { parent: nameless }),
+        reply('r-gone', { parentRemoved: true }),
+        reply('r-gone-reply', { parentRemoved: true, parentRemovedKind: 'reply' }),
+        reply('r-deleted', { parent: { ...named, id: 'p-deleted', deleted: true } }),
+      ],
+      cursor: null,
+      hasMore: false,
+    });
+    renderProfile();
+    await flush();
+    fireEvent.press(screen.getByTestId('profile-tabs-replies'));
+    await flush();
+
+    expect(screen.getByTestId('post-card-r-named')).toHaveTextContent(`Replying to @${named.author.username}`, { exact: false });
+    expect(screen.getByTestId('post-card-r-nameless')).toHaveTextContent('Replying to Nameless...Id1234', { exact: false });
+    expect(screen.getByTestId('post-card-r-nameless')).not.toHaveTextContent('User 1234', { exact: false });
+    expect(screen.getByTestId('stub-parent-r-gone')).toHaveTextContent('This post is unavailable.');
+    expect(screen.getByTestId('stub-parent-r-gone-reply')).toHaveTextContent('This reply is unavailable.');
+    expect(screen.getByTestId('post-card-r-deleted')).toHaveTextContent(`Replying to @${named.author.username}`, { exact: false });
+    expect(screen.getByTestId('stub-parent-r-deleted')).toHaveTextContent('This post was deleted by its author.');
+    expect(screen.queryByTestId('stub-parent-r-named')).toBeNull();
+  });
+
   it('loads the tab picked, with each tab’s own empty state', async () => {
     fakeEngine.method('profiles.get').mockResolvedValue(profile());
     renderProfile();

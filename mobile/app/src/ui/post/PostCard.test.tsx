@@ -105,13 +105,33 @@ describe('PostCard (feed)', () => {
 
   it('summarizes the card for screen readers and exposes its actions', () => {
     const onLike = jest.fn();
-    render(<PostCard post={POSTS.repost} viewerId={VIEWER_ID} replyingTo="carol" actions={{ onLike }} />);
+    render(<PostCard post={POSTS.repost} viewerId={VIEWER_ID} replyingTo="@carol" actions={{ onLike }} />);
     const card = screen.getByTestId('post-card-post-repost');
     expect(card.props.accessibilityLabel).toBe(
       'Bob Builder, @bob, 3 hours ago. Reposted by Carol. Replying to @carol. Reposted into your feed.. 12 replies, 3 reposts, 48 likes.',
     );
     fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'like' } });
     expect(onLike).toHaveBeenCalled();
+  });
+
+  it('a reply whose parent is gone says so under "Replying to"', () => {
+    render(<PostCard post={POSTS.reply} replyParentStub={{ state: 'unavailable', kind: 'post' }} />);
+    expect(screen.getByText('Replying to')).toBeTruthy();
+    expect(byId('stub-parent-post-reply')).toHaveTextContent('This post is unavailable.');
+    expect(byId('post-card-post-reply').props.accessibilityLabel).toContain('Replying to a post that is unavailable.');
+  });
+
+  it('a parent its author deleted keeps the handle over a deleted stub, in the reply noun when it was one', () => {
+    render(<PostCard post={POSTS.reply} replyingTo="@carol" replyParentStub={{ state: 'deleted', kind: 'reply' }} />);
+    expect(screen.getByText(/Replying to/)).toHaveTextContent('Replying to @carol');
+    expect(byId('stub-parent-post-reply')).toHaveTextContent('This reply was deleted by its author.');
+    expect(byId('post-card-post-reply').props.accessibilityLabel).toContain('Replying to @carol. This reply was deleted by its author.');
+  });
+
+  it('a deleted reply shows no parent stub', () => {
+    render(<PostCard post={{ ...POSTS.reply, deleted: true }} replyParentStub={{ state: 'unavailable', kind: 'post' }} />);
+    expect(screen.queryByTestId('stub-parent-post-reply')).toBeNull();
+    expect(byId('post-card-post-reply').props.accessibilityLabel).not.toContain('unavailable');
   });
 
   it('speaks every count of the summary in the singular for 1 (D-rc5a-002)', () => {
