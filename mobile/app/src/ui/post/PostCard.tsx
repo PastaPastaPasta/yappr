@@ -768,9 +768,8 @@ export const PostCard = memo(function PostCard({
               {body}
             </SensitiveGate>
           </View>
-          {/* After the reply's own text and media, as on web, so the stub does not read as the reply. */}
           {parentStub ? (
-            <View className="mt-2 gap-1">
+            <View className="mt-3">
               <Text variant="subhead" tone="secondary" numberOfLines={1}>
                 Replying to
                 {replyingTo ? (
