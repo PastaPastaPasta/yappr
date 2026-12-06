@@ -288,6 +288,12 @@ export interface CapabilitiesDTO {
    * its first tag and leaves the rest plain text (v9 to v15), or every tag (v2).
    */
   tagsPerPost: number | null
+  /**
+   * The most distinct @mentions a post or reply notifies: 8 on social v15+, where the rest stay plain
+   * text (web `mentionLimitHint`). Null where a post notifies its first mention only (v10 to v14,
+   * which web leaves unsaid) or every mention (v2/v9).
+   */
+  mentionsPerPost: number | null
   /** Posts carry a language and For You filters by it (`postsHaveLanguage`). */
   postLanguage: boolean
   /** `post.content`: code points, and UTF-8 bytes where declared (v10). */

@@ -48,3 +48,5 @@ export {
 } from '@/lib/utils/format';
 // The "Posting opens on <date>" sentence. Pure: no imports. The date comes from the engine (`moderation.postingOpening`).
 export { postingOpensText } from '@/lib/posting-opens';
+// The @mentions a post's text names, as publishing reads them (deduped, normalized). Import-free.
+export { extractMentions } from '@/lib/post-helpers';

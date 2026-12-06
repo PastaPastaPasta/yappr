@@ -143,13 +143,20 @@ it('disables Post over the limit: the counter goes below 0 and the post says it 
   expect(byId('compose-counter')).toHaveTextContent('0');
 });
 
-it('says who a post with several mentions notifies, and nothing about tags (#11)', async () => {
+it('says when a post mentions more people than it notifies, and nothing about tags (#11)', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, contentLimits: { chars: 200, bytes: 400 }, mentionsPerPost: 2 } } });
   await renderCompose();
-  type('gm @bob #a #b');
-  expect(screen.queryByTestId('compose-mention-note-0')).toBeNull();
   type('@bob @alice #a #b');
-  expect(byId('compose-mention-note-0')).toHaveTextContent('Only @bob will be notified.');
+  expect(screen.queryByTestId('compose-mention-note-0')).toBeNull();
+  type('@bob @alice @carol #a #b');
+  expect(byId('compose-mention-note-0')).toHaveTextContent('Only the first 2 people you mention will be notified.');
   expect(screen.queryByText(/tag page|Tags can be/)).toBeNull();
+});
+
+it('says nothing about mentions where the contract sets no cap', async () => {
+  await renderCompose();
+  type('@bob @alice @carol');
+  expect(screen.queryByTestId('compose-mention-note-0')).toBeNull();
 });
 
 it('disables Post when the post names more tags than v16 allows, and says so under that part', async () => {
