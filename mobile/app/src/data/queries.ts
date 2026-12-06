@@ -11,6 +11,7 @@ import {
   useQueryClient,
   type InfiniteData,
   type QueryKey,
+  type QueryMeta,
   type RefetchOptions,
   type UseInfiniteQueryOptions,
   type UseQueryOptions,
@@ -32,6 +33,11 @@ export interface EngineQueryOptions<T, S = T>
   persist?: boolean;
 }
 
+/** `persistedQuery`, keeping the caller's own `meta` (such as `NO_READ_RETRY`) beside its flag. */
+function persistOptions(persist: boolean, meta: QueryMeta | undefined) {
+  return persist ? { ...persistedQuery, meta: { ...meta, ...persistedQuery.meta } } : {};
+}
+
 /**
  * Query options for an engine read, for `useQuery`, `prefetchQuery` or
  * `ensureQueryData`. Take the key from `queryKeys`:
@@ -47,8 +53,8 @@ export function engineQueryOptions<T, S = T>(
   { persist = false, ...options }: EngineQueryOptions<T, S> = {},
 ) {
   return queryOptions<T, Error, S>({
-    ...(persist ? persistedQuery : {}),
     ...options,
+    ...persistOptions(persist, options.meta),
     queryKey: key,
     // TanStack's signal cancels the read in the engine when nobody wants it any more (ENGINE.md §4.6).
     queryFn: ({ signal }) => read(engine.withSignal(signal)),
@@ -173,8 +179,8 @@ export function useEngineInfiniteQuery<T>(
   { persist = false, itemId, ...options }: EngineInfiniteQueryOptions<T> = {},
 ) {
   const query = useInfiniteQuery<Page<T>, Error, InfiniteData<Page<T>>, QueryKey, string | null>({
-    ...(persist ? persistedQuery : {}),
     ...options,
+    ...persistOptions(persist, options.meta),
     queryKey: key,
     queryFn: ({ pageParam, signal }) => read(engine.withSignal(signal), pageParam),
     initialPageParam: null,
