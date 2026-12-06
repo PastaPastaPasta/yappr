@@ -142,7 +142,7 @@ export const threadDTO = object({
   replies: page(threadReply),
 }, { layout: array(object({ id, ...threadFields })) })
 
-export const profileReplyDTO = object({ ...postRequired, parentRemoved: bool }, { ...postOptional, parent: postDTO })
+export const profileReplyDTO = object({ ...postRequired, parentRemoved: bool }, { ...postOptional, parent: postDTO, parentRemovedKind: literal('post', 'reply') })
 
 export const profileDTO = object(
   {

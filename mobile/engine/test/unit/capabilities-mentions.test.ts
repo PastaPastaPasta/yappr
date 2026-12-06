@@ -1,14 +1,24 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { inlineMentions } from '@/lib/contract-topology'
+const topology = vi.hoisted(() => ({ mentions: null as { field: string; max: number; isArray: boolean } | null }))
 
-import { platformInfo } from '../../src/dto/capabilities'
+vi.mock('@/lib/contract-topology', async (load) => ({
+  ...await load<object>(),
+  inlineMentions: () => topology.mentions,
+}))
+
+const { platformInfo } = await import('../../src/dto/capabilities')
 
 describe('capabilities.mentionsPerPost', () => {
-  it("is the post's mention list cap where mentions are a list, and null otherwise (web mentionLimitHint)", () => {
-    const mentions = inlineMentions()
-    const { mentionsPerPost } = platformInfo().capabilities
-    expect(mentionsPerPost).toBe(mentions?.isArray ? mentions.max : null)
-    if (mentionsPerPost !== null) expect(mentionsPerPost).toBeGreaterThan(0)
+  it("is the post's mention list cap where mentions are a list (social v15+)", () => {
+    topology.mentions = { field: 'mentionedUserIds', max: 8, isArray: true }
+    expect(platformInfo().capabilities.mentionsPerPost).toBe(8)
+  })
+
+  it('is null where a post notifies one mention (v10 to v14) or every one (v2/v9)', () => {
+    topology.mentions = { field: 'mentionedUserId', max: 1, isArray: false }
+    expect(platformInfo().capabilities.mentionsPerPost).toBeNull()
+    topology.mentions = null
+    expect(platformInfo().capabilities.mentionsPerPost).toBeNull()
   })
 })

@@ -35,6 +35,7 @@ import { handleOf } from '~/ui/handle';
 import { Spinner } from '~/ui/Spinner';
 import { toast } from '~/ui/toast';
 import { TopTabs } from '~/ui/Tabs';
+import type { ReplyParentStub } from '~/ui/post/PostCard';
 import { PostSkeleton } from '~/ui/Skeleton';
 import { tw, useColors } from '~/ui/tokens';
 
@@ -65,10 +66,18 @@ const rowType = (row: Row) => {
   return row.post.media.length > 0 ? 'media' : 'text';
 };
 
-/** The handle in "Replying to @x" (the card adds the `@`) for a Replies-tab row, whose parent comes with it. */
+/** Who a Replies-tab row answers ("@x", or the truncated id), whose parent comes with it. */
 const replyingTo = (item: ProfileItem) => {
   const parent = 'parent' in item ? item.parent : undefined;
-  return parent ? (parent.author.username ?? parent.author.displayName) : undefined;
+  return parent ? handleOf(parent.author) : undefined;
+};
+
+/** A Replies-tab row whose parent its author deleted, or that was proved gone: the card shows its stub. */
+const replyParentStub = (item: ProfileItem): ReplyParentStub | undefined => {
+  if (!('parentRemoved' in item)) return undefined;
+  if (item.parent?.deleted) return { state: 'deleted', kind: item.parent.kind };
+  if (item.parentRemoved && !item.parent) return { state: 'unavailable', kind: item.parentRemovedKind ?? 'post' };
+  return undefined;
 };
 
 function ProfileTabList({
@@ -202,7 +211,11 @@ function ProfileTabList({
       keyExtractor={rowKey}
       getItemType={rowType}
       renderItem={({ item }) => {
-        if (item.kind === 'post') return <PostItem post={item.post} replyingTo={replyingTo(item.post)} />;
+        if (item.kind === 'post') {
+          return (
+            <PostItem post={item.post} replyingTo={replyingTo(item.post)} replyParentStub={replyParentStub(item.post)} />
+          );
+        }
         if (item.kind === 'header') return header;
         if (item.kind === 'tabs') return tabBar;
         if (item.kind === 'skeleton') return <PostSkeleton />;

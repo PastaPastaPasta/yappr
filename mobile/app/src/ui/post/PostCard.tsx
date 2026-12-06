@@ -37,7 +37,7 @@ import { ModerationLabel, moderationLabelText } from './ModerationLabel';
 import { PrivatePostPlaceholder } from './PrivatePostPlaceholder';
 import { QuoteEmbed, QuoteSkeleton } from './QuoteEmbed';
 import { SensitiveGate, useSensitiveReveal } from './SensitiveGate';
-import type { CardLinkPreview, CardPoll, CardPost, Loadable } from './types';
+import type { CardKind, CardLinkPreview, CardPoll, CardPost, Loadable } from './types';
 
 /** Feed cards clamp long text and link to the detail (UX_SPEC §2.4.4). */
 const FEED_MAX_LINES = 12;
@@ -81,6 +81,12 @@ export interface RepostQuoteCounts {
   truncated: boolean;
 }
 
+/** A reply's parent that can't be shown: deleted by its author (still listed), or proved absent. */
+export interface ReplyParentStub {
+  state: 'deleted' | 'unavailable';
+  kind: CardKind;
+}
+
 export interface PostCardProps {
   post: CardPost;
   variant?: PostCardVariant;
@@ -99,8 +105,10 @@ export interface PostCardProps {
   quoteNsfwGated?: boolean;
   /** The quoted author is media-gated for the viewer (their own follow state, not this author's). */
   quoteMediaGated?: boolean;
-  /** The parent's handle, for "Replying to @carol". */
+  /** How to name the parent, for "Replying to @carol" ("@name", or the truncated id `handleOf` gives). */
   replyingTo?: string;
+  /** The parent is deleted or gone: its stub under "Replying to". */
+  replyParentStub?: ReplyParentStub;
   /** The author's name is still resolving: skeleton bars in the header. */
   authorPending?: boolean;
   /** Engine capabilities for this post's kind. */
@@ -360,6 +368,7 @@ function postAccessibilityLabel(
     content: string;
     repostedBy?: string;
     replyingTo?: string;
+    replyParentStub?: ReplyParentStub;
     quoteCovered: boolean;
     /** Detail: the counts row's reposts and quotes, which the summary repeats (D-L4a-009). */
     repostSplit?: RepostQuoteCounts | null;
@@ -371,7 +380,9 @@ function postAccessibilityLabel(
 ): string {
   const parts = [`${post.author.displayName}, ${handleOf(post.author)}, ${extras.time}.`];
   if (extras.repostedBy) parts.push(`Reposted by ${extras.repostedBy}.`);
-  if (extras.replyingTo) parts.push(`Replying to @${extras.replyingTo}.`);
+  if (extras.replyingTo) parts.push(`Replying to ${extras.replyingTo}.`);
+  const parentStub = post.deleted ? undefined : extras.replyParentStub;
+  if (parentStub) parts.push(parentStub.state === 'unavailable' ? `Replying to a ${parentStub.kind === 'reply' ? 'reply' : 'post'} that is unavailable.` : stubText('deleted', parentStub.kind));
   const moderated = post.moderation ? moderationLabelText(post.moderation) : null;
   if (moderated) parts.push(`${moderated}.`);
   if (post.deleted) parts.push(stubText('deleted', post.kind));
@@ -422,6 +433,7 @@ export const PostCard = memo(function PostCard({
   quoteNsfwGated,
   quoteMediaGated = false,
   replyingTo,
+  replyParentStub,
   authorPending = false,
   canRepost = true,
   canBookmark = true,
@@ -703,6 +715,7 @@ export const PostCard = memo(function PostCard({
               content,
               repostedBy: reposter,
               replyingTo,
+              replyParentStub,
               quoteCovered: (quoteNsfwGated ?? post.quoted?.sensitive) === true,
               repostSplit: detail ? repostQuoteCounts : undefined,
               privateText,
@@ -737,11 +750,23 @@ export const PostCard = memo(function PostCard({
             }
             actions={actions}
           />
-          {replyingTo ? (
+          {replyParentStub && !post.deleted ? (
+            <View className="mb-1 gap-1">
+              <Text variant="subhead" tone="secondary" numberOfLines={1}>
+                Replying to
+                {replyingTo ? (
+                  <Text variant="subhead" tone="link">
+                    {` ${replyingTo}`}
+                  </Text>
+                ) : null}
+              </Text>
+              <PostStub state={replyParentStub.state} kind={replyParentStub.kind} variant="embed" testID={`stub-parent-${post.id}`} />
+            </View>
+          ) : replyingTo ? (
             <Text variant="subhead" tone="secondary" numberOfLines={1}>
               Replying to{' '}
               <Text variant="subhead" tone="link">
-                @{replyingTo}
+                {replyingTo}
               </Text>
             </Text>
           ) : null}

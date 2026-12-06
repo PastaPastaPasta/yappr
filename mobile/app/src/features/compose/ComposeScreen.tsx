@@ -39,6 +39,7 @@ import { EmptyState } from '~/ui/EmptyState';
 import { successFeedback } from '~/ui/haptics';
 import { IconButton } from '~/ui/IconButton';
 import { LinkText } from '~/ui/LinkText';
+import { handleOf } from '~/ui/handle';
 import { useMediaUrls } from '~/ui/media-url';
 import { useNativeText } from '~/ui/native-text';
 import { PostStub } from '~/ui/post/PostStub';
@@ -520,7 +521,6 @@ function Composer({ identityId, username, context }: ComposerProps) {
   // The preview follows the URL once typing pauses, not on every keystroke.
   const previewUrl = useDebounced(mediaValid ? mediaUrl.trim() : '', PREVIEW_DELAY_MS);
   const previewUri = previewUrl ? media(previewUrl) : undefined;
-  const replyHandle = targetPost?.author.username ?? targetPost?.author.displayName;
 
   return (
     <View className="flex-1 bg-white dark:bg-neutral-900" style={{ paddingTop: insets.top }} testID="compose-screen">
@@ -561,7 +561,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
                   <Text variant="subhead" tone="secondary" className="px-4 pb-2 pl-[60px]">
                     Replying to{' '}
                     <Text variant="subhead" tone="link">
-                      @{replyHandle}
+                      {handleOf(targetPost.author)}
                     </Text>
                   </Text>
                 </>
@@ -600,7 +600,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
               placeholder={placeholderFor(context, index)}
               limits={limits}
               tagMax={tagMax}
-              mentionLimit={encrypted ? null : mentionLimit}
+              mentionLimit={encrypted || targetPending || !replySourceKnown ? null : mentionLimit}
               tagProblem={index === rootIndex && !privateVisibility ? tagProblem : null}
               joined={index < parts.length - 1}
               removable={parts.length > 1 && !part.postedId}
