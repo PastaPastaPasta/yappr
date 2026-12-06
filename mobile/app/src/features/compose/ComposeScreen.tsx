@@ -531,7 +531,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
           size="sm"
           disabled={!canPost}
           onPress={post}
-          accessibilityHint={offline ? "You're offline" : undefined}
+          accessibilityHint={offline ? "You're offline" : postingClosed ? "Posting isn't open yet" : undefined}
           className="mr-2"
           testID="compose-post"
         />

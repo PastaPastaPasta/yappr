@@ -428,8 +428,8 @@ export const QUOTE_FAILURE_TEXT = {
   UNCONFIRMED: "The post you're quoting hasn't finished posting yet. Try again in a moment.",
 } as const;
 
-/** Posting is still closed (`MODERATION_NOT_SEATED`), in the Home banner's words. */
-export const POSTING_NOT_OPEN_TEXT = 'Posting opens once the first moderators are elected.';
+/** Posting is still closed (`MODERATION_NOT_SEATED`): the Home banner says when it opens. */
+export const POSTING_NOT_OPEN_TEXT = "Posting isn't open yet.";
 
 /** A reply whose parent never showed up (`PARENT_UNCONFIRMED`). */
 const REPLY_TARGET_UNCONFIRMED = "The post you're replying to hasn't finished posting yet. Try again in a moment.";
