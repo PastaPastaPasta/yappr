@@ -786,14 +786,15 @@ async function adoptOrphans(): Promise<WriteTicket[]> {
   return tickets;
 }
 
+/** Refused because posting isn't open: a resend pays for the same refusal. */
+const closedRefusal = (ticket: WriteTicket | null | undefined) => ticket?.error?.code === 'MODERATION_NOT_SEATED';
+
 /**
  * "Retry" / "Retry the rest". A ticket the engine proved did not land is
  * retried in place (it resumes past the parts that landed); a refused one
  * is published again with the posted parts as `resume`. Never while the
  * write may still land.
  */
-const closedRefusal = (ticket: WriteTicket | null | undefined) => ticket?.error?.code === 'MODERATION_NOT_SEATED';
-
 export function retryPending(localId: string): void {
   const entry = getEntry(localId);
   if (!entry) return;
