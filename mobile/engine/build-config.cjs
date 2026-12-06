@@ -9,6 +9,8 @@ const VARIANTS = {
   // D20: /staging serves the same release set; only the web handoff prefix differs.
   'staging-testnet': { envFile: '.env.testnet', basePath: '/staging' },
   devnet: { envFile: '.env.devnet', basePath: '/devnet' },
+  // The mobile write suite's testnet set (mobile/e2e); no website serves it.
+  e2e: { envFile: '.env.testnet-e2e', basePath: '/e2e' },
 }
 
 /**

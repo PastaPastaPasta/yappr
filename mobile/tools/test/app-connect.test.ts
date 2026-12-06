@@ -588,11 +588,36 @@ describe('App Connect revoke', () => {
     const chain = newChain()
     await answer(chain, newRequest().uri)
     const result = await revokeAppConnect({ persona: alice, appId: APP }, chain.ports())
-    expect(result).toMatchObject({ disabledKeyIds: [5, 6], connections: [CONNECTION] })
-    expect(chain.calls.at(-1)).toBe('update 90 +0 -[5,6]')
+    expect(result).toMatchObject({ disabledKeyIds: [5, 6], connections: [CONNECTION], deletedResponses: 1 })
+    expect(chain.calls).toContain('update 90 +0 -[5,6]')
     // The shared encryption key stays.
     expect(chain.keysOf(alice)[7].disabledAt).toBeUndefined()
+    expect(chain.grants.get(alice.identityId, APP)).toEqual({ responses: [], connections: {} })
+  })
+
+  it('keeps a response it could not delete and fails, so the caller sees the cleanup failed', async () => {
+    const chain = newChain()
+    await answer(chain, newRequest().uri)
+    const ports = chain.ports()
+    ports.deleteResponse = () => Promise.reject(Object.assign(new Error('nonce conflict'), { code: 40204 }))
+    await expect(revokeAppConnect({ persona: alice, appId: APP }, ports)).rejects.toThrow(/1 response\(s\) for app .* could not be deleted/)
     expect(chain.grants.get(alice.identityId, APP).connections).toEqual({})
+    expect(chain.grants.get(alice.identityId, APP).responses).toHaveLength(1)
+  })
+
+  it('revokes nothing, without reading Platform, when nothing is recorded', async () => {
+    const chain = newChain()
+    const result = await revokeAppConnect({ persona: alice, appId: APP }, chain.ports())
+    expect(result).toMatchObject({ connections: [], disabledKeyIds: [], deletedResponses: 0 })
+    expect(chain.calls).toEqual([])
+  })
+
+  it('leaves the responses alone when revoking one connection', async () => {
+    const chain = newChain()
+    await answer(chain, newRequest().uri)
+    const result = await revokeAppConnect({ persona: alice, appId: APP, connectionId: CONNECTION }, chain.ports())
+    expect(result.deletedResponses).toBe(0)
+    expect(chain.grants.get(alice.identityId, APP).responses).toHaveLength(1)
   })
 
   it('disables at most ten keys per update', async () => {

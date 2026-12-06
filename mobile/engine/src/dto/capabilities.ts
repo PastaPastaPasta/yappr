@@ -1,6 +1,6 @@
 import {
   canBookmark, canRepost, contentLimits, contractTakesReports, dashpayProfileExtension, deletesAreTombstones,
-  followRankingsAvailable, hasFlatThreads, hashtagsAreInline, inlineTags, likesAreIndexOnly, mediaItemLimit, moderatorsCannotDelete, postsHaveLanguage,
+  followRankingsAvailable, hasFlatThreads, hashtagsAreInline, inlineMentions, inlineTags, likesAreIndexOnly, mediaItemLimit, moderatorsCannotDelete, postsHaveLanguage,
   prefixRankingsAvailable, privateFeedClientSupported, profilesAreReportable, reportShape, reportsAreResolved, repostsAreQuotes, windowedRankingsAvailable, yappIsLocked,
 } from '@/lib/contract-topology'
 import { dmIsV5, pollrHasEditableBallots, pollrIsConfigured, pollrIsV3, storefrontListingsCarryModLane } from '@/lib/constants'
@@ -34,6 +34,7 @@ export function platformInfo(): PlatformInfoDTO {
   const limits = contentLimits()
   const reportFee = reportFeeCredits()
   const tags = inlineTags()
+  const mentions = inlineMentions()
   return {
     capabilities: {
       rankings: likesAreIndexOnly(),
@@ -56,6 +57,7 @@ export function platformInfo(): PlatformInfoDTO {
       mediaItems: mediaItemLimit(),
       hashtagsInline: hashtagsAreInline(),
       tagsPerPost: tags?.isArray ? tags.max : null,
+      mentionsPerPost: mentions?.isArray ? mentions.max : null,
       postLanguage: postsHaveLanguage(),
       contentLimits: { chars: limits.maxLength, bytes: limits.maxBytes },
       profileLimits: { ...profileTextLimits() },

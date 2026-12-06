@@ -5,8 +5,8 @@
 # Connect request v2, whose keys the responder grants before the app asks "Is
 # this you?" (ac-continue). The kx-register-qr step (dash-st:) is left for
 # legacy builds. From a cleared install, through the terms gate,
-# the account switcher, then signed out again. Devnet (sakura) only: the
-# responder refuses any other network.
+# the account switcher, then signed out again. Devnet (sakura) or the e2e
+# testnet set (run.sh passes the responder the variant's env file).
 appId: ${APP_ID}
 tags:
   - full

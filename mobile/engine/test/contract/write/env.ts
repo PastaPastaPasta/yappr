@@ -1,6 +1,8 @@
 /**
- * Where the write suite runs, and why it skips. Writes go to sakura pool
- * identities only (ADR-001 E6); never testnet.
+ * Where the write suite and the Maestro peer (harness/e2e-peer.ts) write, and
+ * why the suite skips. Writes go to pool identities on one of WRITE_ENV_FILES
+ * only: sakura's devnet, or the testnet set kept for the mobile write suite
+ * (.env.testnet-e2e). Never the release set in .env.testnet (ADR-001 E6).
  */
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -9,10 +11,21 @@ import { poolUnavailableReason } from '../../../harness/pool'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..')
 
-/** `.env.devnet`'s NEXT_PUBLIC_* values (KEY=VALUE lines, `#` comments, optional quotes), as build.mjs reads them. */
-export function devnetEnv(): Record<string, string> {
+export const WRITE_ENV_FILES = ['.env.devnet', '.env.testnet-e2e'] as const
+
+/** The env file to write against: `E2E_ENV_FILE`, default `.env.devnet`. Throws on any other file. */
+export function writeEnvFile(): string {
+  const file = process.env.E2E_ENV_FILE || '.env.devnet'
+  if (!(WRITE_ENV_FILES as readonly string[]).includes(file)) {
+    throw new Error(`E2E_ENV_FILE must be one of ${WRITE_ENV_FILES.join(', ')}, not ${file}: writes never go to the release set`)
+  }
+  return file
+}
+
+/** The write env file's NEXT_PUBLIC_* values (KEY=VALUE lines, `#` comments, optional quotes), as build.mjs reads them. */
+export function writeEnv(): Record<string, string> {
   const env: Record<string, string> = {}
-  for (const raw of readFileSync(path.join(root, '.env.devnet'), 'utf8').split('\n')) {
+  for (const raw of readFileSync(path.join(root, writeEnvFile()), 'utf8').split('\n')) {
     const line = raw.trim()
     const eq = line.indexOf('=')
     if (!line || line.startsWith('#') || eq <= 0) continue
@@ -55,11 +68,25 @@ export async function retryQuorum<T>(call: () => Promise<T>): Promise<T> {
 export const isQuorumMiss = (error: unknown): boolean =>
   /Quorum not found in cache/i.test(error instanceof Error ? `${error.message} ${(error as { stderr?: unknown }).stderr ?? ''}` : String(error))
 
-/** Why the sakura write suite cannot run here, or null when it can. */
+/**
+ * Why the contract write suite (this Vitest project) cannot run here, or null when it can.
+ * It runs on sakura only: its sessions, slots and DM keys are devnet's. The testnet set serves
+ * the Maestro peer alone (peerSkipReason).
+ */
 export function writeSuiteSkipReason(): string | null {
-  const devnet = devnetEnv().NEXT_PUBLIC_DEVNET_NAME ?? '(none)'
-  if (!devnet.startsWith('sakura')) {
-    return `W-SAKURA has not landed: .env.devnet names devnet ${devnet}, and sakura has no Yappr contracts yet`
+  const file = writeEnvFile()
+  if (file !== '.env.devnet') return `the contract write suite runs on sakura (.env.devnet) only; ${file} serves the Maestro peer`
+  return peerSkipReason()
+}
+
+/** Why the Maestro peer (harness/e2e-peer.ts) cannot write here, or null when it can. */
+export function peerSkipReason(): string | null {
+  const env = writeEnv()
+  if (env.NEXT_PUBLIC_NETWORK === 'devnet') {
+    const devnet = env.NEXT_PUBLIC_DEVNET_NAME ?? '(none)'
+    if (!devnet.startsWith('sakura')) {
+      return `W-SAKURA has not landed: .env.devnet names devnet ${devnet}, and sakura has no Yappr contracts yet`
+    }
   }
   return poolUnavailableReason()
 }

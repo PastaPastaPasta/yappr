@@ -1,9 +1,9 @@
 /**
  * The second persona for the Maestro suite (mobile/e2e): the engine in Node,
- * signed in as one sakura pool persona, behind a loopback HTTP server that
+ * signed in as one pool persona, behind a loopback HTTP server that
  * Maestro's `runScript` calls (`mobile/e2e/scripts/peer.js`).
  *
- *   YAPPR_SAKURA_IDENTITIES=<identities.json> E2E_PEER_PERSONA=96 \
+ *   YAPPR_SAKURA_IDENTITIES=<identities.json> E2E_PEER_PERSONA=96 [E2E_ENV_FILE=.env.testnet-e2e] \
  *     npx vite-node --config mobile/engine/vitest.config.ts mobile/engine/harness/e2e-peer.ts
  *
  * Routes (JSON bodies, loopback only):
@@ -15,9 +15,10 @@
  *                          message from `from` reading `expect`, and replies `reply`
  *   GET  /dm/answer?expect=<text>   that job's state: waiting | replied | failed (+ error)
  *
- * Like the write suite, it signs with keyId 2 and unlocks messages with keyId
- * 4, and it never logs key material or message text (identity ids, ticket
- * states and error codes only). Everything it posts is deleted on shutdown.
+ * Like the write suite, it signs with keyId 2. It unlocks messages with the
+ * anchor key derived from keyId 2 on an App Connect set, else with keyId 4.
+ * It never logs key material or message text (identity ids, ticket states and
+ * error codes only). Everything it posts is deleted on shutdown.
  */
 import { createServer, type IncomingMessage } from 'node:http'
 import { loadPoolPersonas } from './pool'
@@ -34,9 +35,9 @@ if (!Number.isInteger(PERSONA) || PERSONA < 90 || PERSONA > 98) {
 }
 if (HOST !== '127.0.0.1' && HOST !== 'localhost') throw new Error('E2E_PEER_ADDR must be a loopback address')
 
-// The write suite's Node stand-in for the WebView: sakura env, storage shim, `window`.
-const { writeSuiteSkipReason, retryQuorum, pollSettled } = await import('../test/contract/write/env')
-const skip = writeSuiteSkipReason()
+// The write suite's Node stand-in for the WebView: the write env (E2E_ENV_FILE), storage shim, `window`.
+const { peerSkipReason, retryQuorum, pollSettled } = await import('../test/contract/write/env')
+const skip = peerSkipReason()
 if (skip) throw new Error(`The peer cannot run: ${skip}`)
 // The SDK's WASM from the package, as the write suite's setupFiles install it (vite-node runs none).
 await import('../test/setup/wasm')
@@ -91,8 +92,11 @@ async function start(): Promise<void> {
   const session = await retryQuorum(() => engine.api.session.signInWithKey({ key: persona.keyHex('high') }))
   handle = session.username ?? null
   if ((await engine.api.dm.status()).locked) {
-    const unlocked = await engine.api.dm.unlock({ key: persona.keyHex('encryption') })
-    if (!unlocked.unlocked) throw new Error('Messages did not unlock with keyId 4')
+    // App Connect builds: the anchor key derived from the sign-in key (mobile/e2e/host/add-messaging-keys.mjs registers it).
+    // Otherwise keyId 4.
+    const derived = await engine.api.dm.unlock({})
+    const unlocked = derived.unlocked ? derived : await engine.api.dm.unlock({ key: persona.keyHex('encryption') })
+    if (!unlocked.unlocked) throw new Error(`Messages did not unlock with the derived key or keyId 4 (${unlocked.reason})`)
   }
   for (let waited = 0; !(await engine.api.dm.status()).ready; waited += 500) {
     if (waited >= ANSWER_WAIT_MS) throw new Error('Messages did not load')

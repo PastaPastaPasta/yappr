@@ -1,7 +1,7 @@
 /**
  * What the compose editor reads from its text: the spans it colors
  * (PRD COMP-07, UX_SPEC §2.12), the @-fragment under the caret
- * (COMP-06) and who a post with several mentions notifies.
+ * (COMP-06) and when a post mentions more people than it notifies.
  *
  * The patterns are the post parser's (`ui/rich-text/parse.ts`), so the
  * editor highlights what the published post links. A tag longer than the
@@ -9,7 +9,7 @@
  * will list the post under it; so does a word like `#café`.
  */
 
-import { tagStorage } from '~/lib-allowlist';
+import { extractMentions, tagStorage } from '~/lib-allowlist';
 import { INLINE_PATTERNS } from '~/ui/rich-text/parse';
 
 export type TokenKind = 'url' | 'hashtag' | 'cashtag' | 'mention';
@@ -141,16 +141,13 @@ export function insertMention(text: string, at: MentionQuery, username: string):
   return { text: text.slice(0, at.start) + inserted + rest, caret: at.start + inserted.length };
 }
 
-export interface ComposeHints {
-  /**
-   * Two or more different @mentions where only the first notifies (dev):
-   * that first mention, as typed ("@alice"); otherwise null.
-   */
-  notified: string | null;
-}
-
-export function composeHints(text: string): ComposeHints {
-  const mentions = tokenize(text).filter((t) => t.kind === 'mention');
-  const distinct = new Set(mentions.map((t) => t.value.toLowerCase()));
-  return { notified: distinct.size > 1 ? (mentions[0]?.value ?? null) : null };
+/**
+ * "Only the first 8 people you mention will be notified." once `text`
+ * @mentions more distinct people than a post notifies
+ * (`capabilities.mentionsPerPost`, web `mentionLimitHint`); otherwise null.
+ * Counted as publishing counts them, a mention inside a link included.
+ */
+export function mentionLimitNote(text: string, mentionsPerPost: number | null): string | null {
+  if (mentionsPerPost === null) return null;
+  return extractMentions(text).length > mentionsPerPost ? `Only the first ${mentionsPerPost} people you mention will be notified.` : null;
 }
