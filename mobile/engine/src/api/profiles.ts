@@ -115,7 +115,8 @@ function repliesTab(id: string, cursor: string | null | undefined): Promise<Page
       return {
         items: replyDTOs.map((dto): ProfileReplyDTO => {
           const parent = parentDTOs.get(parents.get(dto.id)?.id ?? '')
-          return { ...dto, ...(parent ? { parent } : {}), parentRemoved: missing.has(dto.id) }
+          const absent = missing.get(dto.id)
+          return { ...dto, ...(parent ? { parent } : {}), parentRemoved: absent !== undefined, ...(absent ? { parentRemovedKind: absent.kind } : {}) }
         }),
         next: result.nextCursor,
       }

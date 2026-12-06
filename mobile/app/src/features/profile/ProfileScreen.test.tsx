@@ -424,6 +424,8 @@ describe('ProfileScreen', () => {
         reply('r-named', { parent: named }),
         reply('r-nameless', { parent: nameless }),
         reply('r-gone', { parentRemoved: true }),
+        reply('r-gone-reply', { parentRemoved: true, parentRemovedKind: 'reply' }),
+        reply('r-deleted', { parent: { ...named, id: 'p-deleted', deleted: true } }),
       ],
       cursor: null,
       hasMore: false,
@@ -437,6 +439,9 @@ describe('ProfileScreen', () => {
     expect(screen.getByTestId('post-card-r-nameless')).toHaveTextContent('Replying to Nameless...Id1234', { exact: false });
     expect(screen.getByTestId('post-card-r-nameless')).not.toHaveTextContent('User 1234', { exact: false });
     expect(screen.getByTestId('stub-parent-r-gone')).toHaveTextContent('This post is unavailable.');
+    expect(screen.getByTestId('stub-parent-r-gone-reply')).toHaveTextContent('This reply is unavailable.');
+    expect(screen.getByTestId('post-card-r-deleted')).toHaveTextContent(`Replying to @${named.author.username}`, { exact: false });
+    expect(screen.getByTestId('stub-parent-r-deleted')).toHaveTextContent('This post was deleted by its author.');
     expect(screen.queryByTestId('stub-parent-r-named')).toBeNull();
   });
 

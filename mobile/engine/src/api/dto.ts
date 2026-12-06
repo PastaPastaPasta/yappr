@@ -218,6 +218,8 @@ export interface ProfileReplyDTO extends PostDTO {
   parent?: PostDTO
   /** The parent was proved deleted or removed (v10). */
   parentRemoved: boolean
+  /** What the proved-absent parent was, when `parentRemoved`. */
+  parentRemovedKind?: TargetKind
 }
 
 export interface EngagementDTO {
