@@ -8,8 +8,7 @@
 //
 //   node mobile/e2e/host/persona-secrets.mjs [--anchor <anchor id>] <identities.json> <persona> [<persona>...]
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { anchorKeyHex } from './anchor-key.mjs'
+import { anchorKeyHex, readPool } from './anchor-key.mjs'
 
 const args = process.argv.slice(2)
 const anchorAt = args.indexOf('--anchor')
@@ -43,7 +42,13 @@ function parts(value) {
   return [0, 1, 2, 3].map((i) => value.slice(i * size, (i + 1) * size)).filter(Boolean)
 }
 
-const identities = JSON.parse(readFileSync(pool, 'utf8')).identities ?? []
+let identities
+try {
+  identities = readPool(pool)
+} catch (error) {
+  console.error(error.message)
+  process.exit(1)
+}
 const out = new Set()
 for (const index of personas) {
   const persona = identities.find((p) => p.personaIdx === Number(index))

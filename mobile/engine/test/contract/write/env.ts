@@ -68,8 +68,19 @@ export async function retryQuorum<T>(call: () => Promise<T>): Promise<T> {
 export const isQuorumMiss = (error: unknown): boolean =>
   /Quorum not found in cache/i.test(error instanceof Error ? `${error.message} ${(error as { stderr?: unknown }).stderr ?? ''}` : String(error))
 
-/** Why the write suite cannot run here, or null when it can. */
+/**
+ * Why the contract write suite (this Vitest project) cannot run here, or null when it can.
+ * It runs on sakura only: its sessions, slots and DM keys are devnet's. The testnet set serves
+ * the Maestro peer alone (peerSkipReason).
+ */
 export function writeSuiteSkipReason(): string | null {
+  const file = writeEnvFile()
+  if (file !== '.env.devnet') return `the contract write suite runs on sakura (.env.devnet) only; ${file} serves the Maestro peer`
+  return peerSkipReason()
+}
+
+/** Why the Maestro peer (harness/e2e-peer.ts) cannot write here, or null when it can. */
+export function peerSkipReason(): string | null {
   const env = writeEnv()
   if (env.NEXT_PUBLIC_NETWORK === 'devnet') {
     const devnet = env.NEXT_PUBLIC_DEVNET_NAME ?? '(none)'

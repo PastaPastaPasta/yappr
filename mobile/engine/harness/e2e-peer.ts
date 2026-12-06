@@ -36,8 +36,8 @@ if (!Number.isInteger(PERSONA) || PERSONA < 90 || PERSONA > 98) {
 if (HOST !== '127.0.0.1' && HOST !== 'localhost') throw new Error('E2E_PEER_ADDR must be a loopback address')
 
 // The write suite's Node stand-in for the WebView: the write env (E2E_ENV_FILE), storage shim, `window`.
-const { writeSuiteSkipReason, retryQuorum, pollSettled } = await import('../test/contract/write/env')
-const skip = writeSuiteSkipReason()
+const { peerSkipReason, retryQuorum, pollSettled } = await import('../test/contract/write/env')
+const skip = peerSkipReason()
 if (skip) throw new Error(`The peer cannot run: ${skip}`)
 // The SDK's WASM from the package, as the write suite's setupFiles install it (vite-node runs none).
 await import('../test/setup/wasm')

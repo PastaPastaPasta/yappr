@@ -6,25 +6,29 @@
 //
 //   NETWORK=testnet node mobile/e2e/host/add-messaging-keys.mjs <identities.json> <env file> <persona>...
 import { readFileSync } from 'node:fs'
+import { basename } from 'node:path'
 import { parseEnv } from 'node:util'
 import * as secp from '@noble/secp256k1'
 import { ContractBounds, IdentityPublicKeyInCreation, IdentitySigner } from '@dashevo/evo-sdk'
 import { connectSdk, network } from '../../../scripts/sdk-env.mjs'
 import { wifFromHex } from '../../../scripts/seed/seed-lib.mjs'
-import { anchorKeyHex, personaAuth } from './anchor-key.mjs'
+import { anchorKeyHex, personaAuth, readPool } from './anchor-key.mjs'
 
 const [pool, envFile, ...personas] = process.argv.slice(2)
 if (!pool || !envFile || personas.length === 0) {
   console.error('usage: add-messaging-keys.mjs <identities.json> <env file> <persona>...')
   process.exit(2)
 }
+// The sets run.sh writes to (mobile/engine/test/contract/write/env.ts WRITE_ENV_FILES), never the release set.
+const WRITE_ENV_FILES = ['.env.devnet', '.env.testnet-e2e']
+if (!WRITE_ENV_FILES.includes(basename(envFile))) throw new Error(`${envFile} is not a write set (${WRITE_ENV_FILES.join(', ')}); keys never go to the release set`)
 const env = parseEnv(readFileSync(envFile, 'utf8'))
 const anchorId = env.NEXT_PUBLIC_APP_CONNECT_APP_ID
 if (!anchorId) throw new Error(`${envFile} names no App Connect anchor (NEXT_PUBLIC_APP_CONNECT_APP_ID)`)
 if (network() !== env.NEXT_PUBLIC_NETWORK) throw new Error(`NETWORK is ${network()}, but ${envFile} is for ${env.NEXT_PUBLIC_NETWORK}`)
 
 const masterHex = (index) => {
-  const persona = JSON.parse(readFileSync(pool, 'utf8')).identities.find((p) => p.personaIdx === Number(index))
+  const persona = readPool(pool).find((p) => p.personaIdx === Number(index))
   const key = persona?.identityKeys?.find((k) => k.purpose?.toLowerCase() === 'authentication' && k.securityLevel?.toLowerCase() === 'master')
   if (!key) throw new Error(`persona ${index} has no MASTER key in the pool`)
   return key.privateKeyHex

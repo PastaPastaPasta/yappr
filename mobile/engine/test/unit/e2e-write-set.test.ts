@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { parseEnv } from 'node:util'
 import bs58 from 'bs58'
+import { YAPPR_APP_SCHEMES } from '@/lib/app-connect/callback-channel'
 import { deriveEncryptionKey } from '@/lib/crypto/derive-encryption-key'
+import { VARIANTS } from '../../../app/src/variants'
 import buildConfig from '../../build-config.cjs'
-import { WRITE_ENV_FILES, writeEnv, writeEnvFile, writeSuiteSkipReason } from '../contract/write/env'
+import { WRITE_ENV_FILES, peerSkipReason, writeEnv, writeEnvFile, writeSuiteSkipReason } from '../contract/write/env'
 import { anchorKeyHex, personaAuth } from '../../../e2e/host/anchor-key.mjs'
 
 const root = path.resolve(__dirname, '../../../..')
@@ -35,6 +37,11 @@ describe('the mobile write suite\'s testnet set (.env.testnet-e2e)', () => {
     }
   })
 
+  it('lets every app variant, e2e included, start a wallet sign-in with its own scheme', () => {
+    const schemes: readonly string[] = YAPPR_APP_SCHEMES
+    for (const { scheme } of Object.values(VARIANTS)) expect(schemes).toContain(scheme)
+  })
+
   it('writes against devnet or the e2e set only, never the release set', () => {
     expect(WRITE_ENV_FILES).toEqual(['.env.devnet', '.env.testnet-e2e'])
     delete process.env.E2E_ENV_FILE
@@ -42,9 +49,11 @@ describe('the mobile write suite\'s testnet set (.env.testnet-e2e)', () => {
     process.env.E2E_ENV_FILE = '.env.testnet-e2e'
     expect(writeEnv().NEXT_PUBLIC_YAPPR_CONTRACT_ID).toBe('2t8D4GKrixvbqCxRBLovAY8V64T4u4qgseTykM1pu7Pp')
     delete process.env.YAPPR_SAKURA_IDENTITIES
-    expect(writeSuiteSkipReason()).toMatch(/YAPPR_SAKURA_IDENTITIES is not set/)
+    expect(peerSkipReason()).toMatch(/YAPPR_SAKURA_IDENTITIES is not set/)
     process.env.YAPPR_SAKURA_IDENTITIES = '/nonexistent/pool.json'
-    expect(writeSuiteSkipReason()).toBeNull()
+    expect(peerSkipReason()).toBeNull()
+    // The contract write suite stays on sakura: its sessions, slots and DM keys are devnet's.
+    expect(writeSuiteSkipReason()).toMatch(/runs on sakura \(\.env\.devnet\) only/)
     for (const file of ['.env.testnet', '.env.testing', '../.env.testnet-e2e']) {
       process.env.E2E_ENV_FILE = file
       expect(() => writeEnvFile()).toThrow(/writes never go to the release set/)

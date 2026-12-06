@@ -40,7 +40,7 @@ import { consensusCode, errorMessage } from '../errors'
 import type { Persona } from '../pool'
 import { appConnectDerivationTag, type AuthKeySource } from './derive'
 import { describeFaults, noFaults, type AppConnectFaults } from './faults'
-import type { ConnectionGrant, GrantStore, GrantedAuthKey, StoredRenewal, StoredResponse } from './state'
+import type { AppRecord, ConnectionGrant, GrantStore, GrantedAuthKey, StoredRenewal, StoredResponse } from './state'
 
 /** The App Connect system contract (platform docs/protocol/app-connect.md). */
 export const APP_CONNECT_CONTRACT_ID = 'H8F9mP1BM55TE1ShsxPZHzhyinaMdY9bMmP85mkDhcJJ'
@@ -200,6 +200,7 @@ export interface RevokeResult {
   appId: string
   connections: string[]
   disabledKeyIds: number[]
+  deletedResponses: number
 }
 
 interface Plan {
@@ -309,8 +310,9 @@ function toRefusal(error: unknown): AppConnectRefusal {
 }
 
 /**
- * Disable-only revoke: MASTER-signed IdentityUpdates disabling the auth keys
- * of the persona's grants for the app (one connection, or all), ten at a time.
+ * Revoke: MASTER-signed IdentityUpdates disabling the auth keys of the
+ * persona's grants for the app (one connection, or all), ten at a time. All
+ * connections also deletes the recorded responses, and throws if one stays.
  */
 export async function revokeAppConnect(input: RevokeInput, ports: AppConnectPorts): Promise<RevokeResult> {
   const { persona, appId } = input
@@ -329,6 +331,11 @@ export async function revokeAppConnect(input: RevokeInput, ports: AppConnectPort
   }
   for (const id of connections) delete record.connections[id]
   ports.grants.put(persona.identityId, appId, record)
+  // Revoking every connection also deletes the responses: nothing is left to answer.
+  const deletedResponses = input.connectionId === undefined ? await deleteResponses(persona, appId, record, ports) : 0
+  if (record.responses.length > 0 && input.connectionId === undefined) {
+    throw new Error(`persona ${persona.personaIdx}: keys ${JSON.stringify(disable)} disabled, but ${record.responses.length} response(s) for app ${appId} could not be deleted`)
+  }
   return {
     kind: 'app-connect-revoke',
     personaIdx: persona.personaIdx,
@@ -336,6 +343,7 @@ export async function revokeAppConnect(input: RevokeInput, ports: AppConnectPort
     appId,
     connections,
     disabledKeyIds: disable,
+    deletedResponses,
   }
 }
 
@@ -849,6 +857,39 @@ function junkResponse(plan: Plan): ResponseValues {
 }
 
 /**
+ * Deletes the recorded responses `which` selects (by their values) and saves
+ * the record. A delete Platform refused with DocumentNotFoundError (the entry
+ * is gone) is dropped from the record; any other failure keeps it for a retry.
+ */
+async function deleteResponses(
+  persona: Persona,
+  appId: string,
+  record: AppRecord,
+  ports: AppConnectPorts,
+  which: (response: StoredResponse) => boolean = () => true,
+): Promise<number> {
+  let deleted = 0
+  const kept: StoredResponse[] = []
+  for (const old of record.responses) {
+    if (!which(old)) {
+      kept.push(old)
+      continue
+    }
+    try {
+      await ports.deleteResponse(persona, old)
+      deleted++
+    } catch (error) {
+      ports.log(`persona ${persona.personaIdx}: deleting the response to ${old.appEphemeralPubKeyHash} failed: ${errorMessage(error)}`)
+      // Forget it only when Platform says the entry is not there.
+      if (consensusCode(error) !== DOCUMENT_NOT_FOUND) kept.push(old)
+    }
+  }
+  record.responses = kept
+  ports.grants.put(persona.identityId, appId, record)
+  return deleted
+}
+
+/**
  * Wallet rule 9: delete the responses this wallet published earlier for the
  * identity and app (by their values), then create the new one. A delete
  * Platform refused with DocumentNotFoundError (the entry is gone) is dropped
@@ -865,24 +906,8 @@ async function publish(
 ): Promise<{ deletedResponses: number; documentId?: string; confirmed: boolean }> {
   const record = ports.grants.get(persona.identityId, appId)
   const requestHash = bytesToHex(values.appEphemeralPubKeyHash)
-  let deletedResponses = 0
-  const kept: StoredResponse[] = []
-  for (const old of record.responses) {
-    if (!replacePrevious && old.appEphemeralPubKeyHash !== requestHash) {
-      kept.push(old)
-      continue
-    }
-    try {
-      await ports.deleteResponse(persona, old)
-      deletedResponses++
-    } catch (error) {
-      ports.log(`persona ${persona.personaIdx}: deleting the response to ${old.appEphemeralPubKeyHash} failed: ${errorMessage(error)}`)
-      // Forget it only when Platform says the entry is not there.
-      if (consensusCode(error) !== DOCUMENT_NOT_FOUND) kept.push(old)
-    }
-  }
-  record.responses = kept
-  ports.grants.put(persona.identityId, appId, record)
+  const deletedResponses = await deleteResponses(persona, appId, record, ports,
+    (old) => replacePrevious || old.appEphemeralPubKeyHash === requestHash)
 
   // Recorded before the create: if its outcome is unknown (a dropped
   // connection, a crash), the next answer still holds the values the

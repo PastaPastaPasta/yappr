@@ -8,7 +8,7 @@
 #   --suite smoke|write|full  smoke: signed-out flows only, no secrets, no writes (default).
 #                          write: the signed-in flows only. full: smoke, then write.
 #                          write and full write, so they run only on devnet (sakura) or e2e
-#                          (the testnet set kept for this suite, .env.testnet-e2e).
+#                          (the testnet set kept for this suite, .env.testnet-e2e, which runs write only).
 #   --metro-port <port>    a dev client: load the bundle from Metro on localhost:<port>
 #                          (Metro must run with the same APP_VARIANT). Omit for a release build.
 #   --out <dir>            output directory (default mobile/e2e/out/<platform>-<timestamp>)
@@ -86,7 +86,7 @@ writes=""; [ "$suite" = smoke ] || writes=1
 case "$variant" in devnet) env_file="$repo/.env.devnet" ;; e2e) env_file="$repo/.env.testnet-e2e" ;; *) env_file="" ;; esac
 [ -n "$writes" ] && [ -z "$env_file" ] && die "the $suite suite writes, so it runs on the devnet (sakura) or e2e variant only"
 # Smoke reads a busy public feed, which the e2e set does not have: run it on testnet instead.
-[ "$suite" = full ] && [ "$variant" = e2e ] && die "the e2e set has no public feed for smoke: run --suite write on e2e (and smoke on testnet)"
+[ "$suite" != write ] && [ "$variant" = e2e ] && die "the e2e set has no public feed for smoke: run --suite write on e2e (and smoke on testnet)"
 
 maestro="${MAESTRO_BIN:-$(command -v maestro || echo "$HOME/.maestro/bin/maestro")}"
 [ -x "$maestro" ] || die "maestro not found (install it, or set MAESTRO_BIN)"
@@ -153,12 +153,21 @@ stop_maestro() {
   maestro_pid="" redact_pid=""
 }
 # The wallet sign-in's grant: the responder disables the keys it registered for the app persona
-# (each run is a fresh install, so a new connection), so a persistent testnet identity does not
-# keep two more live keys per run. Best effort; the responder logs the result.
+# and deletes its response, so a persistent testnet identity keeps no live keys from a run. Its
+# journal is this run's own ($tmp), so only this run's grants go. A cleanup that still fails
+# after three tries fails the run (cleanup_failed); the services stop and the scrub go on.
+cleanup_failed=""
 revoke_grants() {
   [ -n "${anchor_id:-}" ] && [ -n "${responder_addr:-}" ] && [ -n "${persona:-}" ] || return 0
-  curl -s --max-time 180 -X POST -H 'content-type: application/json' \
-    -d "{\"persona\":$persona,\"appId\":\"$anchor_id\"}" "http://$responder_addr/revoke" >/dev/null 2>&1 || true
+  local attempt code=""
+  for attempt in 1 2 3; do
+    code="$(curl -s --max-time 180 -o "$tmp/revoke.json" -w '%{http_code}' -X POST -H 'content-type: application/json' \
+      -d "{\"persona\":$persona,\"appId\":\"$anchor_id\"}" "http://$responder_addr/revoke" 2>/dev/null)"
+    [ "$code" = 200 ] && return 0
+    sleep 5
+  done
+  cleanup_failed=1
+  echo "run.sh: revoking persona $persona's grant for $anchor_id failed (HTTP ${code:-none}); see logs/responder.log" >&2
 }
 # The responder, the peer (which deletes what it posted) and the bridge, in E2E_STOP_TIMEOUT.
 stop_services() {
@@ -310,6 +319,7 @@ if [ -n "$writes" ]; then
   # reused, so a run never stops a responder it didn't start (another run's, a QA one).
   curl -s --max-time 2 "http://$responder_addr/health" >/dev/null && die "something already listens on $responder_addr (E2E_RESPONDER_ADDR)"
   YAPPR_SAKURA_IDENTITIES="$pool" node "$repo/mobile/tools/test-wallet-responder.mjs" --serve "$responder_addr" --env-file "$env_file" \
+    --state-file "$tmp/app-connect-state.json" \
     >"$out/logs/responder.log" 2>&1 &
   pids+=($!)
   wait_up "http://$responder_addr/health" 120 responder "$out/logs/responder.log" "$!" || exit 1
@@ -435,4 +445,5 @@ with open(os.path.join(out, 'summary.md'), 'w') as f:
         f.write(f'| {name} | {result} | {secs} |\n')
 PY
 echo "Result: $pass passed, $fail failed${failed_names[*]:+ (${failed_names[*]})}. Report: $out/summary.md"
-[ "$fail" = 0 ]
+[ -z "$cleanup_failed" ] || echo "Cleanup failed: the wallet grant was not fully revoked (see above)."
+[ "$fail" = 0 ] && [ -z "$cleanup_failed" ]

@@ -8,7 +8,7 @@ TestFlight ships, and `write` on the e2e variant, whose testnet set
 
 | Suite | Flows | Needs |
 | --- | --- | --- |
-| `smoke` | `flows/smoke/`: signed-out browse (Home, a thread, a profile), Explore and search, the signed-out tabs, settings toggles (theme, NSFW mode), the network sheet, About and its licenses list, deep links (cold and warm). Read only. | Nothing secret; any variant |
+| `smoke` | `flows/smoke/`: signed-out browse (Home, a thread, a profile), Explore and search, the signed-out tabs, settings toggles (theme, NSFW mode), the network sheet, About and its licenses list, deep links (cold and warm). Read only. | Nothing secret; any variant but e2e (its set has no public feed) |
 | `write` | `flows/full/`: wallet sign-in through the test-wallet responder (App Connect request v2), key sign-in, post (deleted again), like and unlike, reply, follow and unfollow, a DM round trip, block and unblock, report, notifications, sign out. | The e2e variant (or devnet) and two pool personas |
 | `full` | `smoke`, then `write`. | The devnet variant (sakura) and two pool personas; smoke needs a busy feed, so not the e2e set |
 
