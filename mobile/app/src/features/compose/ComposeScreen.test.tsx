@@ -153,6 +153,62 @@ it('says when a post mentions more people than it notifies, and nothing about ta
   expect(screen.queryByText(/tag page|Tags can be/)).toBeNull();
 });
 
+it('holds Post while the chain says posting is still closed, and says when it opens', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, postingMayBeClosed: true } } });
+  fakeEngine.method('moderation.postingOpening').mockResolvedValue({ kind: 'pending' });
+  await renderCompose();
+  type('gm');
+  expect(postButton()).toBeDisabled();
+  expect(byId('posting-opens-banner')).toHaveTextContent('Posting opens once the first moderators are elected');
+  expect(postButton().props.accessibilityHint).toBe("Posting isn't open yet");
+
+  // The team is seated: the next answer opens posting and frees Post.
+  fakeEngine.method('moderation.postingOpening').mockResolvedValue({ kind: 'open' });
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: queryKeys.postingOpening });
+  });
+  expect(postButton()).toBeEnabled();
+  expect(screen.queryByTestId('posting-opens-banner')).toBeNull();
+});
+
+it('frees Post when a re-read of a closed answer fails: the last answer is no longer known', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, postingMayBeClosed: true } } });
+  queryClient.setQueryDefaults(queryKeys.postingOpening, { retry: false });
+  fakeEngine.method('moderation.postingOpening').mockResolvedValue({ kind: 'pending' });
+  await renderCompose();
+  type('gm');
+  expect(postButton()).toBeDisabled();
+
+  fakeEngine.method('moderation.postingOpening').mockRejectedValue(new Error('unreadable'));
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: queryKeys.postingOpening });
+  });
+  expect(postButton()).toBeEnabled();
+});
+
+it('posts while posting is open', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, postingMayBeClosed: true } } });
+  fakeEngine.method('moderation.postingOpening').mockResolvedValue({ kind: 'open' });
+  await renderCompose();
+  type('gm');
+  expect(postButton()).toBeEnabled();
+  expect(screen.queryByTestId('posting-opens-banner')).toBeNull();
+});
+
+it('posts while the opening cannot be read', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, postingMayBeClosed: true } } });
+  fakeEngine.method('moderation.postingOpening').mockRejectedValue(new Error('unreadable'));
+  queryClient.setQueryDefaults(queryKeys.postingOpening, { retry: false });
+  await renderCompose();
+  type('gm');
+  expect(fakeEngine.method('moderation.postingOpening')).toHaveBeenCalled();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(queryClient.getQueryState(queryKeys.postingOpening)?.status).toBe('error');
+  expect(postButton()).toBeEnabled();
+});
+
 it('says nothing about mentions while a reply target, and so its privacy, is still loading', async () => {
   fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, contentLimits: { chars: 200, bytes: 400 }, mentionsPerPost: 2 } } });
   fakeEngine.method('posts.get').mockReturnValue(new Promise(() => undefined));

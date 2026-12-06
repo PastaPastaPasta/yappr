@@ -428,6 +428,9 @@ export const QUOTE_FAILURE_TEXT = {
   UNCONFIRMED: "The post you're quoting hasn't finished posting yet. Try again in a moment.",
 } as const;
 
+/** Posting is still closed (`MODERATION_NOT_SEATED`): the Home banner says when it opens. */
+export const POSTING_NOT_OPEN_TEXT = "Posting isn't open yet.";
+
 /** A reply whose parent never showed up (`PARENT_UNCONFIRMED`). */
 const REPLY_TARGET_UNCONFIRMED = "The post you're replying to hasn't finished posting yet. Try again in a moment.";
 
@@ -446,6 +449,8 @@ function failureTextFor(ticket: WriteTicket, entry: PendingPost | undefined): st
   // A refused private post or reply: the engine's own sentence, or how to restore the messaging key.
   const privateFeed = feedFailureText(ticket);
   if (privateFeed) return privateFeed;
+  // The contract takes no posts until its first moderation team is seated: a retry fails the same way.
+  if (code === 'MODERATION_NOT_SEATED') return POSTING_NOT_OPEN_TEXT;
   const raw = ticket.error?.userMessage ?? '';
   const known = ticket.error?.outcome !== 'unknown';
   const gone = code === 'TARGET_GONE' || /not found|deleted/i.test(raw);
@@ -781,6 +786,9 @@ async function adoptOrphans(): Promise<WriteTicket[]> {
   return tickets;
 }
 
+/** Refused because posting isn't open: a resend pays for the same refusal. */
+const closedRefusal = (ticket: WriteTicket | null | undefined) => ticket?.error?.code === 'MODERATION_NOT_SEATED';
+
 /**
  * "Retry" / "Retry the rest". A ticket the engine proved did not land is
  * retried in place (it resumes past the parts that landed); a refused one
@@ -793,6 +801,8 @@ export function retryPending(localId: string): void {
   const ticket = entry.ticket;
   const status = pendingStatus(entry);
   if (!status || (status.state !== 'failed' && status.state !== 'partial')) return;
+  // Refused because posting isn't open: sending again pays for the same refusal. Edit posts it once it opens.
+  if (closedRefusal(ticket)) return;
   deleteDraft(entry.identityId, entry.context, localId);
   if (ticket?.retryable) {
     submit(localId, true).catch(() => undefined);
@@ -1189,7 +1199,7 @@ export function usePendingWriteStatus(postId: string): WriteStatusProps | null {
   const { localId } = entry;
   return {
     status,
-    onRetry: () => retryPending(localId),
+    onRetry: closedRefusal(entry.ticket) ? undefined : () => retryPending(localId),
     onRetryRest: () => retryPending(localId),
     onEdit: () => editPending(localId),
   };

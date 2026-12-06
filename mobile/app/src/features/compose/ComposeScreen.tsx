@@ -29,6 +29,7 @@ import {
   VisibilityChip,
   type Visibility,
 } from '~/features/private-feed/ComposeVisibility';
+import { PostingOpensBanner, usePostingClosed } from '~/features/moderation/PostingOpensBanner';
 import { copy as privateCopy } from '~/features/private-feed/copy';
 import { useReplySource } from '~/features/private-feed/private-feed-data';
 import { cn } from '~/lib-allowlist';
@@ -319,6 +320,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
       : null;
   // A private post is one part (web posts only the first of an encrypted thread).
   const privateThread = privateVisibility && parts.filter((p) => p.postedId || hasVisibleContent(p.text)).length > 1;
+  const postingClosed = usePostingClosed();
   const canPost =
     open.some((p) => hasVisibleContent(p.text)) &&
     !overLimit &&
@@ -328,7 +330,8 @@ function Composer({ identityId, username, context }: ComposerProps) {
     targetReady &&
     !teaserProblem &&
     !privateThread &&
-    replySourceKnown;
+    replySourceKnown &&
+    !postingClosed;
   const postLabel = context.mode === 'reply' ? 'Reply' : contentful.length > 1 ? `Post all (${contentful.length})` : 'Post';
   const canAddPart = context.mode === 'post' && parts.length < MAX_PARTS && !privateVisibility;
 
@@ -533,11 +536,12 @@ function Composer({ identityId, username, context }: ComposerProps) {
           size="sm"
           disabled={!canPost}
           onPress={post}
-          accessibilityHint={offline ? "You're offline" : undefined}
+          accessibilityHint={offline ? "You're offline" : postingClosed ? "Posting isn't open yet" : undefined}
           className="mr-2"
           testID="compose-post"
         />
       </View>
+      {postingClosed ? <PostingOpensBanner /> : null}
       <KeyboardAvoidingView className="flex-1" behavior="padding">
         <ScrollView
           ref={scroll}
