@@ -162,6 +162,25 @@ it('says nothing about mentions while a reply target, and so its privacy, is sti
   expect(screen.queryByTestId('compose-mention-note-0')).toBeNull();
 });
 
+it('says nothing about mentions while a private reply’s thread privacy is unknown, and speaks once it is public', async () => {
+  fakeEngine.setStatus({
+    state: 'ready',
+    info: { capabilities: { ...CAPABILITIES, contentLimits: { chars: 200, bytes: 400 }, mentionsPerPost: 2, privateFeeds: true } },
+  });
+  const target = fixturePost({ id: 'target-private', author: AUTHORS.bob, encrypted: true });
+  queryClient.setQueryData(queryKeys.post.detail('target-private'), target);
+  fakeEngine.method('posts.get').mockResolvedValue(target);
+  let answer: (value: { private: boolean }) => void = () => undefined;
+  fakeEngine.method('privateFeed.replySource').mockReturnValue(new Promise((resolve) => (answer = resolve)));
+  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'target-private' });
+  await renderCompose();
+  type('@bob @alice @carol');
+  expect(screen.queryByTestId('compose-mention-note-0')).toBeNull();
+
+  await act(async () => answer({ private: false }));
+  expect(byId('compose-mention-note-0')).toHaveTextContent('Only the first 2 people you mention will be notified.');
+});
+
 it('says nothing about mentions where the contract sets no cap', async () => {
   await renderCompose();
   type('@bob @alice @carol');
