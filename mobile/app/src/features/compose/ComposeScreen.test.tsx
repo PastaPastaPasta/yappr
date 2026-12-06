@@ -416,6 +416,17 @@ it('replies: the target preview, "Reply", and the reply target', async () => {
   );
 });
 
+it('replies: an author with no username shows the truncated id, not "@" and a display name', async () => {
+  const author = { ...AUTHORS.bob, id: 'NamelessAuthorId1234', username: null, displayName: 'User 1234' };
+  const target = fixturePost({ id: 'target-nameless', author });
+  queryClient.setQueryData(queryKeys.post.detail('target-nameless'), target);
+  fakeEngine.method('posts.get').mockResolvedValue(target);
+  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'target-nameless' });
+  await renderCompose();
+  expect(byId('compose-reply-context')).toHaveTextContent('Replying to Nameless...', { exact: false });
+  expect(byId('compose-reply-context')).not.toHaveTextContent('@User 1234', { exact: false });
+});
+
 it('quotes: the embed and "Add a comment"', async () => {
   const target = fixturePost({ id: 'target-2' });
   queryClient.setQueryData(queryKeys.post.detail('target-2'), target);

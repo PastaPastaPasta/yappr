@@ -114,6 +114,18 @@ describe('PostCard (feed)', () => {
     expect(onLike).toHaveBeenCalled();
   });
 
+  it('a reply whose parent is gone says so under "Replying to"', () => {
+    render(<PostCard post={POSTS.reply} replyParentGone />);
+    expect(screen.getByText('Replying to')).toBeTruthy();
+    expect(byId('stub-parent-post-reply')).toHaveTextContent('This post is unavailable.');
+    expect(byId('post-card-post-reply').props.accessibilityLabel).toContain('Replying to a post that is unavailable.');
+  });
+
+  it('a handle wins over the gone-parent stub', () => {
+    render(<PostCard post={POSTS.reply} replyingTo="carol" replyParentGone />);
+    expect(screen.queryByTestId('stub-parent-post-reply')).toBeNull();
+  });
+
   it('speaks every count of the summary in the singular for 1 (D-rc5a-002)', () => {
     const post = fixturePost({ id: 'ones', stats: { likes: 1, reposts: 1, replies: 1, quotes: 0 } });
     const { rerender } = render(<PostCard post={post} />);

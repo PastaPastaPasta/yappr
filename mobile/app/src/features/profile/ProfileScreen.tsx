@@ -68,8 +68,11 @@ const rowType = (row: Row) => {
 /** The handle in "Replying to @x" (the card adds the `@`) for a Replies-tab row, whose parent comes with it. */
 const replyingTo = (item: ProfileItem) => {
   const parent = 'parent' in item ? item.parent : undefined;
-  return parent ? (parent.author.username ?? parent.author.displayName) : undefined;
+  return parent?.author.username ?? undefined;
 };
+
+/** The Replies-tab row's parent was proved deleted or removed: the card says so in place of the handle. */
+const replyParentGone = (item: ProfileItem) => 'parentRemoved' in item && item.parentRemoved && !item.parent;
 
 function ProfileTabList({
   profileId,
@@ -202,7 +205,11 @@ function ProfileTabList({
       keyExtractor={rowKey}
       getItemType={rowType}
       renderItem={({ item }) => {
-        if (item.kind === 'post') return <PostItem post={item.post} replyingTo={replyingTo(item.post)} />;
+        if (item.kind === 'post') {
+          return (
+            <PostItem post={item.post} replyingTo={replyingTo(item.post)} replyParentGone={replyParentGone(item.post)} />
+          );
+        }
         if (item.kind === 'header') return header;
         if (item.kind === 'tabs') return tabBar;
         if (item.kind === 'skeleton') return <PostSkeleton />;

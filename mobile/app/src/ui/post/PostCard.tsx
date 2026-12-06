@@ -101,6 +101,8 @@ export interface PostCardProps {
   quoteMediaGated?: boolean;
   /** The parent's handle, for "Replying to @carol". */
   replyingTo?: string;
+  /** The parent was proved gone: "Replying to" over an unavailable stub, in place of the handle. */
+  replyParentGone?: boolean;
   /** The author's name is still resolving: skeleton bars in the header. */
   authorPending?: boolean;
   /** Engine capabilities for this post's kind. */
@@ -360,6 +362,7 @@ function postAccessibilityLabel(
     content: string;
     repostedBy?: string;
     replyingTo?: string;
+    replyParentGone?: boolean;
     quoteCovered: boolean;
     /** Detail: the counts row's reposts and quotes, which the summary repeats (D-L4a-009). */
     repostSplit?: RepostQuoteCounts | null;
@@ -372,6 +375,7 @@ function postAccessibilityLabel(
   const parts = [`${post.author.displayName}, ${handleOf(post.author)}, ${extras.time}.`];
   if (extras.repostedBy) parts.push(`Reposted by ${extras.repostedBy}.`);
   if (extras.replyingTo) parts.push(`Replying to @${extras.replyingTo}.`);
+  else if (extras.replyParentGone) parts.push('Replying to a post that is unavailable.');
   const moderated = post.moderation ? moderationLabelText(post.moderation) : null;
   if (moderated) parts.push(`${moderated}.`);
   if (post.deleted) parts.push(stubText('deleted', post.kind));
@@ -422,6 +426,7 @@ export const PostCard = memo(function PostCard({
   quoteNsfwGated,
   quoteMediaGated = false,
   replyingTo,
+  replyParentGone = false,
   authorPending = false,
   canRepost = true,
   canBookmark = true,
@@ -703,6 +708,7 @@ export const PostCard = memo(function PostCard({
               content,
               repostedBy: reposter,
               replyingTo,
+              replyParentGone,
               quoteCovered: (quoteNsfwGated ?? post.quoted?.sensitive) === true,
               repostSplit: detail ? repostQuoteCounts : undefined,
               privateText,
@@ -744,6 +750,13 @@ export const PostCard = memo(function PostCard({
                 @{replyingTo}
               </Text>
             </Text>
+          ) : replyParentGone ? (
+            <View className="mb-1 gap-1">
+              <Text variant="subhead" tone="secondary" numberOfLines={1}>
+                Replying to
+              </Text>
+              <PostStub state="unavailable" variant="embed" testID={`stub-parent-${post.id}`} />
+            </View>
           ) : null}
           {/* Its own native parent, so the body doesn't move when the post lands (mobile/CLAUDE.md, "Native view structure"). */}
           <View collapsable={false} style={posting ? { opacity: 0.7 } : undefined}>
