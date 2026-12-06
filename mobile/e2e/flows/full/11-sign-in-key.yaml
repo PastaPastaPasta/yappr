@@ -17,9 +17,10 @@ tags:
     env:
       TAB: home
 - runFlow: ../../subflows/engine-ready.yaml
+# The feed loaded: posts, or (the e2e set has little public content) its empty state.
 - extendedWaitUntil:
     visible:
-      id: "more-btn-.*"
+      id: "more-btn-.*|feed-empty"
     timeout: 90000
 # Signed in, Following is a feed rather than a prompt.
 - tapOn:

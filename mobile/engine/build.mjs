@@ -2,7 +2,7 @@
 /**
  * Build the engine bundle for one network variant.
  *
- *   node mobile/engine/build.mjs --variant testnet|staging-testnet|devnet [--sourcemap] [--outdir dir] [--update-packages]
+ *   node mobile/engine/build.mjs --variant testnet|staging-testnet|e2e|devnet [--sourcemap] [--outdir dir] [--update-packages]
  *
  * Outputs (default `mobile/engine/dist/<variant>/`):
  *   engine.js           the IIFE bundle: evo-sdk and its wasm-bindgen glue, lib/, the API
@@ -18,7 +18,8 @@
  * bundles; --update-packages rewrites it (see BUNDLED_PACKAGES).
  *
  * Env: both release variants read .env.testnet through the web's fail-closed
- * release validator (staging-testnet hands off to /staging). Devnet reads
+ * release validator (staging-testnet hands off to /staging); e2e reads the
+ * write suite's testnet set from .env.testnet-e2e through the same validator. Devnet reads
  * .env.devnet. Only public keys are inlined; ambient overrides cannot change a
  * variant's pins.
  */

@@ -1,6 +1,6 @@
 # A direct-message round trip (PRD DM-01 – DM-05; ADR E8) with the peer
-# persona: messages unlock with the encryption key when the device has none
-# (MAESTRO_DM_KEY_1..4, from the environment only), the new-message picker
+# persona: messages unlock (the key recovered by itself, or else typed in from
+# MAESTRO_DM_KEY_1..4, from the environment only), the new-message picker
 # finds the peer, the app sends a message that reaches "Sent", and the peer
 # (the engine in Node, mobile/engine/harness/e2e-peer.ts) answers it; the
 # answer shows up live.
@@ -28,22 +28,29 @@ tags:
         id: messages-locked
     commands:
       - tapOn: "Unlock messages"
+      # The sheet first recovers the key by itself (on an App Connect set, the anchor key the
+      # sign-in key derives) and closes; only when that fails does it ask for the key.
       - extendedWaitUntil:
           visible:
-            id: dm-unlock-key
+            id: "dm-unlock-key|messages-list|messages-empty"
           timeout: 60000
-      - tapOn:
-          id: dm-unlock-key
-      - inputText: ${MAESTRO_DM_KEY_1}
-      - inputText: ${MAESTRO_DM_KEY_2}
-      - inputText: ${MAESTRO_DM_KEY_3}
-      - inputText: ${MAESTRO_DM_KEY_4}
-      - tapOn:
-          id: dm-unlock-save
-      - extendedWaitUntil:
-          notVisible:
-            id: dm-unlock-key
-          timeout: 60000
+      - runFlow:
+          when:
+            visible:
+              id: dm-unlock-key
+          commands:
+            - tapOn:
+                id: dm-unlock-key
+            - inputText: ${MAESTRO_DM_KEY_1}
+            - inputText: ${MAESTRO_DM_KEY_2}
+            - inputText: ${MAESTRO_DM_KEY_3}
+            - inputText: ${MAESTRO_DM_KEY_4}
+            - tapOn:
+                id: dm-unlock-save
+            - extendedWaitUntil:
+                notVisible:
+                  id: dm-unlock-key
+                timeout: 60000
 - extendedWaitUntil:
     visible:
       id: "messages-list|messages-empty"

@@ -146,7 +146,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     ...(exportComplianceCode ? { ITSEncryptionExportComplianceCode: exportComplianceCode } : null),
   };
   // Per-variant icons from scripts/brand-assets.mjs at the repo root: devnet and testnet carry a DEV / BETA badge.
-  const icons = `./assets/images/icons/${variant === 'staging-testnet' ? 'testnet' : variant}`;
+  const icons = `./assets/images/icons/${variant === 'staging-testnet' || variant === 'e2e' ? 'testnet' : variant}`;
 
   return {
     ...config,

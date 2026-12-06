@@ -29,6 +29,15 @@ export const VARIANTS = {
     webBaseUrl: 'https://yap.pr',
     network: 'testnet',
   },
+  // The mobile write suite's own build (mobile/e2e): the testnet set in .env.testnet-e2e, which
+  // no website serves, so its web links name a prefix nothing claims. Never shipped.
+  e2e: {
+    name: 'Yappr E2E',
+    applicationId: 'pr.yap.app.e2e',
+    scheme: 'yappr-e2e',
+    webBaseUrl: 'https://yap.pr/e2e',
+    network: 'testnet',
+  },
   production: {
     name: 'Yappr',
     applicationId: 'pr.yap.app',

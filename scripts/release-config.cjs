@@ -68,7 +68,7 @@ const MAINNET_SYSTEM_IDS = {
   NEXT_PUBLIC_DPNS_CONTRACT_ID: 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec',
   NEXT_PUBLIC_TOKEN_HISTORY_CONTRACT_ID: '43gujrzZgXqcKBiScLa4T8XTDnRhenR9BLx8GWVHjPxF',
 }
-const NON_MAINNET_FILES = ['.env.testnet', '.env.beta', '.env.staging-old', '.env.testing', '.env.devnet']
+const NON_MAINNET_FILES = ['.env.testnet', '.env.testnet-e2e', '.env.beta', '.env.staging-old', '.env.testing', '.env.devnet']
 
 function mainnetErrors(env, identifierKeys) {
   const errors = []

@@ -4,14 +4,18 @@
 // parts run.sh types a key in. run.sh redacts them all from what a run writes (the app
 // persona's keys, and the peer's and the responder's, whose processes also hold keys);
 // the CI workflow masks them. Keys go to stdout only, never to argv or a file.
+// With --anchor, each persona's messaging key for that App Connect anchor too (anchor-key.mjs).
 //
-//   node mobile/e2e/host/persona-secrets.mjs <identities.json> <persona> [<persona>...]
+//   node mobile/e2e/host/persona-secrets.mjs [--anchor <anchor id>] <identities.json> <persona> [<persona>...]
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { anchorKeyHex, readPool } from './anchor-key.mjs'
 
-const [pool, ...personas] = process.argv.slice(2)
-if (!pool || personas.length === 0) {
-  console.error('usage: persona-secrets.mjs <identities.json> <persona> [<persona>...]')
+const args = process.argv.slice(2)
+const anchorAt = args.indexOf('--anchor')
+const anchorId = anchorAt === -1 ? '' : args.splice(anchorAt, 2)[1]
+const [pool, ...personas] = args
+if (!pool || personas.length === 0 || (anchorAt !== -1 && !anchorId)) {
+  console.error('usage: persona-secrets.mjs [--anchor <anchor id>] <identities.json> <persona> [<persona>...]')
   process.exit(2)
 }
 
@@ -38,7 +42,13 @@ function parts(value) {
   return [0, 1, 2, 3].map((i) => value.slice(i * size, (i + 1) * size)).filter(Boolean)
 }
 
-const identities = JSON.parse(readFileSync(pool, 'utf8')).identities ?? []
+let identities
+try {
+  identities = readPool(pool)
+} catch (error) {
+  console.error(error.message)
+  process.exit(1)
+}
 const out = new Set()
 for (const index of personas) {
   const persona = identities.find((p) => p.personaIdx === Number(index))
@@ -46,9 +56,11 @@ for (const index of personas) {
     console.error(`persona ${index} is not in the pool`)
     process.exit(1)
   }
-  for (const key of persona.identityKeys ?? []) {
-    if (!/^[0-9a-f]{64}$/i.test(key.privateKeyHex ?? '')) continue
-    for (const form of [key.privateKeyHex.toLowerCase(), key.privateKeyHex.toUpperCase(), wif(key.privateKeyHex)]) {
+  const hexKeys = (persona.identityKeys ?? []).map((key) => key.privateKeyHex ?? '').filter((hex) => /^[0-9a-f]{64}$/i.test(hex))
+  const high = (persona.identityKeys ?? []).find((key) => key.purpose?.toLowerCase() === 'authentication' && key.securityLevel?.toLowerCase() === 'high')
+  if (anchorId && high && /^[0-9a-f]{64}$/i.test(high.privateKeyHex ?? '')) hexKeys.push(anchorKeyHex(high.privateKeyHex, persona.identityId, anchorId))
+  for (const hex of hexKeys) {
+    for (const form of [hex.toLowerCase(), hex.toUpperCase(), wif(hex)]) {
       out.add(form)
       for (const part of parts(form)) out.add(part)
     }
