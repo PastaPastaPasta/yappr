@@ -78,3 +78,30 @@ describe('engine reads end with their screen (ENGINE.md §4.6, MARCH-4)', () => 
     expect(mockSignals[0].aborted).toBe(false);
   });
 });
+
+describe('persist: true', () => {
+  it('keeps the on-disk flag beside a caller meta such as NO_READ_RETRY', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(null);
+    const { result } = renderHook(
+      () => useEngineQuery(['post', 'kept'], (api) => api.posts.get('kept'), { persist: true, meta: { readRetry: false } }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(queryClient.getQueryCache().find({ queryKey: ['post', 'kept'] })?.meta).toEqual({ persist: true, readRetry: false });
+  });
+
+  it('keeps the on-disk flag beside a caller meta on a page read', async () => {
+    fakeEngine.method('explore.searchPosts').mockResolvedValue([]);
+    const { result } = renderHook(
+      () =>
+        useEngineInfiniteQuery(
+          ['search', 'kept'],
+          (api) => api.explore.searchPosts('kept').then((items) => ({ items, cursor: null, hasMore: false })),
+          { persist: true, meta: { readRetry: false } },
+        ),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(queryClient.getQueryCache().find({ queryKey: ['search', 'kept'] })?.meta).toEqual({ persist: true, readRetry: false });
+  });
+});
