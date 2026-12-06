@@ -170,6 +170,21 @@ it('holds Post while the chain says posting is still closed, and says when it op
   expect(screen.queryByTestId('posting-opens-banner')).toBeNull();
 });
 
+it('frees Post when a re-read of a closed answer fails: the last answer is no longer known', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, postingMayBeClosed: true } } });
+  queryClient.setQueryDefaults(queryKeys.postingOpening, { retry: false });
+  fakeEngine.method('moderation.postingOpening').mockResolvedValue({ kind: 'pending' });
+  await renderCompose();
+  type('gm');
+  expect(postButton()).toBeDisabled();
+
+  fakeEngine.method('moderation.postingOpening').mockRejectedValue(new Error('unreadable'));
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: queryKeys.postingOpening });
+  });
+  expect(postButton()).toBeEnabled();
+});
+
 it('posts while posting is open', async () => {
   fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, postingMayBeClosed: true } } });
   fakeEngine.method('moderation.postingOpening').mockResolvedValue({ kind: 'open' });

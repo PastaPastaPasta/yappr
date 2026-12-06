@@ -792,12 +792,16 @@ async function adoptOrphans(): Promise<WriteTicket[]> {
  * is published again with the posted parts as `resume`. Never while the
  * write may still land.
  */
+const closedRefusal = (ticket: WriteTicket | null | undefined) => ticket?.error?.code === 'MODERATION_NOT_SEATED';
+
 export function retryPending(localId: string): void {
   const entry = getEntry(localId);
   if (!entry) return;
   const ticket = entry.ticket;
   const status = pendingStatus(entry);
   if (!status || (status.state !== 'failed' && status.state !== 'partial')) return;
+  // Refused because posting isn't open: sending again pays for the same refusal. Edit posts it once it opens.
+  if (closedRefusal(ticket)) return;
   deleteDraft(entry.identityId, entry.context, localId);
   if (ticket?.retryable) {
     submit(localId, true).catch(() => undefined);
@@ -1194,7 +1198,7 @@ export function usePendingWriteStatus(postId: string): WriteStatusProps | null {
   const { localId } = entry;
   return {
     status,
-    onRetry: () => retryPending(localId),
+    onRetry: closedRefusal(entry.ticket) ? undefined : () => retryPending(localId),
     onRetryRest: () => retryPending(localId),
     onEdit: () => editPending(localId),
   };

@@ -733,6 +733,12 @@ describe('WriteStatus', () => {
     expect(screen.queryAllByRole('button')).toHaveLength(links.length);
   });
 
+  it('offers only Edit on a failure with no Retry handler (a refusal a resend cannot help)', () => {
+    render(<WriteStatus status={{ state: 'failed' }} onEdit={jest.fn()} />);
+    expect(screen.queryByTestId('write-status-retry')).toBeNull();
+    expect(screen.getByTestId('write-status-edit')).toBeTruthy();
+  });
+
   it('gives each action a testID, and targets that never reach over a neighbour (A11Y-08, UX_SPEC §6.4)', () => {
     const onRetry = jest.fn();
     const onEdit = jest.fn();

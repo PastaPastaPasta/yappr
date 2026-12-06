@@ -41,8 +41,9 @@ export function writeStatusLinks({ status, onRetry, onEdit, onRetryRest }: Write
     case 'unconfirmed':
       return [{ label: 'Edit', onPress: onEdit, id: 'edit' }];
     case 'failed':
+      // No Retry where resending can't help (a refusal that holds until something else changes).
       return [
-        { label: 'Retry', onPress: onRetry, id: 'retry' },
+        ...(onRetry ? [{ label: 'Retry', onPress: onRetry, id: 'retry' } as const] : []),
         { label: 'Edit', onPress: onEdit, id: 'edit' },
       ];
     case 'partial':

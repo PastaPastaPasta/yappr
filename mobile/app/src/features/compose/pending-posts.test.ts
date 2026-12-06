@@ -379,6 +379,15 @@ it('a post refused before posting opens says so', async () => {
   act(() => fakeEngine.emit('write.status', advance(t, { state: 'failed', error })));
 
   expect(toastMessage()).toBe(POSTING_NOT_OPEN_TEXT);
+
+  // Its card offers Edit, never a resend that pays for the same refusal.
+  const { result } = renderHook(() => usePendingWriteStatus(only()!.localId));
+  expect(result.current?.status).toEqual({ state: 'failed' });
+  expect(result.current?.onRetry).toBeUndefined();
+  const publishes = fakeEngine.method('posts.publish').mock.calls.length;
+  retryPending(only()!.localId);
+  await settle();
+  expect(fakeEngine.method('posts.publish').mock.calls.length).toBe(publishes);
 });
 
 it('a reply whose parent never showed up says so', async () => {

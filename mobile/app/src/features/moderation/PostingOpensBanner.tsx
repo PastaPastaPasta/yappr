@@ -40,11 +40,12 @@ function usePostingOpening() {
 /**
  * Whether the chain says posting is still closed, as the banner shows it: the
  * composer holds its Post button meanwhile, as web does. Unknown counts as
- * open, so an unreadable answer never blocks a post the contract would take.
+ * open, so an unreadable answer never blocks a post the contract would take:
+ * that includes a failed re-read, whose last answer the banner keeps showing.
  */
 export function usePostingClosed(): boolean {
-  const { mayBeClosed, data } = usePostingOpening();
-  return mayBeClosed && data !== undefined && postingOpensText(data) !== null;
+  const { mayBeClosed, data, isError } = usePostingOpening();
+  return mayBeClosed && !isError && data !== undefined && postingOpensText(data) !== null;
 }
 
 export function PostingOpensBanner() {
