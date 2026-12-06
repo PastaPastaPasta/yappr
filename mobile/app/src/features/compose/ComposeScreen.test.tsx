@@ -153,6 +153,15 @@ it('says when a post mentions more people than it notifies, and nothing about ta
   expect(screen.queryByText(/tag page|Tags can be/)).toBeNull();
 });
 
+it('says nothing about mentions while a reply target, and so its privacy, is still loading', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, contentLimits: { chars: 200, bytes: 400 }, mentionsPerPost: 2 } } });
+  fakeEngine.method('posts.get').mockReturnValue(new Promise(() => undefined));
+  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'target-loading' });
+  await renderCompose();
+  type('@bob @alice @carol');
+  expect(screen.queryByTestId('compose-mention-note-0')).toBeNull();
+});
+
 it('says nothing about mentions where the contract sets no cap', async () => {
   await renderCompose();
   type('@bob @alice @carol');

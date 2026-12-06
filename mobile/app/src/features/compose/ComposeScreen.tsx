@@ -596,7 +596,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
               placeholder={placeholderFor(context, index)}
               limits={limits}
               tagMax={tagMax}
-              mentionLimit={encrypted ? null : mentionLimit}
+              mentionLimit={encrypted || targetPending || !replySourceKnown ? null : mentionLimit}
               tagProblem={index === rootIndex && !privateVisibility ? tagProblem : null}
               joined={index < parts.length - 1}
               removable={parts.length > 1 && !part.postedId}
