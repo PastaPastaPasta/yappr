@@ -380,9 +380,8 @@ function postAccessibilityLabel(
 ): string {
   const parts = [`${post.author.displayName}, ${handleOf(post.author)}, ${extras.time}.`];
   if (extras.repostedBy) parts.push(`Reposted by ${extras.repostedBy}.`);
-  if (extras.replyingTo) parts.push(`Replying to ${extras.replyingTo}.`);
   const parentStub = post.deleted ? undefined : extras.replyParentStub;
-  if (parentStub) parts.push(parentStub.state === 'unavailable' ? `Replying to a ${parentStub.kind === 'reply' ? 'reply' : 'post'} that is unavailable.` : stubText('deleted', parentStub.kind));
+  if (extras.replyingTo && !parentStub) parts.push(`Replying to ${extras.replyingTo}.`);
   const moderated = post.moderation ? moderationLabelText(post.moderation) : null;
   if (moderated) parts.push(`${moderated}.`);
   if (post.deleted) parts.push(stubText('deleted', post.kind));
@@ -402,6 +401,10 @@ function postAccessibilityLabel(
     parts.push(`${kind}: ${media.alt || kind.toLowerCase()}.`);
   }
   if (extras.poll && !post.deleted && !post.encrypted) parts.push(extras.poll);
+  if (parentStub) {
+    if (extras.replyingTo) parts.push(`Replying to ${extras.replyingTo}.`);
+    parts.push(parentStub.state === 'unavailable' ? `Replying to a ${parentStub.kind === 'reply' ? 'reply' : 'post'} that is unavailable.` : stubText('deleted', parentStub.kind));
+  }
   const { replies, reposts, quotes, likes } = post.stats;
   const split = repostSplitParts(extras.repostSplit);
   const shared = split ? split.map(splitPartLabel).join(', ') : plural(reposts + quotes, 'repost', 'reposts');
@@ -496,6 +499,7 @@ export const PostCard = memo(function PostCard({
   }
 
   const gated = (nsfwGated ?? post.sensitive) && !post.deleted;
+  const parentStub = post.deleted ? undefined : replyParentStub;
   const covered = gated && !revealed;
   const detail = variant === 'detail';
   const posting =
@@ -750,19 +754,7 @@ export const PostCard = memo(function PostCard({
             }
             actions={actions}
           />
-          {replyParentStub && !post.deleted ? (
-            <View className="mb-1 gap-1">
-              <Text variant="subhead" tone="secondary" numberOfLines={1}>
-                Replying to
-                {replyingTo ? (
-                  <Text variant="subhead" tone="link">
-                    {` ${replyingTo}`}
-                  </Text>
-                ) : null}
-              </Text>
-              <PostStub state={replyParentStub.state} kind={replyParentStub.kind} variant="embed" testID={`stub-parent-${post.id}`} />
-            </View>
-          ) : replyingTo ? (
+          {parentStub ? null : replyingTo ? (
             <Text variant="subhead" tone="secondary" numberOfLines={1}>
               Replying to{' '}
               <Text variant="subhead" tone="link">
@@ -776,6 +768,20 @@ export const PostCard = memo(function PostCard({
               {body}
             </SensitiveGate>
           </View>
+          {/* After the reply's own text and media, as on web, so the stub does not read as the reply. */}
+          {parentStub ? (
+            <View className="mt-2 gap-1">
+              <Text variant="subhead" tone="secondary" numberOfLines={1}>
+                Replying to
+                {replyingTo ? (
+                  <Text variant="subhead" tone="link">
+                    {` ${replyingTo}`}
+                  </Text>
+                ) : null}
+              </Text>
+              <PostStub state={parentStub.state} kind={parentStub.kind} variant="embed" testID={`stub-parent-${post.id}`} />
+            </View>
+          ) : null}
           {showActionBar ? (
             <PostActionBar
               postId={post.id}
