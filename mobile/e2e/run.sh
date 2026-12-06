@@ -169,9 +169,6 @@ revoke_grants() {
     sleep 5
   done
   cleanup_failed=1
-  # The journal holds the only record of the grant's keys and responses (public values, no keys):
-  # keep it with the logs, so a later revoke can finish the cleanup.
-  cp "$tmp/app-connect-state.json" "$out/logs/app-connect-state.json" 2>/dev/null
   echo "run.sh: revoking persona $persona's grant for $anchor_id failed (HTTP ${code:-none}); see logs/responder.log." \
     "Retry: node mobile/tools/test-wallet-responder.mjs --revoke --persona $persona --app-id $anchor_id --env-file $env_file --state-file <out>/logs/app-connect-state.json" >&2
 }
@@ -183,6 +180,10 @@ stop_services() {
   for pid in "${pids[@]}"; do kill -TERM "$pid" 2>/dev/null; done
   await_exit "${E2E_STOP_TIMEOUT:-300}" "${pids[@]}"
   pids=()
+  # After a failed revoke the journal is the only record of the grant's keys and responses (public
+  # values, no keys): keep it with the logs, copied once the responder has stopped writing it.
+  [ -z "$cleanup_failed" ] || cp "$tmp/app-connect-state.json" "$out/logs/app-connect-state.json" 2>/dev/null
+  return 0
 }
 
 # Replace every key, and every part a flow types, with [REDACTED] in a stream. The keys reach

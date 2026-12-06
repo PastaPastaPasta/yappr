@@ -6,11 +6,13 @@
  * takes its browser init path, which Node 22 supports (DecompressionStream,
  * WebAssembly.compile).
  *
- * Does nothing while the suite skips (see ./env.ts).
+ * Does nothing while no write env can run (peerSkipReason, ./env.ts). The
+ * contract tests skip off sakura themselves (writeSuiteSkipReason); the Maestro
+ * peer also runs on the testnet E2E set.
  */
-import { writeEnv, writeSuiteSkipReason } from './env'
+import { peerSkipReason, writeEnv } from './env'
 
-if (writeSuiteSkipReason() === null) {
+if (peerSkipReason() === null) {
   for (const key of Object.keys(process.env)) {
     if (key.startsWith('NEXT_PUBLIC_')) delete process.env[key]
   }
