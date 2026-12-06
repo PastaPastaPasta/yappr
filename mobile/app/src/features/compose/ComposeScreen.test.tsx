@@ -152,6 +152,32 @@ it('says who a post with several mentions notifies, and nothing about tags (#11)
   expect(screen.queryByText(/tag page|Tags can be/)).toBeNull();
 });
 
+it('holds Post while the chain says posting is still closed, and says when it opens', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, postingMayBeClosed: true } } });
+  fakeEngine.method('moderation.postingOpening').mockResolvedValue({ kind: 'pending' });
+  await renderCompose();
+  type('gm');
+  expect(postButton()).toBeDisabled();
+  expect(byId('posting-opens-banner')).toHaveTextContent('Posting opens once the first moderators are elected');
+});
+
+it('posts while posting is open', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, postingMayBeClosed: true } } });
+  fakeEngine.method('moderation.postingOpening').mockResolvedValue({ kind: 'open' });
+  await renderCompose();
+  type('gm');
+  expect(postButton()).toBeEnabled();
+  expect(screen.queryByTestId('posting-opens-banner')).toBeNull();
+});
+
+it('posts while the opening cannot be read', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, postingMayBeClosed: true } } });
+  fakeEngine.method('moderation.postingOpening').mockRejectedValue(new Error('unreadable'));
+  await renderCompose();
+  type('gm');
+  expect(postButton()).toBeEnabled();
+});
+
 it('disables Post when the post names more tags than v16 allows, and says so under that part', async () => {
   fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, tagsPerPost: 4 } } });
   await renderCompose();

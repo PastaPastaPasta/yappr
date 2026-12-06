@@ -25,16 +25,31 @@ const STRIP = cn('min-h-9 flex-row items-center gap-2 px-4 py-2', tw.offlineBg);
  * empty, so the feed below does not jump when it arrives; an open or unreadable
  * answer collapses it (once, ever).
  */
-export function PostingOpensBanner() {
-  const c = useColors();
+function usePostingOpening() {
   const mayBeClosed = useCapabilities()?.postingMayBeClosed === true;
-  const { data, isError } = useEngineQuery(queryKeys.postingOpening, (api) => api.moderation.postingOpening(), {
+  const query = useEngineQuery(queryKeys.postingOpening, (api) => api.moderation.postingOpening(), {
     enabled: mayBeClosed,
     persist: true,
     meta: NO_READ_RETRY,
     // Keeps asking while posting is closed; stops for good once it is open.
-    refetchInterval: (query) => (query.state.data?.kind === 'open' ? false : REFRESH_MS),
+    refetchInterval: (q) => (q.state.data?.kind === 'open' ? false : REFRESH_MS),
   });
+  return { mayBeClosed, data: query.data, isError: query.isError };
+}
+
+/**
+ * Whether the chain says posting is still closed, as the banner shows it: the
+ * composer holds its Post button meanwhile, as web does. Unknown counts as
+ * open, so an unreadable answer never blocks a post the contract would take.
+ */
+export function usePostingClosed(): boolean {
+  const { mayBeClosed, data } = usePostingOpening();
+  return mayBeClosed && data !== undefined && postingOpensText(data) !== null;
+}
+
+export function PostingOpensBanner() {
+  const c = useColors();
+  const { mayBeClosed, data, isError } = usePostingOpening();
   if (!mayBeClosed) return null;
   if (data === undefined) {
     return isError ? null : <View testID="posting-opens-placeholder" className="min-h-9" importantForAccessibility="no-hide-descendants" />;

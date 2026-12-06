@@ -23,6 +23,7 @@ import {
   editPending,
   MEDIA_UNREADABLE_TEXT,
   POST_UNCONFIRMED_TEXT,
+  POSTING_NOT_OPEN_TEXT,
   QUOTE_FAILURE_TEXT,
   pendingStatus,
   publishPost,
@@ -366,6 +367,18 @@ it('a quote that failed for another reason keeps the generic sentence', async ()
   act(() => fakeEngine.emit('write.status', advance(t, { state: 'failed', error })));
 
   expect(toastMessage()).toBe("Couldn't post. Try again.");
+});
+
+it('a post refused before posting opens says so', async () => {
+  const t = publishTicket();
+  fakeEngine.method('posts.publish').mockResolvedValue(t);
+  publish(['gm']);
+  await settle();
+
+  const error = { code: 'MODERATION_NOT_SEATED', consensusCode: null, outcome: 'refused', retryable: false, userMessage: 'x' } as const;
+  act(() => fakeEngine.emit('write.status', advance(t, { state: 'failed', error })));
+
+  expect(toastMessage()).toBe(POSTING_NOT_OPEN_TEXT);
 });
 
 it('a reply whose parent never showed up says so', async () => {

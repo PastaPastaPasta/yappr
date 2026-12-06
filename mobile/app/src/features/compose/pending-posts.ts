@@ -428,6 +428,9 @@ export const QUOTE_FAILURE_TEXT = {
   UNCONFIRMED: "The post you're quoting hasn't finished posting yet. Try again in a moment.",
 } as const;
 
+/** Posting is still closed (`MODERATION_NOT_SEATED`), in the Home banner's words. */
+export const POSTING_NOT_OPEN_TEXT = 'Posting opens once the first moderators are elected.';
+
 /** A reply whose parent never showed up (`PARENT_UNCONFIRMED`). */
 const REPLY_TARGET_UNCONFIRMED = "The post you're replying to hasn't finished posting yet. Try again in a moment.";
 
@@ -446,6 +449,8 @@ function failureTextFor(ticket: WriteTicket, entry: PendingPost | undefined): st
   // A refused private post or reply: the engine's own sentence, or how to restore the messaging key.
   const privateFeed = feedFailureText(ticket);
   if (privateFeed) return privateFeed;
+  // The contract takes no posts until its first moderation team is seated: a retry fails the same way.
+  if (code === 'MODERATION_NOT_SEATED') return POSTING_NOT_OPEN_TEXT;
   const raw = ticket.error?.userMessage ?? '';
   const known = ticket.error?.outcome !== 'unknown';
   const gone = code === 'TARGET_GONE' || /not found|deleted/i.test(raw);
