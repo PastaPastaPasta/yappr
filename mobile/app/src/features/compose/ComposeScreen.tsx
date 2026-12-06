@@ -61,7 +61,7 @@ import { useEditorReveal } from './editor-reveal';
 import { FALLBACK_LIMITS, utf8ByteCount, hasVisibleContent, isOverContentLimit } from './limits';
 import { MentionSuggestions, useDebounced } from './MentionSuggestions';
 import { discardPending, pendingDraft, publishPost, viewerAuthor } from './pending-posts';
-import { insertMention, mentionAt, tagLimitProblem, tagMaxLength } from './text';
+import { insertMention, mentionAt, mentionLimitNote, tagLimitProblem, tagMaxLength } from './text';
 
 /** `compose-modal.tsx` `canAddThread`: a thread holds at most 10 posts. */
 const MAX_PARTS = 10;
@@ -307,6 +307,8 @@ function Composer({ identityId, username, context }: ComposerProps) {
   // An encrypted post or reply indexes no mentions from its body (web `firstPostMentionHints`).
   const mentionLimit = capabilities?.mentionsPerPost ?? null;
   const encrypted = privateVisibility || replyPrivate;
+  // A teased private post indexes its teaser's mentions instead.
+  const teaserMentionNote = privateVisibility && visibility === 'private-with-teaser' ? mentionLimitNote(teaser, mentionLimit) : null;
   const teaserTagProblem =
     privateVisibility && visibility === 'private-with-teaser' ? tagLimitProblem(teaser, tagMax, tagsPerPost) : null;
   const tagProblem = privateVisibility
@@ -606,7 +608,16 @@ function Composer({ identityId, username, context }: ComposerProps) {
               onLayout={reveal.onPartLayout}
             />
           ))}
-          {privateVisibility && visibility === 'private-with-teaser' ? <TeaserField value={teaser} onChangeText={setTeaser} tagProblem={teaserTagProblem} /> : null}
+          {privateVisibility && visibility === 'private-with-teaser' ? (
+            <>
+              <TeaserField value={teaser} onChangeText={setTeaser} tagProblem={teaserTagProblem} />
+              {teaserMentionNote ? (
+                <Text variant="caption" tone="secondary" className="-mt-2 mb-3 pl-[60px] pr-4" testID="compose-teaser-mention-note">
+                  {teaserMentionNote}
+                </Text>
+              ) : null}
+            </>
+          ) : null}
           {replyPrivate ? <PrivateNote testID="compose-reply-private">{privateCopy.compose.replyPrivate}</PrivateNote> : null}
           {replyToPrivate && replySource.isError ? (
             <View className="mb-3 pl-[60px] pr-4">

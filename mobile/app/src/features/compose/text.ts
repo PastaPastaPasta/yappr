@@ -9,7 +9,7 @@
  * will list the post under it; so does a word like `#café`.
  */
 
-import { normalizeDpnsUsername, tagStorage } from '~/lib-allowlist';
+import { extractMentions, tagStorage } from '~/lib-allowlist';
 import { INLINE_PATTERNS } from '~/ui/rich-text/parse';
 
 export type TokenKind = 'url' | 'hashtag' | 'cashtag' | 'mention';
@@ -145,13 +145,9 @@ export function insertMention(text: string, at: MentionQuery, username: string):
  * "Only the first 8 people you mention will be notified." once `text`
  * @mentions more distinct people than a post notifies
  * (`capabilities.mentionsPerPost`, web `mentionLimitHint`); otherwise null.
+ * Counted as publishing counts them, a mention inside a link included.
  */
 export function mentionLimitNote(text: string, mentionsPerPost: number | null): string | null {
   if (mentionsPerPost === null) return null;
-  const mentioned = new Set(
-    tokenize(text)
-      .filter((t) => t.kind === 'mention')
-      .map((t) => normalizeDpnsUsername(t.value.slice(1))),
-  );
-  return mentioned.size > mentionsPerPost ? `Only the first ${mentionsPerPost} people you mention will be notified.` : null;
+  return extractMentions(text).length > mentionsPerPost ? `Only the first ${mentionsPerPost} people you mention will be notified.` : null;
 }

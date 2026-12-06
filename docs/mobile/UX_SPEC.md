@@ -996,7 +996,7 @@ Each screen lists: route, stories, layout from top to bottom, states, interactio
 - **NSFW toggle:** a chip in the header: off = outline `border.strong`, `text.secondary` "NSFW"; on = amber-500 fill, black text. a11y "Mark this post as NSFW", switch role.
 - **Post button:** disabled per COMP-01 / COMP-02 / COMP-11; offline it stays disabled and the accessory bar shows "You're offline" instead of "Add to thread".
 - **Close:** "Cancel" (iOS) / × (Android). With content: action sheet "Save draft" / "Delete draft" (destructive) / "Cancel".
-- **Mention suggestions:** 2.12. **Mentions (dev, only the first notifies):** with 2 or more different @mentions, a muted caption under the editor, "Only @{first} will be notified." Nothing about tags: a tag longer than the contract indexes is simply not highlighted as a link.
+- **Mention suggestions:** 2.12. **Mentions:** past the contract's mention cap (`capabilities.mentionsPerPost`, 8 on social v15+), a muted caption under the part or teaser, "Only the first {n} people you mention will be notified." None under an encrypted body. Nothing about tags: a tag longer than the contract indexes is simply not highlighted as a link.
 - **Posting:** the sheet closes at once (PRD PD-3); the optimistic card appears in the list behind it.
 - **Platform:** iOS `fullScreenModal` with the keyboard up on open; Android full-screen dialog, `adjustResize`, IME action = newline.
 
@@ -1600,7 +1600,7 @@ No age line and no moderation lecture in the gate (2026-10-20 launch polish): th
 | compose.counter | {n} (the characters left; negative past the limit) |
 | compose.counterLabel | {n} characters left / 1 character left / Too long by {n} |
 | compose.tooLong | Your post is too long. |
-| compose.mentionNote | Only @{first} will be notified. (dev, with 2 or more different mentions; muted) |
+| compose.mentionNote | Only the first {n} people you mention will be notified. (past the mention cap; muted) |
 | compose.imageLink | Add image link / Remove image link (toggle a11y) / Paste an image link (placeholder) / Image link (field a11y) |
 | compose.imageLink.invalid / tooLong | That doesn't look like an image link. / That link is too long. |
 | compose.offline | You're offline |

@@ -90,6 +90,8 @@ describe('mentionLimitNote', () => {
     expect(mentionLimitNote(eight, 8)).toBeNull();
     expect(mentionLimitNote(`${eight} @User0 @user0.dash`, 8)).toBeNull();
     expect(mentionLimitNote(`${eight} @ninth`, 8)).toBe('Only the first 8 people you mention will be notified.');
+    // Publishing indexes a mention inside a link too (web extractMentions).
+    expect(mentionLimitNote(`${eight} https://example.com/@ninth`, 8)).not.toBeNull();
   });
 
   it('says nothing where the contract sets no cap, or about tags', () => {

@@ -508,7 +508,7 @@ As a writer, I want to post several connected posts at once, so that I can say m
 As a writer, I want suggestions when I type @, so that I tag the right person.
 - After `@` and 3 or more characters, a suggestion list appears above the keyboard with up to 8 matches by DPNS prefix: avatar, display name, `@username`.
 - Selecting inserts `@username ` (with a trailing space) in place of the typed fragment. Dismissing (typing a space, Escape, tapping outside) closes it.
-- On dev (only the first mention notifies), with 2 or more different `@mention`s a muted caption under the editor reads "Only @{first} will be notified." (P1).
+- Where the contract notifies a capped number of mentions (8 on social v15+, `capabilities.mentionsPerPost`), a post or teaser naming more different people shows a muted caption under it: "Only the first {n} people you mention will be notified." (P1). An encrypted body shows none.
 - Mentions of names that do not resolve stay plain text; the post still publishes.
 
 #### COMP-07 · Hashtags and cashtags · P0 · all
