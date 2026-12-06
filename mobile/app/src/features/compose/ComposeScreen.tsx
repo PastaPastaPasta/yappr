@@ -304,6 +304,9 @@ function Composer({ identityId, username, context }: ComposerProps) {
   const rootIndex = context.mode === 'reply' || parts[0]?.postedId ? -1 : parts.findIndex((p) => !p.postedId && hasVisibleContent(p.text));
   // A private post's body is encrypted, so only its teaser's tags are indexed (and checked, engine `validateDraft`).
   const tagsPerPost = capabilities?.tagsPerPost ?? null;
+  // An encrypted post or reply indexes no mentions from its body (web `firstPostMentionHints`).
+  const mentionLimit = capabilities?.mentionsPerPost ?? null;
+  const encrypted = privateVisibility || replyPrivate;
   const teaserTagProblem =
     privateVisibility && visibility === 'private-with-teaser' ? tagLimitProblem(teaser, tagMax, tagsPerPost) : null;
   const tagProblem = privateVisibility
@@ -591,7 +594,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
               placeholder={placeholderFor(context, index)}
               limits={limits}
               tagMax={tagMax}
-              inlineHints={inlineHints}
+              mentionLimit={encrypted ? null : mentionLimit}
               tagProblem={index === rootIndex && !privateVisibility ? tagProblem : null}
               joined={index < parts.length - 1}
               removable={parts.length > 1 && !part.postedId}

@@ -1,4 +1,4 @@
-import { composeHints, editorSpans, insertMention, mentionAt, tagLimitProblem, tagMaxLength, tokenize } from './text';
+import { editorSpans, insertMention, mentionLimitNote, mentionAt, tagLimitProblem, tagMaxLength, tokenize } from './text';
 
 describe('tokenize', () => {
   it('finds links, tags, cashtags and mentions in order', () => {
@@ -84,15 +84,17 @@ describe('insertMention', () => {
   });
 });
 
-describe('composeHints', () => {
-  it('names the one mention notified once there are two different ones (#11)', () => {
-    expect(composeHints('@alice hi')).toEqual({ notified: null });
-    expect(composeHints('@alice and @Alice')).toEqual({ notified: null });
-    expect(composeHints('hi @bob and @alice #x #y')).toEqual({ notified: '@bob' });
+describe('mentionLimitNote', () => {
+  it('speaks up only past the cap, counting each person once (web mentionLimitHint)', () => {
+    const eight = Array.from({ length: 8 }, (_, i) => `@user${i}`).join(' ');
+    expect(mentionLimitNote(eight, 8)).toBeNull();
+    expect(mentionLimitNote(`${eight} @User0 @user0.dash`, 8)).toBeNull();
+    expect(mentionLimitNote(`${eight} @ninth`, 8)).toBe('Only the first 8 people you mention will be notified.');
   });
 
-  it('says nothing about tags (#11)', () => {
-    expect(composeHints(`#one #two #${'a'.repeat(70)}`)).toEqual({ notified: null });
+  it('says nothing where the contract sets no cap, or about tags', () => {
+    expect(mentionLimitNote('@bob @alice @carol', null)).toBeNull();
+    expect(mentionLimitNote(`#one #two #${'a'.repeat(70)}`, 1)).toBeNull();
   });
 
   it('knows the longest tag each contract indexes (61 on dev, 63 elsewhere)', () => {

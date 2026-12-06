@@ -17,7 +17,7 @@ import { useColors, useIsDark } from '~/ui/tokens';
 
 import type { DraftPart } from './drafts';
 import { isOverContentLimit, postedOverflowOffset, type ContentLimits } from './limits';
-import { composeHints, editorSpans } from './text';
+import { editorSpans, mentionLimitNote } from './text';
 
 export interface ComposePartProps {
   index: number;
@@ -26,8 +26,8 @@ export interface ComposePartProps {
   placeholder: string;
   limits: ContentLimits;
   tagMax: number;
-  /** Dev contracts notify only the first mention: say who will be (PRD COMP-06). */
-  inlineHints: boolean;
+  /** The most people a post notifies (`capabilities.mentionsPerPost`), or null when the part says nothing about it. */
+  mentionLimit: number | null;
   /** Social v16: why this part, the one published as the post, names too many tags (Post is off). */
   tagProblem?: string | null;
   /** The thread line continues below the avatar. */
@@ -56,7 +56,7 @@ export const ComposePart = forwardRef<TextInput, ComposePartProps>(function Comp
     placeholder,
     limits,
     tagMax,
-    inlineHints,
+    mentionLimit,
     tagProblem = null,
     joined,
     removable,
@@ -78,7 +78,7 @@ export const ComposePart = forwardRef<TextInput, ComposePartProps>(function Comp
   // Plain text goes in as plain text: spans rebuilt on every keystroke break IME composition
   // (CJK, iOS marked text) and slow long pastes; only highlighted text needs them.
   const plain = spans.every((span) => span.style === 'plain' && !span.over);
-  const hints = useMemo(() => composeHints(text), [text]);
+  const mentionNote = useMemo(() => mentionLimitNote(text, mentionLimit), [text, mentionLimit]);
   const tooLong = isOverContentLimit(text.trim(), limits);
   const overBg = dark ? 'rgba(127,29,29,0.45)' : '#fee2e2';
 
@@ -165,9 +165,9 @@ export const ComposePart = forwardRef<TextInput, ComposePartProps>(function Comp
             {tagProblem}
           </Text>
         ) : null}
-        {inlineHints && hints.notified ? (
+        {mentionNote ? (
           <Text variant="caption" tone="secondary" className="mt-1" testID={`compose-mention-note-${index}`}>
-            Only {hints.notified} will be notified.
+            {mentionNote}
           </Text>
         ) : null}
       </View>
