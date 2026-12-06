@@ -605,6 +605,13 @@ describe('App Connect revoke', () => {
     expect(chain.grants.get(alice.identityId, APP).responses).toHaveLength(1)
   })
 
+  it('revokes nothing, without reading Platform, when nothing is recorded', async () => {
+    const chain = newChain()
+    const result = await revokeAppConnect({ persona: alice, appId: APP }, chain.ports())
+    expect(result).toMatchObject({ connections: [], disabledKeyIds: [], deletedResponses: 0 })
+    expect(chain.calls).toEqual([])
+  })
+
   it('leaves the responses alone when revoking one connection', async () => {
     const chain = newChain()
     await answer(chain, newRequest().uri)

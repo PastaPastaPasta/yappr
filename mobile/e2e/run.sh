@@ -159,15 +159,21 @@ stop_maestro() {
 cleanup_failed=""
 revoke_grants() {
   [ -n "${anchor_id:-}" ] && [ -n "${responder_addr:-}" ] && [ -n "${persona:-}" ] || return 0
-  local attempt code=""
-  for attempt in 1 2 3; do
+  local tries=3 code=""
+  while :; do
     code="$(curl -s --max-time 180 -o "$tmp/revoke.json" -w '%{http_code}' -X POST -H 'content-type: application/json' \
       -d "{\"persona\":$persona,\"appId\":\"$anchor_id\"}" "http://$responder_addr/revoke" 2>/dev/null)"
     [ "$code" = 200 ] && return 0
+    tries=$((tries - 1))
+    [ "$tries" -gt 0 ] && kill -0 "${pids[0]}" 2>/dev/null || break
     sleep 5
   done
   cleanup_failed=1
-  echo "run.sh: revoking persona $persona's grant for $anchor_id failed (HTTP ${code:-none}); see logs/responder.log" >&2
+  # The journal holds the only record of the grant's keys and responses (public values, no keys):
+  # keep it with the logs, so a later revoke can finish the cleanup.
+  cp "$tmp/app-connect-state.json" "$out/logs/app-connect-state.json" 2>/dev/null
+  echo "run.sh: revoking persona $persona's grant for $anchor_id failed (HTTP ${code:-none}); see logs/responder.log." \
+    "Retry: node mobile/tools/test-wallet-responder.mjs --revoke --persona $persona --app-id $anchor_id --env-file $env_file --state-file <out>/logs/app-connect-state.json" >&2
 }
 # The responder, the peer (which deletes what it posted) and the bridge, in E2E_STOP_TIMEOUT.
 stop_services() {

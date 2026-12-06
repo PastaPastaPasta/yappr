@@ -6,7 +6,8 @@
 //
 //   NETWORK=testnet node mobile/e2e/host/add-messaging-keys.mjs <identities.json> <env file> <persona>...
 import { readFileSync } from 'node:fs'
-import { basename } from 'node:path'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
 import * as secp from '@noble/secp256k1'
 import { ContractBounds, IdentityPublicKeyInCreation, IdentitySigner } from '@dashevo/evo-sdk'
@@ -21,7 +22,8 @@ if (!pool || !envFile || personas.length === 0) {
 }
 // The sets run.sh writes to (mobile/engine/test/contract/write/env.ts WRITE_ENV_FILES), never the release set.
 const WRITE_ENV_FILES = ['.env.devnet', '.env.testnet-e2e']
-if (!WRITE_ENV_FILES.includes(basename(envFile))) throw new Error(`${envFile} is not a write set (${WRITE_ENV_FILES.join(', ')}); keys never go to the release set`)
+const repo = fileURLToPath(new URL('../../../', import.meta.url))
+if (!WRITE_ENV_FILES.some((file) => resolve(envFile) === resolve(repo, file))) throw new Error(`${envFile} is not the repo's ${WRITE_ENV_FILES.join(' or ')}; keys never go to the release set`)
 const env = parseEnv(readFileSync(envFile, 'utf8'))
 const anchorId = env.NEXT_PUBLIC_APP_CONNECT_APP_ID
 if (!anchorId) throw new Error(`${envFile} names no App Connect anchor (NEXT_PUBLIC_APP_CONNECT_APP_ID)`)

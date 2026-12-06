@@ -321,6 +321,9 @@ export async function revokeAppConnect(input: RevokeInput, ports: AppConnectPort
   if (input.connectionId !== undefined && !record.connections[input.connectionId]) {
     throw new Error(`persona ${persona.personaIdx} has no grant for app ${appId} on connection ${input.connectionId}`)
   }
+  const result = { kind: 'app-connect-revoke', personaIdx: persona.personaIdx, identityId: persona.identityId, appId, connections } as const
+  // Nothing recorded: nothing to disable or delete, so no Platform call can fail the revoke.
+  if (connections.length === 0 && record.responses.length === 0) return { ...result, disabledKeyIds: [], deletedResponses: 0 }
   const chainKeys = await requireIdentityKeys(persona, ports)
   const disable = [...new Set(liveGrantKeyIds(persona, connections.flatMap((id) => {
     const grant = record.connections[id]
@@ -336,15 +339,7 @@ export async function revokeAppConnect(input: RevokeInput, ports: AppConnectPort
   if (record.responses.length > 0 && input.connectionId === undefined) {
     throw new Error(`persona ${persona.personaIdx}: keys ${JSON.stringify(disable)} disabled, but ${record.responses.length} response(s) for app ${appId} could not be deleted`)
   }
-  return {
-    kind: 'app-connect-revoke',
-    personaIdx: persona.personaIdx,
-    identityId: persona.identityId,
-    appId,
-    connections,
-    disabledKeyIds: disable,
-    deletedResponses,
-  }
+  return { ...result, disabledKeyIds: disable, deletedResponses }
 }
 
 /**
