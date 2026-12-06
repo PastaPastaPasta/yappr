@@ -50,3 +50,18 @@ describe('mobile/e2e/run.sh variants', () => {
     expect(error.sort()).toEqual(names);
   });
 });
+
+/**
+ * The engine starts a wallet sign-in only for a scheme on YAPPR_APP_SCHEMES
+ * (lib/app-connect/callback-channel.ts, the /connect page's hand-back list), so
+ * a variant missing from it cannot show the sign-in QR code at all.
+ */
+describe('App Connect return schemes', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../../../lib/app-connect/callback-channel.ts'), 'utf8');
+  const list = /export const YAPPR_APP_SCHEMES = \[([^\]]*)\] as const/.exec(source)?.[1] ?? '';
+  const schemes = [...list.matchAll(/'([a-z0-9-]+)'/g)].map(([, scheme]) => scheme);
+
+  it.each(Object.entries(VARIANTS))('%s may start a wallet sign-in with its scheme', (_variant, entry) => {
+    expect(schemes).toContain(entry.scheme);
+  });
+});

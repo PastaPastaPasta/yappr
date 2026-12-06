@@ -4,9 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { parseEnv } from 'node:util'
 import bs58 from 'bs58'
-import { YAPPR_APP_SCHEMES } from '@/lib/app-connect/callback-channel'
 import { deriveEncryptionKey } from '@/lib/crypto/derive-encryption-key'
-import { VARIANTS } from '../../../app/src/variants'
 import buildConfig from '../../build-config.cjs'
 import { WRITE_ENV_FILES, peerSkipReason, writeEnv, writeEnvFile, writeSuiteSkipReason } from '../contract/write/env'
 import { anchorKeyHex, personaAuth } from '../../../e2e/host/anchor-key.mjs'
@@ -35,11 +33,6 @@ describe('the mobile write suite\'s testnet set (.env.testnet-e2e)', () => {
     for (const key of ['NEXT_PUBLIC_YAPPR_CONTRACT_ID', 'NEXT_PUBLIC_APP_CONNECT_APP_ID', 'NEXT_PUBLIC_APP_CONNECT_GROUP_ID', 'NEXT_PUBLIC_YAPPR_DM_V5_CONTRACT_ID']) {
       expect(config.env[key]).not.toBe(release[key])
     }
-  })
-
-  it('lets every app variant, e2e included, start a wallet sign-in with its own scheme', () => {
-    const schemes: readonly string[] = YAPPR_APP_SCHEMES
-    for (const { scheme } of Object.values(VARIANTS)) expect(schemes).toContain(scheme)
   })
 
   it('writes against devnet or the e2e set only, never the release set', () => {
