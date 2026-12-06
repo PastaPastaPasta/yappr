@@ -128,10 +128,25 @@ describe('PostCard (feed)', () => {
     expect(byId('post-card-post-reply').props.accessibilityLabel).toContain('Replying to @carol. This reply was deleted by its author.');
   });
 
+  it('puts a deleted parent after the reply text, as web does', () => {
+    render(<PostCard post={POSTS.reply} replyingTo="@carol" replyParentStub={{ state: 'deleted', kind: 'post' }} />);
+    expect(byId('post-card-post-reply')).toHaveTextContent(/Agreed, ship it\..*Replying to @carol.*This post was deleted by its author\./);
+    expect(byId('post-card-post-reply').props.accessibilityLabel).toMatch(
+      /Agreed, ship it\.\. Replying to @carol\. This post was deleted by its author\./,
+    );
+  });
+
+  it('puts an unavailable parent after the reply text, with no handle', () => {
+    render(<PostCard post={POSTS.reply} replyParentStub={{ state: 'unavailable', kind: 'post' }} />);
+    expect(byId('post-card-post-reply')).toHaveTextContent(/Agreed, ship it\..*Replying to.*This post is unavailable\./);
+    expect(byId('post-card-post-reply').props.accessibilityLabel).toMatch(/Agreed, ship it\.\. Replying to a post that is unavailable\./);
+  });
+
   it('a deleted reply shows no parent stub', () => {
-    render(<PostCard post={{ ...POSTS.reply, deleted: true }} replyParentStub={{ state: 'unavailable', kind: 'post' }} />);
+    render(<PostCard post={{ ...POSTS.reply, deleted: true }} replyingTo="@carol" replyParentStub={{ state: 'deleted', kind: 'post' }} />);
     expect(screen.queryByTestId('stub-parent-post-reply')).toBeNull();
-    expect(byId('post-card-post-reply').props.accessibilityLabel).not.toContain('unavailable');
+    expect(screen.getByText(/Replying to/)).toHaveTextContent('Replying to @carol');
+    expect(byId('post-card-post-reply').props.accessibilityLabel).not.toContain('This post was deleted');
   });
 
   it('speaks every count of the summary in the singular for 1 (D-rc5a-002)', () => {
