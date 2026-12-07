@@ -1838,7 +1838,7 @@ A like, repost, bookmark or reply on a post this device just made and has not se
 | dm.group.remove | Remove {name} from the group? / They won't see new messages. / Remove / Member removed |
 | dm.group.reinvite | Re-invite / Invite sent (owner's member menu) |
 | dm.group.end | End this group? / Nobody will be able to send messages to it any more. This cannot be undone. / End group / Group ended **(web)** |
-| dm.group.leave | Leave group? / You'll stop getting messages from this group. / Leave / You left the group |
+| dm.group.leave | Leave this group? / The owner removes you the next time they open the app. Until then you can still read new messages. / Leave / You left the group |
 | dm.state.ended | This group has ended. **(web)** |
 | dm.state.left | You are no longer a member of this group. **(web)** |
 | dm.state.noKeys | Waiting for access to this group. If this doesn't clear, ask the owner to re-invite you. (composer banner) / Waiting for access… (inbox preview) |
