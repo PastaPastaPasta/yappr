@@ -185,6 +185,15 @@ describe('PostCard (feed)', () => {
     expect(byId('post-card-post-reply').props.accessibilityActions.map((a: { label: string }) => a.label)).toContain('Show media');
   });
 
+  it("keeps the parent under an NSFW reply's cover, as web does", () => {
+    render(<PostCard post={{ ...POSTS.reply, sensitive: true }} replyingTo="@carol" replyParent={POSTS.liked} actions={{ onReplyParentPress: jest.fn() }} />);
+    expect(screen.queryByTestId('parent-embed-post-reply')).toBeNull();
+    expect(screen.getByTestId('parent-embed-post-reply', hidden)).toBeTruthy();
+    expect(screen.queryByText(/Replying to/)).toBeNull();
+    fireEvent.press(byId('sensitive-show'));
+    expect(byId('parent-embed-post-reply')).toBeTruthy();
+  });
+
   it("shows a blocked or hidden parent's stub in place of its embed", () => {
     const { rerender } = render(
       <PostCard post={POSTS.reply} replyingTo="@carol" replyParent={{ ...POSTS.liked, viewer: { ...POSTS.liked.viewer!, authorBlocked: true } }} />,

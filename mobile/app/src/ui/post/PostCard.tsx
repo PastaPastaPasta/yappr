@@ -532,6 +532,7 @@ export const PostCard = memo(function PostCard({
   const gated = (nsfwGated ?? post.sensitive) && !post.deleted;
   const parentStub = parentStubOf(post, replyParentStub, replyParent);
   const parent = post.deleted || parentStub ? undefined : replyParent;
+  const parentEmbedded = parent && !parent.viewer?.authorBlocked && !parent.moderation?.withheld ? parent : undefined;
   const parentCovered = (replyParentNsfwGated ?? parent?.sensitive) === true;
   const covered = gated && !revealed;
   const detail = variant === 'detail';
@@ -635,10 +636,10 @@ export const PostCard = memo(function PostCard({
     parentSlot = <PostStub state="blocked" kind={parent.kind} variant="embed" testID={`stub-parent-${post.id}`} />;
   } else if (parent?.moderation?.withheld) {
     parentSlot = <PostStub state="hidden" kind={parent.kind} variant="embed" testID={`stub-parent-${post.id}`} />;
-  } else if (parent) {
+  } else if (parentEmbedded) {
     parentSlot = (
       <QuoteEmbed
-        post={parent}
+        post={parentEmbedded}
         nsfwGated={parentCovered}
         mediaGated={replyParentMediaGated}
         onRevealMedia={onRevealMedia}
@@ -693,7 +694,7 @@ export const PostCard = memo(function PostCard({
     if (
       (mediaGated && (post.media.length > 0 || previewImage || privateMedia)) ||
       embedMediaHidden(quoted, quoteMediaGated) ||
-      embedMediaHidden(parent, replyParentMediaGated)
+      embedMediaHidden(parentEmbedded, replyParentMediaGated)
     )
       a11yActions.push({ name: 'showMedia', label: 'Show media', run: onRevealMedia });
     // Everything tappable inside the card, which VoiceOver can't reach on its own.
@@ -752,10 +753,10 @@ export const PostCard = memo(function PostCard({
           a11yActions.push({ name: 'poll-withdraw', label: 'Withdraw vote', run: saving ? undefined : () => vote([]) });
       }
     }
-    if (parent && !parent.viewer?.authorBlocked && !parent.moderation?.withheld) {
+    if (parentEmbedded) {
       a11yActions.push({
         name: 'parent',
-        label: `Open the ${parent.kind === 'reply' ? 'reply' : 'post'} it replies to`,
+        label: `Open the ${parentEmbedded.kind === 'reply' ? 'reply' : 'post'} it replies to`,
         run: actions.onReplyParentPress,
       });
     }
@@ -836,21 +837,21 @@ export const PostCard = memo(function PostCard({
           <View collapsable={false} style={posting ? { opacity: 0.7 } : undefined}>
             <SensitiveGate active={gated} revealed={revealed} onReveal={reveal}>
               {body}
+              {parentSlot ? (
+                <View className="mt-3">
+                  <Text variant="subhead" tone="secondary" numberOfLines={1}>
+                    Replying to
+                    {replyingTo ? (
+                      <Text variant="subhead" tone="link">
+                        {` ${replyingTo}`}
+                      </Text>
+                    ) : null}
+                  </Text>
+                  {parentSlot}
+                </View>
+              ) : null}
             </SensitiveGate>
           </View>
-          {parentSlot ? (
-            <View className="mt-3">
-              <Text variant="subhead" tone="secondary" numberOfLines={1}>
-                Replying to
-                {replyingTo ? (
-                  <Text variant="subhead" tone="link">
-                    {` ${replyingTo}`}
-                  </Text>
-                ) : null}
-              </Text>
-              {parentSlot}
-            </View>
-          ) : null}
           {showActionBar ? (
             <PostActionBar
               postId={post.id}

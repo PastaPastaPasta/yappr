@@ -472,6 +472,7 @@ describe('ProfileScreen', () => {
     expect(screen.getByTestId('post-card-r-named')).toHaveTextContent(`Replying to @${named.author.username}`, { exact: false });
     expect(screen.getByTestId('post-card-r-nameless')).toHaveTextContent('Replying to Nameless...Id1234', { exact: false });
     expect(screen.getByTestId('post-card-r-nameless')).not.toHaveTextContent('@User 1234', { exact: false });
+    expect(screen.getByTestId('parent-embed-r-nameless')).toHaveTextContent('User 1234', { exact: false });
     expect(screen.getByTestId('stub-parent-r-gone')).toHaveTextContent('This post is unavailable.');
     expect(screen.getByTestId('stub-parent-r-gone-reply')).toHaveTextContent('This reply is unavailable.');
     expect(screen.getByTestId('post-card-r-deleted')).toHaveTextContent(`Replying to @${named.author.username}`, { exact: false });
