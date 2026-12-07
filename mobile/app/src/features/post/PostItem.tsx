@@ -482,6 +482,7 @@ export const PostItem = memo(function PostItem({
       actions={actions}
       menu={menu}
       {...privateProps}
+      canReply={cardProps.canReply === false ? false : (privateProps.canReply ?? cardProps.canReply)}
     />
   );
 });
