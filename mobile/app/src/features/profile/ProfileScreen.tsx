@@ -371,6 +371,7 @@ export function ProfileScreen({ idOrName, ownTab = false, requestedTab }: Profil
               ? { id: 'unblock', title: `Unblock ${handle}`, systemImage: 'checkmark.circle' }
               : { id: 'block', title: `Block ${handle}`, systemImage: 'nosign', destructive: true },
         ]),
+    ...(capabilities?.profileReports ? [{ id: 'report', title: `Report ${handle}`, systemImage: 'flag' }] : []),
   ];
   // The shared unblock: it also brings back the author's posts hidden elsewhere (SAFE-02).
   const unblock = () =>
@@ -394,6 +395,10 @@ export function ProfileScreen({ idOrName, ownTab = false, requestedTab }: Profil
     else if (id === 'block')
       requireAuth(() => router.push({ pathname: '/block/[userId]', params: { userId: profileId } }));
     else if (id === 'unblock') unblock();
+    else if (id === 'report')
+      requireAuth(() =>
+        router.push({ pathname: '/report/[postId]', params: { postId: profileId, kind: 'profile' } }),
+      );
   };
 
   const right = profile ? (

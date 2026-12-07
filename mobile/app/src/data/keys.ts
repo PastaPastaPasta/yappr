@@ -95,6 +95,8 @@ export const queryKeys = {
     all: [...root, 'profile'] as const,
     /** `profiles.get` (identity id or DPNS name). */
     detail: (idOrName: string) => [...root, 'profile', idOrName] as const,
+    /** `safety.ownReport`: the viewer's report on this profile. */
+    ownReport: (identityId: string) => [...root, 'profile', identityId, 'ownReport'] as const,
     /** `profiles.posts`. */
     posts: (id: string, tab: ProfileTab, window?: RankingWindow) =>
       [...root, 'profile', id, 'posts', { tab, window: window ?? 'all' }] as const,

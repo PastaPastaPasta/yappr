@@ -301,6 +301,32 @@ describe('ProfileScreen', () => {
     expect(screen.queryByTestId('profile-tabs')).toBeNull();
   });
 
+  it('offers "Report @handle" where the contract takes profile reports, never on the viewer’s own profile', async () => {
+    const menuIds = () =>
+      (screen.getByTestId('profile-menu').props.actions as { id: string; title: string }[]).map((action) => action.id);
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    const first = renderProfile();
+    await flush();
+    expect(menuIds()).not.toContain('report');
+    first.unmount();
+
+    fakeEngine.setStatus({ info: { capabilities: { rankings: true, reports: true, profileReports: true } as CapabilitiesDTO } });
+    const second = renderProfile();
+    await flush();
+    const menu = screen.getByTestId('profile-menu');
+    expect(menu.props.actions).toContainEqual(expect.objectContaining({ id: 'report', title: keepHandlesWhole('Report @sigrid') }));
+    act(() => fireEvent(menu, 'pressAction', { nativeEvent: { event: 'report' } }));
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/report/[postId]', params: { postId: OTHER, kind: 'profile' } });
+    second.unmount();
+
+    fakeEngine.method('profiles.get').mockResolvedValue(
+      profile({ id: VIEWER, username: 'jana', viewer: { follows: false, blocks: false, blockedBy: null, isSelf: true } }),
+    );
+    renderProfile(VIEWER);
+    await flush();
+    expect(menuIds()).not.toContain('report');
+  });
+
   it('treats the Profile tab as the viewer’s own while the session restores', async () => {
     useSessionStore.setState({ status: 'unknown', session: null, accounts: [] });
     fakeEngine.method('profiles.get').mockResolvedValue(
