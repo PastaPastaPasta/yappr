@@ -8,6 +8,7 @@ import { clearPollSelections, pollEndLabel, pollEndSpoken, pollPercents } from '
 import { PostCard } from './PostCard';
 import { moderationLabelText } from './ModerationLabel';
 import { PostStub, stubText } from './PostStub';
+import { SensitiveGate, useMediaHeld } from './SensitiveGate';
 import type { CardPost } from './types';
 import { Text } from '../Text';
 import { AUTHORS, POSTS, SAMPLE_POLL, SAMPLE_PREVIEW, VIEWER_ID, fixturePost } from './fixtures';
@@ -447,6 +448,41 @@ describe('PostCard gates', () => {
     expect(screen.queryByText('Only approved followers can see this.')).toBeNull();
     expect(screen.getByTestId('reply-btn-post-private')).toBeTruthy();
     expect(byId(`post-card-${POSTS.private.id}`).props.accessibilityLabel).toContain('Private post: for my followers.');
+  });
+});
+
+describe('SensitiveGate media hold', () => {
+  function HeldProbe() {
+    return <Text testID="held-probe">{String(useMediaHeld())}</Text>;
+  }
+  const nested = (outerRevealed: boolean, innerRevealed: boolean) => (
+    <SensitiveGate active revealed={outerRevealed} onReveal={jest.fn()}>
+      <SensitiveGate active revealed={innerRevealed} onReveal={jest.fn()} variant="embedded">
+        <HeldProbe />
+      </SensitiveGate>
+    </SensitiveGate>
+  );
+  const held = () => screen.getByTestId('held-probe', hidden).props.children;
+
+  it.each([
+    ['outer closed, inner revealed: held', false, true, 'true'],
+    ['outer revealed, inner closed: held', true, false, 'true'],
+    ['both revealed: released', true, true, 'false'],
+  ])('%s', (_case, outerRevealed, innerRevealed, expected) => {
+    render(nested(outerRevealed, innerRevealed));
+    expect(held()).toBe(expected);
+  });
+
+  it('holds nothing without a gate, or under an inactive one', () => {
+    const { unmount } = render(<HeldProbe />);
+    expect(held()).toBe('false');
+    unmount();
+    render(
+      <SensitiveGate active={false} revealed={false} onReveal={jest.fn()}>
+        <HeldProbe />
+      </SensitiveGate>,
+    );
+    expect(held()).toBe('false');
   });
 });
 
