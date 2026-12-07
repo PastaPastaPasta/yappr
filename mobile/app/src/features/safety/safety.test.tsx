@@ -1390,6 +1390,84 @@ describe('ReportScreen', () => {
   });
 });
 
+describe('ReportScreen for a profile', () => {
+  const target = { id: BOB.id, kind: 'profile' as const, ownerId: BOB.id, rootPostId: null };
+
+  beforeEach(() => {
+    params.mockReturnValue({ postId: BOB.id, kind: 'profile' });
+    fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, profileReports: true } } });
+    fakeEngine.method('profiles.get').mockResolvedValue(profileOf(false));
+    fakeEngine.method('safety.reportsOpen').mockResolvedValue(true);
+  });
+
+  it('files a report naming the identity as target and owner, then offers to block', async () => {
+    fakeEngine.method('safety.ownReport').mockResolvedValue(null);
+    const pending = ticket({ op: 'report', target });
+    fakeEngine.method('safety.report').mockResolvedValue(pending);
+    withProviders(<ReportScreen />);
+    await settle();
+
+    expect(fakeEngine.method('safety.ownReport')).toHaveBeenCalledWith(target);
+    expect(
+      screen.getByText(
+        'Reports go to the community-elected moderators, not to Yappr. They are public, including who sent them.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText('Report profile')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('report-reason-0'));
+    fireEvent.changeText(screen.getByTestId('report-note'), 'Spam bot');
+    await act(async () => fireEvent.press(screen.getByTestId('report-submit')));
+    expect(fakeEngine.method('safety.report')).toHaveBeenCalledWith(target, 0, 'Spam bot', { encrypted: false });
+    expect(fakeEngine.method('posts.get')).not.toHaveBeenCalled();
+
+    act(() => fakeEngine.emit('write.status', advance(pending, { state: 'confirmed' })));
+    expect(screen.getByTestId('report-sent')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('report-also-block'));
+    expect(router.replace).toHaveBeenCalledWith({ pathname: '/block/[userId]', params: { userId: BOB.id } });
+  });
+
+  it("shows the viewer's existing report on the profile instead of the form", async () => {
+    fakeEngine.method('safety.ownReport').mockResolvedValue({
+      id: 'r1', reason: 0, note: null, createdAt: new Date(2026, 8, 30), status: null, resolution: null, moderatedAt: null, withdrawable: true,
+    });
+    withProviders(<ReportScreen />);
+    await settle();
+    expect(screen.getByTestId('report-existing')).toBeTruthy();
+    expect(queryClient.getQueryData(queryKeys.profile.ownReport(BOB.id))).toMatchObject({ id: 'r1' });
+    expect(screen.queryByTestId('report-submit')).toBeNull();
+  });
+
+  it("never offers a report of the viewer's own profile, and asks a signed-out reader to sign in", async () => {
+    params.mockReturnValue({ postId: VIEWER_ID, kind: 'profile' });
+    const own = withProviders(<ReportScreen />);
+    await settle();
+    expect(screen.getByText('You cannot report your own profile')).toBeTruthy();
+    expect(fakeEngine.method('profiles.get')).not.toHaveBeenCalled();
+    own.unmount();
+
+    params.mockReturnValue({ postId: BOB.id, kind: 'profile' });
+    useSessionStore.setState({ status: 'signed-out', session: null, accounts: [] });
+    withProviders(<ReportScreen />);
+    await settle();
+    expect(screen.getByText('Sign in to report accounts')).toBeTruthy();
+  });
+
+  it('goes to email with the profile link where reports wait for a moderation team', async () => {
+    fakeEngine.method('safety.reportsOpen').mockResolvedValue(false);
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValueOnce(true);
+    withProviders(<ReportScreen />);
+    await settle();
+
+    expect(screen.getByTestId('report-email')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('report-reason-0'));
+    await act(async () => fireEvent.press(screen.getByTestId('report-email-send')));
+    const url = openURL.mock.calls[0]?.[0] ?? '';
+    expect(url).toContain(`subject=${encodeURIComponent(`Report: profile ${BOB.id}`)}`);
+    expect(decodeURIComponent(url)).toContain(`/user?id=${BOB.id}\n\nReason: Spam or scam`);
+    expect(fakeEngine.method('safety.report')).not.toHaveBeenCalled();
+  });
+});
+
 describe('BlockedAccountsScreen', () => {
   const blocked: BlockedUserDTO[] = [
     { ...BOB, message: 'Spam' },
