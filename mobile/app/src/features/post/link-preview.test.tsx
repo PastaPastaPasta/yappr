@@ -1,6 +1,6 @@
 import type { CapabilitiesDTO, LinkPreviewDTO, PostDTO, SessionDTO, SettingsDTO } from '@engine/api';
 import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { Image } from 'expo-image';
 import * as WebBrowser from 'expo-web-browser';
 import { View } from 'react-native';
@@ -208,6 +208,33 @@ describe('post link previews (PRD FEED-12)', () => {
       expect(card().UNSAFE_getAllByType(Image)).toHaveLength(1);
       expect(views()).toBe(before);
       expect(get()).not.toHaveBeenCalled();
+    });
+
+    it('lays out a page another card reads while it is covered, so Show changes nothing but the image', async () => {
+      let answer: (page: LinkPreviewDTO) => void = () => undefined;
+      get().mockImplementation(async (_url: string, options?: { network?: boolean }) =>
+        options?.network ? new Promise<LinkPreviewDTO>((resolve) => (answer = resolve)) : { url: ipfs, gated: true },
+      );
+      render(
+        <QueryClientProvider client={queryClient}>
+          <PostItem post={followed({ id: 'nsfw-shared-ipfs', sensitive: true, content: `Pinned ${ipfs}` })} />
+          <PostItem post={followed({ id: 'plain-shared-ipfs', content: `Also ${ipfs}` })} />
+        </QueryClientProvider>,
+      );
+      await act(async () => answer({ url: ipfs, title: 'Pinned page', image: 'https://i.imgur.com/cats.png' }));
+      expect(get()).toHaveBeenCalledTimes(2);
+
+      const covered = () => within(screen.getByTestId('post-card-nsfw-shared-ipfs', { includeHiddenElements: true }));
+      const card = () => within(covered().getByTestId('link-preview', { includeHiddenElements: true }));
+      const views = () => card().UNSAFE_getAllByType(View).length;
+      expect(card().getByText('Pinned page', { includeHiddenElements: true })).toBeTruthy();
+      expect(card().UNSAFE_queryAllByType(Image)).toHaveLength(0);
+      const before = views();
+
+      fireEvent.press(screen.getByTestId('sensitive-show'));
+      expect(card().UNSAFE_getAllByType(Image)).toHaveLength(1);
+      expect(views()).toBe(before);
+      expect(get()).toHaveBeenCalledTimes(2);
     });
 
     it('keeps a cached page behind the media gate for an author the viewer does not follow', async () => {

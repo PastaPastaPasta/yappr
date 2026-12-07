@@ -2,10 +2,9 @@ import type { LinkPreviewDTO, PostDTO } from '@engine/api';
 import { useMemo } from 'react';
 
 import { queryKeys } from '~/data/keys';
-import { useEngineQuery } from '~/data/queries';
+import { useEngineQuery, type EngineRemote } from '~/data/queries';
 import { NO_READ_RETRY } from '~/data/read-retry';
 import { useContentSettings } from '~/features/safety/content-settings';
-import { queryClient } from '~/state/query-client';
 import type { CardLinkPreview } from '~/ui/post/types';
 import { extractFirstUrl, stripLink } from '~/ui/rich-text/parse';
 
@@ -40,29 +39,24 @@ export function usePostLinkPreview(
 ): CardLinkPreview | undefined {
   const { linkPreviews } = useContentSettings();
   const url = useMemo(() => (enabled && linkPreviews ? previewableLink(post) : null), [enabled, linkPreviews, post]);
-  const network = !mediaGated && !nsfwCovered;
-  // Under the cover, a page already read for this link lays the card out as Show will, unfetched (SAFE-06).
-  const readFromCache =
-    !mediaGated &&
-    nsfwCovered &&
-    url !== null &&
-    queryClient.getQueryData(queryKeys.linkPreview(url, true)) !== undefined;
-  const full = network || readFromCache;
-  const { data } = useEngineQuery<LinkPreviewDTO | null>(
-    queryKeys.linkPreview(url ?? '', full),
-    (api) => api.linkPreviews.get(url ?? '', { network: full }),
-    {
-      enabled: url !== null && !readFromCache,
-      staleTime: PREVIEW_STALE_MS,
-      retry: false,
-      meta: NO_READ_RETRY,
-      // Revealing the author's media keeps the card the link alone gave while its page is read.
-      placeholderData: () => {
-        if (!full || url === null) return undefined;
-        const offline = queryClient.getQueryData<LinkPreviewDTO | null>(queryKeys.linkPreview(url, false));
-        return offline?.gated ? undefined : offline;
-      },
-    },
-  );
-  return url !== null && data ? data : undefined;
+  const eligible = url !== null && !mediaGated;
+  const network = eligible && !nsfwCovered;
+  const read = (withNetwork: boolean) => (api: EngineRemote) => api.linkPreviews.get(url ?? '', { network: withNetwork });
+  const options = { staleTime: PREVIEW_STALE_MS, retry: false, meta: NO_READ_RETRY };
+  // Watched even under the NSFW cover, fetched only once it opens: a page another card reads lays this
+  // card out before Show, so revealing it changes nothing but its image (SAFE-06).
+  const { data: page } = useEngineQuery<LinkPreviewDTO | null>(queryKeys.linkPreview(url ?? '', true), read(true), {
+    ...options,
+    enabled: network,
+  });
+  const pageKnown = eligible && page !== undefined;
+  const { data: offline } = useEngineQuery<LinkPreviewDTO | null>(queryKeys.linkPreview(url ?? '', false), read(false), {
+    ...options,
+    enabled: url !== null && !network && !pageKnown,
+  });
+  if (url === null) return undefined;
+  if (pageKnown) return page ?? undefined;
+  // Revealing the author's media keeps the card the link alone gave while its page is read.
+  if (network && offline?.gated) return undefined;
+  return offline ?? undefined;
 }
