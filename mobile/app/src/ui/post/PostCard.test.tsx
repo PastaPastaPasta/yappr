@@ -149,6 +149,79 @@ describe('PostCard (feed)', () => {
     expect(byId('post-card-post-reply').props.accessibilityLabel).not.toContain('This post was deleted');
   });
 
+  it('embeds a loaded parent under "Replying to", after the reply text, and opens it', () => {
+    const onReplyParentPress = jest.fn();
+    render(<PostCard post={POSTS.reply} replyingTo="@carol" replyParent={POSTS.liked} actions={{ onReplyParentPress }} />);
+    const card = byId('post-card-post-reply');
+    expect(card).toHaveTextContent(new RegExp(`Agreed, ship it\\..*Replying to @carol.*${POSTS.liked.content}`));
+    expect(screen.getAllByText(/Replying to/)).toHaveLength(1);
+    expect(card.props.accessibilityLabel).toContain(`Replying to @carol: Carol, ${POSTS.liked.content}.`);
+    fireEvent.press(byId('parent-embed-post-reply'));
+    expect(onReplyParentPress).toHaveBeenCalledTimes(1);
+    fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'parent' } });
+    expect(onReplyParentPress).toHaveBeenCalledTimes(2);
+    expect(card.props.accessibilityActions.map((a: { label: string }) => a.label)).toContain('Open the post it replies to');
+  });
+
+  it('covers an NSFW parent and gates its media, as a quote', () => {
+    const onRevealMedia = jest.fn();
+    const parent = { ...POSTS.mediaGated, id: 'parent-media', content: 'spicy', sensitive: true };
+    const { rerender } = render(
+      <PostCard post={POSTS.reply} replyingTo="@carol" replyParent={parent} onRevealMedia={onRevealMedia} />,
+    );
+    expect(screen.queryByText('spicy')).toBeNull();
+    expect(byId('post-card-post-reply').props.accessibilityLabel).not.toContain('spicy');
+
+    rerender(
+      <PostCard
+        post={POSTS.reply}
+        replyParent={{ ...parent, sensitive: false }}
+        replyParentMediaGated
+        onRevealMedia={onRevealMedia}
+      />,
+    );
+    fireEvent.press(byId('parent-embed-post-reply-media-gate'));
+    expect(onRevealMedia).toHaveBeenCalledTimes(1);
+    expect(byId('post-card-post-reply').props.accessibilityActions.map((a: { label: string }) => a.label)).toContain('Show media');
+  });
+
+  it("keeps the parent under an NSFW reply's cover, as web does", () => {
+    render(<PostCard post={{ ...POSTS.reply, sensitive: true }} replyingTo="@carol" replyParent={POSTS.liked} actions={{ onReplyParentPress: jest.fn() }} />);
+    expect(screen.queryByTestId('parent-embed-post-reply')).toBeNull();
+    expect(screen.getByTestId('parent-embed-post-reply', hidden)).toBeTruthy();
+    expect(screen.queryByText(/Replying to/)).toBeNull();
+    fireEvent.press(byId('sensitive-show'));
+    expect(byId('parent-embed-post-reply')).toBeTruthy();
+  });
+
+  it("shows a blocked or hidden parent's stub in place of its embed", () => {
+    const { rerender } = render(
+      <PostCard post={POSTS.reply} replyingTo="@carol" replyParent={{ ...POSTS.liked, viewer: { ...POSTS.liked.viewer!, authorBlocked: true } }} />,
+    );
+    expect(screen.queryByTestId('parent-embed-post-reply')).toBeNull();
+    expect(byId('stub-parent-post-reply')).toHaveTextContent('Post from an account you blocked');
+    expect(screen.queryByText(POSTS.liked.content)).toBeNull();
+
+    rerender(
+      <PostCard
+        post={POSTS.reply}
+        replyParent={{ ...POSTS.liked, kind: 'reply', moderation: { hidden: true, restricted: false, withheld: true } }}
+      />,
+    );
+    expect(byId('stub-parent-post-reply')).toHaveTextContent('This reply is hidden by moderators.');
+  });
+
+  it('a parent that is itself deleted shows the deleted stub; a deleted reply shows no embed', () => {
+    const { rerender } = render(
+      <PostCard post={POSTS.reply} replyingTo="@carol" replyParent={{ ...POSTS.liked, deleted: true }} />,
+    );
+    expect(byId('stub-parent-post-reply')).toHaveTextContent('This post was deleted by its author.');
+
+    rerender(<PostCard post={{ ...POSTS.reply, deleted: true }} replyingTo="@carol" replyParent={POSTS.liked} />);
+    expect(screen.queryByTestId('parent-embed-post-reply')).toBeNull();
+    expect(screen.getByText(/Replying to/)).toHaveTextContent('Replying to @carol');
+  });
+
   it('speaks every count of the summary in the singular for 1 (D-rc5a-002)', () => {
     const post = fixturePost({ id: 'ones', stats: { likes: 1, reposts: 1, replies: 1, quotes: 0 } });
     const { rerender } = render(<PostCard post={post} />);

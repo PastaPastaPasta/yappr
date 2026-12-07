@@ -480,6 +480,23 @@ describe('PostItem removal', () => {
     expect(screen.getByText('This post was deleted by its author.')).toBeTruthy();
   });
 
+  it("shows a reply's parent deleted here as the deleted stub at once", () => {
+    const parent = fixturePost({ id: 'my-post', author: AUTHORS.alice, content: 'The post before its delete' });
+    const reply = fixturePost({ id: 'their-reply', kind: 'reply', content: 'Replying to it' });
+    queryClient.setQueryData(queryKeys.post.detail(reply.id), reply);
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PostItem post={reply} replyingTo="@alice" replyParent={parent} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('parent-embed-their-reply')).toHaveTextContent('The post before its delete', { exact: false });
+
+    act(() => useRemovedPosts.setState({ ids: new Set(['my-post']) }));
+    expect(screen.queryByTestId('parent-embed-their-reply')).toBeNull();
+    expect(screen.getByTestId('stub-parent-their-reply')).toHaveTextContent('This post was deleted by its author.');
+    expect(screen.getByTestId('post-card-their-reply')).toBeTruthy();
+  });
+
   it('shows a quote of a reply deleted here as the deleted line at once (RC16-I-04)', async () => {
     const reply = fixturePost({ id: 'my-reply', kind: 'reply', author: AUTHORS.alice, content: 'The reply before its delete' });
     const quote = fixturePost({ id: 'the-quote', content: 'Quoting it', quotedPostId: 'my-reply', quoted: reply });
