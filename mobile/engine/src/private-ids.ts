@@ -15,7 +15,16 @@ export function hidePrivateIds(ids: readonly (string | null | undefined)[]): voi
 
 export function withoutPrivateIds(text: string): string {
   if (privateIds.size === 0) return text
-  return text.replace(BASE58_RUN, run => ((run.length === 43 || run.length === 44) && privateIds.has(run) ? '[private]' : run))
+  return text.replace(BASE58_RUN, hideInRun)
+}
+
+/** An id is a whole run, or sits inside a longer one (a gateway's error text can run it into its neighbours). */
+function hideInRun(run: string): string {
+  if (run.length < 43) return run
+  if (run.length <= 44) return privateIds.has(run) ? '[private]' : run
+  let shown = run
+  for (const id of privateIds) if (shown.includes(id)) shown = shown.split(id).join('[private]')
+  return shown
 }
 
 /** Tests only: each starts with nothing hidden. */

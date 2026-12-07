@@ -425,6 +425,8 @@ function postAccessibilityLabel(
     /** A private post's decrypted text. */
     privateText?: string;
     privateLink?: PrivateLinkSummary;
+    /** The linked post is under its own NSFW cover (not revealed this session). */
+    privateLinkCovered: boolean;
     /** The poll, spoken (`pollSpokenLabel`). */
     poll?: string;
   },
@@ -440,7 +442,7 @@ function postAccessibilityLabel(
   else if (post.encrypted) parts.push(extras.privateText ? `Private post: ${extras.privateText}.` : 'Private post.');
   else if (extras.content) parts.push(`${extras.content}.`);
   const linked = post.encrypted && !post.deleted ? extras.privateLink : undefined;
-  if (linked) parts.push(spokenEmbed('Linked post', linked.post, linked.nsfwGated));
+  if (linked) parts.push(spokenEmbed('Linked post', linked.post, extras.privateLinkCovered));
   if (post.quoted) parts.push(spokenEmbed('Quote', post.quoted, extras.quoteCovered));
   for (const media of post.media) {
     const kind = mediaKindLabel(media.type);
@@ -506,6 +508,9 @@ export const PostCard = memo(function PostCard({
   privateMedia = false,
 }: PostCardProps) {
   const [revealed, reveal] = useSensitiveReveal(post.id);
+  // The linked post's own cover, shared with its embed (QuoteEmbed reads the same reveal).
+  const [linkRevealed, revealLink] = useSensitiveReveal(privateLink?.post.id ?? '');
+  const linkCovered = privateLink?.nsfwGated === true && !linkRevealed;
   const { external } = useMediaUrls();
   // Whether the feed text overflowed, keyed by post so a recycled cell re-measures.
   const [clampedId, setClampedId] = useState<string>();
@@ -724,6 +729,7 @@ export const PostCard = memo(function PostCard({
     )
       a11yActions.push({ name: 'showMedia', label: 'Show media', run: onRevealMedia });
     const linkOpen = post.encrypted && !post.deleted ? privateLink?.open : undefined;
+    if (linkOpen && linkCovered) a11yActions.push({ name: 'showLinked', label: 'Show linked post', run: revealLink });
     if (linkOpen) a11yActions.push({ name: 'linked', label: 'Open linked post', run: linkOpen });
     // Everything tappable inside the card, which VoiceOver can't reach on its own.
     if (!post.deleted && !post.encrypted) {
@@ -823,6 +829,7 @@ export const PostCard = memo(function PostCard({
               repostSplit: detail ? repostQuoteCounts : undefined,
               privateText,
               privateLink,
+              privateLinkCovered: linkCovered,
               poll: pollShown && pollBallotNow ? pollSpokenLabel(pollShown, pollBallotNow, pollClock.endSpoken, formatNumber) : undefined,
             })
       }

@@ -8,6 +8,7 @@ import { Alert, type AlertButton } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { queryKeys } from '~/data/keys';
+import { applyFollowing } from '~/data/optimistic';
 import { useSessionStore } from '~/data/session';
 import { advance, fakeEngine, ticket } from '~/data/testing/fake-engine';
 import { getLogs } from '~/engine/logs';
@@ -400,6 +401,40 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     expect(await screen.findByText(/yap\.pr/)).toBeTruthy();
     expect(screen.queryByTestId('quote-embed')).toBeNull();
     expect(screen.queryByText('The linked post')).toBeNull();
+  });
+
+  it('keeps a failed refresh’s embed gone when a follow of the linked author patches the cache', async () => {
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderIn(<PostItem post={post} />);
+    expect(await screen.findByText('The linked post')).toBeTruthy();
+    fakeEngine
+      .method('posts.get')
+      .mockRejectedValue(Object.assign(new Error('The linked post could not be read'), { code: 'TIMEOUT' }));
+    await act(async () => queryClient.invalidateQueries({ queryKey: queryKeys.post.linkedAll }));
+    expect(await screen.findByText(/yap\.pr/)).toBeTruthy();
+    act(() => {
+      applyFollowing(linked.author.id, false);
+      applyFollowing(linked.author.id, true);
+    });
+    expect(screen.queryByTestId('quote-embed')).toBeNull();
+    expect(screen.queryByText('The linked post')).toBeNull();
+    expect(getLogs().map((line) => line.message)).toContain('Read linkedPost failed (TIMEOUT)');
+  });
+
+  it('lets a screen reader show a linked NSFW post in place, and then speaks it', async () => {
+    const flagged = { ...linked, id: 'linked-nsfw', sensitive: true };
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue(flagged);
+    renderIn(<PostItem post={{ ...post, id: 'private-nsfw-linked' }} />);
+    await screen.findByTestId('quote-embed');
+    const card = () => screen.getByTestId('post-card-private-nsfw-linked');
+    expect(card().props.accessibilityLabel).toContain('Linked post: Bob Builder.');
+    expect(card().props.accessibilityActions).toContainEqual({ name: 'showLinked', label: 'Show linked post' });
+    fireEvent(card(), 'accessibilityAction', { nativeEvent: { actionName: 'showLinked' } });
+    expect(card().props.accessibilityLabel).toContain('Linked post: Bob Builder, The linked post.');
+    const names = (card().props.accessibilityActions as { name: string }[]).map((a) => a.name);
+    expect(names).not.toContain('showLinked');
   });
 
   it('holds the linked post’s thumbnail under the private post’s NSFW cover (Warn first) until Show', async () => {

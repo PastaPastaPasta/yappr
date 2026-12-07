@@ -381,6 +381,15 @@ describe('posts.get for a link in a private post', () => {
     expect(withoutPrivateIds(`Error getting post ${POST_ID}`)).toBe('Error getting post [private]')
   })
 
+  it('hides an id run into a longer base58 token, as a gateway\'s error text can', async () => {
+    m.postService.getPostById.mockResolvedValue(null)
+    m.replyService.getReplyById.mockResolvedValue(null)
+    m.documentExists.mockRejectedValue(new Error('unavailable'))
+    await posts.get(POST_ID, { fresh: true, private: true }).catch(() => undefined)
+    expect(withoutPrivateIds(`grpc status: abc${POST_ID}xyz failed`)).toBe('grpc status: abc[private]xyz failed')
+    expect(withoutPrivateIds(`other ${id('Other')}`)).toBe(`other ${id('Other')}`)
+  })
+
   it('hides the author it read, never the viewer', async () => {
     m.viewer = VIEWER
     knownBlockStatus()
