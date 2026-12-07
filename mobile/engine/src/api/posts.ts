@@ -180,10 +180,19 @@ const findOwnDocuments: FindOwnDocuments = async (authorId) => {
 }
 
 /** `loadPostProved`, following a v10 bare repost to its target, as web's post page redirects to it. */
-async function loadFocus(id: string): Promise<Post | null> {
+/** Drops lib's cached post and reply documents under `id`, so the next read goes to the network. */
+function forgetDocument(id: string): void {
+  postService.clearCache(id)
+  replyService.clearCache(id)
+}
+
+async function loadFocus(id: string, fresh = false): Promise<Post | null> {
+  if (fresh) forgetDocument(id)
   const post = await loadPostProved(id)
   const target = post && isBareRepost(post) ? quotedTargetIdOf(post) : undefined
-  return target && target !== id ? loadPostProved(target) : post
+  if (!target || target === id) return post
+  if (fresh) forgetDocument(target)
+  return loadPostProved(target)
 }
 
 /**
@@ -517,15 +526,12 @@ export const posts = {
    * repost resolves to its target, as web's post page redirects to it.
    * `null` only when proved reads find nothing under the id; a read that
    * fails rejects (`NETWORK`, `TIMEOUT` or `RATE_LIMITED`). `fresh` skips
-   * lib's two-minute document cache, so a post deleted or hidden since is
-   * seen as such (a post linked in another's text, read again on refresh).
+   * lib's two-minute document cache, for a bare repost's target too, so a
+   * post deleted or hidden since is seen as such (a post linked in
+   * another's text, read again on refresh).
    */
   async get(id: string, options?: { fresh?: boolean }): Promise<PostDTO | null> {
-    if (options?.fresh) {
-      postService.clearCache(id)
-      replyService.clearCache(id)
-    }
-    const post = await loadFocus(id)
+    const post = await loadFocus(id, options?.fresh === true)
     if (!post) return null
     const [dto] = await enrichToDTOs([withLoadingAuthor(post)])
     return dto ?? null

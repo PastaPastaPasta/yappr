@@ -322,6 +322,26 @@ describe('posts.get and posts.thread: missing vs unreadable', () => {
     expect(m.replyService.clearCache).toHaveBeenCalledWith(POST_ID)
   })
 
+  it('skips the cache for a bare repost\'s target too: a target deleted since reads as missing', async () => {
+    m.topology = { hashtagsAreInline: true, repostsAreQuotes: true }
+    const target = { ...post('Target', 1), id: docId('Target') }
+    const repost = { ...post('Repost', 2, { content: '', quotedPostId: target.id }), id: POST_ID }
+    let targetCached = true
+    m.postService.clearCache.mockImplementation((cleared?: string) => {
+      if (cleared === target.id) targetCached = false
+    })
+    m.postService.getPostById.mockImplementation(async (wanted: string) =>
+      wanted === POST_ID ? repost : targetCached ? target : null,
+    )
+    m.replyService.getReplyById.mockResolvedValue(null)
+    m.documentExists.mockResolvedValue(false)
+
+    expect((await posts.get(POST_ID))?.id).toBe(target.id)
+    expect(await posts.get(POST_ID, { fresh: true })).toBeNull()
+    m.postService.clearCache.mockReset()
+    m.postService.getPostById.mockReset()
+  })
+
   it('answers null without a read for an id no document can have', async () => {
     m.postService.getPostById.mockResolvedValue(null)
     m.replyService.getReplyById.mockResolvedValue(null)
