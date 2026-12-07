@@ -1,7 +1,9 @@
 import type { CapabilitiesDTO, LinkPreviewDTO, PostDTO, SessionDTO, SettingsDTO } from '@engine/api';
 import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { Image } from 'expo-image';
 import * as WebBrowser from 'expo-web-browser';
+import { View } from 'react-native';
 
 import { queryKeys } from '~/data/keys';
 import { useSessionStore } from '~/data/session';
@@ -172,6 +174,138 @@ describe('post link previews (PRD FEED-12)', () => {
     expect(screen.queryByTestId('link-preview-gate')).toBeNull();
     expect(await screen.findByText('Pinned page')).toBeTruthy();
     expect(get()).toHaveBeenLastCalledWith(ipfs, { network: true });
+  });
+
+  describe('under the NSFW cover', () => {
+    const ipfs = 'ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi';
+
+    it('reads nothing over the network for a followed author until Show, then reads the page', async () => {
+      get().mockResolvedValueOnce({ url: ipfs, gated: true });
+      renderPost(followed({ id: 'nsfw-ipfs', sensitive: true, content: `Pinned ${ipfs}` }));
+      expect(await screen.findByTestId('sensitive-gate')).toBeTruthy();
+      expect(get()).toHaveBeenCalledWith(ipfs, { network: false });
+      expect(get()).not.toHaveBeenCalledWith(ipfs, { network: true });
+
+      get().mockResolvedValueOnce({ url: ipfs, title: 'Pinned page' });
+      fireEvent.press(screen.getByTestId('sensitive-show'));
+      expect(await screen.findByText('Pinned page')).toBeTruthy();
+      expect(get()).toHaveBeenLastCalledWith(ipfs, { network: true });
+    });
+
+    it('lays out a page already read for the link, unfetched, so Show changes nothing but the image', async () => {
+      const page = { url: ipfs, title: 'Pinned page', image: 'https://i.imgur.com/cats.png' };
+      queryClient.setQueryData(queryKeys.linkPreview(ipfs, true), page);
+      renderPost(followed({ id: 'nsfw-cached-ipfs', sensitive: true, content: `Pinned ${ipfs}` }));
+      const card = () => within(screen.getByTestId('link-preview', { includeHiddenElements: true }));
+      const views = () => card().UNSAFE_getAllByType(View).length;
+      expect(card().getByText('Pinned page', { includeHiddenElements: true })).toBeTruthy();
+      expect(card().UNSAFE_queryAllByType(Image)).toHaveLength(0);
+      const before = views();
+      expect(get()).not.toHaveBeenCalled();
+
+      fireEvent.press(screen.getByTestId('sensitive-show'));
+      expect(card().getByText('Pinned page')).toBeTruthy();
+      expect(card().UNSAFE_getAllByType(Image)).toHaveLength(1);
+      expect(views()).toBe(before);
+      expect(get()).not.toHaveBeenCalled();
+    });
+
+    it('lays out a page another card reads while it is covered, so Show changes nothing but the image', async () => {
+      let answer: (page: LinkPreviewDTO) => void = () => undefined;
+      get().mockImplementation(async (_url: string, options?: { network?: boolean }) =>
+        options?.network ? new Promise<LinkPreviewDTO>((resolve) => (answer = resolve)) : { url: ipfs, gated: true },
+      );
+      render(
+        <QueryClientProvider client={queryClient}>
+          <PostItem post={followed({ id: 'nsfw-shared-ipfs', sensitive: true, content: `Pinned ${ipfs}` })} />
+          <PostItem post={followed({ id: 'plain-shared-ipfs', content: `Also ${ipfs}` })} />
+        </QueryClientProvider>,
+      );
+      await act(async () => answer({ url: ipfs, title: 'Pinned page', image: 'https://i.imgur.com/cats.png' }));
+      expect(get()).toHaveBeenCalledTimes(2);
+
+      const covered = () => within(screen.getByTestId('post-card-nsfw-shared-ipfs', { includeHiddenElements: true }));
+      const card = () => within(covered().getByTestId('link-preview', { includeHiddenElements: true }));
+      const views = () => card().UNSAFE_getAllByType(View).length;
+      expect(card().getByText('Pinned page', { includeHiddenElements: true })).toBeTruthy();
+      expect(card().UNSAFE_queryAllByType(Image)).toHaveLength(0);
+      const before = views();
+
+      fireEvent.press(screen.getByTestId('sensitive-show'));
+      expect(card().UNSAFE_getAllByType(Image)).toHaveLength(1);
+      expect(views()).toBe(before);
+      expect(get()).toHaveBeenCalledTimes(2);
+    });
+
+    describe('when the cover closes over a page read still in flight', () => {
+      const SHOW = { ...SETTINGS, sensitiveContentMode: 'show' } as const;
+      const pageKey = queryKeys.linkPreview(ipfs, true);
+      let answer: (page: LinkPreviewDTO) => void = () => undefined;
+      beforeEach(() => {
+        fakeEngine.method('settings.get').mockResolvedValue(SHOW);
+        queryClient.setQueryData(queryKeys.settings, SHOW);
+        get().mockImplementation(async (_url: string, options?: { network?: boolean }) =>
+          options?.network ? new Promise<LinkPreviewDTO>((resolve) => (answer = resolve)) : { url: ipfs, gated: true },
+        );
+      });
+      const warnFirst = () =>
+        act(async () => {
+          fakeEngine.method('settings.get').mockResolvedValue(SETTINGS);
+          queryClient.setQueryData(queryKeys.settings, SETTINGS);
+        });
+
+      it('cancels the read, so the page never lands', async () => {
+        renderPost(followed({ id: 'nsfw-inflight', sensitive: true, content: `Pinned ${ipfs}` }));
+        expect(get()).toHaveBeenCalledWith(ipfs, { network: true });
+        expect(queryClient.getQueryState(pageKey)?.fetchStatus).toBe('fetching');
+
+        await warnFirst();
+        expect(screen.getByTestId('sensitive-gate')).toBeTruthy();
+        expect(queryClient.getQueryState(pageKey)?.fetchStatus).toBe('idle');
+        await act(async () => answer({ url: ipfs, title: 'Pinned page' }));
+        expect(queryClient.getQueryData(pageKey)).toBeUndefined();
+      });
+
+      it('keeps the read another card on screen still shows', async () => {
+        render(
+          <QueryClientProvider client={queryClient}>
+            <PostItem post={followed({ id: 'nsfw-inflight-shared', sensitive: true, content: `Pinned ${ipfs}` })} />
+            <PostItem post={followed({ id: 'plain-inflight-shared', content: `Also ${ipfs}` })} />
+          </QueryClientProvider>,
+        );
+        await warnFirst();
+        expect(queryClient.getQueryState(pageKey)?.fetchStatus).toBe('fetching');
+        await act(async () => answer({ url: ipfs, title: 'Pinned page' }));
+        expect(queryClient.getQueryData(pageKey)).toEqual({ url: ipfs, title: 'Pinned page' });
+        const plain = within(screen.getByTestId('post-card-plain-inflight-shared'));
+        expect(plain.getByText('Pinned page')).toBeTruthy();
+      });
+    });
+
+    it('keeps a cached page behind the media gate for an author the viewer does not follow', async () => {
+      queryClient.setQueryData(queryKeys.linkPreview(ipfs, true), { url: ipfs, title: 'Pinned page' });
+      get().mockResolvedValueOnce({ url: ipfs, gated: true });
+      renderPost(unfollowed({ id: 'nsfw-cached-gated', sensitive: true, content: `Pinned ${ipfs}` }));
+      expect(await screen.findByTestId('link-preview-gate', { includeHiddenElements: true })).toBeTruthy();
+      expect(screen.queryByText('Pinned page', { includeHiddenElements: true })).toBeNull();
+      expect(get()).toHaveBeenCalledWith(ipfs, { network: false });
+    });
+
+    it('still shows a card the link alone gives, read without the network', async () => {
+      get().mockResolvedValueOnce(YOUTUBE);
+      renderPost(followed({ id: 'nsfw-video', sensitive: true, content: `Watch ${VIDEO}` }));
+      expect(await screen.findByTestId('link-preview', { includeHiddenElements: true })).toBeTruthy();
+      expect(get()).toHaveBeenCalledWith(VIDEO, { network: false });
+    });
+
+    it('reads the page at once when NSFW is set to always show', async () => {
+      queryClient.setQueryData(queryKeys.settings, { ...SETTINGS, sensitiveContentMode: 'show' });
+      get().mockResolvedValueOnce({ url: ipfs, title: 'Pinned page' });
+      renderPost(followed({ id: 'nsfw-shown-ipfs', sensitive: true, content: `Pinned ${ipfs}` }));
+      expect(await screen.findByText('Pinned page')).toBeTruthy();
+      expect(get()).toHaveBeenCalledWith(ipfs, { network: true });
+      expect(screen.queryByTestId('sensitive-gate')).toBeNull();
+    });
   });
 
   it("offers the gate-only card's Show to screen readers, and the card's link once it is read", async () => {

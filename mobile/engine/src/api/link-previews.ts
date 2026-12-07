@@ -4,6 +4,7 @@ import { parseHtmlForPreview } from '@/lib/link-preview/parse-html'
 import type { LinkPreviewData } from '@/lib/link-preview/types'
 import { extractYouTubeVideoId, isDirectImageUrl, shouldSkipPreview } from '@/lib/link-preview/urls'
 import { RpcError } from '../protocol/envelope'
+import { callSignal } from '../rpc/call-signal'
 
 /**
  * A link's preview card (PRD FEED-12, PD-9): an image, the site, a title and
@@ -75,15 +76,18 @@ const hostOf = (url: string): string | undefined => {
   }
 }
 
-async function withDeadline<T>(work: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('Preview took too long')), FETCH_DEADLINE_MS)
-  })
+/** The page read, aborted when the host abandons the call or the deadline passes: no further gateway is tried. */
+async function fetchWithin(url: string, callSignal: AbortSignal) {
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  callSignal.addEventListener('abort', abort, { once: true })
+  if (callSignal.aborted) abort()
+  const timer = setTimeout(abort, FETCH_DEADLINE_MS)
   try {
-    return await Promise.race([work, expired])
+    return await fetchPreviewContent(url, { signal: controller.signal })
   } finally {
     clearTimeout(timer)
+    callSignal.removeEventListener('abort', abort)
   }
 }
 
@@ -91,12 +95,12 @@ async function withDeadline<T>(work: Promise<T>): Promise<T> {
  * lib/link-preview/preview's steps without its page-lifetime cache: the host
  * caches answers, and a failed fetch must not stick for the engine's life.
  */
-async function buildPreview(url: string): Promise<LinkPreviewData | null> {
+async function buildPreview(url: string, signal: AbortSignal): Promise<LinkPreviewData | null> {
   if (isDirectImageUrl(url)) return { url, siteName: hostOf(url), isDirectImage: true }
   const videoId = extractYouTubeVideoId(url)
   if (videoId) return { url, siteName: 'YouTube', youtubeVideoId: videoId }
   if (!canFetchPreview(url)) return null
-  const { content, contentType, resolvedUrl } = await withDeadline(fetchPreviewContent(url))
+  const { content, contentType, resolvedUrl } = await fetchWithin(url, signal)
   const loadableUrl = resolvedUrl || url
   if (isImageContentType(contentType)) return { url: loadableUrl, siteName: hostOf(loadableUrl), isDirectImage: true }
   return parseHtmlForPreview(content, loadableUrl)
@@ -107,16 +111,17 @@ export const linkPreviews = {
    * The card for a post's first link, built with lib's previewer: YouTube,
    * image and ordinary links from the URL alone; only IPFS and a short list
    * of image hosts are fetched (lib/link-preview/fetch). Never rejects for a
-   * link that fails: no metadata, an error or a timeout is `null`, no card.
+   * link that fails: no metadata, an error, a timeout or an abandoned call is `null`, no card.
    */
   async get(url: string, options: LinkPreviewOptions = {}): Promise<LinkPreviewDTO | null> {
+    const signal = callSignal()
     if (typeof url !== 'string' || url.length === 0 || url.length > MAX_URL) throw new RpcError('Invalid link', 'BAD_REQUEST')
     if (shouldSkipPreview(url) || !isSafeMediaUrl(url)) return null
     if (options.network !== true && !isDirectImageUrl(url) && !extractYouTubeVideoId(url) && canFetchPreview(url)) {
       return { url, gated: true }
     }
     try {
-      const data = await buildPreview(url)
+      const data = await buildPreview(url, signal)
       return data ? toDTO(url, data) : null
     } catch {
       return null

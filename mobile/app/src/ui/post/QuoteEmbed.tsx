@@ -13,7 +13,7 @@ import { Text } from '../Text';
 import { tw, useColors } from '../tokens';
 import { RelativeTime } from '../RelativeTime';
 import { PrivatePostPlaceholder } from './PrivatePostPlaceholder';
-import { SensitiveGate, useSensitiveReveal } from './SensitiveGate';
+import { SensitiveGate, useMediaHeld, useSensitiveReveal } from './SensitiveGate';
 import { EMBED_FRAME } from './embed-frame';
 import { DeletedLine, stubText } from './PostStub';
 import { ModerationLabel } from './ModerationLabel';
@@ -27,8 +27,6 @@ export interface QuoteEmbedProps {
   nsfwGated?: boolean;
   /** Hide the quoted media thumbnail (author media-gated) behind a "Show" tile. */
   mediaGated?: boolean;
-  /** The card around the embed is under its NSFW cover: the thumbnail keeps its place, unfetched, until its Show. */
-  mediaHeld?: boolean;
   /** The gated thumbnail's "Show": reveals the card's media. */
   onRevealMedia?: () => void;
   onPress?: () => void;
@@ -46,7 +44,6 @@ export function QuoteEmbed({
   post,
   nsfwGated = false,
   mediaGated = false,
-  mediaHeld = false,
   onRevealMedia,
   onPress,
   spokenAs = 'Quote',
@@ -57,11 +54,12 @@ export function QuoteEmbed({
   const c = useColors();
   const handle = handleOf(post.author);
   const urls = useMediaUrls();
+  const cardHeld = useMediaHeld();
   const first = post.media[0];
   const source = first ? (first.thumbnail ?? (first.type === 'video' ? undefined : first.url)) : undefined;
   const covered = nsfwGated && !revealed;
   // Under an NSFW cover, its own or its card's, the thumbnail keeps its place but is not fetched until "Show" (PRD FEED-12).
-  const held = covered || mediaHeld;
+  const held = covered || cardHeld;
   const thumb = source && !mediaGated && !held ? urls.media(source) : undefined;
 
   return (
