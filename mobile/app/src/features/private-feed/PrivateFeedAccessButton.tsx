@@ -4,8 +4,10 @@ import { View } from 'react-native';
 import { ArrowPathIcon, CheckIcon, ClockIcon, LockClosedIcon } from 'react-native-heroicons/outline';
 
 import { useLandingIntent } from '~/data/writes';
+import { cn } from '~/lib-allowlist';
 import { Button } from '~/ui/Button';
 import { Text } from '~/ui/Text';
+import { tw, useColors } from '~/ui/tokens';
 
 import { copy } from './copy';
 import { accessKey, confirmLeave, requestAccess, usePrivateAccess } from './private-feed-data';
@@ -72,22 +74,50 @@ function control(status: PrivateAccessDTO['status'], ownerId: string, name: stri
   }
 }
 
+/** Web's "Private Feed" badge, for a viewer who doesn't follow them yet. */
+function PrivateFeedBadge({ name }: { name: string }) {
+  const c = useColors();
+  return (
+    <View
+      accessible
+      accessibilityLabel={copy.access.badgeLabel(name)}
+      className="flex-row items-center gap-2"
+      testID="profile-private-badge"
+    >
+      <View className={cn('flex-row items-center gap-1 rounded-full px-2 py-1', tw.bgMuted)}>
+        <LockClosedIcon size={12} color={c.textSecondary} />
+        <Text variant="captionStrong" tone="secondary" maxFontSizeMultiplier={1.5}>
+          {copy.access.badge}
+        </Text>
+      </View>
+      <Text variant="caption" tone="secondary" className="shrink">
+        {copy.access.badgeHint}
+      </Text>
+    </View>
+  );
+}
+
 /**
  * A profile's private-feed control (web `PrivateFeedAccessButton`), under
- * the Follow button, for a signed-in viewer who follows someone with a
+ * the Follow button, for a signed-in viewer looking at someone with a
  * private feed: Request access, Pending (tap to cancel), Private follower
- * (tap to leave), or Removed with Ask again. Nothing when they have no
- * private feed or the viewer doesn't follow them, as on web (a private
- * post's own Request access follows first).
+ * (tap to leave), or Removed with Ask again. A viewer who doesn't follow
+ * them and has no request or access sees only a Private feed badge, as on
+ * web (they follow first); unfollowing keeps access, so Pending and
+ * Private follower stay. Nothing when they have no private feed.
  */
 export function PrivateFeedAccessButton({ ownerId, following, name }: { ownerId: string; following: boolean; name: string }) {
-  const { data } = usePrivateAccess(ownerId, following);
+  const { data } = usePrivateAccess(ownerId);
   // A request or cancel still on its way shows as busy.
   const landing = useLandingIntent(accessKey(ownerId));
-  if (!following || !data?.hasFeed || data.status === 'self') return null;
+  if (!data?.hasFeed || data.status === 'self') return null;
   return (
     <View className="mt-2 flex-row justify-end" testID="profile-private-access">
-      {control(data.status, ownerId, name, landing !== undefined)}
+      {!following && (data.status === 'none' || data.status === 'revoked') ? (
+        <PrivateFeedBadge name={name} />
+      ) : (
+        control(data.status, ownerId, name, landing !== undefined)
+      )}
     </View>
   );
 }
