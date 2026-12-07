@@ -205,6 +205,8 @@ export const notificationDTO = object(
   { blog: object({ blogId: nonEmpty, slug: nonEmpty }), likers: count, noticed: bool, store: object({ phrase: nonEmpty, snippet: nullable(str), path: nullable(nonEmpty) }) },
 )
 
+export const linkPreviewDTO = object({ url: nonEmpty }, { siteName: nonEmpty, title: nonEmpty, description: nonEmpty, image: nonEmpty, youtubeVideoId: nonEmpty })
+
 /** Every problem with `value`, as `path: message` lines; empty when it is valid. */
 export function validate(check: Check, value: unknown, path = '$'): string[] {
   const errors: string[] = []

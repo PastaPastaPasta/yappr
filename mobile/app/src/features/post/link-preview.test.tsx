@@ -1,0 +1,188 @@
+import type { CapabilitiesDTO, LinkPreviewDTO, PostDTO, SessionDTO, SettingsDTO } from '@engine/api';
+import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen } from '@testing-library/react-native';
+import * as WebBrowser from 'expo-web-browser';
+
+import { queryKeys } from '~/data/keys';
+import { useSessionStore } from '~/data/session';
+import { fakeEngine } from '~/data/testing/fake-engine';
+import { queryClient } from '~/state/query-client';
+import { VIEWER_ID, fixturePost } from '~/ui/post/fixtures';
+
+import { isYapprPostLink } from './link-preview';
+import { PostItem } from './PostItem';
+
+jest.mock('~/engine', () => jest.requireActual('~/data/testing/fake-engine').engineModule);
+jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => true) }));
+jest.mock('expo-web-browser', () => ({ openBrowserAsync: jest.fn(async () => ({ type: 'opened' })) }));
+
+const CAPABILITIES = {
+  repostable: { post: true, reply: true },
+  bookmarkable: { post: true, reply: true },
+} as CapabilitiesDTO;
+
+const SETTINGS = {
+  linkPreviewsEnabled: true,
+  gateMediaFromNonFollowed: true,
+  sendReadReceipts: false,
+  sensitiveContentMode: 'blur',
+  notificationSettings: {
+    likes: true,
+    reposts: true,
+    replies: true,
+    follows: true,
+    mentions: true,
+    messages: true,
+    blogPosts: true,
+    store: true,
+  },
+  payWith: 'credits',
+  feedLanguage: 'en',
+} satisfies SettingsDTO;
+
+const viewer: SessionDTO = {
+  identityId: VIEWER_ID,
+  network: 'devnet',
+  username: 'alice',
+  credits: 1n,
+  hasEncryptionKey: true,
+  method: 'key',
+};
+
+const VIDEO = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+const YOUTUBE: LinkPreviewDTO = { url: VIDEO, siteName: 'YouTube', youtubeVideoId: 'dQw4w9WgXcQ' };
+const ARTICLE = 'https://i.imgur.com/gallery/cats';
+const ARTICLE_PREVIEW: LinkPreviewDTO = {
+  url: ARTICLE,
+  siteName: 'Imgur',
+  title: 'Cats on a keyboard',
+  description: 'A short clip',
+  image: 'https://i.imgur.com/cats.png',
+};
+
+const get = () => fakeEngine.method('linkPreviews.get');
+
+function renderPost(post: PostDTO) {
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <PostItem post={post} />
+    </QueryClientProvider>,
+  );
+}
+
+const followed = (overrides: Partial<PostDTO>) => fixturePost(overrides);
+const unfollowed = (overrides: Partial<PostDTO>) => {
+  const post = fixturePost(overrides);
+  return { ...post, viewer: { ...post.viewer, followsAuthor: false } } as PostDTO;
+};
+
+beforeAll(() => notifyManager.setScheduler((callback) => callback()));
+afterAll(() => queryClient.clear());
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  fakeEngine.reset();
+  queryClient.clear();
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: CAPABILITIES } });
+  fakeEngine.method('settings.get').mockResolvedValue(SETTINGS);
+  queryClient.setQueryData(queryKeys.settings, SETTINGS);
+  useSessionStore.setState({ status: 'signed-in', session: viewer, accounts: [] });
+});
+
+describe('post link previews (PRD FEED-12)', () => {
+  it("shows the engine's card for the first link in place of the link, and opens it outside the app", async () => {
+    get().mockResolvedValue(ARTICLE_PREVIEW);
+    renderPost(followed({ id: 'article', content: `Look at this ${ARTICLE}` }));
+
+    expect(await screen.findByText('Cats on a keyboard')).toBeTruthy();
+    expect(get()).toHaveBeenCalledWith(ARTICLE, { network: true });
+    expect(screen.getByText('Imgur')).toBeTruthy();
+    expect(screen.getByText('A short clip')).toBeTruthy();
+    expect(screen.queryByText(/i\.imgur\.com\/gallery/)).toBeNull();
+
+    fireEvent.press(screen.getByTestId('link-preview'));
+    expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith(expect.stringContaining('i.imgur.com/gallery/cats'));
+  });
+
+  it('gives a YouTube link its thumbnail card', async () => {
+    get().mockResolvedValue(YOUTUBE);
+    renderPost(followed({ id: 'video', content: `Watch ${VIDEO}` }));
+    const card = await screen.findByTestId('link-preview');
+    expect(card.props.accessibilityLabel).toBe('YouTube video');
+  });
+
+  it('leaves the link in the text when there is no card: no metadata, or a failed read', async () => {
+    get().mockResolvedValueOnce(null);
+    const { unmount } = renderPost(followed({ id: 'plain', content: 'Read https://dash.org/news' }));
+    expect(await screen.findByText(/dash\.org\/news/)).toBeTruthy();
+    expect(get()).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('link-preview')).toBeNull();
+    unmount();
+
+    get().mockRejectedValueOnce(new Error('timed out'));
+    renderPost(followed({ id: 'failed', content: `Look ${ARTICLE}` }));
+    expect(await screen.findByText(/i\.imgur\.com\/gallery/)).toBeTruthy();
+    expect(screen.queryByTestId('link-preview')).toBeNull();
+    expect(screen.queryByTestId('link-preview-skeleton')).toBeNull();
+  });
+
+  it('fetches nothing with Link previews off', () => {
+    queryClient.setQueryData(queryKeys.settings, { ...SETTINGS, linkPreviewsEnabled: false });
+    renderPost(followed({ id: 'off', content: `Look ${ARTICLE}` }));
+    expect(get()).not.toHaveBeenCalled();
+    expect(screen.getByText(/i\.imgur\.com\/gallery/)).toBeTruthy();
+  });
+
+  it("contacts no site for an author whose media is gated, and covers the card's image with the gate", async () => {
+    get().mockResolvedValue(YOUTUBE);
+    renderPost(unfollowed({ id: 'gated', content: `Watch ${VIDEO}` }));
+    expect(await screen.findByTestId('link-preview')).toBeTruthy();
+    expect(get()).toHaveBeenCalledWith(VIDEO, { network: false });
+    expect(screen.getByTestId('media-gate')).toBeTruthy();
+
+    get().mockResolvedValue(YOUTUBE);
+    fireEvent.press(screen.getByTestId('media-gate-show'));
+    expect(get()).toHaveBeenLastCalledWith(VIDEO, { network: true });
+    expect(screen.getByTestId('link-preview')).toBeTruthy();
+    expect(screen.queryByTestId('media-gate')).toBeNull();
+  });
+
+  it('previews nothing for a quote, a linked Yappr post, or a private, deleted or blocked post', () => {
+    const quoted = fixturePost({ id: 'quoted' });
+    renderPost(followed({ id: 'quote', content: `So true ${ARTICLE}`, quotedPostId: 'quoted', quoted }));
+    renderPost(followed({ id: 'yappr', content: 'See https://yap.pr/post?id=4EfA9Jrvv3nnCFdSf7fad59851iiTRZ6Wcu6YVJ4iSeF' }));
+    renderPost(followed({ id: 'private', content: ARTICLE, encrypted: true }));
+    renderPost(followed({ id: 'deleted', content: ARTICLE, deleted: true }));
+    const blocked = fixturePost({ id: 'blocked', content: ARTICLE });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PostItem post={{ ...blocked, viewer: { ...blocked.viewer, authorBlocked: true } } as PostDTO} removal="stub" />
+      </QueryClientProvider>,
+    );
+    expect(get()).not.toHaveBeenCalled();
+  });
+});
+
+describe('isYapprPostLink', () => {
+  it.each([
+    'https://yap.pr/post?id=abc',
+    'https://www.yap.pr/post/?id=abc',
+    'http://YAP.PR/post/abc',
+    'https://yap.pr/devnet/post?id=abc',
+    'https://yap.pr/testing/post/abc#reply',
+  ])('%s is a Yappr post', (url) => {
+    expect(isYapprPostLink(url)).toBe(true);
+  });
+
+  it.each([
+    'https://yap.pr/user?id=abc',
+    'https://yap.pr/posts',
+    'https://yap.pr.evil.example/post?id=abc',
+    'https://yap.pr@evil.example/post?id=abc',
+    'https://evil.example/post?id=abc',
+    'https://yap.pr/post/abc/engagements',
+  ])('%s is not', (url) => {
+    expect(isYapprPostLink(url)).toBe(false);
+  });
+});

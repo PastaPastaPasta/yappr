@@ -1,0 +1,90 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { linkPreviews } from '../../src/api/link-previews'
+import { linkPreviewDTO, validate } from '../../src/dto/validate'
+
+const fetchMock = vi.fn<typeof fetch>()
+
+const html = (body: string) =>
+  new Response(body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
+
+beforeEach(() => {
+  fetchMock.mockReset()
+  vi.stubGlobal('fetch', fetchMock)
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('linkPreviews.get', () => {
+  it('gives a YouTube link its video id from the URL alone', async () => {
+    const url = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
+    const preview = await linkPreviews.get(url)
+    expect(preview).toEqual({ url, siteName: 'YouTube', youtubeVideoId: 'dQw4w9WgXcQ' })
+    expect(validate(linkPreviewDTO, preview)).toEqual([])
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('shows a direct image link as its own image, without fetching it', async () => {
+    const url = 'https://example.com/photos/cat.jpg'
+    expect(await linkPreviews.get(url)).toEqual({ url, siteName: 'example.com', image: url })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('has no card for an ordinary page, which is never contacted', async () => {
+    expect(await linkPreviews.get('https://dash.org/news')).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("reads an allow-listed host's page for its title, description and image", async () => {
+    const url = 'https://i.imgur.com/gallery-one'
+    fetchMock.mockResolvedValue(
+      html(
+        `<meta property="og:title" content="A   cat &amp; a dog"><meta property="og:description" content="Two friends">` +
+          `<meta property="og:image" content="https://i.imgur.com/abc.png"><meta property="og:site_name" content="Imgur">`,
+      ),
+    )
+    const preview = await linkPreviews.get(url)
+    expect(preview).toEqual({
+      url,
+      siteName: 'Imgur',
+      title: 'A cat & a dog',
+      description: 'Two friends',
+      image: 'https://i.imgur.com/abc.png',
+    })
+    expect(validate(linkPreviewDTO, preview)).toEqual([])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops an image that is not a loadable https or ipfs URL, and caps long text', async () => {
+    const url = 'https://i.imgur.com/gallery-two'
+    fetchMock.mockResolvedValue(
+      html(`<title>${'t'.repeat(400)}</title><meta property="og:image" content="http://i.imgur.com/plain.png">`),
+    )
+    const preview = await linkPreviews.get(url)
+    expect(preview?.image).toBeUndefined()
+    expect(preview?.title).toHaveLength(300)
+  })
+
+  it('contacts nothing with the network off, so a link only its page could describe has no card', async () => {
+    expect(await linkPreviews.get('https://i.imgur.com/gallery-three', { network: false })).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+    const video = 'https://youtu.be/dQw4w9WgXcQ'
+    expect(await linkPreviews.get(video, { network: false })).toMatchObject({ youtubeVideoId: 'dQw4w9WgXcQ' })
+  })
+
+  it('has no card when the fetch fails or the page has nothing to show', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('offline'))
+    expect(await linkPreviews.get('https://i.imgur.com/gallery-four')).toBeNull()
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 500, headers: { 'content-type': 'text/html' } }))
+    expect(await linkPreviews.get('https://i.imgur.com/gallery-five')).toBeNull()
+    fetchMock.mockResolvedValueOnce(html('<p>no metadata</p>'))
+    expect(await linkPreviews.get('https://i.imgur.com/gallery-six')).toBeNull()
+  })
+
+  it('skips local hosts and refuses a missing link', async () => {
+    expect(await linkPreviews.get('http://localhost:3000/a.png')).toBeNull()
+    await expect(linkPreviews.get('')).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  })
+})
