@@ -50,6 +50,15 @@ export interface PreviewFetchResult {
   resolvedUrl?: string
 }
 
+interface PreviewFetchOptions {
+  /** Aborting rejects with an `AbortError` DOMException and starts no further gateway attempt. */
+  signal?: AbortSignal
+}
+
+function previewAborted(): DOMException {
+  return new DOMException('Preview request aborted', 'AbortError')
+}
+
 export function isImageContentType(contentType: string | null): boolean {
   if (!contentType) return false
   return contentType.split(';')[0].trim().toLowerCase().startsWith('image/')
@@ -64,7 +73,7 @@ function isCorsAllowedDomain(url: string): boolean {
 }
 
 /** The deadline covers headers and streamed, decoded bytes, including chunked bodies. */
-async function fetchDirectly(url: string): Promise<PreviewFetchResult> {
+async function fetchDirectly(url: string, signal?: AbortSignal): Promise<PreviewFetchResult> {
   const controller = new AbortController()
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   let timeout: ReturnType<typeof setTimeout> | undefined
@@ -73,6 +82,13 @@ async function fetchDirectly(url: string): Promise<PreviewFetchResult> {
       reject(new Error('Preview request timed out'))
       controller.abort()
     }, FETCH_TIMEOUT_MS)
+  })
+  let onAbort = () => {}
+  const cancelled = new Promise<never>((_, reject) => {
+    onAbort = () => {
+      reject(previewAborted())
+      controller.abort()
+    }
   })
   const read = async (): Promise<PreviewFetchResult> => {
     const response = await fetch(url, { signal: controller.signal })
@@ -102,9 +118,11 @@ async function fetchDirectly(url: string): Promise<PreviewFetchResult> {
     }
     return { content: content + decoder.decode(), contentType }
   }
+  signal?.addEventListener('abort', onAbort, { once: true })
   try {
-    return await Promise.race([read(), expired])
+    return await Promise.race([read(), expired, cancelled])
   } finally {
+    signal?.removeEventListener('abort', onAbort)
     clearTimeout(timeout)
     controller.abort()
     // Cancel unused images, rejected types and oversized or stalled streams.
@@ -116,13 +134,15 @@ async function fetchDirectly(url: string): Promise<PreviewFetchResult> {
 /** Try each candidate in order; the first success wins, the last failure is thrown. */
 async function firstSuccessful(
   candidates: string[],
-  attempt: (url: string) => Promise<PreviewFetchResult>
+  attempt: (url: string) => Promise<PreviewFetchResult>,
+  signal?: AbortSignal
 ): Promise<PreviewFetchResult> {
   let lastError: unknown = new Error('No candidates')
   for (const candidate of candidates) {
     try {
       return await attempt(candidate)
     } catch (error) {
+      if (signal?.aborted) throw previewAborted()
       lastError = error
     }
   }
@@ -147,15 +167,21 @@ export function canFetchPreview(url: string): boolean {
   return ipfsContentOf(url) !== null || (url.startsWith('https://') && isCorsAllowedDomain(url))
 }
 
-/** Callers check {@link canFetchPreview} first; anything else is refused. */
-export async function fetchPreviewContent(url: string): Promise<PreviewFetchResult> {
+/**
+ * Callers check {@link canFetchPreview} first; anything else is refused. An
+ * aborted `signal` stops the in-flight attempt and any later gateway, and
+ * rejects with an `AbortError` DOMException.
+ */
+export async function fetchPreviewContent(url: string, options: PreviewFetchOptions = {}): Promise<PreviewFetchResult> {
+  const { signal } = options
+  if (signal?.aborted) throw previewAborted()
   const ipfsUrl = ipfsContentOf(url)
   if (ipfsUrl) {
     return firstSuccessful(getAllGatewayUrls(ipfsUrl), async (gatewayUrl) => ({
-      ...(await fetchDirectly(gatewayUrl)),
+      ...(await fetchDirectly(gatewayUrl, signal)),
       resolvedUrl: gatewayUrl,
-    }))
+    }), signal)
   }
   if (!canFetchPreview(url)) throw new Error('Not fetched for previews')
-  return fetchDirectly(url)
+  return fetchDirectly(url, signal)
 }
