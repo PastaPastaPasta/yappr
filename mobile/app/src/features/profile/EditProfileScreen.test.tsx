@@ -831,6 +831,17 @@ describe('EditProfileScreen', () => {
     expect(queryClient.getQueryData<ProfileDTO>(queryKeys.profile.detail('jana'))?.displayName).toBe('Jana A');
   });
 
+  it('saves a bare domain with https:// added, as web does', async () => {
+    fakeEngine.method('profiles.get').mockResolvedValue(PROFILE);
+    fakeEngine.method('profiles.update').mockResolvedValue(ticket({ op: 'profile.update', target: { identityId: VIEWER } }));
+    renderScreen(<EditProfileScreen />);
+    await flush();
+    fireEvent.changeText(screen.getByTestId('edit-website'), ' bob.dev ');
+    expect(screen.queryByText('Website must start with https://')).toBeNull();
+    await act(async () => fireEvent.press(screen.getByTestId('edit-save')));
+    expect(fakeEngine.method('profiles.update')).toHaveBeenCalledWith({ website: 'https://bob.dev' });
+  });
+
   it('blocks saving an over-long name', async () => {
     fakeEngine.method('profiles.get').mockResolvedValue(PROFILE);
     renderScreen(<EditProfileScreen />);

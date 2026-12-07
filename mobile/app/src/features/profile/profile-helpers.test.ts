@@ -7,6 +7,7 @@ import {
   avatarDtoOf,
   formFromProfile,
   isMediaUrl,
+  normalizeWebsite,
   partialSaveFailure,
   patchOf,
   randomSeed,
@@ -111,6 +112,29 @@ describe('edit-profile-form', () => {
     expect(validateForm({ ...form, bannerUri: 'ipfs://bafy' }, DEV_LIMITS)).toEqual({});
     // Code points, not UTF-16 units: 25 emoji fit a 25-character name.
     expect(validateForm({ ...form, displayName: '😀'.repeat(25) }, DEV_LIMITS)).toEqual({});
+  });
+
+  it('adds https:// to a website typed without a scheme when it still fits, as web does', () => {
+    expect(normalizeWebsite(' bob.dev ')).toBe('https://bob.dev');
+    expect(normalizeWebsite('https://bob.dev')).toBe('https://bob.dev');
+    expect(normalizeWebsite('HTTPS://bob.dev')).toBe('HTTPS://bob.dev');
+    expect(normalizeWebsite('http://bob.dev')).toBe('http://bob.dev');
+    expect(normalizeWebsite('   ')).toBe('');
+    expect(normalizeWebsite('x'.repeat(192))).toBe(`https://${'x'.repeat(192)}`);
+    expect(normalizeWebsite('x'.repeat(193))).toBe('x'.repeat(193));
+
+    const form = formFromProfile(profile(), 'thumbs');
+    expect(validateForm({ ...form, website: 'bob.dev' }, DEV_LIMITS)).toEqual({});
+    expect(validateForm({ ...form, website: 'bob dev' }, DEV_LIMITS).website).toBe('Website must start with https://');
+    expect(validateForm({ ...form, website: 'x'.repeat(193) }, DEV_LIMITS).website).toBe('Website must start with https://');
+  });
+
+  it('saves a bare-domain website with https://, and never re-saves one already stored', () => {
+    const initial = formFromProfile(profile(), 'thumbs');
+    expect(patchOf(initial, { ...initial, website: ' bob.dev ' }, false)).toEqual({ website: 'https://bob.dev' });
+    expect(patchOf(initial, { ...initial, website: 'bob.dev' }, true)).toMatchObject({ website: 'https://bob.dev' });
+    const stored = formFromProfile(profile({ website: 'https://bob.dev' }), 'thumbs');
+    expect(patchOf(stored, { ...stored, website: 'bob.dev' }, false)).toEqual({});
   });
 
   it('patches only what changed; a first save sends what is filled', () => {
