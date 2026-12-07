@@ -20,6 +20,8 @@ import {
   looksLikeName,
   profileTabs,
   profileWebUrl,
+  socialLinkUrl,
+  socialPlatformLabel,
   websiteLabel,
   websiteUrl,
 } from './profile-format';
@@ -53,6 +55,20 @@ describe('profile-format', () => {
     expect(websiteUrl('javascript:alert(1)')).toBeNull();
     expect(websiteUrl('  ')).toBeNull();
     expect(websiteLabel('https://www.bob.dev/')).toBe('bob.dev');
+  });
+
+  it('names social platforms as web does and links only http(s) pages', () => {
+    expect(socialPlatformLabel('twitter')).toBe('Twitter/X');
+    expect(socialPlatformLabel('github')).toBe('GitHub');
+    expect(socialPlatformLabel('myspace')).toBe('myspace');
+    expect(socialPlatformLabel('constructor')).toBe('constructor');
+    expect(socialLinkUrl('github', '@jana')).toBe('https://github.com/jana');
+    expect(socialLinkUrl('mastodon', '@jana@mastodon.social')).toBe('https://mastodon.social/@jana');
+    expect(socialLinkUrl('other', 'https://jana.dev/links')).toBe('https://jana.dev/links');
+    expect(socialLinkUrl('other', 'javascript:alert(1)')).toBeNull();
+    expect(socialLinkUrl('email', 'jana@example.com')).toBeNull();
+    expect(socialLinkUrl('discord', 'jana#1234')).toBeNull();
+    expect(socialLinkUrl('twitter', '   ')).toBeNull();
   });
 
   it('shares the yap.pr profile link for this variant', () => {

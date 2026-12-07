@@ -23,6 +23,8 @@ const LIB_ALLOWLIST = [
   'lib/utils/format',
   // The "Posting opens on <date>" sentence. No imports at all.
   'lib/posting-opens',
+  // Social-link handles as profile links. No imports at all.
+  'lib/profile-links',
 ];
 /** Allowed for `import type` / `export type` only (erased at build time). */
 const LIB_TYPE_ALLOWLIST = ['lib/types'];

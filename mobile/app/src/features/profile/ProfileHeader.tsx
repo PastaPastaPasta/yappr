@@ -14,7 +14,7 @@ import { Text } from '~/ui/Text';
 import { hitSlopFor, monoFont, tw, useColors } from '~/ui/tokens';
 
 import { ProfileBanner } from './ProfileBanner';
-import { formatCount, joinedLabel, websiteLabel, websiteUrl } from './profile-format';
+import { formatCount, joinedLabel, socialLinkUrl, socialPlatformLabel, websiteLabel, websiteUrl } from './profile-format';
 
 /** The avatar overlaps the banner by half its 88 pt diameter (UX_SPEC §4.12). */
 const AVATAR_OVERLAP = 44;
@@ -72,10 +72,47 @@ function Count({ count, label, onPress, testID }: { count: number; label: string
   );
 }
 
+const PILL = 'max-w-full flex-row items-center gap-1 rounded-full bg-gray-100 px-2 py-1 dark:bg-gray-800';
+
+/** A social link as web's pill: the platform and the handle, opening the page when it's an http(s) one. */
+function SocialLinkPill({ platform, handle }: { platform: string; handle: string }) {
+  const label = socialPlatformLabel(platform);
+  const url = socialLinkUrl(platform, handle);
+  const content = (
+    <>
+      <Text variant="subhead" className="font-medium">
+        {label}
+      </Text>
+      <Text variant="subhead" tone="placeholder" numberOfLines={1} className="shrink">
+        {handle}
+      </Text>
+    </>
+  );
+  if (!url) {
+    return (
+      <View accessible accessibilityLabel={`${label}: ${handle}`} className={PILL} testID="profile-social-link">
+        {content}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityLabel={`${label}: ${handle}`}
+      onPress={() => openExternal(url)}
+      className={cn(PILL, 'active:bg-gray-200 dark:active:bg-gray-700')}
+      testID="profile-social-link"
+    >
+      {content}
+    </Pressable>
+  );
+}
+
 /**
  * The profile header (PRD PROF-01, UX_SPEC §4.12): banner, ringed avatar,
  * the Edit or Message + Follow buttons, name, handle and pronouns, bio,
- * location / website / joined, and the Following and Followers counts.
+ * location / website / joined, the Following and Followers counts, and the
+ * social links.
  */
 export function ProfileHeader({
   profile,
@@ -236,6 +273,14 @@ export function ProfileHeader({
             testID="profile-followers-count"
           />
         </View>
+
+        {profile.socialLinks?.length ? (
+          <View className="mb-3 flex-row flex-wrap gap-2" testID="profile-social-links">
+            {profile.socialLinks.map((link, i) => (
+              <SocialLinkPill key={i} platform={link.platform} handle={link.handle} />
+            ))}
+          </View>
+        ) : null}
       </View>
     </View>
   );
