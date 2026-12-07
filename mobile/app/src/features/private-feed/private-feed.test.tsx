@@ -388,6 +388,20 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     expect(screen.queryByText('The linked post')).toBeNull();
   });
 
+  it('drops the embed when a refresh fails, rather than keeping an answer the author may since have blocked', async () => {
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderIn(<PostItem post={post} />);
+    expect(await screen.findByText('The linked post')).toBeTruthy();
+    fakeEngine
+      .method('posts.get')
+      .mockRejectedValue(Object.assign(new Error('The linked post could not be read'), { code: 'NETWORK' }));
+    await act(async () => queryClient.invalidateQueries({ queryKey: queryKeys.post.linkedAll }));
+    expect(await screen.findByText(/yap\.pr/)).toBeTruthy();
+    expect(screen.queryByTestId('quote-embed')).toBeNull();
+    expect(screen.queryByText('The linked post')).toBeNull();
+  });
+
   it('holds the linked post’s thumbnail under the private post’s NSFW cover (Warn first) until Show', async () => {
     fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
     fakeEngine.method('posts.get').mockResolvedValue(withImage);

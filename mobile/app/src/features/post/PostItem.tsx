@@ -192,8 +192,9 @@ function usePrivateLinkedPost(post: PostDTO, text: string | null): { link: PostL
   const embeddable =
     linkPreviews && text !== null && !post.deleted && !post.moderation?.withheld && !post.viewer?.authorBlocked;
   const link = useMemo(() => (embeddable ? postLink(extractFirstUrl(text ?? '')) : null), [embeddable, text]);
-  const { data, isLoading } = useLinkedPostRead(link, true);
-  return { link, linked: link ? (data ?? undefined) : undefined, loading: link !== null && isLoading };
+  const { data, isLoading, isError } = useLinkedPostRead(link, true);
+  // A failed refresh keeps no earlier answer: the author may be blocked since.
+  return { link, linked: link && !isError ? (data ?? undefined) : undefined, loading: link !== null && isLoading };
 }
 
 /** What the private body embeds for the post its text links to: nothing for no link, or a read that found none. */
