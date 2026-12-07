@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { Image } from 'expo-image';
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, View } from 'react-native';
 
 import { singleAspectRatio } from './MediaGrid';
 import { displayHost } from './LinkPreviewCard';
@@ -354,6 +354,16 @@ describe('PostCard gates', () => {
       expect(screen.queryByText('Image unavailable', hidden)).toBeNull();
       fireEvent.press(byId('sensitive-show'));
       expect(imagesIn('media-grid').filter((i) => i.props.source.uri)).toHaveLength(2);
+    });
+
+    it('keeps a held single item at its own shape', () => {
+      const one = POSTS.oneImage.media[0];
+      render(<PostCard post={{ ...POSTS.oneImage, id: 'nsfw-one-held', sensitive: true }} />);
+      const grid = screen.getByTestId('media-grid', hidden);
+      const shaped = within(grid).UNSAFE_getAllByType(View).find((v) => v.props.style?.aspectRatio !== undefined);
+      expect(shaped?.props.style.aspectRatio).toBe(singleAspectRatio(one));
+      expect(within(shaped!).getByRole('imagebutton', hidden)).toBeTruthy();
+      expect(imagesIn('media-grid')).toHaveLength(0);
     });
 
     it('keeps the link-preview image in place, unfetched, until Show', () => {

@@ -1,4 +1,4 @@
-import { useCallback, useReducer, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useReducer, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import { EyeSlashIcon } from 'react-native-heroicons/outline';
 
@@ -17,6 +17,13 @@ const VARIANTS = {
   card: { frame: 'min-h-8', icon: 16, text: 'text-xs', button: 'px-3 py-1' },
   embedded: { frame: 'min-h-7', icon: 14, text: 'text-[11px]', button: 'px-2.5 py-0.5' },
 } as const;
+
+const MediaHeld = createContext(false);
+
+/** Under a closed NSFW cover: media keeps its place but is not fetched until Show (PRD FEED-12). */
+export function useMediaHeld(): boolean {
+  return useContext(MediaHeld);
+}
 
 /** A post's reveal state, shared by every card showing it this session. */
 export function useSensitiveReveal(postId: string): [boolean, () => void] {
@@ -51,6 +58,7 @@ export function SensitiveGate({
   variant = 'card',
   children,
 }: SensitiveGateProps) {
+  const outerHeld = useMediaHeld();
   if (!active) return <>{children}</>;
 
   const v = VARIANTS[variant];
@@ -66,7 +74,7 @@ export function SensitiveGate({
         accessibilityElementsHidden={!revealed}
         pointerEvents={revealed ? 'auto' : 'none'}
       >
-        {children}
+        <MediaHeld.Provider value={outerHeld || !revealed}>{children}</MediaHeld.Provider>
       </View>
       {revealed ? null : (
         <View

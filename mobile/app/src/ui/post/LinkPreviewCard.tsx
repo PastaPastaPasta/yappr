@@ -11,6 +11,7 @@ import { colors, tw } from '../tokens';
 import { useMediaUrls } from '../media-url';
 import { EMBED_FRAME } from './embed-frame';
 import { MediaGatePlaceholder } from './MediaGrid';
+import { useMediaHeld } from './SensitiveGate';
 import type { CardLinkPreview, Loadable } from './types';
 
 /**
@@ -28,8 +29,6 @@ export interface LinkPreviewCardProps {
   preview: Loadable<CardLinkPreview>;
   /** The author is media-gated: the image box shows the gate instead. */
   mediaGated?: boolean;
-  /** The card is under its NSFW cover: the image box keeps its place, unfetched, until its Show (PRD FEED-12). */
-  mediaHeld?: boolean;
   onRevealMedia?: () => void;
   onPress?: (url: string) => void;
 }
@@ -43,13 +42,13 @@ export interface LinkPreviewCardProps {
 export function LinkPreviewCard({
   preview,
   mediaGated = false,
-  mediaHeld = false,
   onRevealMedia,
   onPress,
 }: LinkPreviewCardProps) {
   // Keyed by URL, so a recycled cell retries.
   const [failedImage, setFailedImage] = useState<string>();
   const urls = useMediaUrls();
+  const mediaHeld = useMediaHeld();
 
   // Refuse malformed URLs before rendering a card.
   if (preview === 'error' || (preview !== 'loading' && !isSafeMediaUrl(preview.url))) return null;
@@ -93,7 +92,7 @@ export function LinkPreviewCard({
         {mediaHeld ? null : (
           <Image
             source={{ uri: image }}
-          style={{ flex: 1 }}
+            style={{ flex: 1 }}
             contentFit="cover"
             recyclingKey={image}
             onError={() => setFailedImage(image)}

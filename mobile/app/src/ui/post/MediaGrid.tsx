@@ -9,6 +9,7 @@ import { Button } from '../Button';
 import { Text } from '../Text';
 import { colors, motion, tw, useColors } from '../tokens';
 import { useMediaUrlSource } from '../use-media-source';
+import { useMediaHeld } from './SensitiveGate';
 import type { CardMedia } from './types';
 
 const VIDEO = 16 / 9;
@@ -151,8 +152,6 @@ export interface MediaGridProps {
   media: CardMedia[];
   /** Media from a non-followed author: one placeholder for the whole grid. */
   gated?: boolean;
-  /** The card is under its NSFW cover: the grid keeps its layout, unfetched, until its Show (PRD FEED-12). */
-  held?: boolean;
   onReveal?: () => void;
   onMediaPress?: (index: number) => void;
 }
@@ -162,7 +161,8 @@ export interface MediaGridProps {
  * item at its own clamped ratio; two side by side at 16:9 each; three with
  * the first spanning both rows; four in a 2 × 2; 2 pt gaps.
  */
-export function MediaGrid({ media, gated = false, held = false, onReveal, onMediaPress }: MediaGridProps) {
+export function MediaGrid({ media, gated = false, onReveal, onMediaPress }: MediaGridProps) {
+  const held = useMediaHeld();
   if (media.length === 0) return null;
   if (gated) return <MediaGatePlaceholder onReveal={onReveal} className="mt-3" />;
 
