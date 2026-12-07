@@ -43,6 +43,7 @@ import { resetKeyResends } from './group-keys';
 import { forgetDmDrafts, useDraft, useDrafts } from './drafts';
 import { InboxScreen } from './InboxScreen';
 import { clearLocalMessages, forgetLanded, mergeOutbox, sendMessage, useOutbox, type OutboxEntry } from './outbox';
+import { noMessagingComposer, noMessagingYet } from './no-messaging';
 import { BOB_ID, conversation, dmMessage, FLAGS } from './test-fixtures';
 
 jest.mock('~/engine', () => jest.requireActual('~/data/testing/fake-engine').engineModule);
@@ -1220,6 +1221,25 @@ describe('Conversation (DM-03, DM-04)', () => {
     await openConversation([theirs], { flags: { ...FLAGS, blocked: true } });
     expect(screen.getByText('You blocked this person. Unblock them to send messages.')).toBeTruthy();
     expect(screen.queryByTestId('dm-composer')).toBeNull();
+  });
+
+  it('replaces the composer, and the empty prompt, when the peer has not set up messaging', async () => {
+    await openConversation([], { flags: { ...FLAGS, unreachable: true } });
+    expect(screen.getByText(noMessagingComposer('bob'))).toBeTruthy();
+    expect(screen.queryByTestId('dm-composer')).toBeNull();
+    expect(screen.queryByTestId('dm-conversation-empty')).toBeNull();
+  });
+
+  it("names the peer when a send is refused because they haven't set up messaging", async () => {
+    await openConversation();
+    fakeEngine
+      .method('dm.send')
+      .mockRejectedValue(Object.assign(new Error("This person hasn't set up messaging yet."), { code: 'PEER_NO_MESSAGING' }));
+    fireEvent.changeText(screen.getByTestId('dm-composer'), 'hello?');
+    fireEvent.press(screen.getByTestId('dm-send'));
+    await act(async () => {});
+    expect(screen.getByTestId('dm-composer')).toHaveDisplayValue('hello?');
+    expect(useToastStore.getState().current?.message).toBe(noMessagingYet('bob'));
   });
 
   describe('Block and Unblock from a DM v5 conversation (DM-10, SAFE-01)', () => {

@@ -1,3 +1,5 @@
+import { keepHandlesWhole } from '~/ui/handle';
+
 import {
   buildTimeline,
   composerBlockedReason,
@@ -113,6 +115,15 @@ describe('composerBlockedReason (DM-08, DM-10)', () => {
     // No key chores (#8): the owner's app resends keys itself; re-inviting is the fallback.
     expect(composerBlockedReason(conversation({ ...group, flags: { ...FLAGS, unreadable: true } }))).toBe(
       "Waiting for access to this group. If this doesn't clear, ask the owner to re-invite you.",
+    );
+  });
+
+  it("names a 1:1 peer who hasn't set up messaging, as web does", () => {
+    expect(composerBlockedReason(conversation({ flags: { ...FLAGS, unreachable: true } }))).toBe(
+      keepHandlesWhole("@bob hasn't set up messaging yet. You can message them once they do."),
+    );
+    expect(composerBlockedReason(conversation({ peer: null, flags: { ...FLAGS, unreachable: true } }))).toBe(
+      "This person hasn't set up messaging yet. You can message them once they do.",
     );
   });
 });

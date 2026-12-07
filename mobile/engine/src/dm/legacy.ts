@@ -183,6 +183,7 @@ export function createLegacyBackend(options: { service: LegacyDmService; emit: D
           flags: {
             hidden: false, unreadable: false, removed: false, ended: false,
             blocked: current.blocked.has(conversation.participantId), unsaved: false, draft: current.drafts.has(conversation.id),
+            unreachable: false,
           },
           peerReadAt: peerRead !== undefined && sendReceipts() ? new Date(peerRead) : null,
         }

@@ -36,6 +36,8 @@ const { ABSENCE_AFTER_MS, NotSentError, WRITES_STORAGE_KEY, createTicketStore } 
 const { RpcError } = await import('../../src/protocol/envelope')
 const { BLOCK_SETTLING_MS, SEND_BUDGET_MS, SEND_REATTEMPT_PAUSE_MS } = await import('../../src/dm/v5')
 const { conversationDTO, dmStatusDTO, messageDTO, page, validate } = await import('../../src/dto/validate')
+const { attachDirect } = await import('@/lib/services/dm-v5/context')
+const { weekOf } = await import('@/lib/dm/kdf')
 type MemoryLedger = InstanceType<typeof MemoryLedger>
 
 const alice = bs58.encode(ALICE_ID)
@@ -1225,6 +1227,21 @@ describe('dm on DM v5: 1:1', () => {
     await b.dm.setRetention('90d')
     expect((await b.dm.status()).retention).toBe('90d')
     await expect(b.dm.setRetention('forever' as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  })
+
+  it('flags a 1:1 whose peer has not set up messaging, and refuses a send to it with its own code', async () => {
+    const ledger = ledgerNow()
+    const a = await ready(userOn(ledger, alice))
+    const conv = await attachDirect(a.engine().ctx, { peer: CAROL_ID, since: weekOf(ledger.time), readAt: ledger.time, hiddenAt: 0 })
+    await a.engine().tick()
+    const [row] = await a.dm.conversations()
+    expectValid(conversationDTO, row)
+    expect(row).toMatchObject({ key: conv.key, peer: { id: carol }, flags: { unreachable: true } })
+    await expect(a.dm.send(conv.key, 'hi')).rejects.toMatchObject({ code: 'PEER_NO_MESSAGING' })
+
+    ledger.register(CAROL_ID, CAROL_PRIV)
+    await a.dm.open(conv.key)
+    await vi.waitFor(async () => expect((await a.dm.conversations())[0].flags.unreachable).toBe(false))
   })
 })
 

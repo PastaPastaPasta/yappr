@@ -7,3 +7,8 @@ import { keepHandlesWhole } from '~/ui/handle';
 export function noMessagingYet(username?: string | null): string {
   return username ? keepHandlesWhole(`@${username} hasn't set up messaging yet.`) : "This person hasn't set up messaging yet.";
 }
+
+/** An existing 1:1 whose peer has no messaging key: the composer's banner, as web's thread says it. */
+export function noMessagingComposer(username?: string | null): string {
+  return `${noMessagingYet(username)} You can message them once they do.`;
+}
