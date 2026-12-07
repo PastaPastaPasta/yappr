@@ -9,9 +9,11 @@ import { useViewerId } from '~/data/session';
 import { useLandingIntent } from '~/data/writes';
 import { Button } from '~/ui/Button';
 import { MediaGrid } from '~/ui/post/MediaGrid';
+import type { PrivateLinkSummary } from '~/ui/post/PostCard';
 import { PostStub } from '~/ui/post/PostStub';
 import { PrivatePostPlaceholder } from '~/ui/post/PrivatePostPlaceholder';
 import { QuoteEmbed, QuoteSkeleton } from '~/ui/post/QuoteEmbed';
+import { displayText } from '~/ui/rich-text/parse';
 import { RichText, type RichTextHandlers } from '~/ui/rich-text/RichText';
 import { Skeleton } from '~/ui/Skeleton';
 import { Text } from '~/ui/Text';
@@ -71,9 +73,16 @@ export interface PrivateLinkEmbed {
   onPress?: () => void;
 }
 
-function linkedPress(embed: PrivateLinkEmbed | undefined): (() => void) | undefined {
+function linkSummary(embed: PrivateLinkEmbed | undefined): PrivateLinkSummary | undefined {
   const linked = embed?.post;
-  return linked && !linked.viewer?.authorBlocked && !linked.moderation?.withheld ? embed?.onPress : undefined;
+  if (!linked) return undefined;
+  const stub = linked.viewer?.authorBlocked === true || linked.moderation?.withheld === true;
+  return {
+    post: linked,
+    nsfwGated: embed.nsfwGated ?? linked.sensitive,
+    mediaGated: embed.mediaGated,
+    open: stub ? undefined : embed.onPress,
+  };
 }
 
 function LinkedPostEmbed({ embed }: { embed: PrivateLinkEmbed }) {
@@ -196,13 +205,14 @@ export function usePrivateBody(
   unreadable?: boolean;
   /** The decrypted post has an image (behind the media gate, if any). */
   privateMedia?: boolean;
-  /** Opens the post its text links to, as the card's screen-reader action; none while it loads or shows a stub. */
-  privateLinkPress?: () => void;
+  /** The post its text links to, once read: what the card's screen-reader summary and actions say of it. */
+  privateLink?: PrivateLinkSummary;
 } {
   const read = usePrivatePost(post, options.enabled);
   const viewerId = useViewerId();
   if (!post.encrypted) return {};
   const state = read.data;
+  const open = !read.isError && state?.state === 'open';
   const retry = () => {
     read.refetch().catch(() => undefined);
   };
@@ -228,8 +238,9 @@ export function usePrivateBody(
       />
     ),
     canReply: canReplyTo(post, state),
-    privateLinkPress: linkedPress(options.linkEmbed),
-    privateText: state?.state === 'open' ? splitImage(state.text).text : undefined,
+    privateLink: linkSummary(options.linkEmbed),
+    // The link the body embeds is not read out: the card says the linked post instead.
+    privateText: state?.state === 'open' ? displayText(splitImage(state.text).text, open && options.linkEmbed !== undefined) : undefined,
   };
 }
 

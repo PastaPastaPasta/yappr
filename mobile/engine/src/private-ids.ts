@@ -6,12 +6,19 @@
  */
 const privateIds = new Set<string>()
 
-export function hidePrivateIds(ids: readonly (string | undefined)[]): void {
+/** Base58 runs: an identity or document id is one of 43 or 44 characters. */
+const BASE58_RUN = /[1-9A-HJ-NP-Za-km-z]+/g
+
+export function hidePrivateIds(ids: readonly (string | null | undefined)[]): void {
   for (const id of ids) if (id) privateIds.add(id)
 }
 
 export function withoutPrivateIds(text: string): string {
-  let shown = text
-  for (const id of privateIds) if (shown.includes(id)) shown = shown.split(id).join('[private]')
-  return shown
+  if (privateIds.size === 0) return text
+  return text.replace(BASE58_RUN, run => ((run.length === 43 || run.length === 44) && privateIds.has(run) ? '[private]' : run))
+}
+
+/** Tests only: each starts with nothing hidden. */
+export function clearPrivateIds(): void {
+  privateIds.clear()
 }

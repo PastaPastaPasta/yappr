@@ -234,12 +234,13 @@ describe('a link to a post in a private post (web internal post embed)', () => {
   const linked = fixturePost({ id: LINKED_ID, author: AUTHORS.bob, content: 'The linked post' });
   const open = (text: string) => ({ state: 'open', text, feedOwnerId: OWNER, own: false, followerCount: null });
   const locked = { state: 'locked', reason: 'none', feedOwnerId: OWNER, own: false, messagingKey: 'ready' };
-  const setLinkPreviews = (on: boolean) =>
+  const setLinkPreviews = (on: boolean, gateMedia = false) =>
     queryClient.setQueryData(queryKeys.settings, {
       linkPreviewsEnabled: on,
-      gateMediaFromNonFollowed: false,
+      gateMediaFromNonFollowed: gateMedia,
       sensitiveContentMode: 'blur',
     } as SettingsDTO);
+  const withImage = { ...linked, media: [{ type: 'image' as const, url: 'https://example.com/linked.jpg' }] };
 
   beforeEach(() => setLinkPreviews(true));
 
@@ -374,6 +375,61 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     expect(within(screen.getByTestId('private-post-open')).getByTestId('quote-embed')).toBeTruthy();
     expect(screen.queryByText('The teaser post')).toBeNull();
     expect(screen.getByText(new RegExp(TEASER_ID.slice(0, 8)))).toBeTruthy();
+  });
+
+  it('keeps the link plain when the linked author’s block status could not be read', async () => {
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine
+      .method('posts.get')
+      .mockRejectedValue(Object.assign(new Error('The linked post could not be read'), { code: 'NETWORK' }));
+    renderIn(<PostItem post={post} />);
+    expect(await screen.findByText(/yap\.pr/)).toBeTruthy();
+    expect(screen.queryByTestId('quote-embed')).toBeNull();
+    expect(screen.queryByText('The linked post')).toBeNull();
+  });
+
+  it('holds the linked post’s thumbnail under the private post’s NSFW cover (Warn first) until Show', async () => {
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue(withImage);
+    renderIn(<PostItem post={{ ...post, id: 'private-nsfw-link', sensitive: true }} />);
+    expect(await screen.findByTestId('quote-thumb-covered', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(0);
+    fireEvent.press(screen.getByTestId('sensitive-show'));
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(1);
+  });
+
+  it('speaks the linked post with the card, not its link', async () => {
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderIn(<PostItem post={post} />);
+    await screen.findByText('The linked post');
+    const label = screen.getByTestId(`post-card-${post.id}`).props.accessibilityLabel as string;
+    expect(label).toContain('Private post: only for you.');
+    expect(label).toContain('Linked post: Bob Builder, The linked post.');
+    expect(label).not.toContain('yap.pr');
+  });
+
+  it('offers Show media for a gated linked image, revealing it as the embed’s Show does', async () => {
+    setLinkPreviews(true, true);
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue({ ...withImage, viewer: { ...withImage.viewer, followsAuthor: false } });
+    renderIn(<PostItem post={{ ...post, id: 'private-gated-link' }} />);
+    expect(await screen.findByTestId('quote-media-gate')).toBeTruthy();
+    const card = screen.getByTestId('post-card-private-gated-link');
+    expect(card.props.accessibilityActions).toContainEqual({ name: 'showMedia', label: 'Show media' });
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(0);
+    fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'showMedia' } });
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(1);
+  });
+
+  it('offers no Show media for a linked image that is not gated', async () => {
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue(withImage);
+    renderIn(<PostItem post={{ ...post, id: 'private-open-link' }} />);
+    await screen.findByText('The linked post');
+    const actions = screen.getByTestId('post-card-private-open-link').props.accessibilityActions as { name: string }[];
+    expect(actions.map((a) => a.name)).not.toContain('showMedia');
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(1);
   });
 
   it('shows a linked post the moderators hid as the hidden stub, never its content', async () => {

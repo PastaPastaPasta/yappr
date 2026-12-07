@@ -70,7 +70,7 @@ vi.mock('@/lib/services/dpns-service', async (load) => ({
 const { feed } = await import('../../src/api/feed')
 const { startWithSignal } = await import('../../src/rpc/call-signal')
 const { posts } = await import('../../src/api/posts')
-const { withoutPrivateIds } = await import('../../src/private-ids')
+const { clearPrivateIds, withoutPrivateIds } = await import('../../src/private-ids')
 const { profiles } = await import('../../src/api/profiles')
 const { graph } = await import('../../src/api/graph')
 const { explore } = await import('../../src/api/explore')
@@ -360,7 +360,19 @@ describe('posts.get and posts.thread: missing vs unreadable', () => {
     await expect(posts.get(POST_ID)).rejects.toMatchObject({ code: 'TIMEOUT' })
   })
 
-  it('keeps a private read\'s ids out of forwarded logs, and rejects it with its code only', async () => {
+})
+
+describe('posts.get for a link in a private post', () => {
+  const POST_ID = docId('Linked')
+  const VIEWER = id('Viewer')
+  const linked = { ...post('Linked', 1), id: POST_ID }
+  const knownBlockStatus = () =>
+    m.postService.enrichPostsBatch.mockImplementation(async (list: Post[]) =>
+      list.map(item => ({ ...item, _enrichment: { authorIsBlocked: false } })))
+
+  beforeEach(() => clearPrivateIds())
+
+  it('keeps its ids out of forwarded logs, and rejects with its code only', async () => {
     m.postService.getPostById.mockResolvedValue(null)
     m.replyService.getReplyById.mockResolvedValue(null)
     m.documentExists.mockRejectedValue(new Error(`transport error: Failed to fetch ${POST_ID}`))
@@ -368,6 +380,35 @@ describe('posts.get and posts.thread: missing vs unreadable', () => {
     expect(failure).toMatchObject({ code: 'NETWORK', message: 'The linked post could not be read' })
     expect(withoutPrivateIds(`Error getting post ${POST_ID}`)).toBe('Error getting post [private]')
   })
+
+  it('hides the author it read, never the viewer', async () => {
+    m.viewer = VIEWER
+    knownBlockStatus()
+    m.postService.getPostById.mockResolvedValue(linked)
+    expect((await posts.get(POST_ID, { fresh: true, private: true }))?.id).toBe(POST_ID)
+    expect(withoutPrivateIds(`profile ${AUTHOR} for ${VIEWER}`)).toBe(`profile [private] for ${VIEWER}`)
+  })
+
+  it('hides nothing for a public read', async () => {
+    m.viewer = VIEWER
+    knownBlockStatus()
+    m.postService.getPostById.mockResolvedValue(linked)
+    await posts.get(POST_ID, { fresh: true })
+    expect(withoutPrivateIds(`post ${POST_ID} by ${AUTHOR}`)).toBe(`post ${POST_ID} by ${AUTHOR}`)
+  })
+
+  it('rejects when the author\'s block status could not be read, rather than showing the post', async () => {
+    m.viewer = VIEWER
+    m.postService.getPostById.mockResolvedValue(linked)
+    await expect(posts.get(POST_ID, { fresh: true, private: true })).rejects.toMatchObject({
+      code: 'NETWORK',
+      message: 'The linked post could not be read',
+    })
+  })
+})
+
+describe('posts.get and posts.thread: missing vs unreadable (continued)', () => {
+  const POST_ID = docId('Gone')
 
   it('reads again when the proof finds the post lib reported missing, and rejects if it still cannot', async () => {
     m.postService.getPostById.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...post('Gone', 1), id: POST_ID })
