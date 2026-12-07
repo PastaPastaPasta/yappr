@@ -2444,10 +2444,24 @@ describe('Message settings (DM-12)', () => {
 
 
 describe('inbox row handle', () => {
-  it("shows a 1:1 peer's @username after the name, as web does", () => {
+  it("shows a 1:1 peer's @username on the name line, the name giving way first", () => {
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 390, height: 844, scale: 3, fontScale: 1 });
+    try {
+      render(<ConversationRow conversation={conversation()} onPress={jest.fn()} />);
+      const handle = screen.getByTestId('conversation-handle');
+      const name = screen.getByText('Bob Builder');
+      expect(handle).toHaveTextContent('@bob');
+      expect(hostViewAbove(handle)).toBe(hostViewAbove(name));
+      expect(StyleSheet.flatten(name.props.style).flexShrink).toBe(10);
+      expect(screen.getByTestId('conversation-d:alice-bob').props.accessibilityLabel).toMatch(/^Bob Builder, @bob, /);
+    } finally {
+      dimensions.mockRestore();
+    }
+  });
+
+  it('puts the handle under the name at accessibility text sizes', () => {
     render(<ConversationRow conversation={conversation()} onPress={jest.fn()} />);
-    expect(screen.getByTestId('conversation-handle')).toHaveTextContent('@bob');
-    expect(screen.getByTestId('conversation-d:alice-bob').props.accessibilityLabel).toMatch(/^Bob Builder, @bob, /);
+    expect(hostViewAbove(screen.getByTestId('conversation-handle'))).not.toBe(hostViewAbove(screen.getByText('Bob Builder')));
   });
 
   it('shows the truncated id for a peer with no username', () => {
