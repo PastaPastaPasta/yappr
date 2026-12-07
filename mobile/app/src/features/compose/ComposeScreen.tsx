@@ -275,6 +275,18 @@ function Composer({ identityId, username, context }: ComposerProps) {
   });
   const author = viewerAuthor(identityId, username, profile.data);
 
+  // A new draft starts marked NSFW when the author's profile is (web `compose-modal.tsx`); a restored
+  // draft, or a choice already made, keeps its own.
+  const [sensitiveDecided, setSensitiveDecided] = useState(initial !== null);
+  if (!sensitiveDecided && profile.data !== undefined) {
+    setSensitiveDecided(true);
+    if (profile.data?.nsfw === true) setSensitive(true);
+  }
+  const toggleSensitive = () => {
+    setSensitiveDecided(true);
+    setSensitive(!sensitive);
+  };
+
   // Private posting (web's visibility selector): a reply in a private thread is private whatever is chosen.
   // A reply to a private post is private when its thread is (web `useInheritedEncryption`); under a public
   // root the replier chooses. Until that is known nothing is posted, and a failed read never guesses.
@@ -530,7 +542,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
         {privateFeeds && !targetPending && replySourceKnown && !replyPrivate ? (
           <VisibilityChip value={visibility} onChange={setVisibility} hasFeed={ownFeed} />
         ) : null}
-        <NsfwToggle on={sensitive} onToggle={() => setSensitive(!sensitive)} />
+        <NsfwToggle on={sensitive} onToggle={toggleSensitive} />
         <Button
           label={postLabel}
           size="sm"
