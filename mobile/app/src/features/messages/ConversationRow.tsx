@@ -6,8 +6,9 @@ import { cn } from '~/lib-allowlist';
 import { UnreadDot } from '~/ui/Badge';
 import { RelativeTime } from '~/ui/RelativeTime';
 import { Text } from '~/ui/Text';
+import { handleOf } from '~/ui/handle';
 import { useRipple } from '~/ui/ripple';
-import { tw } from '~/ui/tokens';
+import { monoFont, tw } from '~/ui/tokens';
 import { useRelativeTime } from '~/ui/use-relative-time';
 
 import { ConversationAvatar } from './ConversationAvatar';
@@ -20,7 +21,8 @@ export interface ConversationRowProps {
 }
 
 /**
- * An inbox row (UX_SPEC §4.19): avatar 40, name (`body.strong`), time,
+ * An inbox row (UX_SPEC §4.19): avatar 40, name (`body.strong`), a 1:1
+ * peer's handle (web conversation-list.tsx), time,
  * a one-line preview and the unread dot. Unread rows set name and preview
  * in `text.primary` weight 600; read previews are `text.secondary`.
  */
@@ -32,9 +34,12 @@ export const ConversationRow = memo(function ConversationRow({ conversation, onP
   const time = conversation.lastMessage?.at ?? (conversation.kind === 'group' ? null : conversation.lastActivity);
   const at = time ? new Date(time) : null;
   const group = conversation.kind === 'group';
+  const peer = group ? null : conversation.peer;
+  const handle = peer ? handleOf(peer) : null;
   const spokenTime = useRelativeTime(at, 'spoken');
   const label = [
     group ? `${title}, group, ${memberCount(conversation.members.length)}` : title,
+    handle,
     unread ? `${conversation.unread} unread` : null,
     preview,
     spokenTime,
@@ -60,9 +65,26 @@ export const ConversationRow = memo(function ConversationRow({ conversation, onP
       <ConversationAvatar conversation={conversation} size="md" />
       <View className="flex-1 gap-0.5">
         <View className="flex-row items-center gap-2">
-          <Text variant="bodyStrong" numberOfLines={1} className="flex-1" tone={conversation.flags.hidden ? 'secondary' : 'primary'}>
+          <Text
+            variant="bodyStrong"
+            numberOfLines={1}
+            className={handle ? 'shrink' : 'flex-1'}
+            tone={conversation.flags.hidden ? 'secondary' : 'primary'}
+          >
             {title}
           </Text>
+          {handle ? (
+            <Text
+              variant="subhead"
+              tone="secondary"
+              numberOfLines={1}
+              className="flex-1"
+              style={peer?.username ? undefined : monoFont}
+              testID="conversation-handle"
+            >
+              {handle}
+            </Text>
+          ) : null}
           {at ? <RelativeTime date={at} variant="caption" tone="secondary" /> : null}
         </View>
         <View className="flex-row items-center gap-2">

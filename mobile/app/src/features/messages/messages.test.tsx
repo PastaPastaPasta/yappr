@@ -2443,6 +2443,25 @@ describe('Message settings (DM-12)', () => {
 });
 
 
+describe('inbox row handle', () => {
+  it("shows a 1:1 peer's @username after the name, as web does", () => {
+    render(<ConversationRow conversation={conversation()} onPress={jest.fn()} />);
+    expect(screen.getByTestId('conversation-handle')).toHaveTextContent('@bob');
+    expect(screen.getByTestId('conversation-d:alice-bob').props.accessibilityLabel).toMatch(/^Bob Builder, @bob, /);
+  });
+
+  it('shows the truncated id for a peer with no username', () => {
+    const peer = { ...conversation().peer!, username: null };
+    render(<ConversationRow conversation={conversation({ peer })} onPress={jest.fn()} />);
+    expect(screen.getByTestId('conversation-handle')).toHaveTextContent('BobId111...111111');
+  });
+
+  it('shows no handle for a group', () => {
+    render(<ConversationRow conversation={conversation({ kind: 'group', name: 'Builders', peer: null })} onPress={jest.fn()} />);
+    expect(screen.queryByTestId('conversation-handle')).toBeNull();
+  });
+});
+
 describe('empty group activity (#708)', () => {
   it('shows no message timestamp for an empty group', () => {
     render(<ConversationRow conversation={conversation({ kind: 'group', name: 'Quiet', peer: null, lastMessage: null, lastActivity: new Date() })} onPress={jest.fn()} />);
