@@ -372,7 +372,9 @@ describe('ThreadScreen', () => {
         reply('gone', '', { deletedStub: true, author: { ...AUTHORS.carol, id: '' } }),
       ]),
     );
+    fakeEngine.method('moderation.missingStates').mockResolvedValue({ gone: { state: 'deleted' } });
     renderThread();
+    await act(async () => {});
     await act(async () => {});
 
     expect(screen.getByText('Nested reply')).toBeTruthy();
@@ -380,6 +382,48 @@ describe('ThreadScreen', () => {
     expect(router.push).toHaveBeenCalledWith({ pathname: '/post/[id]', params: { id: 'r1a' } });
     expect(screen.getByTestId('reply-stub-gone')).toBeTruthy();
     expect(screen.getByText('This reply was deleted by its author.')).toBeTruthy();
+    expect(fakeEngine.method('moderation.missingStates')).toHaveBeenCalledWith([{ id: 'gone', kind: 'reply', proven: true }]);
+  });
+
+  it('says a reply the moderators removed was removed, with their reason (POST-04)', async () => {
+    fakeEngine.method('posts.thread').mockResolvedValue(
+      threadOf([reply('gone', '', { deletedStub: true, author: { ...AUTHORS.carol, id: '' } })]),
+    );
+    fakeEngine.method('moderation.missingStates').mockResolvedValue({ gone: { state: 'removed', reason: 'Spam' } });
+    renderThread();
+    await act(async () => {});
+    await act(async () => {});
+
+    expect(screen.getByText('This reply was removed by community moderators.')).toBeTruthy();
+    expect(screen.getByText('Reason: Spam')).toBeTruthy();
+    expect(screen.queryByText(/deleted by its author/)).toBeNull();
+  });
+
+  it('claims no author delete after the removal lookup failed', async () => {
+    fakeEngine.method('posts.thread').mockResolvedValue(
+      threadOf([reply('gone', '', { deletedStub: true, author: { ...AUTHORS.carol, id: '' } })]),
+    );
+    fakeEngine.method('moderation.missingStates').mockRejectedValue(new Error('Request timed out'));
+    renderThread();
+    await act(async () => {});
+    await act(async () => {});
+
+    expect(screen.getByText('This reply is unavailable.')).toBeTruthy();
+    expect(screen.queryByText(/deleted by its author|removed by/)).toBeNull();
+  });
+
+  it('says a thread root the moderators removed was removed, looked up as an unproven post', async () => {
+    const focus = reply('r1', 'The focused reply', { parentId: 'root' });
+    fakeEngine.method('posts.thread').mockResolvedValue(threadOf([], { focus, removedAncestorIds: ['root'] }));
+    fakeEngine.method('moderation.missingStates').mockResolvedValue({ root: { state: 'removed', reason: 'Off topic' } });
+    renderThread('r1');
+    await act(async () => {});
+    await act(async () => {});
+
+    expect(fakeEngine.method('moderation.missingStates')).toHaveBeenCalledWith([{ id: 'root', kind: 'post', proven: false }]);
+    expect(screen.getByTestId('ancestor-stub-root')).toBeTruthy();
+    expect(screen.getByText('This post was removed by community moderators.')).toBeTruthy();
+    expect(screen.getByText('Reason: Off topic')).toBeTruthy();
   });
 
   it('holds a hidden reply\'s place with the hidden stub, keeping the reply nested under it', async () => {

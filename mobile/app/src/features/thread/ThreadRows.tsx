@@ -14,7 +14,7 @@ import { PostItem } from '~/features/post/PostItem';
 import { openPost } from '~/features/post/post-navigation';
 import { cn } from '~/lib-allowlist';
 import { ErrorState } from '~/ui/EmptyState';
-import { PostStub } from '~/ui/post/PostStub';
+import { PostStub, type StubState } from '~/ui/post/PostStub';
 import { PostSkeleton } from '~/ui/Skeleton';
 import { Spinner } from '~/ui/Spinner';
 import { Text } from '~/ui/Text';
@@ -125,24 +125,34 @@ function RepliesEmpty({ invite }: { invite: boolean }) {
   );
 }
 
+function replyStubOf(
+  row: Extract<ThreadRow, { type: 'reply' }>,
+  removedHere: boolean,
+): { state: StubState; reason?: string } | undefined {
+  if (row.reply.hiddenStub) return { state: 'hidden' };
+  if (removedHere) return { state: 'deleted' };
+  if (row.stub) return row.stub;
+  return row.reply.deleted ? { state: 'deleted' } : undefined;
+}
+
 /**
- * The reply row: a reply proved deleted, or deleted on this device, keeps its
- * place as a stub (PRD POST-04); so does one the moderators hid (social v18),
- * as the hidden stub, which keeps the replies under it.
+ * The reply row: a reply proved gone keeps its place as a stub (PRD POST-04)
+ * that says what its removal lookup found (removed by the moderators, with
+ * their reason, or deleted by its author); so does one deleted on this
+ * device, and one the moderators hid (social v18), as the hidden stub, which
+ * keeps the replies under it.
  */
 function ReplyRow({ row, closed }: { row: Extract<ThreadRow, { type: 'reply' }>; closed: boolean }) {
   const { reply } = row;
-  const removedHere = usePostRemoved(reply.id);
-  const hiddenByModerators = reply.hiddenStub === true;
-  const gone = hiddenByModerators || reply.deletedStub || reply.deleted || removedHere;
+  const stub = replyStubOf(row, usePostRemoved(reply.id));
   return (
     <View testID={`thread-reply-${reply.id}`} className={reply.depth === 1 ? INDENT : undefined}>
       {row.highlighted ? <Highlight /> : null}
       {row.authorThreadStart ? <AuthorThreadLabel /> : null}
       <View>
         {row.lineAbove ? <ThreadLine position="above" /> : null}
-        {gone ? (
-          <PostStub state={hiddenByModerators ? 'hidden' : 'deleted'} kind="reply" testID={`reply-stub-${reply.id}`} />
+        {stub ? (
+          <PostStub state={stub.state} reason={stub.reason} kind="reply" testID={`reply-stub-${reply.id}`} />
         ) : (
           <PostItem post={reply} replyingTo={row.replyingTo} canReply={closed ? false : undefined} />
         )}
@@ -181,7 +191,14 @@ export const ThreadRowView = memo(function ThreadRowView({
     case 'ancestor':
       return <AncestorRow row={row} />;
     case 'ancestorStub':
-      return <PostStub state="unavailable" kind={row.kind} testID={`ancestor-stub-${row.id}`} />;
+      return (
+        <PostStub
+          state={row.stub.state}
+          reason={row.stub.reason}
+          kind={row.kind}
+          testID={`ancestor-stub-${row.id}`}
+        />
+      );
     case 'focus':
       return (
         <View testID="thread-focus">

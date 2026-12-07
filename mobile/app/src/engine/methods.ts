@@ -64,6 +64,8 @@ const READS = new Set([
   'privateFeed.replySource',
   // "Posting opens on <date>": a proved election read, the same whichever engine does it.
   'moderation.postingOpening',
+  // Why a thread's missing posts are gone (removal records): a proved read, the same whichever engine does it.
+  'moderation.missingStates',
   'dpns.registration',
   'dpns.check',
   // Blogs: reads only; every blog write is a ticket (`blogs.create`, `blogs.publish`, ...).

@@ -2,7 +2,7 @@ import type { ThreadDTO, ThreadReplyDTO } from '@engine/api/dto';
 
 import { AUTHORS, fixturePost } from '~/ui/post/fixtures';
 
-import { buildThreadRows, threadRowType, type ThreadRow } from './thread-rows';
+import { buildThreadRows, missingTargets, threadRowType, type ThreadRow } from './thread-rows';
 
 const root = fixturePost({ id: 'root', author: AUTHORS.bob });
 
@@ -102,11 +102,31 @@ describe('buildThreadRows', () => {
     expect(missing[2]).toMatchObject({ lineAbove: false, replyingTo: undefined });
   });
 
-  it('never claims a removed ancestor was removed or deleted, and stubs it once', () => {
+  it('claims nothing for a removed ancestor until its lookup answers, and stubs it once', () => {
     const focus = reply('r1');
     const rows = buildThreadRows({ thread: thread({ focus, removedAncestorIds: ['root'] }), parentMissing: true });
     expect(types(rows)).toEqual(['ancestorStub', 'focus', 'repliesEmpty']);
-    expect(rows[0]).toMatchObject({ type: 'ancestorStub', id: 'root' });
+    expect(rows[0]).toMatchObject({ type: 'ancestorStub', id: 'root', stub: { state: 'unavailable' } });
+
+    const looked = buildThreadRows({
+      thread: thread({ focus, removedAncestorIds: ['root'] }),
+      missing: { root: { state: 'removed', reason: 'Spam' } },
+    });
+    expect(looked[0]).toMatchObject({ type: 'ancestorStub', stub: { state: 'removed', reason: 'Spam' } });
+  });
+
+  it('gives a missing parent and deleted-reply stubs the state their lookup found', () => {
+    const focus = reply('r2', { parentId: 'r1' });
+    const replies = [reply('gone', { parentId: 'r2', deletedStub: true }), reply('live', { parentId: 'r2' })];
+    const rows = buildThreadRows({
+      thread: thread({ focus, ancestors: [root] }, replies),
+      parentMissing: true,
+      missing: { r1: { state: 'deleted' }, gone: { state: 'removed' } },
+    });
+    expect(rows[1]).toMatchObject({ type: 'ancestorStub', id: 'r1', kind: 'reply', stub: { state: 'deleted' } });
+    expect(replyRow(rows, 'gone')?.stub).toEqual({ state: 'removed' });
+    expect(replyRow(rows, 'live')?.stub).toBeUndefined();
+    expect(replyRow(buildThreadRows({ thread: thread({}, replies) }), 'gone')?.stub).toEqual({ state: 'unavailable' });
   });
 
   it('joins the author thread and labels its start (POST-02)', () => {
@@ -186,5 +206,18 @@ describe('buildThreadRows', () => {
       thread: thread({}, [reply('r1'), reply('r2', { depth: 1 }), reply('r3', { deleted: true })]),
     });
     expect(rows.map(threadRowType)).toEqual(['focus', 'reply0', 'reply1', 'replyStub']);
+  });
+});
+
+describe('missingTargets', () => {
+  it('asks about a removed root as an unproven post, a missing parent and reply stubs as proven replies', () => {
+    const replies = [reply('gone', { deletedStub: true }), reply('live'), reply('hid', { hiddenStub: true })];
+    expect(missingTargets(thread({ removedAncestorIds: ['root'] }, replies), 'r1')).toEqual([
+      { id: 'root', kind: 'post', proven: false },
+      { id: 'r1', kind: 'reply', proven: true },
+      { id: 'gone', kind: 'reply', proven: true },
+    ]);
+    expect(missingTargets(undefined, 'r1')).toEqual([]);
+    expect(missingTargets(thread({}, [reply('live')]))).toEqual([]);
   });
 });

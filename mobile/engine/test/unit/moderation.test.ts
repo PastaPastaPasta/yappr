@@ -3,11 +3,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const m = vi.hoisted(() => ({
   moderatedTypeOpen: vi.fn(),
   getStatus: vi.fn(),
+  readRemovals: vi.fn(),
+  provenAbsent: vi.fn(),
+  authorsDelete: true,
 }))
 
+vi.mock('@/lib/contract-topology', async (load) => ({
+  ...await load<object>(),
+  authorDeletesLeaveHoles: () => m.authorsDelete,
+  moderatorsCannotDelete: () => false,
+}))
+vi.mock('@/lib/feed/prove-absent', () => ({ provenAbsent: m.provenAbsent }))
 vi.mock('@/lib/services/moderation-service', async (load) => ({
   ...await load<object>(),
   moderationServiceFor: () => ({ moderatedTypeOpen: m.moderatedTypeOpen }),
+  moderationService: { readRemovals: m.readRemovals },
 }))
 vi.mock('@/lib/services/moderation-election-service', async (load) => ({
   ...await load<object>(),
@@ -16,6 +26,7 @@ vi.mock('@/lib/services/moderation-election-service', async (load) => ({
 
 const { moderation, forgetPostingOpening } = await import('../../src/api/moderation')
 const { platformInfo } = await import('../../src/dto/capabilities')
+const { missingStatesDTO, validate } = await import('../../src/dto/validate')
 
 const status = (overrides: Record<string, unknown> = {}) => ({
   declaration: { interim: 'notYetUsable' },
@@ -28,6 +39,7 @@ const status = (overrides: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   vi.clearAllMocks()
   forgetPostingOpening()
+  m.authorsDelete = true
 })
 
 describe('moderation.postingOpening', () => {
@@ -68,6 +80,90 @@ describe('moderation.postingOpening', () => {
     m.moderatedTypeOpen.mockRejectedValueOnce(new Error('offline'))
     await expect(moderation.postingOpening()).rejects.toThrow('offline')
     await expect(moderation.postingOpening()).resolves.toEqual({ kind: 'pending' })
+  })
+})
+
+const A = '1'.repeat(43)
+const B = '2'.repeat(43)
+const C = '3'.repeat(43)
+const removal = (documentId: string, overrides: Record<string, unknown> = {}) => ({
+  documentId, documentOwnerId: C, moderatorId: C, reason: 'Spam', removedAt: 1, documentHash: 'ab', restoredAt: null, restoredBy: null, kept: {},
+  ...overrides,
+})
+const removals = (...entries: ReturnType<typeof removal>[]) => new Map(entries.map(entry => [entry.documentId, entry]))
+
+describe('moderation.missingStates', () => {
+  it('names a moderator removal with its reason, and a proven hole with no record the author\'s delete', async () => {
+    m.readRemovals.mockResolvedValue(removals(removal(A)))
+    const states = await moderation.missingStates([{ id: A, kind: 'reply', proven: true }, { id: B, kind: 'reply', proven: true }])
+    expect(states).toEqual({ [A]: { state: 'removed', reason: 'Spam' }, [B]: { state: 'deleted' } })
+    expect(m.readRemovals).toHaveBeenCalledTimes(1)
+    expect(m.readRemovals).toHaveBeenCalledWith('reply', [A, B])
+    expect(m.provenAbsent).not.toHaveBeenCalled()
+    expect(validate(missingStatesDTO, states)).toEqual([])
+  })
+
+  it('leaves out an empty reason', async () => {
+    m.readRemovals.mockResolvedValue(removals(removal(A, { reason: '' })))
+    expect(await moderation.missingStates([{ id: A, kind: 'reply', proven: true }])).toEqual({ [A]: { state: 'removed' } })
+  })
+
+  it('never claims the author\'s delete when the record read fails', async () => {
+    m.readRemovals.mockRejectedValue(new Error('offline'))
+    const states = await moderation.missingStates([{ id: A, kind: 'reply', proven: true }, { id: B, kind: 'post', proven: false }])
+    expect(states).toEqual({ [A]: { state: 'unavailable' }, [B]: { state: 'unavailable' } })
+    expect(m.provenAbsent).not.toHaveBeenCalled()
+  })
+
+  it('keeps one group\'s answer when another group\'s removal read fails in the same call', async () => {
+    m.readRemovals.mockImplementation(async (kind: string) => {
+      if (kind === 'post') throw new Error('offline')
+      return removals(removal(A))
+    })
+    expect(await moderation.missingStates([
+      { id: A, kind: 'reply', proven: true },
+      { id: B, kind: 'reply', proven: true },
+      { id: C, kind: 'post', proven: true },
+    ])).toEqual({ [A]: { state: 'removed', reason: 'Spam' }, [B]: { state: 'deleted' }, [C]: { state: 'unavailable' } })
+  })
+
+  it('proves an unproven hole absent before calling it the author\'s delete, as web\'s root stub does', async () => {
+    m.readRemovals.mockResolvedValue(new Map())
+    m.provenAbsent.mockResolvedValueOnce(new Set([A]))
+    expect(await moderation.missingStates([{ id: A, kind: 'post', proven: false }])).toEqual({ [A]: { state: 'deleted' } })
+    expect(m.provenAbsent).toHaveBeenCalledWith('post', [A])
+
+    m.provenAbsent.mockResolvedValueOnce(new Set())
+    expect(await moderation.missingStates([{ id: A, kind: 'post', proven: false }])).toEqual({ [A]: { state: 'unavailable' } })
+  })
+
+  it('skips the proof for a standing record, and keeps a restored one from claiming a takedown', async () => {
+    m.readRemovals.mockResolvedValue(removals(removal(A), removal(B, { restoredAt: 2, restoredBy: C })))
+    m.provenAbsent.mockResolvedValue(new Set())
+    expect(await moderation.missingStates([{ id: A, kind: 'post', proven: false }, { id: B, kind: 'post', proven: false }]))
+      .toEqual({ [A]: { state: 'removed', reason: 'Spam' }, [B]: { state: 'failed' } })
+    expect(m.provenAbsent).toHaveBeenCalledWith('post', [B])
+  })
+
+  it('where authors cannot delete (v9), an unproven hole with no record stays unavailable', async () => {
+    m.authorsDelete = false
+    m.readRemovals.mockResolvedValue(new Map())
+    expect(await moderation.missingStates([{ id: A, kind: 'post', proven: false }, { id: B, kind: 'reply', proven: true }]))
+      .toEqual({ [A]: { state: 'unavailable' }, [B]: { state: 'removed' } })
+    expect(m.provenAbsent).not.toHaveBeenCalled()
+  })
+
+  it('reads each document type once, a hundred ids at a time', async () => {
+    m.readRemovals.mockResolvedValue(new Map())
+    const digits = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+    const ids = Array.from({ length: 101 }, (_, index) => `${digits[Math.floor(index / 58)]}${digits[index % 58]}${'4'.repeat(41)}`)
+    await moderation.missingStates([...ids.map(id => ({ id, kind: 'reply' as const, proven: true })), { id: A, kind: 'post', proven: true }])
+    expect(m.readRemovals.mock.calls.map(([kind, batch]) => [kind, batch.length])).toEqual([['reply', 100], ['reply', 1], ['post', 1]])
+  })
+
+  it('rejects a malformed target', async () => {
+    await expect(moderation.missingStates([{ id: 'nope', kind: 'reply', proven: true }])).rejects.toThrow('base58')
+    await expect(moderation.missingStates([{ id: A, kind: 'blog' as 'post', proven: true }])).rejects.toThrow('kind')
   })
 })
 

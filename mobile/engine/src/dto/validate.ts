@@ -205,6 +205,12 @@ export const notificationDTO = object(
   { blog: object({ blogId: nonEmpty, slug: nonEmpty }), likers: count, noticed: bool, store: object({ phrase: nonEmpty, snippet: nullable(str), path: nullable(nonEmpty) }) },
 )
 
+const missingState: Check = (value, path, errors) =>
+  (isPlainObject(value) && value.state === 'removed'
+    ? object({ state: literal('removed') }, { reason: nonEmpty })
+    : object({ state: literal('deleted', 'failed', 'unavailable') }))(value, path, errors)
+export const missingStatesDTO = record(missingState)
+
 const gatedLinkPreview = object({ url: nonEmpty, gated: isTrue })
 const fullLinkPreview = object({ url: nonEmpty }, { siteName: nonEmpty, title: nonEmpty, description: nonEmpty, image: nonEmpty, youtubeVideoId: nonEmpty })
 /** A gated answer is the link and the flag, nothing else. */

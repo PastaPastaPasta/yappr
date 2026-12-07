@@ -22,9 +22,9 @@ import { toast } from '~/ui/toast';
 import { useColors } from '~/ui/tokens';
 
 import { ReplyBar, replyBlockOf } from './ReplyBar';
-import { buildThreadRows, threadRowType, type ThreadRow } from './thread-rows';
+import { buildThreadRows, missingTargets, threadRowType, type ThreadRow } from './thread-rows';
 import { ThreadRowView } from './ThreadRows';
-import { FocusUnavailableError, useParentPost, useSeedPost, useThread } from './use-thread';
+import { FocusUnavailableError, useMissingStates, useParentPost, useSeedPost, useThread } from './use-thread';
 
 /** How many reply pages the screen reads on its own looking for a `?reply=` target. */
 const MAX_HIGHLIGHT_PAGES = 5;
@@ -88,6 +88,12 @@ export function ThreadScreen({ id, highlightId }: { id: string; highlightId?: st
     !thread.ancestors.some((post) => post.id === parentId) &&
     !thread.removedAncestorIds.includes(parentId);
   const parentQuery = useParentPost(needsParent ? parentId : undefined);
+  const parentMissing = needsParent && parentQuery.isSuccess && parentQuery.data === null;
+  const targets = useMemo(
+    () => missingTargets(thread, parentMissing ? parentId : undefined),
+    [thread, parentMissing, parentId],
+  );
+  const missing = useMissingStates(targets).data;
 
   const repliesError = query.isError && !query.isFetchNextPageError ? readErrorMessage(query.error) : null;
   // The last read lost a focus already shown: keep its replies, but never offer it as live.
@@ -110,12 +116,13 @@ export function ThreadScreen({ id, highlightId }: { id: string; highlightId?: st
         thread,
         seed,
         parent: needsParent ? parentQuery.data : undefined,
-        parentMissing: needsParent && parentQuery.isSuccess && parentQuery.data === null,
+        parentMissing,
         focusRemoved,
         focusUnavailable,
         highlightId,
         repliesError,
         replyBlocked,
+        missing,
       }),
     [
       replyBlocked,
@@ -123,7 +130,8 @@ export function ThreadScreen({ id, highlightId }: { id: string; highlightId?: st
       seed,
       needsParent,
       parentQuery.data,
-      parentQuery.isSuccess,
+      parentMissing,
+      missing,
       focusRemoved,
       focusUnavailable,
       highlightId,
@@ -139,6 +147,7 @@ export function ThreadScreen({ id, highlightId }: { id: string; highlightId?: st
     refetchPolls();
     // The thread's private posts are read again too: a request approved since then opens them.
     const privateReads = queryClient.invalidateQueries({ queryKey: queryKeys.privateFeed.posts });
+    queryClient.invalidateQueries({ queryKey: queryKeys.missingStates([]) }).catch(() => undefined);
     Promise.all([refetch(), needsParent ? refetchParent() : null, privateReads])
       .then(([result]) => {
         // A failed refresh keeps what is shown; say so rather than fail silently.
