@@ -2543,6 +2543,77 @@ describe('Message settings (DM-12)', () => {
 });
 
 
+describe('inbox row handle', () => {
+  it("shows a 1:1 peer's @username on the name line, the name giving way first", () => {
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 390, height: 844, scale: 3, fontScale: 1 });
+    try {
+      render(<ConversationRow conversation={conversation()} onPress={jest.fn()} />);
+      const handle = screen.getByTestId('conversation-handle');
+      const name = screen.getByText('Bob Builder');
+      const names = screen.getByTestId('conversation-names');
+      expect(handle).toHaveTextContent('@bob');
+      expect(hostViewAbove(handle)).toBe(names);
+      expect(hostViewAbove(name)).toBe(names);
+      expect(names.props.className).toContain('flex-row');
+      expect(StyleSheet.flatten(name.props.style).flexShrink).toBe(10);
+      expect(screen.getByTestId('conversation-d:alice-bob').props.accessibilityLabel).toMatch(/^Bob Builder, @bob, /);
+    } finally {
+      dimensions.mockRestore();
+    }
+  });
+
+  it('keeps the time right-aligned outside the name and handle, as in group rows', () => {
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 390, height: 844, scale: 3, fontScale: 1 });
+    try {
+      for (const row of [conversation(), conversation({ kind: 'group', name: 'Builders', peer: null })]) {
+        render(<ConversationRow conversation={row} onPress={jest.fn()} />);
+        const names = screen.getByTestId('conversation-names');
+        const time = screen.getByTestId('conversation-time');
+        expect(names.props.className).toContain('flex-1');
+        expect(hostViewAbove(time)).toBe(hostViewAbove(names));
+        expect(time.props.className).toContain('shrink-0');
+        screen.unmount();
+      }
+    } finally {
+      dimensions.mockRestore();
+    }
+  });
+
+  it('caps a long handle at half the line, so the name keeps the rest', () => {
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 390, height: 844, scale: 3, fontScale: 1 });
+    try {
+      const peer = { ...conversation().peer!, username: 'b'.repeat(63) };
+      render(<ConversationRow conversation={conversation({ peer })} onPress={jest.fn()} />);
+      const handle = screen.getByTestId('conversation-handle');
+      expect(StyleSheet.flatten(handle.props.style).maxWidth).toBe('50%');
+      expect(handle.props.className).not.toContain('grow');
+    } finally {
+      dimensions.mockRestore();
+    }
+  });
+
+  it('puts the handle under the name at accessibility text sizes', () => {
+    render(<ConversationRow conversation={conversation()} onPress={jest.fn()} />);
+    const handle = screen.getByTestId('conversation-handle');
+    const names = screen.getByTestId('conversation-names');
+    expect(hostViewAbove(handle)).toBe(names);
+    expect(names.props.className).toContain('flex-1');
+    expect(names.props.className).not.toContain('flex-row');
+    expect(StyleSheet.flatten(handle.props.style).maxWidth).toBeUndefined();
+  });
+
+  it('shows the truncated id for a peer with no username', () => {
+    const peer = { ...conversation().peer!, username: null };
+    render(<ConversationRow conversation={conversation({ peer })} onPress={jest.fn()} />);
+    expect(screen.getByTestId('conversation-handle')).toHaveTextContent('BobId111...111111');
+  });
+
+  it('shows no handle for a group', () => {
+    render(<ConversationRow conversation={conversation({ kind: 'group', name: 'Builders', peer: null })} onPress={jest.fn()} />);
+    expect(screen.queryByTestId('conversation-handle')).toBeNull();
+  });
+});
+
 describe('empty group activity (#708)', () => {
   it('shows no message timestamp for an empty group', () => {
     render(<ConversationRow conversation={conversation({ kind: 'group', name: 'Quiet', peer: null, lastMessage: null, lastActivity: new Date() })} onPress={jest.fn()} />);
