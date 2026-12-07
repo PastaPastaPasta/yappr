@@ -275,10 +275,11 @@ function Composer({ identityId, username, context }: ComposerProps) {
   });
   const author = viewerAuthor(identityId, username, profile.data);
 
-  // A new draft starts marked NSFW when the author's profile is (web `compose-modal.tsx`); a restored
-  // draft, or a choice already made, keeps its own.
-  const [sensitiveDecided, setSensitiveDecided] = useState(initial !== null);
-  if (!sensitiveDecided && profile.data !== undefined) {
+  // A new post or quote starts marked NSFW when the author's profile is (web `compose-modal.tsx`); a restored
+  // draft, or a choice already made, keeps its own. A reply carries no flag (web `publishThread`).
+  const canMarkSensitive = context.mode !== 'reply';
+  const [sensitiveDecided, setSensitiveDecided] = useState(initial !== null || !canMarkSensitive);
+  if (!sensitiveDecided && (profile.data !== undefined || profile.isError)) {
     setSensitiveDecided(true);
     if (profile.data?.nsfw === true) setSensitive(true);
   }
@@ -542,7 +543,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
         {privateFeeds && !targetPending && replySourceKnown && !replyPrivate ? (
           <VisibilityChip value={visibility} onChange={setVisibility} hasFeed={ownFeed} />
         ) : null}
-        <NsfwToggle on={sensitive} onToggle={toggleSensitive} />
+        {canMarkSensitive ? <NsfwToggle on={sensitive} onToggle={toggleSensitive} /> : null}
         <Button
           label={postLabel}
           size="sm"

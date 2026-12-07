@@ -1,7 +1,7 @@
 import type { CapabilitiesDTO, ProfileDTO, SessionDTO, UserSummaryDTO } from '@engine/api';
 import { useNetInfo } from '@react-native-community/netinfo';
 import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { ActionSheetIOS, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -391,25 +391,33 @@ it.each([
   expect(byId('compose-nsfw')).not.toBeChecked();
 });
 
-it('leaves NSFW off when the profile cannot be read', async () => {
+it('leaves NSFW off when the profile cannot be read, even once a later read succeeds', async () => {
   fakeEngine.method('profiles.get').mockRejectedValue(Object.assign(new Error('read failed'), { code: 'NETWORK' }));
   await renderCompose();
+  await waitFor(() => expect(queryClient.getQueryState(queryKeys.profile.detail(VIEWER_ID))?.status).toBe('error'), {
+    timeout: 4000,
+  });
+  expect(byId('compose-nsfw')).not.toBeChecked();
+
+  fakeEngine.method('profiles.get').mockResolvedValue(ownProfile(true));
+  await act(async () => queryClient.refetchQueries({ queryKey: queryKeys.profile.detail(VIEWER_ID) }));
+  expect(queryClient.getQueryData<ProfileDTO>(queryKeys.profile.detail(VIEWER_ID))?.nsfw).toBe(true);
   expect(byId('compose-nsfw')).not.toBeChecked();
 });
 
-it('marks a reply and a quote NSFW from the profile too', async () => {
+it('marks a quote NSFW from the profile, and offers no NSFW on a reply (web flags no reply)', async () => {
   const target = fixturePost({ id: 'target-nsfw' });
   queryClient.setQueryData(queryKeys.post.detail('target-nsfw'), target);
   fakeEngine.method('posts.get').mockResolvedValue(target);
   fakeEngine.method('profiles.get').mockResolvedValue(ownProfile(true));
-  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'target-nsfw' });
+  jest.mocked(useLocalSearchParams).mockReturnValue({ quote: 'target-nsfw' });
   await renderCompose();
   expect(byId('compose-nsfw')).toBeChecked();
   screen.unmount();
 
-  jest.mocked(useLocalSearchParams).mockReturnValue({ quote: 'target-nsfw' });
+  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'target-nsfw' });
   await renderCompose();
-  expect(byId('compose-nsfw')).toBeChecked();
+  expect(screen.queryByTestId('compose-nsfw')).toBeNull();
 });
 
 it('never overrides a choice made before the profile arrives', async () => {
