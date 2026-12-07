@@ -205,6 +205,12 @@ export const notificationDTO = object(
   { blog: object({ blogId: nonEmpty, slug: nonEmpty }), likers: count, noticed: bool, store: object({ phrase: nonEmpty, snippet: nullable(str), path: nullable(nonEmpty) }) },
 )
 
+const missingState: Check = (value, path, errors) =>
+  (isPlainObject(value) && value.state === 'removed'
+    ? object({ state: literal('removed') }, { reason: nonEmpty })
+    : object({ state: literal('deleted', 'failed', 'unavailable') }))(value, path, errors)
+export const missingStatesDTO = record(missingState)
+
 /** Every problem with `value`, as `path: message` lines; empty when it is valid. */
 export function validate(check: Check, value: unknown, path = '$'): string[] {
   const errors: string[] = []

@@ -1,5 +1,6 @@
+import type { MissingTargetDTO } from '@engine/api';
 import type { PostDTO, ThreadDTO, ThreadReplyDTO } from '@engine/api/dto';
-import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
 
 import { queryKeys } from '~/data/keys';
 import { useEngineQuery, useFetchNextPageAfterRefetch, withRetriedError } from '~/data/queries';
@@ -118,4 +119,17 @@ export function useParentPost(parentId: string | undefined) {
   const id = parentId ?? '';
   // Not persisted: a failed read also answers `null`, and that must not outlive this session.
   return useEngineQuery(queryKeys.post.detail(id), (api) => api.posts.get(id), { enabled: id.length > 0 });
+}
+
+/**
+ * Why each of the thread's missing posts is gone (`moderation.missingStates`),
+ * one lookup for all of them. Not persisted: a removal can be restored. While
+ * a widened thread's lookup runs, the stubs already answered keep their state.
+ */
+export function useMissingStates(targets: MissingTargetDTO[]) {
+  const ids = [...new Set(targets.map((target) => `${target.kind}:${target.proven}:${target.id}`))].sort();
+  return useEngineQuery(queryKeys.missingStates(ids), (api) => api.moderation.missingStates(targets), {
+    enabled: ids.length > 0,
+    placeholderData: keepPreviousData,
+  });
 }

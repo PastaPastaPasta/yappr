@@ -216,4 +216,6 @@ export const queryKeys = {
   },
   /** `moderation.postingOpening`: when posting opens, while the contract waits for its first team. */
   postingOpening: [...root, 'moderation', 'postingOpening'] as const,
+  /** `moderation.missingStates`: why each of a thread's missing posts is gone, per `kind:proven:id`. */
+  missingStates: (targets: readonly string[]) => [...root, 'moderation', 'missingStates', ...targets] as const,
 } as const;

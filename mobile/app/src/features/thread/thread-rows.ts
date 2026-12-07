@@ -1,4 +1,5 @@
 import type { PostDTO, ThreadDTO, ThreadReplyDTO } from '@engine/api/dto';
+import type { MissingStateDTO, MissingTargetDTO } from '@engine/api';
 
 import { GENERIC_MESSAGE } from '~/data/read-error';
 
@@ -8,14 +9,17 @@ import { GENERIC_MESSAGE } from '~/data/read-error';
  * level. Pure, so the shape is unit tested without rendering.
  */
 
-/** Why a slot above the focus holds a stub instead of a post. */
-export type AncestorGap = 'unavailable';
+/**
+ * What a missing post's stub says until its removal lookup answers: neither a
+ * takedown nor the author's delete (PRD POST-04).
+ */
+const PENDING_STUB: MissingStateDTO = { state: 'unavailable' };
 
 export type ThreadRow =
   /** A post above the focus (root first), compact, with the thread line to the next. */
   | { type: 'ancestor'; key: string; post: PostDTO }
-  /** A post above the focus that is gone: never claims "removed" or "deleted" (PRD POST-04). */
-  | { type: 'ancestorStub'; key: string; id: string; kind: PostDTO['kind'] }
+  /** A post above the focus that is gone: removed, deleted or unavailable as its removal lookup says (PRD POST-04). */
+  | { type: 'ancestorStub'; key: string; id: string; kind: PostDTO['kind']; stub: MissingStateDTO }
   /** The focused post, detail variant. `lineAbove` joins it to the ancestor over it. */
   | { type: 'focus'; key: string; post: PostDTO; lineAbove: boolean; replyingTo?: string }
   /** The focus is gone (removed on this device, or unreadable after it was shown). */
@@ -25,6 +29,8 @@ export type ThreadRow =
       type: 'reply';
       key: string;
       reply: ThreadReplyDTO;
+      /** A `deletedStub` reply's stub, as its removal lookup says. */
+      stub?: MissingStateDTO;
       /** "Replying to @x" when the parent is not the row right above. */
       replyingTo?: string;
       /** The focus author's own continuation: the line to the part it continues above / that continues it below. */
@@ -59,12 +65,33 @@ export interface ThreadRowsInput {
   repliesError?: string | null;
   /** Replying is blocked here (a private post the viewer can't open, a deleted one): no invitation to. */
   replyBlocked?: boolean;
+  /** `moderation.missingStates` for the stubs below ({@link missingTargets}), once answered. */
+  missing?: Record<string, MissingStateDTO>;
+}
+
+/**
+ * The thread's holes whose stubs need a removal lookup: a removed root (not
+ * proved absent where authors delete, as on web), a missing direct parent and
+ * the deleted-reply stubs (both proved absent).
+ */
+export function missingTargets(thread: ThreadDTO | undefined, missingParentId?: string): MissingTargetDTO[] {
+  if (!thread) return [];
+  const targets: MissingTargetDTO[] = thread.removedAncestorIds.map((id) => ({ id, kind: 'post', proven: false }));
+  if (missingParentId) targets.push({ id: missingParentId, kind: 'reply', proven: true });
+  for (const reply of thread.replies.items) {
+    if (reply.deletedStub) targets.push({ id: reply.id, kind: 'reply', proven: true });
+  }
+  return targets;
 }
 
 /** "@name" for a reply context line, or nothing when the author has no username. */
 const handleOf = (post: PostDTO | undefined) => (post?.author.username ? `@${post.author.username}` : undefined);
 
-function replyRows(replies: ThreadReplyDTO[], highlightId: string | undefined): ThreadRow[] {
+function replyRows(
+  replies: ThreadReplyDTO[],
+  highlightId: string | undefined,
+  missing: Record<string, MissingStateDTO> | undefined,
+): ThreadRow[] {
   const byId = new Map(replies.map((reply) => [reply.id, reply]));
   const rows: ThreadRow[] = [];
   const authorThread = (reply: ThreadReplyDTO | undefined) => reply?.depth === 0 && reply.isAuthorThread;
@@ -86,6 +113,7 @@ function replyRows(replies: ThreadReplyDTO[], highlightId: string | undefined): 
       type: 'reply',
       key: `reply:${reply.id}`,
       reply,
+      ...(reply.deletedStub ? { stub: missing?.[reply.id] ?? PENDING_STUB } : {}),
       replyingTo,
       lineAbove: continues(reply, previous),
       lineBelow: continues(next, reply),
@@ -116,6 +144,7 @@ export function buildThreadRows({
   highlightId,
   repliesError,
   replyBlocked = false,
+  missing,
 }: ThreadRowsInput): ThreadRow[] {
   const rows: ThreadRow[] = [];
   // A post shown before (the tapped card) stays on screen, as a stub, if the thread no longer finds it.
@@ -129,7 +158,7 @@ export function buildThreadRows({
 
   const ancestors = thread?.ancestors ?? [];
   for (const id of thread?.removedAncestorIds ?? []) {
-    rows.push({ type: 'ancestorStub', key: `gone:${id}`, id, kind: 'post' });
+    rows.push({ type: 'ancestorStub', key: `gone:${id}`, id, kind: 'post', stub: missing?.[id] ?? PENDING_STUB });
   }
   for (const post of ancestors) rows.push({ type: 'ancestor', key: `ancestor:${post.id}`, post });
 
@@ -137,7 +166,15 @@ export function buildThreadRows({
   const parentInChain = parentId ? ancestors.find((post) => post.id === parentId) : undefined;
   if (parentId && !parentInChain && thread && !thread.removedAncestorIds.includes(parentId)) {
     if (parent) rows.push({ type: 'ancestor', key: `ancestor:${parent.id}`, post: parent });
-    else if (parentMissing) rows.push({ type: 'ancestorStub', key: `gone:${parentId}`, id: parentId, kind: 'reply' });
+    else if (parentMissing) {
+      rows.push({
+        type: 'ancestorStub',
+        key: `gone:${parentId}`,
+        id: parentId,
+        kind: 'reply',
+        stub: missing?.[parentId] ?? PENDING_STUB,
+      });
+    }
   }
 
   const above = rows[rows.length - 1];
@@ -178,7 +215,7 @@ export function buildThreadRows({
     );
     return rows;
   }
-  rows.push(...replyRows(replies, highlightId));
+  rows.push(...replyRows(replies, highlightId, missing));
   return rows;
 }
 
