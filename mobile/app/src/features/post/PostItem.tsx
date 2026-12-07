@@ -41,6 +41,7 @@ import {
   sharePost,
   type PostLink,
 } from './post-navigation';
+import { addedToBookmarksMessage } from './bookmark-notice';
 import { HIDE_PRIVATE_LABEL, hidePrivateFromMenu, useHideUnreadablePrivate } from './hidden-private';
 import { pollVoteKey, pollVoteWrite } from './poll-vote';
 import { readEngageStats } from './post-stats';
@@ -303,6 +304,7 @@ export const PostItem = memo(function PostItem({
   removal = 'hide',
   onRemoveBookmark,
   hideUnreadablePrivate = false,
+  replyParent: listedParent,
   ...cardProps
 }: PostItemProps) {
   const { post: repostTarget, marksPending, marksLoading, reloadMarks } = useShownPost(listed);
@@ -317,8 +319,14 @@ export const PostItem = memo(function PostItem({
   // media stay ungated meanwhile (SAFE-07), and with nobody signed in last time everything is gated.
   const safetyViewerId = useProvisionalViewerId();
   // Blocks, the NSFW mode and the media gate (PRD G-6, SAFE-06, SAFE-07).
-  const safety = usePostSafety(listed, shownPost, removal, safetyViewerId);
+  const safety = usePostSafety(listed, shownPost, removal, safetyViewerId, listedParent);
   const safePost = safety.post;
+  // The parent deleted on this device: its stub at once, as its own card goes.
+  const parentDeletedLocally = usePostRemoved(safety.parent?.id ?? '');
+  const replyParent = useMemo(
+    () => (parentDeletedLocally && safety.parent ? { ...safety.parent, deleted: true } : safety.parent),
+    [parentDeletedLocally, safety.parent],
+  );
   // The quoted post deleted on this device: its embed is the deleted line at once, as its own card goes.
   const quotedDeletedLocally = usePostRemoved(safePost.quoted?.id ?? '');
   const post = useMemo(() => {
@@ -382,7 +390,7 @@ export const PostItem = memo(function PostItem({
 
     const bookmark = known(() => {
       const on = !post.viewer?.bookmarked;
-      sendWrite(bookmarkWrite, { post, bookmark: on }, on ? 'Added to bookmarks' : 'Removed from bookmarks');
+      sendWrite(bookmarkWrite, { post, bookmark: on }, on ? addedToBookmarksMessage : 'Removed from bookmarks');
     });
 
     const follow = () =>
@@ -445,6 +453,7 @@ export const PostItem = memo(function PostItem({
       onQuotePress: quoted
         ? () => (linkEmbed === 'shown' && embedLink ? openLinkedPost(embedLink, quoted) : openPost(quoted))
         : undefined,
+      onReplyParentPress: replyParent ? () => openPost(replyParent) : undefined,
       onMediaPress: (index) => router.push({ pathname: '/media', params: { postId: post.id, index: String(index) } }),
       onLinkPress: (url) => openPostLink(url, external),
       onLinkPreviewPress: (url) => openPostLink(url, external),
@@ -457,7 +466,7 @@ export const PostItem = memo(function PostItem({
       },
     };
     return { actions, onSelect };
-  }, [post, own, marksPending, reloadMarks, viewerId, capabilities, external, detail, onRemoveBookmark, listed, linkEmbed, embedLink]);
+  }, [post, own, marksPending, reloadMarks, viewerId, capabilities, external, detail, onRemoveBookmark, listed, replyParent, linkEmbed, embedLink]);
   // A private post: decrypted for the viewer, or why not (and what to do about it).
   const privateCard = usePrivateBody(post, {
     variant: detail ? 'detail' : 'feed',
@@ -485,6 +494,7 @@ export const PostItem = memo(function PostItem({
       <PostCard
         {...safety.gates}
         {...cardProps}
+        replyParent={replyParent}
         variant="optimistic"
         post={post}
         linkEmbed={linkEmbed}
@@ -500,6 +510,7 @@ export const PostItem = memo(function PostItem({
     <PostCard
       {...safety.gates}
       {...cardProps}
+      replyParent={replyParent}
       post={post}
       viewerId={viewerId ?? undefined}
       canRepost={capabilities?.repostable[post.kind] ?? true}

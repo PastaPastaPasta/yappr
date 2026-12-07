@@ -1253,7 +1253,7 @@ Each screen lists: route, stories, layout from top to bottom, states, interactio
 ### 4.24 Bookmarks
 
 - **Route** `/bookmarks` · **Story** ENG-04.
-- Large title "Bookmarks", search field "Search bookmarks", header "⋯" with "Clear all bookmarks". PostCards; swipe-left "Remove" (iOS) or the card menu item "Remove bookmark" (both). Empty state (copy 5.5). Loading "Loading bookmarks…".
+- Large title "Bookmarks", search field "Search bookmarks", header "⋯" with "Clear all bookmarks". A globe and "Visible to everyone" in the list header (bookmarks are public; ENG-04). PostCards; swipe-left "Remove" (iOS) or the card menu item "Remove bookmark" (both). Empty state (copy 5.5). Loading "Loading bookmarks…".
 
 ### 4.25 Settings root
 

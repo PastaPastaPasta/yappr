@@ -219,6 +219,22 @@ describe('content gates on posts', () => {
     expect(result.current.gates.mediaGated).toBe(false);
   });
 
+  it("gates a reply's parent by the parent's author, and marks a blocked one", () => {
+    const reply = fixturePost({ id: 'reply', kind: 'reply' });
+    const parent = fixturePost({
+      id: 'parent',
+      author: AUTHORS.carol,
+      sensitive: true,
+      viewer: { ...fixturePost().viewer!, followsAuthor: false, authorBlocked: true },
+    });
+    const { result } = renderHook(() => usePostSafety(reply, reply, 'hide', VIEWER_ID, parent), {
+      wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+    });
+    expect(result.current.gates).toMatchObject({ mediaGated: false, replyParentNsfwGated: true, replyParentMediaGated: true });
+    expect(result.current.parent?.viewer?.authorBlocked).toBe(true);
+    expect(result.current.hidden).toBe(false);
+  });
+
   it('never gates own media, gates everyone signed out, and gates nothing with the setting off', () => {
     const own = fixturePost({ id: 'own', author: AUTHORS.alice, media: [IMAGE] });
     renderPosts([own]);

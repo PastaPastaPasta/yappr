@@ -180,7 +180,7 @@ export const conversationDTO = object({
   key: nonEmpty, backend: literal('v5', 'legacy'), kind: literal('direct', 'group'), peer: nullable(authorDTO),
   ownerId: nullable(id), name: nullable(str), members: array(id), isOwner: bool,
   lastMessage: nullable(object({ text: str, at: date, own: bool })), lastActivity: nullable(date), unread: count,
-  flags: object({ hidden: bool, unreadable: bool, removed: bool, ended: bool, blocked: bool, unsaved: bool, draft: bool }),
+  flags: object({ hidden: bool, unreadable: bool, removed: bool, ended: bool, blocked: bool, unsaved: bool, draft: bool, unreachable: bool }),
   peerReadAt: nullable(date),
 })
 export const dmStatusDTO = object({

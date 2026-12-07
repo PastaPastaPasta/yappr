@@ -307,6 +307,7 @@ function toRow(view: ConversationView, conv: Conv | undefined): ConversationRow 
       blocked: view.blocked,
       unsaved: view.unsaved,
       draft: view.draft,
+      unreachable: view.unreachable,
     },
     peerReadAt: null,
   }
@@ -736,6 +737,7 @@ export function createV5Backend(options: V5BackendOptions) {
       if (found?.blocked) throw new RpcError('Unblock this person to message them.', 'BAD_REQUEST')
       if (found?.removed) throw new RpcError('You are no longer a member of this group.', 'BAD_REQUEST')
       if (found?.ended) throw new RpcError('This group has ended.', 'BAD_REQUEST')
+      if (found?.unreachable) throw new RpcError("This person hasn't set up messaging yet.", 'PEER_NO_MESSAGING')
     },
 
     /**

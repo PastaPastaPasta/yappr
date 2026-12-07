@@ -15,7 +15,7 @@ const row: ConversationRow = {
   lastMessage: { text: 'hi', at: new Date(1_790_000_000_000), own: true },
   lastActivity: new Date(1_790_000_000_000),
   unread: 0,
-  flags: { hidden: false, unreadable: false, removed: false, ended: false, blocked: false, unsaved: false, draft: false },
+  flags: { hidden: false, unreadable: false, removed: false, ended: false, blocked: false, unsaved: false, draft: false, unreachable: false },
   peerReadAt: null,
 }
 

@@ -4,7 +4,7 @@ import { router, Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState, type ReactElement } from 'react';
 import { Pressable, RefreshControl, View } from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import { BookmarkIcon, EllipsisHorizontalIcon, TrashIcon } from 'react-native-heroicons/outline';
+import { BookmarkIcon, EllipsisHorizontalIcon, GlobeAltIcon, TrashIcon } from 'react-native-heroicons/outline';
 
 import { onEngineEvent } from '~/data/events';
 import { queryKeys } from '~/data/keys';
@@ -260,6 +260,16 @@ export function BookmarksScreen() {
         data={signedIn ? posts : []}
         keyExtractor={(post) => post.id}
         renderItem={({ item }) => <BookmarkRow post={item} />}
+        ListHeaderComponent={
+          signedIn ? (
+            <View className="flex-row items-center gap-1 px-4 py-2" testID="bookmarks-public-note">
+              <GlobeAltIcon size={14} color={c.textSecondary} />
+              <Text variant="subhead" tone="secondary">
+                Visible to everyone
+              </Text>
+            </View>
+          ) : null
+        }
         ListEmptyComponent={empty}
         ListFooterComponent={
           list.isFetchingNextPage ? (

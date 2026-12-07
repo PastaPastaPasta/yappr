@@ -13,6 +13,7 @@ import { useSignInPrompt } from '~/data/require-auth';
 import { useSessionStore } from '~/data/session';
 import { advance, fakeEngine, ticket } from '~/data/testing/fake-engine';
 import { queryClient } from '~/state/query-client';
+import { syncStorage } from '~/state/storage';
 import { keepHandlesWhole } from '~/ui/handle';
 import { AUTHORS, POSTS, VIEWER_ID, fixturePost } from '~/ui/post/fixtures';
 import { useToastStore } from '~/ui/toast';
@@ -79,6 +80,7 @@ beforeEach(() => {
   fakeEngine.setStatus({ info: { capabilities: CAPABILITIES } });
   useSessionStore.setState({ status: 'signed-in', session: viewer, accounts: [] });
   useToastStore.setState({ current: null });
+  syncStorage.removeItem('yappr.bookmarks.public-noted');
   useSignInPrompt.setState({ open: false });
   useRemovedPosts.setState({ ids: new Set() });
   sheet = null;
@@ -259,6 +261,10 @@ describe('PostItem actions', () => {
     renderPost(fixturePost({ id: 'bm' }));
     await act(async () => fireEvent.press(byId('bookmark-btn-bm')));
     expect(byId('bookmark-btn-bm')).toBeSelected();
+    expect(toastMessage()).toBe('Added to bookmarks. Anyone can see your bookmarks.');
+
+    renderPost(fixturePost({ id: 'bm2' }));
+    await act(async () => fireEvent.press(byId('bookmark-btn-bm2')));
     expect(toastMessage()).toBe('Added to bookmarks');
 
     renderPost(fixturePost({ id: 'rep', kind: 'reply', rootPostId: 'root', parentId: 'root' }));
@@ -586,6 +592,23 @@ describe('PostItem removal', () => {
     );
     expect(screen.getAllByTestId('post-card-gone')).toHaveLength(1);
     expect(screen.getByText('This post was deleted by its author.')).toBeTruthy();
+  });
+
+  it("shows a reply's parent deleted here as the deleted stub at once", () => {
+    const parent = fixturePost({ id: 'my-post', author: AUTHORS.alice, content: 'The post before its delete' });
+    const reply = fixturePost({ id: 'their-reply', kind: 'reply', content: 'Replying to it' });
+    queryClient.setQueryData(queryKeys.post.detail(reply.id), reply);
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PostItem post={reply} replyingTo="@alice" replyParent={parent} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('parent-embed-their-reply')).toHaveTextContent('The post before its delete', { exact: false });
+
+    act(() => useRemovedPosts.setState({ ids: new Set(['my-post']) }));
+    expect(screen.queryByTestId('parent-embed-their-reply')).toBeNull();
+    expect(screen.getByTestId('stub-parent-their-reply')).toHaveTextContent('This post was deleted by its author.');
+    expect(screen.getByTestId('post-card-their-reply')).toBeTruthy();
   });
 
   it('shows a quote of a reply deleted here as the deleted line at once (RC16-I-04)', async () => {

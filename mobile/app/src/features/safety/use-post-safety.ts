@@ -10,6 +10,8 @@ export interface PostGateProps {
   quoteNsfwGated?: boolean;
   mediaGated: boolean;
   quoteMediaGated: boolean;
+  replyParentNsfwGated?: boolean;
+  replyParentMediaGated?: boolean;
   onRevealMedia: () => void;
 }
 
@@ -18,6 +20,8 @@ export interface PostSafety {
   hidden: boolean;
   /** The shown post with this device's block decisions on it and its quote (the card shows the blocked stubs). */
   post: PostDTO;
+  /** The reply's parent, when one is shown, with this device's block decision on it. */
+  parent?: PostDTO;
   gates: PostGateProps;
 }
 
@@ -36,10 +40,10 @@ function withAuthorBlocked(post: PostDTO, blocked: boolean): PostDTO {
  * - **Blocks (G-6):** an author blocked (here or, per the engine, anywhere)
  *   leaves browsing lists (`removal: 'hide'`); in threads (`stub`) the card
  *   collapses to "Reply from an account you blocked". A quote of a blocked
- *   author shows "Post from an account you blocked". A bare repost by a
- *   blocked account goes too.
+ *   author shows "Post from an account you blocked", and so does a reply's
+ *   embedded parent. A bare repost by a blocked account goes too.
  * - **NSFW (SAFE-06):** Warn first and Hide cover a flagged post (and a
- *   flagged quote); Always show doesn't. The engine leaves Hide's posts out
+ *   flagged quote or parent); Always show doesn't. The engine leaves Hide's posts out
  *   of browsing lists, except a bare repost of one, which is judged by its
  *   target here, as web does. The viewer's own posts are never hidden.
  * - **Media (SAFE-07):** with the gate on, media from authors the viewer
@@ -54,12 +58,14 @@ export function usePostSafety(
   shown: PostDTO,
   removal: 'hide' | 'stub',
   viewerId: string | null,
+  replyParent?: PostDTO,
 ): PostSafety {
   const { nsfwMode, gateMedia } = useContentSettings();
   const authorBlocked = useAuthorBlocked(shown.author.id, shown.viewer?.authorBlocked);
   const reposterBlocked = useAuthorBlocked(listed.bareRepost ? listed.author.id : undefined, listed.viewer?.authorBlocked);
   const quoted = shown.quoted;
   const quoteBlocked = useQuotedAuthorBlocked(quoted?.author.id, quoted?.viewer?.authorBlocked);
+  const parentBlocked = useQuotedAuthorBlocked(replyParent?.author.id, replyParent?.viewer?.authorBlocked);
   // Per card and post (a recycled cell starts gated again).
   const [revealedId, setRevealedId] = useState<string | null>(null);
   const shownId = shown.id;
@@ -71,6 +77,10 @@ export function usePostSafety(
     const nextQuote = withAuthorBlocked(next.quoted, quoteBlocked);
     return nextQuote === next.quoted ? next : { ...next, quoted: nextQuote };
   }, [shown, authorBlocked, quoteBlocked]);
+  const parent = useMemo(
+    () => (replyParent ? withAuthorBlocked(replyParent, parentBlocked) : undefined),
+    [replyParent, parentBlocked],
+  );
 
   const own = viewerId !== null && viewerId === shown.author.id;
   const hiddenNsfwRepost = nsfwMode === 'hide' && listed.bareRepost && flagged(shown, nsfwMode) && !own;
@@ -88,7 +98,13 @@ export function usePostSafety(
     // Not just attachments: a link preview's image is the author's media too (web's useMediaGate).
     mediaGated: gatedFor(shown.author.id, shown.viewer?.followsAuthor),
     quoteMediaGated: quoteAuthor !== undefined && gatedFor(quoteAuthor, quoted?.viewer?.followsAuthor),
+    ...(replyParent
+      ? {
+          replyParentNsfwGated: flagged(replyParent, nsfwMode),
+          replyParentMediaGated: gatedFor(replyParent.author.id, replyParent.viewer?.followsAuthor),
+        }
+      : {}),
     onRevealMedia,
   };
-  return { hidden, post, gates };
+  return { hidden, post, parent, gates };
 }

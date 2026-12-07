@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { EllipsisHorizontalIcon, PlusCircleIcon, UserGroupIcon } from 'react-native-heroicons/outline';
 
+import { useCapabilities } from '~/data/session';
 import { useWrite, type WriteSpec } from '~/data/writes';
 import { openUser } from '~/features/post/post-navigation';
 import { cn } from '~/lib-allowlist';
@@ -28,7 +29,7 @@ import { tw, useColors } from '~/ui/tokens';
 import { ConversationAvatar } from './ConversationAvatar';
 import { hideWhileLeaving } from './dm-actions';
 import { readErrorMessage, refreshDm, useConversations, useDmBackend, useDmStatus, useDmViewer, usePeople } from './dm-data';
-import { conversationTitle, GROUP_NAME_MAX, groupNameError, memberCount } from './dm-model';
+import { conversationTitle, GROUP_NAME_MAX, groupFullMessage, groupNameError, memberCount } from './dm-model';
 import {
   addMemberWrite,
   endGroupWrite,
@@ -154,9 +155,18 @@ export function GroupInfoScreen() {
   const conversations = useConversations(ready);
   const conversation = conversations.data?.find((c) => c.key === key);
   const people = usePeople(conversation?.members ?? [], ready);
+  const maxMembers = useCapabilities()?.groupMembers ?? null;
 
   const rename = useWrite(renameGroupWrite);
-  const add = useWrite(addMemberWrite);
+  const [adding, setAdding] = useState(false);
+  // Closed once an add lands, as on web: the next pick waits for the roster read that counts it.
+  const add = useWrite({
+    ...addMemberWrite,
+    onConfirmed: (ticket, vars) => {
+      addMemberWrite.onConfirmed?.(ticket, vars);
+      setAdding(false);
+    },
+  });
   const remove = useWrite(removeMemberWrite);
   const resend = useWrite(reinviteWrite);
   const leave = useWrite(leaveGroupWrite);
@@ -176,7 +186,6 @@ export function GroupInfoScreen() {
   }, [owned, key]);
 
   const [renaming, setRenaming] = useState(false);
-  const [adding, setAdding] = useState(false);
   const picker = usePickerReveal();
 
   const header = <Stack.Screen options={{ title: 'Group info' }} />;
@@ -230,6 +239,9 @@ export function GroupInfoScreen() {
     ...(group.ownerId ? [group.ownerId] : []),
     ...group.members.filter((id) => id !== group.ownerId),
   ];
+  const fullMessage = maxMembers !== null && group.members.length >= maxMembers ? groupFullMessage(maxMembers) : null;
+  const full = fullMessage !== null;
+  const addNote = fullMessage ?? 'New members can read messages sent after they join.';
 
   const confirmRemove = (memberId: string, name: string) => {
     confirmAlert({
@@ -302,7 +314,9 @@ export function GroupInfoScreen() {
           </Text>
         ) : null}
 
-        <SectionHeader title={memberCount(group.members.length)} />
+        <SectionHeader
+          title={maxMembers === null ? memberCount(group.members.length) : `Members (${group.members.length}/${maxMembers})`}
+        />
         {people.isPending && memberIds.length > 0 ? <RowSkeleton /> : null}
         {memberIds.map((id) => {
           const person = people.byId.get(id);
@@ -359,7 +373,7 @@ export function GroupInfoScreen() {
               label={adding ? 'Done adding' : 'Add members'}
               icon={<PlusCircleIcon size={22} color={c.link} />}
               loading={add.status === 'pending'}
-              disabled={busy && !adding}
+              disabled={(busy || full) && !adding}
               onPress={() => setAdding((open) => !open)}
               testID="group-add"
             />
@@ -375,15 +389,18 @@ export function GroupInfoScreen() {
                 <UserPicker
                   viewerId={viewerId}
                   excludeIds={new Set(group.members)}
-                  note="New members can read messages sent after they join."
+                  note={addNote}
                   onSearchFocus={picker.reveal}
                   onSearchBlur={picker.conceal}
-                  onPick={(user) => add.run({ key, memberId: user.id, name: user.displayName }).catch(() => undefined)}
+                  onPick={(user) => {
+                    if (full) toast.error(addNote);
+                    else add.run({ key, memberId: user.id, name: user.displayName }).catch(() => undefined);
+                  }}
                 />
               </View>
             ) : (
-              <Text variant="caption" tone="secondary" className="px-4 pb-3">
-                New members can read messages sent after they join.
+              <Text variant="caption" tone="secondary" className="px-4 pb-3" testID="group-add-note">
+                {addNote}
               </Text>
             )}
           </View>

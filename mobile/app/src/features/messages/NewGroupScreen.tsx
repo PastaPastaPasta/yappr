@@ -4,6 +4,7 @@ import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { XMarkIcon } from 'react-native-heroicons/outline';
 
+import { useCapabilities } from '~/data/session';
 import { useWrite } from '~/data/writes';
 import { engine } from '~/engine';
 import { appendLog, errorMessage } from '~/engine/logs';
@@ -19,7 +20,7 @@ import { toast } from '~/ui/toast';
 import { hitSlopFor, tw, useColors } from '~/ui/tokens';
 
 import { refreshDm, useDmViewer } from './dm-data';
-import { GROUP_NAME_MAX, groupNameError } from './dm-model';
+import { GROUP_NAME_MAX, groupFullMessage, groupNameError } from './dm-model';
 import { createGroupWrite } from './dm-writes';
 import { DmSignedOut } from './DmStates';
 import { followGroupCreation } from './group-keys';
@@ -31,9 +32,6 @@ function toInbox(): void {
   refreshDm();
   router.dismissTo('/messages');
 }
-
-/** At most 100 members including the creator (PRD DM-06). */
-const MAX_MEMBERS = 100;
 
 function MemberChip({ user, onRemove, disabled }: { user: PickerUser; onRemove: () => void; disabled: boolean }) {
   const c = useColors();
@@ -83,13 +81,14 @@ export function NewGroupScreen() {
   const nameError = groupNameError(name);
   const canCreate = !busy && name.trim().length > 0 && !nameError && members.length > 0;
   const selected = new Set(members.map((m) => m.id));
+  const maxMembers = useCapabilities()?.groupMembers ?? null;
 
   const toggle = (user: PickerUser) => {
     selectionTick();
     if (selected.has(user.id)) {
       setMembers((list) => list.filter((m) => m.id !== user.id));
-    } else if (members.length + 1 >= MAX_MEMBERS) {
-      toast.error('A group can have at most 100 members.');
+    } else if (maxMembers !== null && members.length + 1 >= maxMembers) {
+      toast.error(groupFullMessage(maxMembers));
     } else {
       setMembers((list) => [...list, user]);
     }
@@ -211,7 +210,13 @@ export function NewGroupScreen() {
           {/* Its own native parent while busy and after, so creating the group (which then leaves this
               screen) never moves the picker (mobile/CLAUDE.md, "Native view structure"). */}
           <View collapsable={false} pointerEvents={busy ? 'none' : 'auto'} className={busy ? 'opacity-50' : undefined}>
-            <UserPicker viewerId={viewerId} multi selectedIds={selected} onPick={toggle} />
+            <UserPicker
+              viewerId={viewerId}
+              multi
+              selectedIds={selected}
+              onPick={toggle}
+              note={maxMembers === null ? undefined : `${members.length + 1} of ${maxMembers} members, including you`}
+            />
           </View>
         </ScrollView>
         {Platform.OS === 'android' ? (

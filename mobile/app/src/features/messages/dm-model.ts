@@ -1,5 +1,7 @@
 import type { ConversationDTO, MessageDTO } from '@engine/api';
 
+import { noMessagingComposer } from './no-messaging';
+
 /**
  * Pure helpers for the Messages screens (PRD DM-01 – DM-11): titles,
  * previews, filtering, and the conversation timeline with day separators,
@@ -8,6 +10,9 @@ import type { ConversationDTO, MessageDTO } from '@engine/api';
 
 /** A group's member count: "1 member", "3 members" (web `memberCount`). */
 export const memberCount = (count: number): string => `${count} member${count === 1 ? '' : 's'}`;
+
+/** Why a full group takes nobody else (web, `MAX_GROUP_MEMBERS`). */
+export const groupFullMessage = (max: number): string => `A group can have at most ${max} members.`;
 
 /** "Builders", "Group" for an unnamed group, or the 1:1 peer's name. */
 export function conversationTitle(conversation: Pick<ConversationDTO, 'kind' | 'name' | 'peer'>): string {
@@ -21,6 +26,7 @@ export function previewText(conversation: Pick<ConversationDTO, 'lastMessage' | 
   if (flags.ended) return 'This group has ended.';
   if (flags.removed) return 'You are no longer a member of this group.';
   if (flags.unreadable) return 'Waiting for access…';
+  if (flags.unsaved) return 'Not saved: conversation limit reached';
   if (!lastMessage) return flags.draft ? 'New conversation' : 'No messages yet';
   const text = lastMessage.text.replace(/\s+/g, ' ').trim();
   return lastMessage.own ? `You: ${text}` : text;
@@ -89,11 +95,12 @@ export function isValidIdentityId(text: string): boolean {
 
 /** Why the composer is replaced by a banner (DM-08, DM-10), or null when the user can send. */
 export function composerBlockedReason(
-  conversation: Pick<ConversationDTO, 'kind' | 'flags'> | undefined,
+  conversation: Pick<ConversationDTO, 'kind' | 'flags' | 'peer'> | undefined,
 ): string | null {
   if (!conversation) return null;
   const { flags } = conversation;
   if (conversation.kind === 'direct' && flags.blocked) return 'You blocked this person. Unblock them to send messages.';
+  if (conversation.kind === 'direct' && flags.unreachable) return noMessagingComposer(conversation.peer?.username);
   if (flags.ended) return 'This group has ended.';
   if (flags.removed) return 'You are no longer a member of this group.';
   // The owner's app resends a missing key by itself (#8): asking is only the fallback.

@@ -62,23 +62,26 @@ const BANNER_MIN = 150;
 const rowKey = (row: Row, index: number) => (row.kind === 'post' ? row.post.id : `${row.kind}-${index}`);
 const rowType = (row: Row) => {
   if (row.kind !== 'post') return row.kind;
-  if (row.post.bareRepost || row.post.quoted) return 'quote';
+  if (row.post.bareRepost || row.post.quoted || replyParent(row.post)) return 'quote';
   return row.post.media.length > 0 ? 'media' : 'text';
 };
 
+/** The post or reply a Replies-tab row answers, when it came with the row (the card embeds it, as web does). */
+function replyParent(item: ProfileItem) {
+  return 'parent' in item ? item.parent : undefined;
+}
+
 /** Who a Replies-tab row answers ("@x", or the truncated id), whose parent comes with it. */
 const replyingTo = (item: ProfileItem) => {
-  const parent = 'parent' in item ? item.parent : undefined;
+  const parent = replyParent(item);
   return parent ? handleOf(parent.author) : undefined;
 };
 
-/** A Replies-tab row whose parent its author deleted, or that was proved gone: the card shows its stub. */
-const replyParentStub = (item: ProfileItem): ReplyParentStub | undefined => {
-  if (!('parentRemoved' in item)) return undefined;
-  if (item.parent?.deleted) return { state: 'deleted', kind: item.parent.kind };
-  if (item.parentRemoved && !item.parent) return { state: 'unavailable', kind: item.parentRemovedKind ?? 'post' };
-  return undefined;
-};
+/** A Replies-tab row whose parent was proved gone: the card shows its stub (a deleted parent's comes from the parent). */
+const replyParentStub = (item: ProfileItem): ReplyParentStub | undefined =>
+  'parentRemoved' in item && item.parentRemoved && !item.parent
+    ? { state: 'unavailable', kind: item.parentRemovedKind ?? 'post' }
+    : undefined;
 
 function ProfileTabList({
   profileId,
@@ -213,7 +216,12 @@ function ProfileTabList({
       renderItem={({ item }) => {
         if (item.kind === 'post') {
           return (
-            <PostItem post={item.post} replyingTo={replyingTo(item.post)} replyParentStub={replyParentStub(item.post)} />
+            <PostItem
+              post={item.post}
+              replyingTo={replyingTo(item.post)}
+              replyParent={replyParent(item.post)}
+              replyParentStub={replyParentStub(item.post)}
+            />
           );
         }
         if (item.kind === 'header') return header;
