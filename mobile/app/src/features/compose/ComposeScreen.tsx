@@ -32,6 +32,7 @@ import {
 import { PostingOpensBanner, usePostingClosed } from '~/features/moderation/PostingOpensBanner';
 import { copy as privateCopy } from '~/features/private-feed/copy';
 import { useReplySource } from '~/features/private-feed/private-feed-data';
+import { rootRemovedCopy } from '~/features/thread/ReplyBar';
 import { cn } from '~/lib-allowlist';
 import { showActionSheet } from '~/ui/action-sheet';
 import { Button } from '~/ui/Button';
@@ -272,6 +273,16 @@ function Composer({ identityId, username, context }: ComposerProps) {
   const settledRead = context.mode !== 'post' && !target.isFetching && targetPost === null;
   const targetMissing = settledRead && target.isSuccess;
   const targetUnread = settledRead && !target.isSuccess && target.isError;
+  // A reply into a flat thread whose root was removed is refused by consensus (40120), as on its thread screen.
+  const threadRootId =
+    context.mode === 'reply' && targetPost?.kind === 'reply' && capabilities?.flatThreads === true
+      ? (targetPost.rootPostId ?? targetPost.parentId ?? '')
+      : '';
+  const threadRoot = useEngineQuery(queryKeys.post.detail(threadRootId), (api) => api.posts.get(threadRootId), {
+    enabled: threadRootId !== '',
+    persist: true,
+  });
+  const threadRootRemoved = threadRootId !== '' && threadRoot.isSuccess && threadRoot.data === null;
   const profile = useEngineQuery(queryKeys.profile.detail(identityId), (api) => api.profiles.get(identityId), {
     persist: true,
   });
@@ -313,7 +324,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
   const overLimit = open.some((p) => isOverContentLimit(p.text.trim(), limits));
   const mediaTooLong = utf8ByteCount(mediaUrl.trim()) > MAX_MEDIA_URL;
   const mediaValid = mediaUrl.trim() === '' || (HOSTED_URL.test(mediaUrl.trim()) && !mediaTooLong);
-  const targetReady = context.mode === 'post' || (targetPost !== null && !targetGone);
+  const targetReady = context.mode === 'post' || (targetPost !== null && !targetGone && !threadRootRemoved);
   // Social v16: a post names at most four tags. Only the part published as the post carries any (lib
   // `plannedRootPost`): the first open part with visible text, unless this replies or the thread's
   // first part already posted (the rest are then replies).
@@ -572,12 +583,18 @@ function Composer({ identityId, username, context }: ComposerProps) {
               {targetPost && !targetGone ? (
                 <>
                   <ReplyTargetCard post={targetPost} />
-                  <Text variant="subhead" tone="secondary" className="px-4 pb-2 pl-[60px]">
-                    Replying to{' '}
-                    <Text variant="subhead" tone="link">
-                      {handleOf(targetPost.author)}
+                  {threadRootRemoved ? (
+                    <Text variant="caption" tone="error" className="px-4 pb-2" testID="compose-root-removed">
+                      {rootRemovedCopy(capabilities?.moderatorsHide === true)}
                     </Text>
-                  </Text>
+                  ) : (
+                    <Text variant="subhead" tone="secondary" className="px-4 pb-2 pl-[60px]">
+                      Replying to{' '}
+                      <Text variant="subhead" tone="link">
+                        {handleOf(targetPost.author)}
+                      </Text>
+                    </Text>
+                  )}
                 </>
               ) : targetGone ? (
                 <View className="px-4">
