@@ -30,6 +30,7 @@ import { useColors } from '~/ui/tokens';
 import {
   destinationOf,
   emptyCopy,
+  filtersWithUnread,
   groupNotifications,
   parseFilter,
   snippetOf,
@@ -137,6 +138,10 @@ export function NotificationsScreen() {
 
   const list = useNotificationList(filter, signedIn);
   const rows = useMemo(() => groupNotifications(list.items), [list.items]);
+  // Another filter's chip reads the All list already held; only the shown list is fetched.
+  const allList = useNotificationList('all', signedIn && filter === 'all');
+  const unreadFilters = filtersWithUnread(filter === 'all' ? list.items : [...allList.items, ...list.items]);
+  const chips = filters.map((option) => ({ ...option, dot: unreadFilters.has(option.value) }));
   const badge = useUnreadCount(viewerId);
   const canMarkAll = signedIn && (badge > 0 || rows.some((row) => row.unreadIds.length > 0));
 
@@ -270,7 +275,7 @@ export function NotificationsScreen() {
           signedIn ? (
             <>
               <EngineBanner />
-              <FilterChips options={filters} value={filter} onChange={setChosen} testID="notifications-filters" />
+              <FilterChips options={chips} value={filter} onChange={setChosen} testID="notifications-filters" />
             </>
           ) : null
         }

@@ -387,6 +387,59 @@ describe('Notifications', () => {
     expect(list()).toHaveBeenLastCalledWith({ filter: 'reply', cursor: null });
   });
 
+  describe('filter chip dots', () => {
+    const quote: NotificationDTO = {
+      id: 'quote-1',
+      type: 'quote',
+      actor: AUTHORS.bob,
+      at: minutesAgo(5),
+      read: false,
+      target: { id: 'my-post', kind: 'post' },
+      preview: myPost,
+    };
+    const dotted = () =>
+      ['all', 'like', 'repost', 'reply', 'follow', 'mention'].filter(
+        (filter) => screen.queryByTestId(`notifications-filters-${filter}-unread`) !== null,
+      );
+
+    it('dots each chip with something unread, quotes under Reposts, as web', async () => {
+      signIn();
+      list().mockResolvedValue(page([...NOTIFICATIONS, quote]));
+      await renderScreen();
+
+      expect(dotted()).toEqual(['all', 'like', 'repost', 'follow']);
+      await act(async () => fireEvent.press(screen.getByTestId('notification-likes:my-post')));
+      expect(dotted()).toEqual(['all', 'repost', 'follow']);
+      await act(async () => fireEvent.press(screen.getByTestId('notifications-mark-all')));
+      expect(dotted()).toEqual([]);
+    });
+
+    it('keeps the other chips\' dots from the All list on another filter, without reading it again', async () => {
+      signIn();
+      list().mockImplementation(({ filter }: { filter: string }) =>
+        Promise.resolve(page(filter === 'all' ? NOTIFICATIONS : NOTIFICATIONS.filter((n) => n.type === filter))),
+      );
+      await renderScreen();
+
+      await act(async () => fireEvent.press(screen.getByTestId('notifications-filters-follow')));
+      expect(dotted()).toEqual(['all', 'like', 'follow']);
+      await act(async () => fireEvent.press(screen.getByTestId('notification-follow-1')));
+      expect(dotted()).toEqual(['all', 'like']);
+      expect(list().mock.calls.filter(([query]) => query.filter === 'all')).toHaveLength(1);
+    });
+
+    it('reads only the linked filter, dotting from what it holds', async () => {
+      signIn();
+      list().mockImplementation(({ filter }: { filter: string }) =>
+        Promise.resolve(page(NOTIFICATIONS.filter((n) => n.type === filter))),
+      );
+      await renderScreen('/?filter=like');
+
+      expect(list()).toHaveBeenCalledTimes(1);
+      expect(dotted()).toEqual(['all', 'like']);
+    });
+  });
+
   describe('pull to refresh', () => {
     const pull = () => act(async () => screen.UNSAFE_getByType(RefreshControl).props.onRefresh());
 

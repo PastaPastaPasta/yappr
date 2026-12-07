@@ -51,8 +51,10 @@ export function CountBadge({ count, accessibilityLabel }: { count: number; acces
 }
 
 /** The 8 pt unread dot. */
-export function UnreadDot({ className }: { className?: string }) {
-  return <View accessibilityLabel="Unread" className={cn('h-2 w-2 rounded-full bg-yappr-500', className)} />;
+export function UnreadDot({ className, testID }: { className?: string; testID?: string }) {
+  return (
+    <View accessibilityLabel="Unread" testID={testID} className={cn('h-2 w-2 rounded-full bg-yappr-500', className)} />
+  );
 }
 
 /** "Owner", "Follows you": small muted tags. */

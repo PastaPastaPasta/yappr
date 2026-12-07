@@ -5,6 +5,7 @@ import { AUTHORS, fixturePost } from '~/ui/post/fixtures';
 import {
   destinationOf,
   emptyCopy,
+  filtersWithUnread,
   groupNotifications,
   parseFilter,
   phraseOf,
@@ -56,6 +57,26 @@ describe('filters', () => {
   it('has the per-filter empty copy (UX_SPEC §5.8)', () => {
     expect(emptyCopy('all')).toBe("When someone interacts with you, you'll see it here");
     expect(emptyCopy('repost')).toBe("When someone reposts or quotes your post, you'll see it here");
+  });
+});
+
+describe('filtersWithUnread', () => {
+  it('flags the filters holding unread notifications, quotes under Reposts, as web', () => {
+    const unread = filtersWithUnread([
+      notification({ id: 'q', type: 'quote' }),
+      notification({ id: 'f', type: 'follow' }),
+      notification({ id: 'r', type: 'reply', read: true }),
+      notification({ id: 'b', type: 'blogPost' }),
+    ]);
+    expect([...unread].sort()).toEqual(['all', 'follow', 'repost']);
+  });
+
+  it('flags only All for an unread type with no chip of its own', () => {
+    expect([...filtersWithUnread([notification({ id: 'b', type: 'blogComment' })])]).toEqual(['all']);
+  });
+
+  it('flags nothing when everything is read', () => {
+    expect(filtersWithUnread([notification({ id: 'l', type: 'like', read: true })]).size).toBe(0);
   });
 });
 
