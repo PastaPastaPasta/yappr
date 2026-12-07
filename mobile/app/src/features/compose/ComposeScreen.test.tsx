@@ -784,6 +784,18 @@ it('replies into a thread whose root is there', async () => {
   expect(postButton()).toBeEnabled();
 });
 
+it('holds Reply until the thread root has been read', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, flatThreads: true } } });
+  const target = fixturePost({ id: 'reply-1', kind: 'reply', author: AUTHORS.bob, parentId: 'root-1', rootPostId: 'root-1' });
+  fakeEngine.method('posts.get').mockImplementation((id: string) => (id === 'reply-1' ? Promise.resolve(target) : new Promise(() => undefined)));
+  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'reply-1' });
+  await renderCompose();
+  await act(async () => {});
+  type('hi');
+  expect(postButton()).toBeDisabled();
+  expect(screen.queryByTestId('compose-root-removed')).toBeNull();
+});
+
 it('a deleted target says so', async () => {
   fakeEngine.method('posts.get').mockResolvedValue(fixturePost({ id: 'target-4', deleted: true }));
   jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'target-4' });

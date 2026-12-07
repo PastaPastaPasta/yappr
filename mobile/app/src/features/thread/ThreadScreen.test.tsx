@@ -151,6 +151,24 @@ describe('ThreadScreen', () => {
     expect(screen.getByTestId('action-bar-r3')).toBeTruthy();
   });
 
+  it('takes Reply off an opened private reply in a thread whose root was removed', async () => {
+    fakeEngine
+      .method('privateFeed.read')
+      .mockResolvedValue({ state: 'open', text: 'for my followers', feedOwnerId: AUTHORS.alice.id, own: false, followerCount: null } as never);
+    const focus = reply('r2', '', { author: AUTHORS.alice, encrypted: true });
+    fakeEngine.method('posts.thread').mockResolvedValue(
+      threadOf([reply('r3', '', { encrypted: true })], { focus, removedAncestorIds: ['root'] }),
+    );
+    renderThread('r2');
+    await act(async () => {});
+    await act(async () => {});
+
+    expect(screen.getAllByText('for my followers').length).toBe(2);
+    expect(screen.getByTestId('reply-bar-rootRemoved')).toBeTruthy();
+    expect(screen.queryByTestId('reply-btn-r2')).toBeNull();
+    expect(screen.queryByTestId('reply-btn-r3')).toBeNull();
+  });
+
   it('says the root is unavailable where moderators hide rather than delete', async () => {
     fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, moderatorsHide: true } } });
     const focus = reply('r2', 'The focused reply', { author: AUTHORS.alice });

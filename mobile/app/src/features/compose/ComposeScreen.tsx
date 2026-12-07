@@ -283,6 +283,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
     persist: true,
   });
   const threadRootRemoved = threadRootId !== '' && threadRoot.isSuccess && threadRoot.data === null;
+  const threadRootSettled = threadRootId === '' || threadRoot.isSuccess || threadRoot.isError;
   const profile = useEngineQuery(queryKeys.profile.detail(identityId), (api) => api.profiles.get(identityId), {
     persist: true,
   });
@@ -324,7 +325,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
   const overLimit = open.some((p) => isOverContentLimit(p.text.trim(), limits));
   const mediaTooLong = utf8ByteCount(mediaUrl.trim()) > MAX_MEDIA_URL;
   const mediaValid = mediaUrl.trim() === '' || (HOSTED_URL.test(mediaUrl.trim()) && !mediaTooLong);
-  const targetReady = context.mode === 'post' || (targetPost !== null && !targetGone && !threadRootRemoved);
+  const targetReady = context.mode === 'post' || (targetPost !== null && !targetGone && threadRootSettled && !threadRootRemoved);
   // Social v16: a post names at most four tags. Only the part published as the post carries any (lib
   // `plannedRootPost`): the first open part with visible text, unless this replies or the thread's
   // first part already posted (the rest are then replies).
