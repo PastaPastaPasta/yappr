@@ -226,6 +226,31 @@ describe('ThreadScreen', () => {
     }
   });
 
+  it('re-reads the removal lookup on Try again, showing a takedown it missed the first time', async () => {
+    jest.useFakeTimers();
+    try {
+      fakeEngine.method('posts.thread').mockResolvedValue(threadOf([], { focus: null }));
+      fakeEngine
+        .method('moderation.missingStates')
+        .mockResolvedValueOnce({ missing: { state: 'unavailable' } })
+        .mockResolvedValueOnce({ missing: { state: 'removed', reason: 'Spam' } });
+      renderThread('missing');
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(NOT_FOUND_RECHECK_MS);
+      });
+      expect(screen.getByText('Post not found')).toBeTruthy();
+      await act(async () => fireEvent.press(screen.getByTestId('post-not-found-retry')));
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(NOT_FOUND_RECHECK_MS);
+      });
+      expect(fakeEngine.method('moderation.missingStates')).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('post-removed')).toBeTruthy();
+      expect(screen.getByText('Reason: Spam')).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('keeps "Post not found" when the removal lookup finds no takedown', async () => {
     jest.useFakeTimers();
     try {

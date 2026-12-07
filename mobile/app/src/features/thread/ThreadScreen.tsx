@@ -17,6 +17,7 @@ import { LinkText } from '~/ui/LinkText';
 import { OfflineBanner } from '~/ui/OfflineBanner';
 import { PostStub } from '~/ui/post/PostStub';
 import { Screen } from '~/ui/Screen';
+import { PostSkeleton } from '~/ui/Skeleton';
 import { Spinner } from '~/ui/Spinner';
 import { Text } from '~/ui/Text';
 import { toast } from '~/ui/toast';
@@ -164,9 +165,11 @@ export function ThreadScreen({ id, highlightId }: { id: string; highlightId?: st
   const loadMore = useCallback(() => {
     if (hasNextPage && !isFetchingNextPage) fetchNextPage().catch(() => undefined);
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  const refetchMissing = missingQuery.refetch;
   const retry = useCallback(() => {
     refetch().catch(() => undefined);
-  }, [refetch]);
+    if (notFound) refetchMissing().catch(() => undefined);
+  }, [refetch, refetchMissing, notFound]);
 
   // The viewer deleted (or hid) the post this screen is about: leave it (data README, `removal`).
   const wasRemoved = useRef(focusRemoved);
@@ -215,6 +218,15 @@ export function ThreadScreen({ id, highlightId }: { id: string; highlightId?: st
       <Screen>
         {header}
         <PostStub state="removed" reason={notFoundState.reason} testID="post-removed" />
+      </Screen>
+    );
+  }
+  // Until the removal lookup first answers, neither "removed" nor "not found" is known yet.
+  if (notFound && !notFoundState && missingQuery.isFetching) {
+    return (
+      <Screen>
+        {header}
+        <PostSkeleton />
       </Screen>
     );
   }
