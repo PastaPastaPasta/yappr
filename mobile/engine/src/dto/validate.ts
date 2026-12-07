@@ -211,6 +211,12 @@ const missingState: Check = (value, path, errors) =>
     : object({ state: literal('deleted', 'failed', 'unavailable') }))(value, path, errors)
 export const missingStatesDTO = record(missingState)
 
+const gatedLinkPreview = object({ url: nonEmpty, gated: isTrue })
+const fullLinkPreview = object({ url: nonEmpty }, { siteName: nonEmpty, title: nonEmpty, description: nonEmpty, image: nonEmpty, youtubeVideoId: nonEmpty })
+/** A gated answer is the link and the flag, nothing else. */
+export const linkPreviewDTO: Check = (value, path, errors) =>
+  (isPlainObject(value) && 'gated' in value ? gatedLinkPreview : fullLinkPreview)(value, path, errors)
+
 /** Every problem with `value`, as `path: message` lines; empty when it is valid. */
 export function validate(check: Check, value: unknown, path = '$'): string[] {
   const errors: string[] = []

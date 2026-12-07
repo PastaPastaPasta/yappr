@@ -4,7 +4,7 @@ import { CheckIcon } from 'react-native-heroicons/outline';
 
 import { cn } from '~/lib-allowlist';
 
-import { CountBadge } from './Badge';
+import { CountBadge, UnreadDot } from './Badge';
 import { selectionTick } from './haptics';
 import { Text } from './Text';
 import { useRipple } from './ripple';
@@ -127,6 +127,8 @@ export function SegmentedControl<T extends string>({ options, value, onChange, t
 export interface FilterChipOption<T extends string> extends TabOption<T> {
   /** Unread count shown as a badge after the label. */
   count?: number;
+  /** An unread dot after the label, as on web's notification tabs. */
+  dot?: boolean;
 }
 
 /** Notification filters: a horizontal row of 32 pt pills (UX_SPEC §2.8). */
@@ -164,6 +166,7 @@ export function FilterChips<T extends string>({
               {option.label}
             </Text>
             {option.count ? <CountBadge count={option.count} /> : null}
+            {option.dot ? <UnreadDot testID={testID ? `${testID}-${option.value}-unread` : undefined} /> : null}
           </Pressable>
         );
       })}

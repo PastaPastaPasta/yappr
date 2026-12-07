@@ -1,7 +1,7 @@
 import { invalidateBlockCache } from '@/lib/caches/block-cache'
 import { TtlMap } from '@/lib/caches/ttl-map'
 import { YAPPR_CONTRACT_ID } from '@/lib/constants'
-import { blocksContractId, contractTakesReports, reportShape } from '@/lib/contract-topology'
+import { blocksContractId, contractTakesReports, profilesAreReportable, reportShape } from '@/lib/contract-topology'
 import { isReportGoneError, isReportResolvedError, reportCanBeWithdrawn, reportInputProblem, withdrawFailureMessage, type ReportStatus } from '@/lib/reports'
 import { blockService, type BlockWriteResult } from '@/lib/services/block-service'
 import { followService } from '@/lib/services/follow-service'
@@ -14,12 +14,12 @@ import type { WriteNotice } from '../writes/types'
 import { RpcError } from '../protocol/envelope'
 import { assertAtMost, badRequest, loadUserSummaries, notSupported, readFailure, requireViewer } from '../dto/hydrate'
 import { pageOfList } from '../dto/paging'
-import { assertId, assertTarget, characters, relationProbe, signer, socialDoc, ticketIdentity, ticketTarget } from '../writes/handler-kit'
+import { assertId, assertReportTarget, characters, relationProbe, signer, socialDoc, ticketIdentity, ticketReportTarget } from '../writes/handler-kit'
 import { createdDocument, fromTransitionResult } from '../writes/lib-results'
 import { ownBlockExists } from '../writes/strict-reads'
 import { ownBlocks, type OwnBlock } from './own-blocks'
 import { NotSentError, type TicketStore } from '../writes/tickets'
-import type { TargetRef, WriteTicket } from '../writes/types'
+import type { ReportTargetRef, WriteTicket } from '../writes/types'
 import type { BlockListChoiceDTO, BlockSourceDTO, Page, UserSummaryDTO } from './dto'
 
 /** `block.message` (`blockService.blockUser` keeps the first 280). */
@@ -62,7 +62,7 @@ interface BlockListFollowArgs { targetId: string }
 const BLOCK_LIST_CAP = /^Maximum \d+ block follows reached$/
 
 interface ReportArgs {
-  target: TargetRef
+  target: ReportTargetRef
   reason: number
   note?: string
   /** The target is a private post or reply (`PostDTO.encrypted`): its report carries the moderators' box. */
@@ -202,7 +202,7 @@ export function createSafetyModule(tickets: TicketStore) {
     },
     // getOwnReport throws on a failed read, so a missing report is a proved absence.
     probe: relationProbe(async ({ viewer, ticket }) => {
-      const target = ticketTarget(ticket)
+      const target = ticketReportTarget(ticket)
       return (await reportService.getOwnReport(viewer, target.kind, target.id)) !== null
     }, true),
   })
@@ -294,7 +294,9 @@ export function createSafetyModule(tickets: TicketStore) {
     },
 
     /**
-     * Report a post or reply to the contract's moderators. `reason` is a code
+     * Report a post, a reply or (`capabilities.profileReports`, v13 `about: 1`)
+     * a profile to the contract's moderators. A profile target names the
+     * reported identity as both `id` and `ownerId`, and carries no box. `reason` is a code
      * from `lib/reports.ts` `REPORT_REASONS` up to `capabilities.reportReasonMax`
      * (0–8, and 9 on v13); "something else" (8) needs a note, and a note is at
      * most 500 characters. One report per reporter and target: a second fails
@@ -303,17 +305,19 @@ export function createSafetyModule(tickets: TicketStore) {
      * seals the moderators' box for a private target (`options.encrypted`). Gated by
      * `capabilities.reports`.
      */
-    async report(target: TargetRef, reason: number, note?: string, options: { encrypted?: boolean } = {}): Promise<WriteTicket> {
-      assertTarget(target)
+    async report(target: ReportTargetRef, reason: number, note?: string, options: { encrypted?: boolean } = {}): Promise<WriteTicket> {
+      assertReportTarget(target)
       const viewer = requireViewer('Reporting')
       if (!contractTakesReports()) throw notSupported('Reporting')
+      const profile = target.kind === 'profile'
+      if (profile && !profilesAreReportable()) throw notSupported('Reporting a profile')
       if (note !== undefined && typeof note !== 'string') throw badRequest('note must be a string')
       const problem = reportInputProblem(Number.isInteger(reason) ? reason : null, note ?? '')
       if (problem) throw badRequest(problem)
       // Consensus refuses a report naming the reporter as the target's author (10419).
-      if (target.ownerId === viewer) throw badRequest('You cannot report your own post')
+      if (target.ownerId === viewer) throw badRequest(profile ? 'You cannot report yourself' : 'You cannot report your own post')
       const trimmed = note?.trim()
-      const encrypted = options?.encrypted === true
+      const encrypted = !profile && options?.encrypted === true
       return tickets.submit<ReportArgs>({ op: 'report', args: { target, reason, ...(trimmed ? { note: trimmed } : {}), ...(encrypted ? { encrypted } : {}) }, target })
     },
 
@@ -325,8 +329,8 @@ export function createSafetyModule(tickets: TicketStore) {
      * be withdrawn (`ownReport().withdrawable`): one resolved meanwhile fails
      * `REPORT_RESOLVED`, with web's message. Gated by `capabilities.reports`.
      */
-    async withdrawReport(target: TargetRef, reportId: string): Promise<WriteTicket> {
-      assertTarget(target)
+    async withdrawReport(target: ReportTargetRef, reportId: string): Promise<WriteTicket> {
+      assertReportTarget(target)
       assertId(reportId, 'reportId')
       requireViewer('Withdrawing a report')
       if (!contractTakesReports()) throw notSupported('Withdrawing a report')
@@ -410,8 +414,8 @@ export function createSafetyModule(tickets: TicketStore) {
     },
 
     /** The viewer's own report on a target, or `null`. Rejects when it cannot be read, so the UI never offers a second (paid) report. */
-    async ownReport(target: TargetRef): Promise<OwnReportDTO | null> {
-      assertTarget(target)
+    async ownReport(target: ReportTargetRef): Promise<OwnReportDTO | null> {
+      assertReportTarget(target)
       const viewer = requireViewer('Your report')
       if (!contractTakesReports()) return null
       const report = await reportService.getOwnReport(viewer, target.kind, target.id)

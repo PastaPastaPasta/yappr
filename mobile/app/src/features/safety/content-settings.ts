@@ -10,10 +10,15 @@ export interface ContentSettings {
   nsfwMode: NsfwMode;
   /** Hold back media from authors the viewer doesn't follow (PRD SAFE-07). */
   gateMedia: boolean;
+  /** Preview cards for links (PRD SET-04, FEED-12); off, nothing is fetched for them. */
+  linkPreviews: boolean;
 }
 
-/** Web's defaults, used until the engine answers: nothing flagged or unfollowed shows before it does. */
-export const DEFAULT_CONTENT_SETTINGS: ContentSettings = { nsfwMode: 'blur', gateMedia: true };
+/**
+ * Web's defaults, used until the engine answers: nothing flagged or unfollowed shows before it does,
+ * and no link is previewed until the viewer's choice is known.
+ */
+export const DEFAULT_CONTENT_SETTINGS: ContentSettings = { nsfwMode: 'blur', gateMedia: true, linkPreviews: false };
 
 /**
  * The content gates' settings (`settings.get`), device-wide. The Privacy &
@@ -28,5 +33,9 @@ export function useContentSettings(): ContentSettings {
     staleTime: 5 * 60_000,
   });
   if (!data) return DEFAULT_CONTENT_SETTINGS;
-  return { nsfwMode: data.sensitiveContentMode, gateMedia: data.gateMediaFromNonFollowed };
+  return {
+    nsfwMode: data.sensitiveContentMode,
+    gateMedia: data.gateMediaFromNonFollowed,
+    linkPreviews: data.linkPreviewsEnabled,
+  };
 }

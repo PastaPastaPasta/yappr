@@ -38,6 +38,7 @@ import {
 } from './post-navigation';
 import { addedToBookmarksMessage } from './bookmark-notice';
 import { HIDE_PRIVATE_LABEL, hidePrivateFromMenu, useHideUnreadablePrivate } from './hidden-private';
+import { usePostLinkPreview } from './link-preview';
 import { pollVoteKey, pollVoteWrite } from './poll-vote';
 import { readEngageStats } from './post-stats';
 import { useRepostQuoteCounts } from './repost-quote-counts';
@@ -294,6 +295,8 @@ export const PostItem = memo(function PostItem({
   }, [asStub, quotedDeletedLocally, safePost]);
   // A post compose is still publishing: the optimistic card with its write status (PRD COMP-10).
   const pending = usePendingWriteStatus(listed.id);
+  const mediaGated = cardProps.mediaGated ?? safety.gates.mediaGated;
+  const linkPreview = usePostLinkPreview(post, { mediaGated, enabled: !pending && !safety.hidden && !(removed && !asStub) });
   const capabilities = useCapabilities();
   const { external } = useMediaUrls();
 
@@ -430,7 +433,7 @@ export const PostItem = memo(function PostItem({
     // A post still publishing is its optimistic card: nothing on the chain to read yet.
     enabled: !pending,
     // The card's own gate (its props win over the safety gates, as PostCard spreads them).
-    mediaGated: cardProps.mediaGated ?? safety.gates.mediaGated,
+    mediaGated,
     onRevealMedia: cardProps.onRevealMedia ?? safety.gates.onRevealMedia,
   });
   // A private post locked for the viewer offers to leave them all out of feeds, until they do.
@@ -463,6 +466,7 @@ export const PostItem = memo(function PostItem({
   return (
     <PostCard
       {...safety.gates}
+      linkPreview={linkPreview}
       {...cardProps}
       replyParent={replyParent}
       post={post}
@@ -478,6 +482,7 @@ export const PostItem = memo(function PostItem({
       actions={actions}
       menu={menu}
       {...privateProps}
+      canReply={cardProps.canReply === false ? false : (privateProps.canReply ?? cardProps.canReply)}
     />
   );
 });

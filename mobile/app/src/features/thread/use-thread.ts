@@ -117,7 +117,7 @@ export function useSeedPost(id: string): PostDTO | null | undefined {
  */
 export function useParentPost(parentId: string | undefined) {
   const id = parentId ?? '';
-  // Not persisted: `null` (proved missing) must not outlive this session, since a moderator can restore the post.
+  // Not persisted: `null` (proved missing) is only trusted for this session; a failed read rejects.
   return useEngineQuery(queryKeys.post.detail(id), (api) => api.posts.get(id), { enabled: id.length > 0 });
 }
 

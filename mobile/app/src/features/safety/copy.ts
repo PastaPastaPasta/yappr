@@ -2,7 +2,7 @@
 
 export const SUPPORT_EMAIL = 'support@dash.org';
 
-export type ReportNoun = 'post' | 'reply';
+export type ReportNoun = 'post' | 'reply' | 'profile';
 
 export const copy = {
   block: {
@@ -114,14 +114,14 @@ export const copy = {
     withdrawConfirm: 'Withdraw',
     done: 'Done',
     own: (noun: ReportNoun) => `You cannot report your own ${noun}`,
-    signIn: 'Sign in to report posts',
+    signIn: (noun: ReportNoun) => (noun === 'profile' ? 'Sign in to report accounts' : 'Sign in to report posts'),
     email: 'Email support',
     emailTitle: 'Report by email',
     emailBody:
       'You can email support@dash.org with a link and the reason you chose. Email does not file an on-chain report or guarantee moderator action.',
     /** A report the network refused because no moderation team is seated yet: the sheet offers email instead. */
     notSeated: "Your report wasn't sent because no moderation team is elected yet.",
-    emailSubject: (id: string) => `Report: post ${id}`,
+    emailSubject: (noun: ReportNoun, id: string) => `Report: ${noun} ${id}`,
   },
   cancel: 'Cancel',
   close: 'Close',

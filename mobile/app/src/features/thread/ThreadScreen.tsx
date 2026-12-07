@@ -98,13 +98,16 @@ export function ThreadScreen({ id, highlightId }: { id: string; highlightId?: st
   const repliesError = query.isError && !query.isFetchNextPageError ? readErrorMessage(query.error) : null;
   // The last read lost a focus already shown: keep its replies, but never offer it as live.
   const focusUnavailable = thread?.focus != null && query.error instanceof FocusUnavailableError;
-  // Replying is blocked (a private focus the viewer can't open, a deleted or unavailable one): the docked
-  // bar says why, and the empty replies invite nothing.
+  // Every reply names its thread's root, and consensus refuses one whose root was removed (web `threadRootRemoved`).
+  const rootRemoved = (thread?.removedAncestorIds.length ?? 0) > 0;
+  // Replying is blocked (a private focus the viewer can't open, a deleted or unavailable one, a removed
+  // root): the docked bar says why, and the empty replies invite nothing.
   const block = replyBlockOf(
     focus ?? undefined,
     focusRemoved,
     (thread !== undefined && !thread.focus) || focusUnavailable,
     privateFocus.data?.state === 'open',
+    rootRemoved,
   );
   const replyBlocked = block !== null;
   const rows = useMemo(
@@ -252,7 +255,8 @@ export function ThreadScreen({ id, highlightId }: { id: string; highlightId?: st
         data={rows}
         keyExtractor={(row) => row.key}
         getItemType={threadRowType}
-        renderItem={({ item }) => <ThreadRowView row={item} onRetryReplies={retry} />}
+        renderItem={({ item }) => <ThreadRowView row={item} onRetryReplies={retry} repliesClosed={rootRemoved} />}
+        extraData={rootRemoved}
         ListFooterComponent={
           <>
             {connecting ? (

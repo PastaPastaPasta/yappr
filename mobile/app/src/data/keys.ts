@@ -95,6 +95,8 @@ export const queryKeys = {
     all: [...root, 'profile'] as const,
     /** `profiles.get` (identity id or DPNS name). */
     detail: (idOrName: string) => [...root, 'profile', idOrName] as const,
+    /** `safety.ownReport`: the viewer's report on this profile. */
+    ownReport: (identityId: string) => [...root, 'profile', identityId, 'ownReport'] as const,
     /** `profiles.posts`. */
     posts: (id: string, tab: ProfileTab, window?: RankingWindow) =>
       [...root, 'profile', id, 'posts', { tab, window: window ?? 'all' }] as const,
@@ -218,4 +220,9 @@ export const queryKeys = {
   postingOpening: [...root, 'moderation', 'postingOpening'] as const,
   /** `moderation.missingStates`: why each of a thread's missing posts is gone, per `kind:proven:id`. */
   missingStates: (targets: readonly string[]) => [...root, 'moderation', 'missingStates', ...targets] as const,
+  /**
+   * `linkPreviews.get`: a link's preview card, read from the link alone when `network` is false. Never
+   * persisted. The link is in an object part, which `describeQueryKey` leaves out of the diagnostics log.
+   */
+  linkPreview: (url: string, network: boolean) => [...root, 'linkPreview', { url, network }] as const,
 } as const;

@@ -142,7 +142,7 @@ function replyStubOf(
  * device, and one the moderators hid (social v18), as the hidden stub, which
  * keeps the replies under it.
  */
-function ReplyRow({ row }: { row: Extract<ThreadRow, { type: 'reply' }> }) {
+function ReplyRow({ row, closed }: { row: Extract<ThreadRow, { type: 'reply' }>; closed: boolean }) {
   const { reply } = row;
   const stub = replyStubOf(row, usePostRemoved(reply.id));
   return (
@@ -154,7 +154,7 @@ function ReplyRow({ row }: { row: Extract<ThreadRow, { type: 'reply' }> }) {
         {stub ? (
           <PostStub state={stub.state} reason={stub.reason} kind="reply" testID={`reply-stub-${reply.id}`} />
         ) : (
-          <PostItem post={reply} replyingTo={row.replyingTo} />
+          <PostItem post={reply} replyingTo={row.replyingTo} canReply={closed ? false : undefined} />
         )}
         {row.lineBelow ? <ThreadLine position="below" /> : null}
       </View>
@@ -177,13 +177,15 @@ function AncestorRow({ row }: { row: Extract<ThreadRow, { type: 'ancestor' }> })
   );
 }
 
-/** One row of the post detail list. */
+/** One row of the post detail list. `repliesClosed`: nothing in this thread takes replies (its root was removed). */
 export const ThreadRowView = memo(function ThreadRowView({
   row,
   onRetryReplies,
+  repliesClosed = false,
 }: {
   row: ThreadRow;
   onRetryReplies: () => void;
+  repliesClosed?: boolean;
 }) {
   switch (row.type) {
     case 'ancestor':
@@ -201,7 +203,12 @@ export const ThreadRowView = memo(function ThreadRowView({
       return (
         <View testID="thread-focus">
           {row.lineAbove ? <ThreadLine position="above" /> : null}
-          <PostItem post={row.post} variant="detail" replyingTo={row.replyingTo} />
+          <PostItem
+            post={row.post}
+            variant="detail"
+            replyingTo={row.replyingTo}
+            canReply={repliesClosed ? false : undefined}
+          />
         </View>
       );
     case 'focusStub':
@@ -209,7 +216,7 @@ export const ThreadRowView = memo(function ThreadRowView({
     case 'focusSkeleton':
       return <PostSkeleton />;
     case 'reply':
-      return <ReplyRow row={row} />;
+      return <ReplyRow row={row} closed={repliesClosed} />;
     case 'continue':
       return <ContinueThread replyId={row.replyId} count={row.count} />;
     case 'repliesLoading':

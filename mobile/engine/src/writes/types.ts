@@ -85,12 +85,23 @@ export interface TargetRef {
   rootPostId: string | null
 }
 
+/** A profile a report names: the reported identity is both `id` and `ownerId`. */
+export interface ProfileTargetRef {
+  id: string
+  kind: 'profile'
+  ownerId: string
+  rootPostId: null
+}
+
+/** What a report names: a post, a reply or (`capabilities.profileReports`) a profile. */
+export type ReportTargetRef = TargetRef | ProfileTargetRef
+
 /** A blog, post, comment or report a blog write names (for a create: its parent). */
 export interface BlogTargetRef {
   blog: { type: 'blog' | 'blogPost' | 'blogComment' | 'report'; id: string }
 }
 
-export type WriteTarget = TargetRef | { identityId: string } | { conversationKey: string } | { pollId: string } | BlogTargetRef
+export type WriteTarget = TargetRef | ProfileTargetRef | { identityId: string } | { conversationKey: string } | { pollId: string } | BlogTargetRef
 
 export interface TicketDocument {
   contractId: string

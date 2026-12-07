@@ -1,4 +1,4 @@
-import type { OwnReportDTO, PostDTO } from '@engine/api';
+import type { OwnReportDTO, ReportTargetRef } from '@engine/api';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
@@ -18,6 +18,7 @@ import { useCapabilities, useSession } from '~/data/session';
 import { runWrite, useWrite, useWriteTicket, writeTicketOf } from '~/data/writes';
 import { postWebUrl } from '~/features/post/post-navigation';
 import { targetOf } from '~/features/post/post-writes';
+import { profileWebUrl } from '~/features/profile/profile-format';
 import { Button } from '~/ui/Button';
 import { confirmAlert } from '~/ui/Dialog';
 import { handleOf } from '~/ui/handle';
@@ -28,7 +29,7 @@ import { toast } from '~/ui/toast';
 import { tw, useColors } from '~/ui/tokens';
 
 import { useAuthorBlocked } from './block-state';
-import { findCachedPost } from './cached';
+import { findCachedPost, findCachedUser } from './cached';
 import { copy, type ReportNoun } from './copy';
 import {
   LEGACY_REASON_MAX,
@@ -42,6 +43,7 @@ import {
 import {
   announceReportSent,
   emailReport,
+  ownReportKey,
   rememberReportTicket,
   rememberWithdrawTicket,
   reportSheetOpen,
@@ -71,17 +73,36 @@ const midSentence = (label: string) => label.charAt(0).toLowerCase() + label.sli
 /** How long a "reports are open" answer holds: it changes only when a moderation team is seated. */
 const REPORTS_OPEN_STALE_MS = 10 * 60_000;
 
+/** Whose report the sheet shows "Also block" for once it is sent. */
+type ReportAuthor = { id: string; username: string | null };
+
+/** Whether the contract takes a report now; a failed read never holds the form back, nor swaps it later. */
+function useReportsOpen(enabled: boolean) {
+  return useEngineQuery(queryKeys.reportsOpen, (api) => api.safety.reportsOpen(), {
+    enabled,
+    staleTime: REPORTS_OPEN_STALE_MS,
+    retry: false,
+    meta: NO_READ_RETRY,
+  });
+}
+
 /**
- * Report a post or reply (PRD SAFE-04, SAFE-05; UX_SPEC §4.39), from its
- * menu. Where the contract takes reports, the form shows at once and the
- * viewer's existing report is read beside it (found, the sheet shows it
- * instead). Where it doesn't (testnet), or before a moderation team is
- * seated where the contract waits for one, the same reasons go to the Yappr
- * team by email instead, decided before the form.
+ * Report a post or reply (PRD SAFE-04, SAFE-05; UX_SPEC §4.39) from its
+ * menu, or a profile (`kind=profile`, the identity as `postId`) from its
+ * menu where the contract takes profile reports. Where the contract takes
+ * reports, the form shows at once and the viewer's existing report is read
+ * beside it (found, the sheet shows it instead). Where it doesn't (testnet),
+ * or before a moderation team is seated where the contract waits for one,
+ * the same reasons go to the Yappr team by email instead, decided before the
+ * form.
  */
 export function ReportScreen() {
   const { postId = '', kind } = useLocalSearchParams<{ postId?: string; kind?: string }>();
-  const noun: ReportNoun = kind === 'reply' ? 'reply' : 'post';
+  if (kind === 'profile') return <ProfileReport identityId={postId} />;
+  return <PostReport postId={postId} noun={kind === 'reply' ? 'reply' : 'post'} />;
+}
+
+function PostReport({ postId, noun }: { postId: string; noun: ReportNoun }) {
   const capabilities = useCapabilities();
   const { status, identityId: viewerId } = useSession();
   const seed = useMemo(() => findCachedPost(postId), [postId]);
@@ -91,25 +112,20 @@ export function ReportScreen() {
     enabled: postId !== '' && takesReports && signedIn,
     placeholderData: seed,
   });
-  // A failed read never holds the form back, nor swaps it later: a refusal after it still offers email.
-  const open = useEngineQuery(queryKeys.reportsOpen, (api) => api.safety.reportsOpen(), {
-    enabled: takesReports && signedIn,
-    staleTime: REPORTS_OPEN_STALE_MS,
-    retry: false,
-    meta: NO_READ_RETRY,
-  });
+  const open = useReportsOpen(takesReports && signedIn);
   const header = <Stack.Screen options={{ title: copy.report.title(noun) }} />;
   // A list showed it: a read that finds nothing may be a transient miss, and filing a report on a
   // post that is really gone fails with its own message (TARGET_GONE).
   const shown = post.data ?? seed;
   const postUrl = postWebUrl(shown ?? postId);
+  const target = useMemo(() => (shown ? targetOf(shown) : null), [shown]);
 
   if (!capabilities || status === 'unknown') return <SheetLoading testID="report-loading" />;
   if (!takesReports) {
     return (
       <>
         {header}
-        <EmailReport postId={postId} postUrl={postUrl} />
+        <EmailReport noun={noun} targetId={postId} url={postUrl} />
       </>
     );
   }
@@ -117,7 +133,7 @@ export function ReportScreen() {
     return (
       <>
         {header}
-        <SheetMessage title={copy.report.signIn} icon={FlagIcon} action={signInAction} testID="report-signed-out" />
+        <SheetMessage title={copy.report.signIn(noun)} icon={FlagIcon} action={signInAction} testID="report-signed-out" />
       </>
     );
   }
@@ -135,7 +151,7 @@ export function ReportScreen() {
       </>
     );
   }
-  if (!shown) {
+  if (!shown || !target) {
     return (
       <>
         {header}
@@ -155,9 +171,96 @@ export function ReportScreen() {
     <>
       {header}
       {open.data === false ? (
-        <EmailReport postId={shown.id} postUrl={postUrl} />
+        <EmailReport noun={noun} targetId={shown.id} url={postUrl} />
       ) : (
-        <ReportFlow post={shown} noun={noun} postUrl={postUrl} />
+        <ReportFlow
+          target={target}
+          noun={noun}
+          url={postUrl}
+          author={shown.author}
+          encrypted={shown.encrypted === true}
+        />
+      )}
+    </>
+  );
+}
+
+/** A profile's report (web's "Report @handle", v13 `about: 1`): the reported identity is the target and its owner. */
+function ProfileReport({ identityId }: { identityId: string }) {
+  const noun: ReportNoun = 'profile';
+  const capabilities = useCapabilities();
+  const { status, identityId: viewerId } = useSession();
+  const seed = useMemo(() => findCachedUser(identityId), [identityId]);
+  const takesReports = capabilities?.reports === true && capabilities.profileReports === true;
+  const signedIn = status === 'signed-in';
+  const self = viewerId === identityId;
+  const profile = useEngineQuery(queryKeys.profile.detail(identityId), (api) => api.profiles.get(identityId), {
+    enabled: identityId !== '' && takesReports && signedIn && !self,
+    persist: true,
+  });
+  const open = useReportsOpen(takesReports && signedIn && !self);
+  const target = useMemo<ReportTargetRef>(
+    () => ({ id: identityId, kind: 'profile', ownerId: identityId, rootPostId: null }),
+    [identityId],
+  );
+  const header = <Stack.Screen options={{ title: copy.report.title(noun) }} />;
+  const url = profileWebUrl(identityId);
+  const shown = profile.data ?? seed;
+
+  if (!capabilities || status === 'unknown') return <SheetLoading testID="report-loading" />;
+  if (!takesReports) {
+    return (
+      <>
+        {header}
+        <EmailReport noun={noun} targetId={identityId} url={url} />
+      </>
+    );
+  }
+  if (!signedIn) {
+    return (
+      <>
+        {header}
+        <SheetMessage title={copy.report.signIn(noun)} icon={FlagIcon} action={signInAction} testID="report-signed-out" />
+      </>
+    );
+  }
+  if (self) {
+    return (
+      <>
+        {header}
+        <SheetMessage title={copy.report.own(noun)} icon={FlagIcon} testID="report-own" />
+      </>
+    );
+  }
+  if ((profile.isPending && !seed) || open.isPending) return <SheetLoading testID="report-loading" />;
+  if (profile.isError && !shown) {
+    return (
+      <>
+        {header}
+        <SheetMessage
+          title={copy.report.loadFailed(noun)}
+          icon={ExclamationTriangleIcon}
+          action={{ label: 'Try again', onPress: () => profile.refetch().catch(() => undefined) }}
+          testID="report-error"
+        />
+      </>
+    );
+  }
+  if (!shown) {
+    return (
+      <>
+        {header}
+        <SheetMessage title={copy.report.gone(noun)} icon={FlagIcon} testID="report-gone" />
+      </>
+    );
+  }
+  return (
+    <>
+      {header}
+      {open.data === false ? (
+        <EmailReport noun={noun} targetId={identityId} url={url} />
+      ) : (
+        <ReportFlow target={target} noun={noun} url={url} author={shown} />
       )}
     </>
   );
@@ -212,20 +315,33 @@ function ReasonFields({
   );
 }
 
-function ReportFlow({ post, noun, postUrl }: { post: PostDTO; noun: ReportNoun; postUrl: string }) {
-  const target = useMemo(() => targetOf(post), [post]);
+function ReportFlow({
+  target,
+  noun,
+  url,
+  author,
+  encrypted = false,
+}: {
+  target: ReportTargetRef;
+  noun: ReportNoun;
+  url: string;
+  author: ReportAuthor;
+  /** A private post or reply: the engine seals the moderators' box with the report. */
+  encrypted?: boolean;
+}) {
+  const targetId = target.id;
   const capabilities = useCapabilities();
   // v13 accepts reason 9 (sexual content involving minors); earlier contracts stop at 8.
   const maxReason = capabilities?.reportReasonMax ?? LEGACY_REASON_MAX;
   // Read beside the form, never in front of it: a failed read still lets the report go (a second one is
   // refused as DUPLICATE, which then shows the report).
-  const own = useEngineQuery(queryKeys.post.ownReport(post.id), (api) => api.safety.ownReport(target), {
+  const own = useEngineQuery(ownReportKey(target), (api) => api.safety.ownReport(target), {
     staleTime: 0,
   });
   const write = useWrite(reportWrite);
-  // A report an earlier sheet for this post sent (dismissed, then reopened): followed while it is on its
+  // A report an earlier sheet for this target sent (dismissed, then reopened): followed while it is on its
   // way or may have landed, to its outcome, instead of offering the form for a second, paid report.
-  const earlier = useWriteTicket(useReportTicketId(post.id));
+  const earlier = useWriteTicket(useReportTicketId(targetId));
   const [followed, setFollowed] = useState<string | null>(null);
   const earlierUnsettled =
     earlier?.state === 'pending' || (earlier?.state === 'unconfirmed' && !earlier.retryable);
@@ -238,13 +354,13 @@ function ReportFlow({ post, noun, postUrl }: { post: PostDTO; noun: ReportNoun; 
   const outcome = current?.state ?? 'idle';
   const code = current?.error?.code;
   // A withdrawal sent from any sheet that may yet land: it already said "Report withdrawn".
-  const withdrawal = useWriteTicket(useWithdrawTicketId(post.id));
+  const withdrawal = useWriteTicket(useWithdrawTicketId(targetId));
   // The report being withdrawn, from the confirmation until the sheet closes: it stays on screen while the
   // cache drops it (optimistic), and a second tap would send a second delete.
   const [withdrawing, setWithdrawing] = useState<OwnReportDTO | null>(null);
 
   // The sheet says how it went while it is open.
-  useEffect(() => watchReportSheet(post.id), [post.id]);
+  useEffect(() => watchReportSheet(targetId), [targetId]);
 
   // Dismissed while the report is on its way: nothing on screen will say it went, and a report the engine
   // took counts as sent (only one proven not to have landed says otherwise).
@@ -279,7 +395,7 @@ function ReportFlow({ post, noun, postUrl }: { post: PostDTO; noun: ReportNoun; 
           return;
         }
         // Optimistic, like a toggle: only a withdrawal proven not to have landed says otherwise.
-        if (result.status === 'submitted') rememberWithdrawTicket(post.id, result.ticket.id);
+        if (result.status === 'submitted') rememberWithdrawTicket(targetId, result.ticket.id);
         toast.success(copy.toast.reportWithdrawn);
         closeSheet();
       })
@@ -292,13 +408,14 @@ function ReportFlow({ post, noun, postUrl }: { post: PostDTO; noun: ReportNoun; 
   }
   // Sent: confirmed, or not confirmed yet with no check proving it absent (a DAPI wait timeout, often).
   if (outcome === 'confirmed' || (outcome === 'unconfirmed' && current?.retryable !== true)) {
-    return <ReportSent author={post.author} />;
+    return <ReportSent author={author} />;
   }
   if (outcome === 'failed' && code === 'MODERATION_NOT_SEATED') {
     return (
       <EmailReport
-        postId={post.id}
-        postUrl={postUrl}
+        noun={noun}
+        targetId={targetId}
+        url={url}
         refusal={copy.report.notSeated}
         initialReason={reason}
         initialNote={note}
@@ -316,12 +433,12 @@ function ReportFlow({ post, noun, postUrl }: { post: PostDTO; noun: ReportNoun; 
     const trimmed = note.trim();
     setSending(true);
     write
-      .send({ target, reason, note: trimmed || undefined, noun, ...(post.encrypted ? { encrypted: true } : {}) })
+      .send({ target, reason, note: trimmed || undefined, noun, ...(encrypted ? { encrypted: true } : {}) })
       .then((result) => {
         if (result.status !== 'submitted') return;
-        rememberReportTicket(post.id, result.ticket.id);
+        rememberReportTicket(targetId, result.ticket.id);
         // Closed before the engine took it: nothing on screen says it went.
-        if (!reportSheetOpen(post.id)) announceReportSent(result.ticket.id);
+        if (!reportSheetOpen(targetId)) announceReportSent(result.ticket.id);
       })
       .catch(() => undefined)
       .finally(() => setSending(false));
@@ -404,7 +521,7 @@ function ExistingReport({
 }
 
 /** After the report: thanks, and "Also block @x" (PRD SAFE-04, P1). */
-function ReportSent({ author }: { author: PostDTO['author'] }) {
+function ReportSent({ author }: { author: ReportAuthor }) {
   const c = useColors();
   const handle = handleOf(author);
   const alreadyBlocked = useAuthorBlocked(author.id);
@@ -432,18 +549,20 @@ function ReportSent({ author }: { author: PostDTO['author'] }) {
 /**
  * Report by email (PRD SAFE-05): the only way where the contract takes no
  * reports, and where it waits for a moderation team that isn't seated. The
- * same reasons as the form; the mail opens with them and the post's link.
+ * same reasons as the form; the mail opens with them and the target's link.
  * After a refusal (`refusal`), it keeps what was already chosen.
  */
 function EmailReport({
-  postId,
-  postUrl,
+  noun,
+  targetId,
+  url,
   refusal,
   initialReason = null,
   initialNote = '',
 }: {
-  postId: string;
-  postUrl: string;
+  noun: ReportNoun;
+  targetId: string;
+  url: string;
   refusal?: string;
   initialReason?: number | null;
   initialNote?: string;
@@ -453,7 +572,7 @@ function EmailReport({
   const [note, setNote] = useState(initialNote);
   const send = () => {
     if (reason === null) return;
-    emailReport(postId, postUrl, { reason: reportReasonLabel(reason), note })
+    emailReport(noun, targetId, url, { reason: reportReasonLabel(reason), note })
       .then(closeSheet)
       .catch(() => undefined);
   };

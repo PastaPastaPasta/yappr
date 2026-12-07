@@ -757,6 +757,45 @@ it('counts the text as posted: whitespace that posting trims is not over the lim
   expect(postButton()).toBeEnabled();
 });
 
+it('refuses a reply into a thread whose root was removed, with web\'s copy', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, flatThreads: true } } });
+  const target = fixturePost({ id: 'reply-1', kind: 'reply', author: AUTHORS.bob, parentId: 'root-1', rootPostId: 'root-1' });
+  fakeEngine.method('posts.get').mockImplementation(async (id: string) => (id === 'reply-1' ? target : null));
+  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'reply-1' });
+  await renderCompose();
+  await act(async () => {});
+  expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith('root-1');
+  expect(byId('compose-root-removed')).toHaveTextContent(
+    'The post that started this thread was removed, so nothing in it can be replied to.',
+  );
+  type('hi');
+  expect(postButton()).toBeDisabled();
+});
+
+it('replies into a thread whose root is there', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, flatThreads: true } } });
+  const target = fixturePost({ id: 'reply-1', kind: 'reply', author: AUTHORS.bob, parentId: 'root-1', rootPostId: 'root-1' });
+  fakeEngine.method('posts.get').mockImplementation(async (id: string) => (id === 'reply-1' ? target : fixturePost({ id })));
+  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'reply-1' });
+  await renderCompose();
+  await act(async () => {});
+  expect(screen.queryByTestId('compose-root-removed')).toBeNull();
+  type('hi');
+  expect(postButton()).toBeEnabled();
+});
+
+it('holds Reply until the thread root has been read', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, flatThreads: true } } });
+  const target = fixturePost({ id: 'reply-1', kind: 'reply', author: AUTHORS.bob, parentId: 'root-1', rootPostId: 'root-1' });
+  fakeEngine.method('posts.get').mockImplementation((id: string) => (id === 'reply-1' ? Promise.resolve(target) : new Promise(() => undefined)));
+  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'reply-1' });
+  await renderCompose();
+  await act(async () => {});
+  type('hi');
+  expect(postButton()).toBeDisabled();
+  expect(screen.queryByTestId('compose-root-removed')).toBeNull();
+});
+
 it('a deleted target says so', async () => {
   fakeEngine.method('posts.get').mockResolvedValue(fixturePost({ id: 'target-4', deleted: true }));
   jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'target-4' });

@@ -17,6 +17,7 @@ import { setNoticeSink } from '../shims/toast'
 import { moderation } from './moderation'
 import { createStoreModule } from './store'
 import { blogReads, createBlogWrites } from './blog'
+import { linkPreviews } from './link-previews'
 
 /**
  * The engine API. The RN host imports `type EngineApi` only and calls it
@@ -86,6 +87,7 @@ export function createEngineApi(runtime: EngineRuntime = {}) {
     dpns: createDpnsModule(tickets, controller, { secureDurable: runtime.secureDurable }),
     blogs: { ...blogReads, ...createBlogWrites(tickets) },
     moderation,
+    linkPreviews,
   }
 }
 
@@ -111,3 +113,4 @@ export type * from './store-orders'
 export type * from './store-writes'
 export type { PlatformInfoDTO } from '../dto/capabilities'
 export type * from './blog'
+export type { LinkPreviewDTO, LinkPreviewOptions } from './link-previews'

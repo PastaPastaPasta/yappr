@@ -148,7 +148,7 @@ These fill gaps the ADR leaves open. Each can be overturned by the product owner
 | PD-6 | Unfollow from the profile button asks for confirmation (action sheet). Follow does not. | Native convention; unfollow is a paid delete. |
 | PD-7 | After a signed-out user signs in from a write action, they return to the same screen and scroll position, and the action is **not** performed automatically. Compose is the exception: it opens with their text. | A paid write should never happen without a tap the user can see. |
 | PD-8 | NSFW mode defaults to **Warn first**, as on web. The cover is opaque, so nothing flagged is shown before the user asks. | Matches web; satisfies "hidden until consent". |
-| PD-9 | Link previews are fetched by the engine directly from the linked site (no third-party CORS proxy is needed outside a browser). The privacy disclosure says the linked site can see the request. YouTube links show a thumbnail that opens YouTube; there are no in-app web embeds. | The UI never renders web content (ADR E1 host rules, guideline 4.2). |
+| PD-9 | Link previews are built by the engine with web's previewer (`lib/link-preview`): most from the link alone, without contacting the site; only IPFS links (through the gateway list) and a short allow-list of image hosts are read, directly, and nothing at all for an author whose media is gated. Preview images that aren't on IPFS load through the wsrv.nl image proxy. The privacy disclosure says so, in web's words. YouTube links show a thumbnail that opens YouTube; there are no in-app web embeds. | The UI never renders web content (ADR E1 host rules, guideline 4.2). |
 | PD-10 | Post search is a substring match over the most recent 100 posts, as on web, and the UI labels it "Recent posts" so nobody expects full-text search. | Web behaviour (`app/explore/page.tsx`); there is no full-text index on chain. |
 | PD-11 | YAPP: no purchase, no starter-grant claim, no "pay with" setting in 1.0. Writes use web's default plan ("YAPP when I have enough, else credits"). On v2, where YAPP is required, a shortfall shows a message linking to yap.pr. The YAPP balance is shown read-only in Settings → Account where the contract has a token. | ADR E7 defers tips and has no token scope; v2 still needs YAPP to write (`contracts/yappr-social-contract-v2.json` `tokenCost`). |
 | PD-12 | Settings are device-wide, as on web (theme, NSFW mode, media gate, link previews, notification types). Per account: drafts, notification read state, last feed tab and sort, the EULA acceptance, DM state. | Matches web's settings store; avoids surprising per-account toggles. |
@@ -387,7 +387,7 @@ As a returning user, I want the app to open on content instantly, so that it doe
 As a reader, I want images and links in posts to show properly, so that posts read as their authors meant.
 - Post media (one `mediaUrl` per post in 1.0; the grid in UX_SPEC 2.4.6 is built for arrays) loads through `expo-image` with a disk cache. `ipfs://` and gateway URLs are tried through the gateway list `engine.info()` reports (the `lib/utils/ipfs-gateway` order); a gateway that errors or takes over 8 s is skipped. When every gateway fails, the cell shows "Image unavailable" and the rest of the card works.
 - The media gate (SAFE-07) and the NSFW gate (SAFE-06) decide whether media is fetched at all.
-- With Link previews on (SET-04), the first http(s) link in a post gets a preview card (image, domain, title, description) fetched by the engine (PD-9). No metadata, a fetch error, or a timeout means no card, never an error.
+- With Link previews on (SET-04), the first http(s) link in a post gets a preview card (image, domain, title, description) built by the engine (PD-9). No metadata, a fetch error, or a timeout means no card, never an error.
 - A YouTube link shows its thumbnail with a play badge and opens YouTube; nothing plays inline.
 - A `yap.pr/post?id=` link renders as an embedded post card (quote embed) instead of a preview.
 - With Link previews off, nothing is fetched for links and they render as plain links.
@@ -987,7 +987,7 @@ As a user, I want to choose which notification types I see, so that the tab show
 
 #### SET-04 · Privacy & Safety · P0 · all
 As a user, I want to control what loads and what I see, so that I'm comfortable.
-- "Link previews / Show previews with titles, descriptions, and images for links" (on by default) with the disclosure "Previews are fetched from the linked website, which can see that your device requested it." (PD-9).
+- "Link previews / Show previews with titles, descriptions, and images for links" (on by default) with the disclosure "Most previews are made from the link itself, without contacting the website. Links to IPFS and a few image hosts are read directly from those services. Pictures that aren't on IPFS load through the wsrv.nl image service, so the sites hosting them don't see your IP address." (PD-9).
 - "Blur media from people you don't follow" (SAFE-07).
 - "NSFW content" (SAFE-06).
 - "Blocked accounts" (SAFE-03).

@@ -1,4 +1,4 @@
-import type { TargetRef, WriteTicket } from '@engine/api';
+import type { ReportTargetRef, WriteTicket } from '@engine/api';
 import * as Clipboard from 'expo-clipboard';
 import { Linking } from 'react-native';
 import { create } from 'zustand';
@@ -11,8 +11,13 @@ import { toast } from '~/ui/toast';
 
 import { copy, SUPPORT_EMAIL, type ReportNoun } from './copy';
 
+/** The query holding the viewer's own report on `target`. */
+export function ownReportKey(target: ReportTargetRef) {
+  return target.kind === 'profile' ? queryKeys.profile.ownReport(target.id) : queryKeys.post.ownReport(target.id);
+}
+
 export interface ReportVars {
-  target: TargetRef;
+  target: ReportTargetRef;
   reason: number;
   note?: string;
   noun: ReportNoun;
@@ -104,7 +109,7 @@ export function announceReportSent(ticketId: string): void {
 }
 
 /**
- * Report a post or reply (`safety.report`, PRD SAFE-04). Once the engine
+ * Report a post, reply or profile (`safety.report`, PRD SAFE-04). Once the engine
  * has it, the report counts as sent ("Report sent"), and the network's
  * answer is reconciled silently: the tracker speaks only for a report proven
  * not to have landed, or refused. Not optimistic: nothing shows a report
@@ -119,7 +124,7 @@ export const reportWrite: WriteSpec<ReportVars> = {
   matches: (ticket, { target }) =>
     ticket.op === 'report' && (ticket.target as { id?: string } | null)?.id === target.id,
   onConfirmed: (ticket, { target, noun }) => {
-    queryClient.invalidateQueries({ queryKey: queryKeys.post.ownReport(target.id) }).catch(() => undefined);
+    queryClient.invalidateQueries({ queryKey: ownReportKey(target) }).catch(() => undefined);
     // Filed without the moderators' box (web's toasts): they may not be able to read it.
     if (ticket.notice === 'unsealed-no-moderators') toast(copy.toast.reportUnsealedNoModerators(noun));
     else if (ticket.notice === 'unsealed-no-key') toast(copy.toast.reportUnsealedNoKey(noun));
@@ -129,7 +134,7 @@ export const reportWrite: WriteSpec<ReportVars> = {
 };
 
 export interface WithdrawReportVars {
-  target: TargetRef;
+  target: ReportTargetRef;
   /** `OwnReportDTO.id`. */
   reportId: string;
 }
@@ -164,7 +169,7 @@ export const withdrawReportWrite: WriteSpec<WithdrawReportVars> = {
   // Its change is the query cache's alone, which the chain read repairs (`WriteSpec.reconcile`).
   reconcile: null,
   optimistic: ({ target }) => {
-    const key = queryKeys.post.ownReport(target.id);
+    const key = ownReportKey(target);
     const before = queryClient.getQueryData(key);
     queryClient.setQueryData(key, null);
     return () => {
@@ -175,14 +180,14 @@ export const withdrawReportWrite: WriteSpec<WithdrawReportVars> = {
   matches: (ticket, { target }) =>
     ticket.op === 'report.withdraw' && (ticket.target as { id?: string } | null)?.id === target.id,
   onConfirmed: (_ticket, { target }) => {
-    queryClient.setQueryData(queryKeys.post.ownReport(target.id), null);
+    queryClient.setQueryData(ownReportKey(target), null);
   },
   // Already gone: no report to show (the undo put it back), even with no sheet on screen to read it again.
   // Resolved meanwhile: the undo put back a copy that still offers Withdraw, so read it again.
   onFailed: (ticket, { target }) => {
     const code = ticket.error?.code;
     if (code !== 'REPORT_GONE' && code !== 'REPORT_RESOLVED') return;
-    const key = queryKeys.post.ownReport(target.id);
+    const key = ownReportKey(target);
     if (code === 'REPORT_GONE') queryClient.setQueryData(key, null);
     queryClient.invalidateQueries({ queryKey: key }).catch(() => undefined);
   },
@@ -199,13 +204,13 @@ export interface MailReport {
 
 /**
  * The mail draft to the general support contact (PRD SAFE-05, PD-13): subject "Report:
- * post {id}", the link, the "Reason:" line and the details, prefilled from
+ * post {id}" (or reply, or profile), the link, the "Reason:" line and the details, prefilled from
  * the sheet. The link lives only here, never on the sheet.
  */
-export function reportMailUrl(postId: string, postUrl: string, { reason, note }: MailReport): string {
-  const subject = encodeURIComponent(copy.report.emailSubject(postId));
+export function reportMailUrl(noun: ReportNoun, id: string, url: string, { reason, note }: MailReport): string {
+  const subject = encodeURIComponent(copy.report.emailSubject(noun, id));
   const details = note?.trim();
-  const body = encodeURIComponent(`${postUrl}\n\nReason: ${reason}${details ? `\n\n${details}` : ''}`);
+  const body = encodeURIComponent(`${url}\n\nReason: ${reason}${details ? `\n\n${details}` : ''}`);
   return `mailto:${SUPPORT_EMAIL}?subject=${subject}&body=${body}`;
 }
 
@@ -213,13 +218,13 @@ export function reportMailUrl(postId: string, postUrl: string, { reason, note }:
  * Opens the mail composer with the report. With no mail app to take it, the
  * address and the link are copied instead, and a toast says so.
  */
-export async function emailReport(postId: string, postUrl: string, report: MailReport): Promise<'opened' | 'copied'> {
+export async function emailReport(noun: ReportNoun, id: string, url: string, report: MailReport): Promise<'opened' | 'copied'> {
   try {
-    await Linking.openURL(reportMailUrl(postId, postUrl, report));
+    await Linking.openURL(reportMailUrl(noun, id, url, report));
     return 'opened';
   } catch (error) {
     appendLog('info', 'host', `No mail app for the report: ${errorMessage(error)}`);
-    await Clipboard.setStringAsync(`${SUPPORT_EMAIL}\n${postUrl}`).catch(() => undefined);
+    await Clipboard.setStringAsync(`${SUPPORT_EMAIL}\n${url}`).catch(() => undefined);
     toast(copy.toast.reportCopied);
     return 'copied';
   }

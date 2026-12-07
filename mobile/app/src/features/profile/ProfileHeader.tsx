@@ -226,38 +226,34 @@ export function ProfileHeader({
           </View>
         ) : null}
 
-        {profile.location || website || joined ? (
-          <View className="mt-3 flex-row flex-wrap gap-x-4 gap-y-1.5">
-            {profile.location ? (
-              <MetaItem icon={MapPinIcon}>
-                <Text variant="subhead" tone="secondary" numberOfLines={1}>
-                  {profile.location}
-                </Text>
-              </MetaItem>
-            ) : null}
-            {website && profile.website ? (
-              <MetaItem icon={LinkIcon}>
-                <Text
-                  variant="subhead"
-                  tone="link"
-                  numberOfLines={1}
-                  accessibilityRole="link"
-                  onPress={() => openExternal(website)}
-                  testID="profile-website"
-                >
-                  {websiteLabel(profile.website)}
-                </Text>
-              </MetaItem>
-            ) : null}
-            {joined ? (
-              <MetaItem icon={CalendarDaysIcon}>
-                <Text variant="subhead" tone="secondary">
-                  {joined}
-                </Text>
-              </MetaItem>
-            ) : null}
-          </View>
-        ) : null}
+        <View className="mt-3 flex-row flex-wrap gap-x-4 gap-y-1.5">
+          {profile.location ? (
+            <MetaItem icon={MapPinIcon}>
+              <Text variant="subhead" tone="secondary" numberOfLines={1}>
+                {profile.location}
+              </Text>
+            </MetaItem>
+          ) : null}
+          {website && profile.website ? (
+            <MetaItem icon={LinkIcon}>
+              <Text
+                variant="subhead"
+                tone="link"
+                numberOfLines={1}
+                accessibilityRole="link"
+                onPress={() => openExternal(website)}
+                testID="profile-website"
+              >
+                {websiteLabel(profile.website)}
+              </Text>
+            </MetaItem>
+          ) : null}
+          <MetaItem icon={CalendarDaysIcon}>
+            <Text variant="subhead" tone="secondary">
+              {joined}
+            </Text>
+          </MetaItem>
+        </View>
 
         <View className="mb-3 mt-3 flex-row gap-5">
           <Count
