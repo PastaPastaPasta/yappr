@@ -2,6 +2,7 @@ import type { CapabilitiesDTO, PostDTO, SessionDTO, SettingsDTO } from '@engine/
 import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as Clipboard from 'expo-clipboard';
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { ActionSheetIOS, Alert, Share, type AlertButton } from 'react-native';
@@ -378,6 +379,16 @@ describe('PostItem links to Yappr posts (web internal post embed)', () => {
     unmount();
     renderPost(fixturePost({ id: 'second-link', content: `https://dash.org then ${link}` }));
     expect(fakeEngine.method('posts.get')).not.toHaveBeenCalled();
+  });
+
+  it("holds a linked post's thumbnail under the linking post's NSFW cover (Warn first) until Show", async () => {
+    const withImage = { ...linked, media: [{ type: 'image' as const, url: 'https://example.com/linked.jpg' }] };
+    fakeEngine.method('posts.get').mockResolvedValue(withImage);
+    renderPost(fixturePost({ id: 'nsfw-linker', sensitive: true, content: `Read this ${link}` }));
+    expect(await screen.findByTestId('quote-thumb-covered', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(0);
+    fireEvent.press(screen.getByTestId('sensitive-show'));
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(1);
   });
 
   it('opens the embed of a shared reply link at the reply, highlighted in its thread', async () => {
