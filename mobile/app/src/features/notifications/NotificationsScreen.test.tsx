@@ -438,6 +438,15 @@ describe('Notifications', () => {
       expect(list()).toHaveBeenCalledTimes(1);
       expect(dotted()).toEqual(['all', 'like']);
     });
+
+    it('dots All from the unread count when no loaded list holds anything unread', async () => {
+      signIn();
+      useNotificationBadge.setState({ viewer: viewer.identityId, unread: 2 });
+      list().mockResolvedValue(page([]));
+      await renderScreen('/?filter=reply');
+
+      expect(dotted()).toEqual(['all']);
+    });
   });
 
   describe('pull to refresh', () => {

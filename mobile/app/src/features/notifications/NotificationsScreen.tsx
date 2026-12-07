@@ -138,11 +138,14 @@ export function NotificationsScreen() {
 
   const list = useNotificationList(filter, signedIn);
   const rows = useMemo(() => groupNotifications(list.items), [list.items]);
-  // Another filter's chip reads the All list already held; only the shown list is fetched.
-  const allList = useNotificationList('all', signedIn && filter === 'all');
-  const unreadFilters = filtersWithUnread(filter === 'all' ? list.items : [...allList.items, ...list.items]);
-  const chips = filters.map((option) => ({ ...option, dot: unreadFilters.has(option.value) }));
   const badge = useUnreadCount(viewerId);
+  // Another filter's chip reads the All list already held; only the shown list is fetched.
+  const allList = useNotificationList('all', false);
+  const unreadFilters = filtersWithUnread(filter === 'all' ? list.items : [...allList.items, ...list.items]);
+  const chips = filters.map((option) => ({
+    ...option,
+    dot: unreadFilters.has(option.value) || (option.value === 'all' && badge > 0),
+  }));
   const canMarkAll = signedIn && (badge > 0 || rows.some((row) => row.unreadIds.length > 0));
 
   const onRowPress = useCallback((row: NotificationRowModel) => {
