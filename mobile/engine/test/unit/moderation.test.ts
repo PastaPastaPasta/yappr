@@ -115,6 +115,18 @@ describe('moderation.missingStates', () => {
     expect(m.provenAbsent).not.toHaveBeenCalled()
   })
 
+  it('keeps one group\'s answer when another group\'s removal read fails in the same call', async () => {
+    m.readRemovals.mockImplementation(async (kind: string) => {
+      if (kind === 'post') throw new Error('offline')
+      return removals(removal(A))
+    })
+    expect(await moderation.missingStates([
+      { id: A, kind: 'reply', proven: true },
+      { id: B, kind: 'reply', proven: true },
+      { id: C, kind: 'post', proven: true },
+    ])).toEqual({ [A]: { state: 'removed', reason: 'Spam' }, [B]: { state: 'deleted' }, [C]: { state: 'unavailable' } })
+  })
+
   it('proves an unproven hole absent before calling it the author\'s delete, as web\'s root stub does', async () => {
     m.readRemovals.mockResolvedValue(new Map())
     m.provenAbsent.mockResolvedValueOnce(new Set([A]))

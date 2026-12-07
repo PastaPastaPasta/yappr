@@ -144,8 +144,8 @@ export function ThreadScreen({ id, highlightId }: { id: string; highlightId?: st
     refetchPolls();
     // The thread's private posts are read again too: a request approved since then opens them.
     const privateReads = queryClient.invalidateQueries({ queryKey: queryKeys.privateFeed.posts });
-    const removalReads = queryClient.invalidateQueries({ queryKey: queryKeys.missingStates([]) });
-    Promise.all([refetch(), needsParent ? refetchParent() : null, privateReads, removalReads])
+    queryClient.invalidateQueries({ queryKey: queryKeys.missingStates([]) }).catch(() => undefined);
+    Promise.all([refetch(), needsParent ? refetchParent() : null, privateReads])
       .then(([result]) => {
         // A failed refresh keeps what is shown; say so rather than fail silently.
         if (result.isError && result.data) toast.error(readErrorMessage(result.error));
