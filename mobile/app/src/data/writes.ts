@@ -1171,12 +1171,13 @@ export function useWrite<V>(spec: WriteSpec<V>): UseWrite<V> {
 
 /**
  * Submits a write from a handler, toasting `submitted` once the engine has
- * taken it ("Reposted!"). Failures are the tracker's to report.
+ * taken it ("Reposted!"); a function is asked for the text only then.
+ * Failures are the tracker's to report.
  */
-export function sendWrite<V>(spec: WriteSpec<V>, vars: V, submitted?: string): void {
+export function sendWrite<V>(spec: WriteSpec<V>, vars: V, submitted?: string | (() => string)): void {
   runWrite(spec, vars)
     .then((result) => {
-      if (result.status === 'submitted' && submitted) toast.success(submitted);
+      if (result.status === 'submitted' && submitted) toast.success(typeof submitted === 'function' ? submitted() : submitted);
     })
     .catch((error: unknown) => appendLog('warn', 'host', `Write failed: ${errorMessage(error)}`));
 }

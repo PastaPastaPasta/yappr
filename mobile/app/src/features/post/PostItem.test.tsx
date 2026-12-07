@@ -13,6 +13,7 @@ import { useSignInPrompt } from '~/data/require-auth';
 import { useSessionStore } from '~/data/session';
 import { advance, fakeEngine, ticket } from '~/data/testing/fake-engine';
 import { queryClient } from '~/state/query-client';
+import { syncStorage } from '~/state/storage';
 import { keepHandlesWhole } from '~/ui/handle';
 import { AUTHORS, POSTS, VIEWER_ID, fixturePost } from '~/ui/post/fixtures';
 import { useToastStore } from '~/ui/toast';
@@ -78,6 +79,7 @@ beforeEach(() => {
   fakeEngine.setStatus({ info: { capabilities: CAPABILITIES } });
   useSessionStore.setState({ status: 'signed-in', session: viewer, accounts: [] });
   useToastStore.setState({ current: null });
+  syncStorage.removeItem('yappr.bookmarks.public-noted');
   useSignInPrompt.setState({ open: false });
   useRemovedPosts.setState({ ids: new Set() });
   sheet = null;
@@ -258,6 +260,10 @@ describe('PostItem actions', () => {
     renderPost(fixturePost({ id: 'bm' }));
     await act(async () => fireEvent.press(byId('bookmark-btn-bm')));
     expect(byId('bookmark-btn-bm')).toBeSelected();
+    expect(toastMessage()).toBe('Added to bookmarks. Anyone can see your bookmarks.');
+
+    renderPost(fixturePost({ id: 'bm2' }));
+    await act(async () => fireEvent.press(byId('bookmark-btn-bm2')));
     expect(toastMessage()).toBe('Added to bookmarks');
 
     renderPost(fixturePost({ id: 'rep', kind: 'reply', rootPostId: 'root', parentId: 'root' }));

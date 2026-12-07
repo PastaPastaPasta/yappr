@@ -36,6 +36,7 @@ import {
   postWebUrl,
   sharePost,
 } from './post-navigation';
+import { addedToBookmarksMessage } from './bookmark-notice';
 import { HIDE_PRIVATE_LABEL, hidePrivateFromMenu, useHideUnreadablePrivate } from './hidden-private';
 import { pollVoteKey, pollVoteWrite } from './poll-vote';
 import { readEngageStats } from './post-stats';
@@ -340,7 +341,7 @@ export const PostItem = memo(function PostItem({
 
     const bookmark = known(() => {
       const on = !post.viewer?.bookmarked;
-      sendWrite(bookmarkWrite, { post, bookmark: on }, on ? 'Added to bookmarks' : 'Removed from bookmarks');
+      sendWrite(bookmarkWrite, { post, bookmark: on }, on ? addedToBookmarksMessage : 'Removed from bookmarks');
     });
 
     const follow = () =>

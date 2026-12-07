@@ -599,6 +599,7 @@ As a reader, I want to save a post, so that I can find it later.
 As a reader, I want to see my saved posts, so that I can read them later.
 - Reached from Profile (own) → "Bookmarks", the header menu of the own profile, and `yappr://bookmarks`.
 - Lists bookmarked posts newest-bookmarked first, with a search field "Search bookmarks" that filters loaded posts by text and author.
+- Bookmarks are public: a globe and "Visible to everyone" sit above the list (signed in), and the first bookmark on a device toasts "Added to bookmarks. Anyone can see your bookmarks." (later ones "Added to bookmarks"), as web.
 - Swipe left on a row (iOS) / the row menu (Android and iOS) → "Remove bookmark".
 - The header menu has "Clear all bookmarks", confirmed by "Clear all bookmarks? / This removes every saved post. It can't be undone." Partial failure: "Some bookmarks could not be removed".
 - Empty: "Save posts for later / Don't let the good ones fly away! Bookmark posts to easily find them again."
