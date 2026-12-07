@@ -22,3 +22,9 @@ describe('capabilities.mentionsPerPost', () => {
     expect(platformInfo().capabilities.mentionsPerPost).toBeNull()
   })
 })
+
+describe('capabilities.socialLinkLimits', () => {
+  it("is the profile's stored link list: 16 links of at most 256 characters and bytes, platform included", () => {
+    expect(platformInfo().capabilities.socialLinkLimits).toEqual({ maxItems: 16, maxLength: 256, maxBytes: 256 })
+  })
+})

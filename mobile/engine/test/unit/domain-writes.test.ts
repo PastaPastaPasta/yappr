@@ -654,6 +654,44 @@ describe('profiles.update', () => {
     await expect(profiles.update({ handle: 'x' } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
   })
 
+  it('passes social links through trimmed, clears them with an empty list, and refuses ones the profile cannot store', async () => {
+    const { tickets, profiles } = engine()
+    m.profileService.updateProfile.mockResolvedValue({})
+    const ticket = await profiles.update({ socialLinks: [{ platform: 'github', handle: ' ann ' }, { platform: 'mastodon', handle: '@ann@mas.to' }] })
+    expect(await settled(tickets, ticket.id)).toMatchObject({ state: 'confirmed' })
+    expect(m.profileService.updateProfile).toHaveBeenLastCalledWith(VIEWER, {
+      socialLinks: [{ platform: 'github', handle: 'ann' }, { platform: 'mastodon', handle: '@ann@mas.to' }],
+    }, expect.anything())
+    await settled(tickets, (await profiles.update({ socialLinks: [] })).id)
+    expect(m.profileService.updateProfile).toHaveBeenLastCalledWith(VIEWER, { socialLinks: [] }, expect.anything())
+
+    const link = (handle: string, platform = 'github') => ({ platform, handle })
+    for (const socialLinks of [
+      'github:ann',
+      [link('ann'), link(' ann')],
+      [link('  ')],
+      [link('ann', 'Git Hub')],
+      [link('x'.repeat(250))],
+      Array.from({ length: 17 }, (_, i) => link(`ann${i}`)),
+    ]) {
+      await expect(profiles.update({ socialLinks } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    }
+  })
+
+  it('checks a links edit by reading the list back', async () => {
+    const { tickets, profiles } = engine()
+    m.profileService.updateProfile.mockImplementation(async (_owner: string, _update: unknown, options: { onUnconfirmed: () => void }) => {
+      options.onUnconfirmed()
+      return {}
+    })
+    const ticket = await profiles.update({ socialLinks: [{ platform: 'github', handle: 'ann' }] })
+    expect(await settled(tickets, ticket.id)).toMatchObject({ state: 'unconfirmed' })
+    m.profileService.getProfile.mockResolvedValue({ displayName: 'Ann', socialLinks: [] })
+    expect(await tickets.check(ticket.id)).not.toMatchObject({ state: 'confirmed' })
+    m.profileService.getProfile.mockResolvedValue({ displayName: 'Ann', socialLinks: [{ platform: 'github', handle: 'ann' }] })
+    expect(await tickets.check(ticket.id)).toMatchObject({ state: 'confirmed' })
+  })
+
   it('puts lib\'s "document 1 of 2" on the ticket, for "Saving… (1 of 2)" (D-L3a-006)', async () => {
     const { tickets, profiles } = engine()
     const seen: unknown[] = []

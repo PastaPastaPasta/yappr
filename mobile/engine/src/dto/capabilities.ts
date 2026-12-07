@@ -1,7 +1,8 @@
 import {
   canBookmark, canRepost, contentLimits, contractTakesReports, dashpayProfileExtension, deletesAreTombstones,
   followRankingsAvailable, hasFlatThreads, hashtagsAreInline, inlineMentions, inlineTags, likesAreIndexOnly, mediaItemLimit, moderatorsCannotDelete, postsHaveLanguage,
-  prefixRankingsAvailable, privateFeedClientSupported, profilesAreReportable, reportShape, reportsAreResolved, repostsAreQuotes, windowedRankingsAvailable, yappIsLocked,
+  prefixRankingsAvailable, privateFeedClientSupported, profilesAreReportable, reportShape, reportsAreResolved, repostsAreQuotes, socialTextFieldLimits,
+  windowedRankingsAvailable, yappIsLocked,
 } from '@/lib/contract-topology'
 import { dmIsV5, pollrHasEditableBallots, pollrIsConfigured, pollrIsV3, storefrontListingsCarryModLane } from '@/lib/constants'
 import { moderatedContract } from '@/lib/moderated-contracts'
@@ -12,6 +13,7 @@ import { reportFeeCredits } from '@/lib/reports'
 import { avatarSeedMaxLength, profileTextLimits } from '@/lib/profile/v10-profile'
 import { DICEBEAR_STYLES, DICEBEAR_STYLE_LABELS, DEFAULT_AVATAR_STYLE } from '@/lib/services/unified-profile-service'
 import { IPFS_GATEWAYS } from '@/lib/utils/ipfs-gateway'
+import { LIST_LIMITS } from '@/lib/typed-array-codecs'
 import type { CapabilitiesDTO } from '../api/dto'
 
 /** The `engine.info()` fields RN renders from instead of evaluating lib (PRD additions to ENGINE §14). */
@@ -28,6 +30,17 @@ export function pollVoting(): CapabilitiesDTO['pollVoting'] {
   if (!pollrIsConfigured()) return null
   if (pollrHasEditableBallots()) return 'editable'
   return pollrIsV3() ? 'once' : null
+}
+
+/** `CapabilitiesDTO.socialLinkLimits`: lib's list limits, narrowed by what `yapprProfile` declares. */
+export function socialLinkLimits(): CapabilitiesDTO['socialLinkLimits'] {
+  const { maxItems, maxLength, maxBytes } = LIST_LIMITS.profileSocialLinks
+  const declared = socialTextFieldLimits('yapprProfile', 'socialLinks[]')
+  return {
+    maxItems,
+    maxLength: Math.min(maxLength, declared.maxLength ?? maxLength),
+    maxBytes: Math.min(maxBytes, declared.maxBytes ?? maxBytes),
+  }
 }
 
 export function platformInfo(): PlatformInfoDTO {
@@ -62,6 +75,7 @@ export function platformInfo(): PlatformInfoDTO {
       contentLimits: { chars: limits.maxLength, bytes: limits.maxBytes },
       profileLimits: { ...profileTextLimits() },
       dashpayProfile: dashpayProfileExtension() !== null,
+      socialLinkLimits: socialLinkLimits(),
       yappLocked: yappIsLocked(),
       yappPayments: paymentIsChoosable('post'),
       dm: dmIsV5() ? 'v5' : 'legacy',

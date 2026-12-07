@@ -304,6 +304,63 @@ describe('EditProfileScreen', () => {
     expect(alert?.title).toBe('Discard changes?');
   });
 
+  it('edits social links as web does: removes, picks a type, checks the handle, and saves the whole list', async () => {
+    fakeEngine.method('profiles.get').mockResolvedValue({
+      ...PROFILE,
+      socialLinks: [
+        { platform: 'github', handle: 'jana' },
+        { platform: 'twitter', handle: 'jana_films' },
+      ],
+    });
+    fakeEngine.method('profiles.update').mockResolvedValue(ticket({ op: 'profile.update', target: { identityId: VIEWER } }));
+    renderScreen(<EditProfileScreen />);
+    await flush();
+
+    expect(screen.getByTestId('edit-link-0')).toHaveTextContent(/GitHub.*jana/);
+    expect(screen.getByTestId('edit-link-1')).toHaveTextContent(/Twitter\/X.*jana_films/);
+    fireEvent.press(screen.getByLabelText('Remove GitHub link'));
+    expect(screen.queryByText('GitHub')).toBeNull();
+    expect(screen.getByTestId('edit-save')).toBeEnabled();
+    expect(tryLeave()).toBe(true);
+
+    fireEvent.press(screen.getByTestId('edit-link-platform'));
+    fireEvent.press(screen.getByText('Mastodon'));
+    expect(screen.queryByTestId('edit-link-platforms')).toBeNull();
+    expect(screen.getByLabelText('Link type: Mastodon')).toBeTruthy();
+    expect(screen.getByTestId('edit-link-handle').props.placeholder).toBe('@user@instance');
+
+    fireEvent.changeText(screen.getByTestId('edit-link-handle'), 'jana');
+    fireEvent.press(screen.getByTestId('edit-link-add'));
+    expect(screen.getByTestId('edit-link-error')).toHaveTextContent('Use format @user@instance.social');
+    fireEvent.changeText(screen.getByTestId('edit-link-handle'), ' @jana@mastodon.social ');
+    expect(screen.queryByTestId('edit-link-error')).toBeNull();
+    fireEvent.press(screen.getByTestId('edit-link-add'));
+    expect(screen.getByTestId('edit-link-1')).toHaveTextContent(/Mastodon.*@jana@mastodon\.social/);
+    expect(screen.getByTestId('edit-link-handle')).toHaveDisplayValue('');
+
+    await act(async () => fireEvent.press(screen.getByTestId('edit-save')));
+    expect(fakeEngine.method('profiles.update')).toHaveBeenCalledWith({
+      socialLinks: [
+        { platform: 'twitter', handle: 'jana_films' },
+        { platform: 'mastodon', handle: '@jana@mastodon.social' },
+      ],
+    });
+  });
+
+  it('hides the add row at ten links, and clears every link with an empty list', async () => {
+    const links = Array.from({ length: 10 }, (_, i) => ({ platform: 'github', handle: `jana${i}` }));
+    fakeEngine.method('profiles.get').mockResolvedValue({ ...PROFILE, socialLinks: links });
+    fakeEngine.method('profiles.update').mockResolvedValue(ticket({ op: 'profile.update', target: { identityId: VIEWER } }));
+    renderScreen(<EditProfileScreen />);
+    await flush();
+
+    expect(screen.queryByTestId('edit-link-add')).toBeNull();
+    for (let i = 0; i < 10; i += 1) fireEvent.press(screen.getAllByLabelText('Remove GitHub link')[0]);
+    expect(screen.getByTestId('edit-link-add')).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByTestId('edit-save')));
+    expect(fakeEngine.method('profiles.update')).toHaveBeenCalledWith({ socialLinks: [] });
+  });
+
   it('without a profile document: leaves without asking, and the first save creates it', async () => {
     fakeEngine.method('profiles.get').mockResolvedValue({ ...PROFILE, hasProfile: false, displayName: 'jana', bio: undefined });
     fakeEngine.method('profiles.update').mockResolvedValue(ticket({ op: 'profile.update', target: { identityId: VIEWER } }));

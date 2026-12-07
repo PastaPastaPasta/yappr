@@ -40,6 +40,7 @@ export function profileChangeOf({ patch, avatar }: ProfileUpdateVars): ProfileCh
   if (patch.bannerUri !== undefined) change.bannerUrl = patch.bannerUri?.trim() || undefined;
   if (patch.nsfw !== undefined) change.nsfw = patch.nsfw;
   if (patch.avatar !== undefined && avatar) change.avatar = avatar;
+  if (patch.socialLinks !== undefined) change.socialLinks = patch.socialLinks.length > 0 ? patch.socialLinks : undefined;
   return change;
 }
 

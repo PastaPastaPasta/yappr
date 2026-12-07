@@ -37,11 +37,14 @@ import {
 } from './edit-profile-form';
 import { ProfileBanner } from './ProfileBanner';
 import { profileUpdateWrite } from './profile-writes';
+import { FALLBACK_SOCIAL_LINK_LIMITS } from './social-links';
+import { SocialLinksEditor } from './SocialLinksEditor';
 
 /** Before the engine has said: the v2 profile's limits (PRD §3). */
-const FALLBACK_LIMITS: Pick<CapabilitiesDTO, 'profileLimits' | 'dashpayProfile'> = {
+const FALLBACK_LIMITS: Pick<CapabilitiesDTO, 'profileLimits' | 'dashpayProfile' | 'socialLinkLimits'> = {
   profileLimits: { displayName: 50, bio: 160 },
   dashpayProfile: false,
+  socialLinkLimits: FALLBACK_SOCIAL_LINK_LIMITS,
 };
 
 function EditProfileForm({ profile, viewerId }: { profile: ProfileDTO; viewerId: string }) {
@@ -200,6 +203,12 @@ function EditProfileForm({ profile, viewerId }: { profile: ProfileDTO; viewerId:
         autoCorrect={false}
         editable={!locked}
         testID="edit-website"
+      />
+      <SocialLinksEditor
+        links={form.socialLinks}
+        onChange={set('socialLinks')}
+        limits={limits.socialLinkLimits ?? FALLBACK_SOCIAL_LINK_LIMITS}
+        disabled={locked}
       />
     </>
   );

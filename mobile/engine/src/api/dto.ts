@@ -303,6 +303,8 @@ export interface CapabilitiesDTO {
   profileLimits: { displayName: number; bio: number }
   /** v10: the DashPay profile plus the `yapprProfile` extension. */
   dashpayProfile: boolean
+  /** A profile's social links: how many, and each stored `platform:handle`'s code points and UTF-8 bytes. */
+  socialLinkLimits: { maxItems: number; maxLength: number; maxBytes: number }
   yappLocked: boolean
   /**
    * Posts may pay with YAPP or with credits, as the user's `payWith` setting says (web's

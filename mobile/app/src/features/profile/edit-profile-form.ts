@@ -1,5 +1,7 @@
 import type { AvatarDTO, CapabilitiesDTO, ProfileDTO, ProfilePatchDTO, WriteTicket } from '@engine/api';
 
+import { sameSocialLinks, type SocialLink } from './social-links';
+
 /**
  * The Edit profile form as plain data (PRD PROF-06 – PROF-08): its values
  * from a profile, its validation, and the patch `profiles.update` takes,
@@ -21,6 +23,7 @@ export interface ProfileForm {
   nsfw: boolean;
   /** `null`: the identity's default avatar. */
   avatar: AvatarChoice;
+  socialLinks: SocialLink[];
 }
 
 export type FormLimits = Pick<CapabilitiesDTO, 'profileLimits' | 'dashpayProfile'>;
@@ -55,6 +58,7 @@ export function formFromProfile(profile: ProfileDTO, defaultStyle: string): Prof
     bannerUri: profile.bannerUrl ?? '',
     nsfw: profile.nsfw === true,
     avatar: avatarChoiceOf(profile.avatar, profile.id, defaultStyle),
+    socialLinks: (profile.socialLinks ?? []).map(({ platform, handle }) => ({ platform, handle })),
   };
 }
 
@@ -121,6 +125,9 @@ export function patchOf(initial: ProfileForm, form: ProfileForm, creating: boole
   if (creating ? banner !== '' : banner !== initial.bannerUri.trim()) patch.bannerUri = banner || null;
   if (creating ? form.nsfw : form.nsfw !== initial.nsfw) patch.nsfw = form.nsfw;
   if (creating ? form.avatar !== null : !sameAvatar(form.avatar, initial.avatar)) patch.avatar = form.avatar;
+  if (creating ? form.socialLinks.length > 0 : !sameSocialLinks(form.socialLinks, initial.socialLinks)) {
+    patch.socialLinks = form.socialLinks;
+  }
   return patch;
 }
 
@@ -148,6 +155,7 @@ const SECOND_DOCUMENT_FIELDS: readonly [keyof ProfilePatchDTO, string][] = [
   ['website', 'website'],
   ['bannerUri', 'banner'],
   ['nsfw', 'NSFW setting'],
+  ['socialLinks', 'links'],
 ];
 
 /** Engine codes whose own copy says what to do (credits, YAPP): the partial-save wording never hides them. */

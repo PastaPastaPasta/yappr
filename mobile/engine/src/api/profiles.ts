@@ -21,13 +21,15 @@ import { loadUserStats } from '@/lib/services/social-stats-service'
 import { avatarSeedMaxLength, profileSources, profileTextLimits } from '@/lib/profile/v10-profile'
 import { settlePendingWrites } from '@/lib/services/identity-nonce'
 import { DICEBEAR_STYLES, unifiedProfileService, type DiceBearStyle, type UpdateUnifiedProfileData } from '@/lib/services/unified-profile-service'
-import { ListLimitError } from '@/lib/typed-array-codecs'
-import type { Post } from '@/lib/types'
+import { socialLinkAddProblem } from '@/lib/social-link-validation'
+import { ListLimitError, socialLinkToString } from '@/lib/typed-array-codecs'
+import type { Post, SocialLink } from '@/lib/types'
 import { RpcError } from '../protocol/envelope'
 import {
   assertAtMost, avatarOf, badRequest, isIdentityId, listToDTOs, loadUserSummaries, notSupported, quoteTargetIds, readFailure, requireViewer,
   rereadQuotedPosts, toPostDTOs, viewerId, visibleDTOs, withLoadingAuthor,
 } from '../dto/hydrate'
+import { socialLinkLimits } from '../dto/capabilities'
 import { onePage, pageAfter, pageOfList } from '../dto/paging'
 import { assertMediaUrl, characters, relationProbe, signer } from '../writes/handler-kit'
 import { NotSentError, type TicketStore } from '../writes/tickets'
@@ -262,12 +264,15 @@ export interface ProfilePatchDTO {
   avatar?: { uri: string } | { dicebear: { style: string; seed: string } } | null
   bannerUri?: string | null
   nsfw?: boolean
+  /** The whole list, in order; `[]` clears it. */
+  socialLinks?: { platform: string; handle: string }[]
 }
 
 const TEXT_FIELDS = ['displayName', 'bio', 'location', 'website', 'pronouns'] as const
 /** Stored as given (trimmed); `''` clears. The display name differs: a blank one keeps the stored name. */
 const EXACT_FIELDS = ['bio', 'location', 'website', 'pronouns', 'bannerUri'] as const
-const PATCH_FIELDS: readonly string[] = [...TEXT_FIELDS, 'avatar', 'bannerUri', 'nsfw']
+const PATCH_FIELDS: readonly string[] = [...TEXT_FIELDS, 'avatar', 'bannerUri', 'nsfw', 'socialLinks']
+const PLATFORM = /^[a-z]{1,16}$/
 
 /** The patch as `updateProfile` takes it, after the checks web's form makes. `BAD_REQUEST` otherwise. */
 function toProfileUpdate(patch: ProfilePatchDTO): UpdateUnifiedProfileData {
@@ -298,6 +303,7 @@ function toProfileUpdate(patch: ProfilePatchDTO): UpdateUnifiedProfileData {
     if (typeof patch.avatar !== 'object') throw badRequest('avatar must be {uri}, {dicebear} or null')
     update.avatar = avatarField(patch.avatar)
   }
+  if (patch.socialLinks !== undefined) update.socialLinks = socialLinksField(patch.socialLinks)
   if (update.website?.trim() && !(profileExtensionPattern('website') ?? /^https:\/\/.+$/).test(update.website.trim())) {
     throw badRequest('Website must start with https://')
   }
@@ -307,6 +313,27 @@ function toProfileUpdate(patch: ProfilePatchDTO): UpdateUnifiedProfileData {
   }
   return update
 }
+
+/** The links as stored: trimmed, each `platform:handle` within the stored limits, no repeats. */
+function socialLinksField(links: unknown): SocialLink[] {
+  if (!Array.isArray(links)) throw badRequest('socialLinks must be a list')
+  const { maxItems } = socialLinkLimits()
+  if (links.length > maxItems) throw badRequest(`At most ${maxItems} social links`)
+  const kept: SocialLink[] = []
+  for (const link of links as unknown[]) {
+    const { platform, handle } = (typeof link === 'object' && link !== null ? link : {}) as { platform?: unknown; handle?: unknown }
+    if (typeof platform !== 'string' || !PLATFORM.test(platform) || typeof handle !== 'string' || !handle.trim()) {
+      throw badRequest('Each social link needs a platform and a handle')
+    }
+    const next = { platform, handle: handle.trim() }
+    const problem = socialLinkAddProblem(kept, next, platform)
+    if (problem) throw badRequest(problem)
+    kept.push(next)
+  }
+  return kept
+}
+
+const linkList = (links: readonly SocialLink[]) => links.map(socialLinkToString).join('\n')
 
 /** An avatar as stored: the image URI, or the recipe `encodeAvatarData` writes (`use-avatar.ts`). */
 function avatarField(avatar: NonNullable<ProfilePatchDTO['avatar']> | null): string {
@@ -342,6 +369,7 @@ async function profileShows(ownerId: string, update: UpdateUnifiedProfileData): 
       return next === undefined || (profile[field] ?? '') === next.trim()
     }) &&
     (update.nsfw === undefined || (profile.nsfw === true) === update.nsfw) &&
+    (update.socialLinks === undefined || linkList(profile.socialLinks ?? []) === linkList(update.socialLinks)) &&
     (update.avatar === undefined || ((await unifiedProfileService.getStoredAvatar(ownerId)) ?? '') === update.avatar)
 }
 

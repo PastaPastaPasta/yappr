@@ -39,25 +39,26 @@ export function profileWebUrl(identityId: string): string {
   return webUrl(config, '/user', { id: identityId });
 }
 
-const PLATFORM_LABELS: Record<string, string> = {
-  email: 'Email',
-  signal: 'Signal',
-  twitter: 'Twitter/X',
-  github: 'GitHub',
-  discord: 'Discord',
-  telegram: 'Telegram',
-  youtube: 'YouTube',
-  twitch: 'Twitch',
-  instagram: 'Instagram',
-  linkedin: 'LinkedIn',
-  mastodon: 'Mastodon',
-  nostr: 'Nostr',
-  other: 'Other',
-};
+/** The platforms a social link can name, in web's order and with its labels (`components/profile/social-links-input.tsx`). */
+export const SOCIAL_PLATFORMS = [
+  { id: 'email', label: 'Email', placeholder: 'email@example.com' },
+  { id: 'signal', label: 'Signal', placeholder: 'phone or username' },
+  { id: 'twitter', label: 'Twitter/X', placeholder: '@username' },
+  { id: 'github', label: 'GitHub', placeholder: 'username' },
+  { id: 'discord', label: 'Discord', placeholder: 'username#1234' },
+  { id: 'telegram', label: 'Telegram', placeholder: '@username' },
+  { id: 'youtube', label: 'YouTube', placeholder: '@channel' },
+  { id: 'twitch', label: 'Twitch', placeholder: 'username' },
+  { id: 'instagram', label: 'Instagram', placeholder: '@username' },
+  { id: 'linkedin', label: 'LinkedIn', placeholder: 'username' },
+  { id: 'mastodon', label: 'Mastodon', placeholder: '@user@instance' },
+  { id: 'nostr', label: 'Nostr', placeholder: 'npub...' },
+  { id: 'other', label: 'Other', placeholder: 'handle or URL' },
+] as const;
 
 /** The platform's name on a social-link pill, as web's (`Twitter/X`); an unknown platform shows as stored. */
 export function socialPlatformLabel(platform: string): string {
-  return Object.hasOwn(PLATFORM_LABELS, platform) ? PLATFORM_LABELS[platform] : platform;
+  return SOCIAL_PLATFORMS.find((p) => p.id === platform)?.label ?? platform;
 }
 
 /** Where a social link opens, as on web, but only an http(s) page: no `mailto:` or other scheme from a stored handle. */

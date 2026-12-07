@@ -167,6 +167,19 @@ describe('edit-profile-form', () => {
     expect(patchOf(initial, initial, true)).toEqual({ displayName: 'Jana Abara', bio: 'Hi' });
   });
 
+  it('sends the whole links list only when it changed, and an empty one to clear it', () => {
+    const links = [{ platform: 'github', handle: 'jana' }];
+    const initial = formFromProfile(profile({ socialLinks: links }), 'thumbs');
+    expect(initial.socialLinks).toEqual(links);
+    expect(patchOf(initial, { ...initial, socialLinks: [{ platform: 'github', handle: 'jana' }] }, false)).toEqual({});
+    const more = [...links, { platform: 'twitter', handle: 'jana' }];
+    expect(patchOf(initial, { ...initial, socialLinks: more }, false)).toEqual({ socialLinks: more });
+    expect(patchOf(initial, { ...initial, socialLinks: [] }, false)).toEqual({ socialLinks: [] });
+    const fresh = formFromProfile(profile({ hasProfile: false }), 'thumbs');
+    expect(patchOf(fresh, fresh, true)).not.toHaveProperty('socialLinks');
+    expect(patchOf(fresh, { ...fresh, socialLinks: links }, true)).toMatchObject({ socialLinks: links });
+  });
+
   it('accepts https and ipfs image links', () => {
     expect(isMediaUrl('https://example.com/a.png')).toBe(true);
     expect(isMediaUrl('ipfs://bafy123')).toBe(true);
@@ -227,6 +240,7 @@ describe('partialSaveFailure (#20)', () => {
     const patch = { bio: 'Hi', pronouns: 'she/her', location: 'Lagos', website: 'https://jana.film' };
     expect(partialSaveFailure(failed(1, 2), patch)).toBe("Couldn't save pronouns, location and website. Try again.");
     expect(partialSaveFailure(failed(1, 2), { pronouns: 'she/her' })).toBe("Couldn't save pronouns. Try again.");
+    expect(partialSaveFailure(failed(1, 2), { socialLinks: [] })).toBe("Couldn't save links. Try again.");
     expect(partialSaveFailure(failed(1, 2), { bannerUri: null, nsfw: true })).toBe(
       "Couldn't save banner and NSFW setting. Try again.",
     );
