@@ -6,7 +6,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { queryKeys } from '~/data/keys';
 import { useSessionStore } from '~/data/session';
 import { fakeEngine } from '~/data/testing/fake-engine';
-import { queryClient } from '~/state/query-client';
+import { describeQueryKey, queryClient } from '~/state/query-client';
 import { VIEWER_ID, fixturePost } from '~/ui/post/fixtures';
 
 import { isYapprPostLink } from './link-preview';
@@ -174,6 +174,27 @@ describe('post link previews (PRD FEED-12)', () => {
     expect(get()).toHaveBeenLastCalledWith(ipfs, { network: true });
   });
 
+  it("offers the gate-only card's Show to screen readers, and the card's link once it is read", async () => {
+    const ipfs = 'ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi';
+    get().mockResolvedValueOnce({ url: ipfs, gated: true });
+    renderPost(unfollowed({ id: 'gated-a11y', content: `Pinned ${ipfs}` }));
+    await screen.findByTestId('link-preview-gate');
+    const names = () =>
+      (screen.getByTestId('post-card-gated-a11y').props.accessibilityActions as { name: string }[]).map((a) => a.name);
+    expect(names()).toContain('showMedia');
+    expect(names().some((name) => name.startsWith('Open ipfs://'))).toBe(true);
+    expect(names()).not.toContain('preview');
+
+    get().mockResolvedValueOnce({ url: ipfs, title: 'Pinned page' });
+    fireEvent(screen.getByTestId('post-card-gated-a11y'), 'accessibilityAction', {
+      nativeEvent: { actionName: 'showMedia' },
+    });
+    expect(get()).toHaveBeenLastCalledWith(ipfs, { network: true });
+    await screen.findByText('Pinned page');
+    expect(names()).toContain('preview');
+    expect(names()).not.toContain('showMedia');
+  });
+
   it('previews nothing for a linked Yappr post, or a private, deleted or blocked post', () => {
     renderPost(followed({ id: 'yappr', content: 'See https://yap.pr/post?id=4EfA9Jrvv3nnCFdSf7fad59851iiTRZ6Wcu6YVJ4iSeF' }));
     renderPost(followed({ id: 'private', content: ARTICLE, encrypted: true }));
@@ -185,6 +206,13 @@ describe('post link previews (PRD FEED-12)', () => {
       </QueryClientProvider>,
     );
     expect(get()).not.toHaveBeenCalled();
+  });
+});
+
+describe('link preview query keys', () => {
+  it('keep the link out of the diagnostics label', () => {
+    const label = describeQueryKey(queryKeys.linkPreview('https://i.imgur.com/private?token=secret', true));
+    expect(label).toBe('linkPreview');
   });
 });
 

@@ -216,6 +216,9 @@ export const queryKeys = {
   },
   /** `moderation.postingOpening`: when posting opens, while the contract waits for its first team. */
   postingOpening: [...root, 'moderation', 'postingOpening'] as const,
-  /** `linkPreviews.get`: a link's preview card, read from the link alone when `network` is false. Never persisted. */
-  linkPreview: (url: string, network: boolean) => [...root, 'linkPreview', url, network] as const,
+  /**
+   * `linkPreviews.get`: a link's preview card, read from the link alone when `network` is false. Never
+   * persisted. The link is in an object part, which `describeQueryKey` leaves out of the diagnostics log.
+   */
+  linkPreview: (url: string, network: boolean) => [...root, 'linkPreview', { url, network }] as const,
 } as const;

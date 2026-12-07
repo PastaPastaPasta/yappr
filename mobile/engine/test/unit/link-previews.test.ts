@@ -20,7 +20,7 @@ afterEach(() => {
 describe('linkPreviews.get', () => {
   it('gives a YouTube link its video id from the URL alone', async () => {
     const url = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
-    const preview = await linkPreviews.get(url)
+    const preview = await linkPreviews.get(url, { network: true })
     expect(preview).toEqual({ url, siteName: 'YouTube', youtubeVideoId: 'dQw4w9WgXcQ' })
     expect(validate(linkPreviewDTO, preview)).toEqual([])
     expect(fetchMock).not.toHaveBeenCalled()
@@ -28,12 +28,12 @@ describe('linkPreviews.get', () => {
 
   it('shows a direct image link as its own image, without fetching it', async () => {
     const url = 'https://example.com/photos/cat.jpg'
-    expect(await linkPreviews.get(url)).toEqual({ url, siteName: 'example.com', image: url })
+    expect(await linkPreviews.get(url, { network: true })).toEqual({ url, siteName: 'example.com', image: url })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('has no card for an ordinary page, which is never contacted', async () => {
-    expect(await linkPreviews.get('https://dash.org/news')).toBeNull()
+    expect(await linkPreviews.get('https://dash.org/news', { network: true })).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -45,7 +45,7 @@ describe('linkPreviews.get', () => {
           `<meta property="og:image" content="https://i.imgur.com/abc.png"><meta property="og:site_name" content="Imgur">`,
       ),
     )
-    const preview = await linkPreviews.get(url)
+    const preview = await linkPreviews.get(url, { network: true })
     expect(preview).toEqual({
       url,
       siteName: 'Imgur',
@@ -62,7 +62,7 @@ describe('linkPreviews.get', () => {
     fetchMock.mockResolvedValue(
       html(`<title>${'t'.repeat(400)}</title><meta property="og:image" content="http://i.imgur.com/plain.png">`),
     )
-    const preview = await linkPreviews.get(url)
+    const preview = await linkPreviews.get(url, { network: true })
     expect(preview?.image).toBeUndefined()
     expect(preview?.title).toHaveLength(300)
   })
@@ -86,25 +86,25 @@ describe('linkPreviews.get', () => {
   it('asks again after a failed fetch rather than keeping the failure', async () => {
     const url = 'https://i.imgur.com/gallery-retry'
     fetchMock.mockRejectedValueOnce(new Error('offline'))
-    expect(await linkPreviews.get(url)).toBeNull()
+    expect(await linkPreviews.get(url, { network: true })).toBeNull()
     fetchMock.mockResolvedValueOnce(html('<meta property="og:title" content="Back online">'))
-    expect(await linkPreviews.get(url)).toMatchObject({ title: 'Back online' })
+    expect(await linkPreviews.get(url, { network: true })).toMatchObject({ title: 'Back online' })
   })
 
   it('has no card when the fetch fails or the page has nothing to show', async () => {
     fetchMock.mockRejectedValueOnce(new Error('offline'))
-    expect(await linkPreviews.get('https://i.imgur.com/gallery-four')).toBeNull()
+    expect(await linkPreviews.get('https://i.imgur.com/gallery-four', { network: true })).toBeNull()
     fetchMock.mockResolvedValueOnce(new Response('', { status: 500, headers: { 'content-type': 'text/html' } }))
-    expect(await linkPreviews.get('https://i.imgur.com/gallery-five')).toBeNull()
+    expect(await linkPreviews.get('https://i.imgur.com/gallery-five', { network: true })).toBeNull()
     fetchMock.mockResolvedValueOnce(html('<p>no metadata</p>'))
-    expect(await linkPreviews.get('https://i.imgur.com/gallery-six')).toBeNull()
+    expect(await linkPreviews.get('https://i.imgur.com/gallery-six', { network: true })).toBeNull()
   })
 
   it('gives up on a fetch that outlasts its deadline', async () => {
     vi.useFakeTimers()
     try {
       fetchMock.mockReturnValueOnce(new Promise<Response>(() => undefined))
-      const pending = linkPreviews.get('https://i.imgur.com/gallery-stalled')
+      const pending = linkPreviews.get('https://i.imgur.com/gallery-stalled', { network: true })
       await vi.advanceTimersByTimeAsync(20_000)
       expect(await pending).toBeNull()
     } finally {
@@ -114,13 +114,24 @@ describe('linkPreviews.get', () => {
 
   it('keeps whole characters when it caps long text', async () => {
     fetchMock.mockResolvedValueOnce(html(`<title>${'😀'.repeat(400)}</title>`))
-    const preview = await linkPreviews.get('https://i.imgur.com/gallery-emoji')
+    const preview = await linkPreviews.get('https://i.imgur.com/gallery-emoji', { network: true })
     expect(Array.from(preview?.title ?? '')).toHaveLength(300)
     expect(preview?.title).toBe('😀'.repeat(300))
   })
 
+  it('reads no page unless asked to', async () => {
+    expect(await linkPreviews.get('https://i.imgur.com/gallery-default')).toEqual({ url: 'https://i.imgur.com/gallery-default', gated: true })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('validates a gated answer as the link and the flag alone', () => {
+    expect(validate(linkPreviewDTO, { url: 'ipfs://x', gated: true })).toEqual([])
+    expect(validate(linkPreviewDTO, { url: 'ipfs://x', gated: true, title: 'Leaked' })).toEqual(['$.title: unexpected key'])
+    expect(validate(linkPreviewDTO, { url: 'ipfs://x', gated: false })).not.toEqual([])
+  })
+
   it('skips local hosts and refuses a missing link', async () => {
-    expect(await linkPreviews.get('http://localhost:3000/a.png')).toBeNull()
+    expect(await linkPreviews.get('http://localhost:3000/a.png', { network: true })).toBeNull()
     await expect(linkPreviews.get('')).rejects.toMatchObject({ code: 'BAD_REQUEST' })
   })
 })

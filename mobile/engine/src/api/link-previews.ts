@@ -18,7 +18,7 @@ export interface LinkPreviewDTO {
   image?: string
   youtubeVideoId?: string
   /**
-   * Asked with the network off for a link only its page could describe:
+   * Asked without the network for a link only its page could describe:
    * nothing was fetched, and the host offers the media gate in the card's
    * place. The other optional fields are absent.
    */
@@ -27,9 +27,10 @@ export interface LinkPreviewDTO {
 
 export interface LinkPreviewOptions {
   /**
-   * False: answer from the link alone and contact nothing, as for an author
-   * whose media the viewer holds back (SAFE-07). A link only its page could
-   * describe is then `{ url, gated: true }`. Default true.
+   * True: read the page of an IPFS or allow-listed link. Otherwise (the
+   * default) answer from the link alone and contact nothing, as for an
+   * author whose media the viewer holds back (SAFE-07); a link only its page
+   * could describe is then `{ url, gated: true }`.
    */
   network?: boolean
 }
@@ -74,10 +75,6 @@ const hostOf = (url: string): string | undefined => {
   }
 }
 
-/**
- * lib/link-preview/preview's steps without its page-lifetime cache: the host
- * caches answers, and a failed fetch must not stick for the engine's life.
- */
 async function withDeadline<T>(work: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const expired = new Promise<never>((_, reject) => {
@@ -90,6 +87,10 @@ async function withDeadline<T>(work: Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * lib/link-preview/preview's steps without its page-lifetime cache: the host
+ * caches answers, and a failed fetch must not stick for the engine's life.
+ */
 async function buildPreview(url: string): Promise<LinkPreviewData | null> {
   if (isDirectImageUrl(url)) return { url, siteName: hostOf(url), isDirectImage: true }
   const videoId = extractYouTubeVideoId(url)
@@ -111,7 +112,7 @@ export const linkPreviews = {
   async get(url: string, options: LinkPreviewOptions = {}): Promise<LinkPreviewDTO | null> {
     if (typeof url !== 'string' || url.length === 0 || url.length > MAX_URL) throw new RpcError('Invalid link', 'BAD_REQUEST')
     if (shouldSkipPreview(url) || !isSafeMediaUrl(url)) return null
-    if (options.network === false && !isDirectImageUrl(url) && !extractYouTubeVideoId(url) && canFetchPreview(url)) {
+    if (options.network !== true && !isDirectImageUrl(url) && !extractYouTubeVideoId(url) && canFetchPreview(url)) {
       return { url, gated: true }
     }
     try {
