@@ -286,6 +286,42 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     expect(screen.queryByTestId('quote-embed')).toBeNull();
   });
 
+  it('shows a blocked author’s linked post as the blocked stub, with nothing to open', async () => {
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue({ ...linked, viewer: { ...linked.viewer, authorBlocked: true } });
+    renderIn(<PostItem post={post} />);
+    expect(await screen.findByTestId('stub-blocked')).toBeTruthy();
+    expect(screen.queryByText('The linked post')).toBeNull();
+    expect(screen.queryByTestId('quote-embed')).toBeNull();
+    const actions = screen.getByTestId(`post-card-${post.id}`).props.accessibilityActions as { name: string }[];
+    expect(actions.map((a) => a.name)).not.toContain('quote');
+  });
+
+  it('embeds the teaser’s link when the post can’t be read', async () => {
+    const teased: PostDTO = { ...post, id: 'private-read-failed', content: `a peek ${link}` };
+    fakeEngine.method('privateFeed.read').mockRejectedValue(Object.assign(new Error('unreachable'), { code: 'NETWORK' }));
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderIn(<PostItem post={teased} />);
+    expect(await screen.findByTestId('private-retry')).toBeTruthy();
+    expect(await screen.findByText('The linked post')).toBeTruthy();
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID, { fresh: true });
+  });
+
+  it('embeds only the body’s link once open, when the teaser links another post', async () => {
+    const TEASER_ID = 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec';
+    const teased: PostDTO = { ...post, id: 'private-two-links', content: `a peek https://yap.pr/devnet/post?id=${TEASER_ID}` };
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockImplementation(async (id: string) =>
+      id === LINKED_ID ? linked : fixturePost({ id: TEASER_ID, author: AUTHORS.bob, content: 'The teaser post' }),
+    );
+    renderIn(<PostItem post={teased} />);
+    expect(await screen.findByText('The linked post')).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByTestId('quote-embed')).toHaveLength(1));
+    expect(within(screen.getByTestId('private-post-open')).getByTestId('quote-embed')).toBeTruthy();
+    expect(screen.queryByText('The teaser post')).toBeNull();
+    expect(screen.getByText(new RegExp(TEASER_ID.slice(0, 8)))).toBeTruthy();
+  });
+
   it('shows a linked post the moderators hid as the hidden stub, never its content', async () => {
     fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
     fakeEngine.method('posts.get').mockResolvedValue({ ...linked, moderation: { withheld: true } });
