@@ -174,6 +174,39 @@ describe('post link previews (PRD FEED-12)', () => {
     expect(get()).toHaveBeenLastCalledWith(ipfs, { network: true });
   });
 
+  describe('under the NSFW cover', () => {
+    const ipfs = 'ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi';
+
+    it('reads nothing over the network for a followed author until Show, then reads the page', async () => {
+      get().mockResolvedValueOnce({ url: ipfs, gated: true });
+      renderPost(followed({ id: 'nsfw-ipfs', sensitive: true, content: `Pinned ${ipfs}` }));
+      expect(await screen.findByTestId('sensitive-gate')).toBeTruthy();
+      expect(get()).toHaveBeenCalledWith(ipfs, { network: false });
+      expect(get()).not.toHaveBeenCalledWith(ipfs, { network: true });
+
+      get().mockResolvedValueOnce({ url: ipfs, title: 'Pinned page' });
+      fireEvent.press(screen.getByTestId('sensitive-show'));
+      expect(await screen.findByText('Pinned page')).toBeTruthy();
+      expect(get()).toHaveBeenLastCalledWith(ipfs, { network: true });
+    });
+
+    it('still shows a card the link alone gives, read without the network', async () => {
+      get().mockResolvedValueOnce(YOUTUBE);
+      renderPost(followed({ id: 'nsfw-video', sensitive: true, content: `Watch ${VIDEO}` }));
+      expect(await screen.findByTestId('link-preview', { includeHiddenElements: true })).toBeTruthy();
+      expect(get()).toHaveBeenCalledWith(VIDEO, { network: false });
+    });
+
+    it('reads the page at once when NSFW is set to always show', async () => {
+      queryClient.setQueryData(queryKeys.settings, { ...SETTINGS, sensitiveContentMode: 'show' });
+      get().mockResolvedValueOnce({ url: ipfs, title: 'Pinned page' });
+      renderPost(followed({ id: 'nsfw-shown-ipfs', sensitive: true, content: `Pinned ${ipfs}` }));
+      expect(await screen.findByText('Pinned page')).toBeTruthy();
+      expect(get()).toHaveBeenCalledWith(ipfs, { network: true });
+      expect(screen.queryByTestId('sensitive-gate')).toBeNull();
+    });
+  });
+
   it("offers the gate-only card's Show to screen readers, and the card's link once it is read", async () => {
     const ipfs = 'ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi';
     get().mockResolvedValueOnce({ url: ipfs, gated: true });

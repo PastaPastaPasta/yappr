@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useReducer, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useSyncExternalStore, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import { EyeSlashIcon } from 'react-native-heroicons/outline';
 
@@ -12,6 +12,12 @@ import { colors, hitSlopFor } from '../tokens';
  * re-mounts (recycling, tab switches) stays open.
  */
 const revealedThisSession = new Set<string>();
+const revealListeners = new Set<() => void>();
+
+function subscribeToReveals(listener: () => void): () => void {
+  revealListeners.add(listener);
+  return () => revealListeners.delete(listener);
+}
 
 const VARIANTS = {
   card: { frame: 'min-h-8', icon: 16, text: 'text-xs', button: 'px-3 py-1' },
@@ -27,14 +33,13 @@ export function useMediaHeld(): boolean {
 
 /** A post's reveal state, shared by every card showing it this session. */
 export function useSensitiveReveal(postId: string): [boolean, () => void] {
-  // The set is the state; this only re-renders after a reveal. Reading by id
-  // keeps a recycled cell from inheriting the previous post's reveal.
-  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  // Reading by id keeps a recycled cell from inheriting the previous post's reveal.
+  const revealed = useSyncExternalStore(subscribeToReveals, () => revealedThisSession.has(postId));
   const reveal = useCallback(() => {
     revealedThisSession.add(postId);
-    rerender();
+    revealListeners.forEach((listener) => listener());
   }, [postId]);
-  return [revealedThisSession.has(postId), reveal];
+  return [revealed, reveal];
 }
 
 export interface SensitiveGateProps {

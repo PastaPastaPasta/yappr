@@ -25,6 +25,7 @@ import {
   type PostCardActions,
   type PostCardProps,
 } from '~/ui/post/PostCard';
+import { useSensitiveReveal } from '~/ui/post/SensitiveGate';
 import type { CardPoll, Loadable } from '~/ui/post/types';
 import { extractFirstUrl, stripLink } from '~/ui/rich-text/parse';
 import { toast } from '~/ui/toast';
@@ -338,7 +339,14 @@ export const PostItem = memo(function PostItem({
   // A post compose is still publishing: the optimistic card with its write status (PRD COMP-10).
   const pending = usePendingWriteStatus(listed.id);
   const mediaGated = cardProps.mediaGated ?? safety.gates.mediaGated;
-  const linkPreview = usePostLinkPreview(post, { mediaGated, enabled: !pending && !safety.hidden && !(removed && !asStub) });
+  // The card's NSFW cover, as PostCard draws it: the preview reads nothing over the network until Show (PRD FEED-12).
+  const [nsfwRevealed] = useSensitiveReveal(post.id);
+  const nsfwCovered = (cardProps.nsfwGated ?? safety.gates.nsfwGated) === true && !post.deleted && !nsfwRevealed;
+  const linkPreview = usePostLinkPreview(post, {
+    mediaGated,
+    nsfwCovered,
+    enabled: !pending && !safety.hidden && !(removed && !asStub),
+  });
   const capabilities = useCapabilities();
   const { external } = useMediaUrls();
 
