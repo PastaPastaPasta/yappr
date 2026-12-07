@@ -709,6 +709,9 @@ export const PostCard = memo(function PostCard({
       embedMediaHidden(parentEmbedded, replyParentMediaGated)
     )
       a11yActions.push({ name: 'showMedia', label: 'Show media', run: onRevealMedia });
+    // A private post shows only the post its text links to, not a quote of its own.
+    if (post.encrypted && !post.deleted && linkEmbed !== undefined && post.quoted && !post.quoted.viewer?.authorBlocked)
+      a11yActions.push({ name: 'quote', label: 'Open quoted post', run: actions.onQuotePress });
     // Everything tappable inside the card, which VoiceOver can't reach on its own.
     if (!post.deleted && !post.encrypted) {
       for (const target of inlineTargets(displayText(content, firstUrlHidden), tagMaxLength)) {

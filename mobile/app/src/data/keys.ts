@@ -91,7 +91,12 @@ export const queryKeys = {
     ownReport: (id: string) => [...root, 'post', id, 'ownReport'] as const,
     /** `posts.get` for a post linked in another's text (its embed), apart from the detail, so a refresh reads every embed again. */
     linked: (id: string) => [...root, 'linkedPost', id] as const,
-    /** Every linked-post embed: a prefix of the key above. */
+    /**
+     * The same read for a link in a private post: never persisted, and the id sits in an object part,
+     * which `describeQueryKey` leaves out of the diagnostics log.
+     */
+    privateLinked: (id: string) => [...root, 'linkedPost', { id }] as const,
+    /** Every linked-post embed: a prefix of the keys above. */
     linkedAll: [...root, 'linkedPost'] as const,
   },
 

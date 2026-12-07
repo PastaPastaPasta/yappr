@@ -9,7 +9,9 @@ import { useViewerId } from '~/data/session';
 import { useLandingIntent } from '~/data/writes';
 import { Button } from '~/ui/Button';
 import { MediaGrid } from '~/ui/post/MediaGrid';
+import { PostStub } from '~/ui/post/PostStub';
 import { PrivatePostPlaceholder } from '~/ui/post/PrivatePostPlaceholder';
+import { QuoteEmbed, QuoteSkeleton } from '~/ui/post/QuoteEmbed';
 import { RichText, type RichTextHandlers } from '~/ui/rich-text/RichText';
 import { Skeleton } from '~/ui/Skeleton';
 import { Text } from '~/ui/Text';
@@ -45,6 +47,44 @@ function isImageLink(url: string): boolean {
 export function splitImage(text: string): { text: string; image: string | null } {
   const match = TRAILING_LINK.exec(text);
   return match && isImageLink(match[1]) ? { text: text.slice(0, match.index).trimEnd(), image: match[1] } : { text, image: null };
+}
+
+/**
+ * The text whose first link to a post a private post embeds (web
+ * `PrivatePostContent`): the decrypted body once it opens, otherwise the
+ * public teaser. Null for a public post, or while `enabled` is false.
+ */
+export function usePrivateLinkText(post: PostDTO, enabled: boolean): string | null {
+  const read = usePrivatePost(post, enabled);
+  if (!post.encrypted || !enabled) return null;
+  const state = read.data;
+  return !read.isError && state?.state === 'open' ? splitImage(state.text).text : teaserOf(post);
+}
+
+/** A post linked in a private post's text, shown as web's internal post embed (see `usePrivateLinkText`). */
+export interface PrivateLinkEmbed {
+  /** The linked post once read; undefined while it loads. */
+  post?: PostDTO;
+  nsfwGated?: boolean;
+  mediaGated: boolean;
+  onRevealMedia?: () => void;
+  onPress?: () => void;
+}
+
+function LinkedPostEmbed({ embed }: { embed: PrivateLinkEmbed }) {
+  const { post } = embed;
+  if (!post) return <QuoteSkeleton />;
+  if (post.viewer?.authorBlocked) return <PostStub state="blocked" variant="embed" />;
+  if (post.moderation?.withheld) return <PostStub state="hidden" kind={post.kind} variant="embed" />;
+  return (
+    <QuoteEmbed
+      post={post}
+      nsfwGated={embed.nsfwGated ?? post.sensitive}
+      mediaGated={embed.mediaGated}
+      onRevealMedia={embed.onRevealMedia}
+      onPress={embed.onPress}
+    />
+  );
 }
 
 /**
@@ -140,6 +180,7 @@ export function usePrivateBody(
     /** The post's media gate (`usePostSafety`): a decrypted image waits for it like any other. */
     mediaGated?: boolean;
     onRevealMedia?: () => void;
+    linkEmbed?: PrivateLinkEmbed;
   } = {},
 ): {
   privateBody?: ReactNode;
@@ -175,6 +216,7 @@ export function usePrivateBody(
         tagMaxLength={options.tagMaxLength}
         mediaGated={options.mediaGated ?? false}
         onRevealMedia={options.onRevealMedia}
+        linkEmbed={options.linkEmbed}
         {...options.handlers}
       />
     ),
@@ -234,6 +276,8 @@ export interface PrivatePostBodyProps extends RichTextHandlers {
   tagMaxLength?: number;
   mediaGated?: boolean;
   onRevealMedia?: () => void;
+  /** The first link to a post in the text it shows: the decrypted body once open, otherwise the teaser. */
+  linkEmbed?: PrivateLinkEmbed;
 }
 
 /**
@@ -265,13 +309,14 @@ function PrivatePostSkeleton() {
 }
 
 /** The decrypted post in its private card; for the owner, who it reaches. */
-function OpenBody({ state, detail, tagMaxLength, handlers, mediaGated, onRevealMedia }: {
+function OpenBody({ state, detail, tagMaxLength, handlers, mediaGated, onRevealMedia, linkEmbed }: {
   state: Extract<PrivatePostDTO, { state: 'open' }>;
   detail: boolean;
   tagMaxLength?: number;
   handlers: RichTextHandlers;
   mediaGated: boolean;
   onRevealMedia?: () => void;
+  linkEmbed?: PrivateLinkEmbed;
 }) {
   const c = useColors();
   const { text, image } = splitImage(state.text);
@@ -285,8 +330,16 @@ function OpenBody({ state, detail, tagMaxLength, handlers, mediaGated, onRevealM
       </View>
       <View className="gap-2 px-3 py-2">
         {text ? (
-          <RichText text={text} variant={detail ? 'bodyLarge' : 'body'} tagMaxLength={tagMaxLength} {...handlers} testID="private-post-text" />
+          <RichText
+            text={text}
+            variant={detail ? 'bodyLarge' : 'body'}
+            tagMaxLength={tagMaxLength}
+            hideFirstUrl={linkEmbed !== undefined}
+            {...handlers}
+            testID="private-post-text"
+          />
         ) : null}
+        {linkEmbed ? <LinkedPostEmbed embed={linkEmbed} /> : null}
         {image ? <MediaGrid media={[{ type: 'image', url: image }]} gated={mediaGated} onReveal={onRevealMedia} /> : null}
       </View>
       {state.own && state.followerCount !== null ? (
@@ -337,6 +390,7 @@ export function PrivatePostBody({
   tagMaxLength,
   mediaGated = false,
   onRevealMedia,
+  linkEmbed,
   ...handlers
 }: PrivatePostBodyProps) {
   const teaser = teaserOf(post);
@@ -363,19 +417,29 @@ export function PrivatePostBody({
         handlers={handlers}
         mediaGated={mediaGated}
         onRevealMedia={onRevealMedia}
+        linkEmbed={linkEmbed}
       />
     );
   } else {
     testID = 'private-post-locked';
     body = <LockedBody state={state} onRetry={onRetry} />;
   }
+  // Once it opens the body embeds its link, and the teaser keeps its own as a plain link (web).
+  const teaserEmbed = !failed && state?.state === 'open' ? undefined : linkEmbed;
   return (
     <View testID={testID}>
       {teaser ? (
         <View className="mt-0.5">
-          <RichText text={teaser} variant={detail ? 'bodyLarge' : 'body'} tagMaxLength={tagMaxLength} {...handlers} />
+          <RichText
+            text={teaser}
+            variant={detail ? 'bodyLarge' : 'body'}
+            tagMaxLength={tagMaxLength}
+            hideFirstUrl={teaserEmbed !== undefined}
+            {...handlers}
+          />
         </View>
       ) : null}
+      {teaserEmbed ? <LinkedPostEmbed embed={teaserEmbed} /> : null}
       {body}
     </View>
   );

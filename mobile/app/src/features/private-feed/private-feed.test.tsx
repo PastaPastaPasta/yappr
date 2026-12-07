@@ -1,6 +1,6 @@
-import type { CapabilitiesDTO, PostDTO, PrivateFeedOverviewDTO, SessionDTO, UserSummaryDTO } from '@engine/api';
-import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
-import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import type { CapabilitiesDTO, PostDTO, PrivateFeedOverviewDTO, SessionDTO, SettingsDTO, UserSummaryDTO } from '@engine/api';
+import { dehydrate, notifyManager, QueryClientProvider } from '@tanstack/react-query';
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import type { ReactElement, ReactNode } from 'react';
 import { Alert, type AlertButton } from 'react-native';
@@ -9,10 +9,11 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { queryKeys } from '~/data/keys';
 import { useSessionStore } from '~/data/session';
 import { advance, fakeEngine, ticket } from '~/data/testing/fake-engine';
+import { getLogs } from '~/engine/logs';
 import { destinationOf } from '~/features/notifications/notification-model';
 import { PostItem } from '~/features/post/PostItem';
 import { resolveLink } from '~/navigation/deep-links';
-import { queryClient } from '~/state/query-client';
+import { persistOptions, queryClient } from '~/state/query-client';
 import { AUTHORS, POSTS, VIEWER_ID, fixturePost } from '~/ui/post/fixtures';
 import { useToastStore } from '~/ui/toast';
 
@@ -204,6 +205,93 @@ describe('a private post in a feed', () => {
     renderIn(<PostItem post={post} mediaGated onRevealMedia={() => undefined} />);
     await screen.findByTestId('private-post-open');
     expect(screen.queryByTestId('media-gate')).toBeTruthy();
+  });
+});
+
+describe('a link to a post in a private post (web internal post embed)', () => {
+  const post: PostDTO = { ...POSTS.private, author: AUTHORS.carol };
+  const LINKED_ID = '4EfA9Jrvv3nnCFdSf7fad59851iiTRZ6Wcu6YVJ4iSeF';
+  const link = `https://yap.pr/devnet/post?id=${LINKED_ID}`;
+  const linked = fixturePost({ id: LINKED_ID, author: AUTHORS.bob, content: 'The linked post' });
+  const open = (text: string) => ({ state: 'open', text, feedOwnerId: OWNER, own: false, followerCount: null });
+  const locked = { state: 'locked', reason: 'none', feedOwnerId: OWNER, own: false, messagingKey: 'ready' };
+  const setLinkPreviews = (on: boolean) =>
+    queryClient.setQueryData(queryKeys.settings, {
+      linkPreviewsEnabled: on,
+      gateMediaFromNonFollowed: false,
+      sensitiveContentMode: 'blur',
+    } as SettingsDTO);
+
+  beforeEach(() => setLinkPreviews(true));
+
+  it('embeds the decrypted body’s first post link in the private card, and opens it in the app', async () => {
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderIn(<PostItem post={post} />);
+    expect(await screen.findByText('The linked post')).toBeTruthy();
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID, { fresh: true });
+    expect(within(screen.getByTestId('private-post-open')).getByTestId('quote-embed')).toBeTruthy();
+    expect(screen.queryByText(/yap\.pr/)).toBeNull();
+    fireEvent.press(screen.getByTestId('quote-embed'));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/post/[id]', params: { id: LINKED_ID } });
+    const card = screen.getByTestId(`post-card-${post.id}`);
+    expect(card.props.accessibilityActions).toContainEqual({ name: 'quote', label: 'Open quoted post' });
+  });
+
+  it('embeds a locked post’s teaser link as web does, and once open only the body’s', async () => {
+    const teased: PostDTO = { ...post, id: 'private-teaser-link', content: `a peek ${link}` };
+    fakeEngine.method('privateFeed.read').mockResolvedValue(locked);
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderIn(<PostItem post={teased} />);
+    expect(await screen.findByText('The linked post')).toBeTruthy();
+    expect(screen.getByTestId('private-request-access')).toBeTruthy();
+    expect(screen.queryByText(/yap\.pr/)).toBeNull();
+    screen.unmount();
+    queryClient.clear();
+    setLinkPreviews(true);
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open('nothing linked here'));
+    renderIn(<PostItem post={teased} />);
+    expect(await screen.findByText('nothing linked here')).toBeTruthy();
+    expect(screen.getByText(/yap\.pr/)).toBeTruthy();
+    expect(screen.queryByTestId('quote-embed')).toBeNull();
+  });
+
+  it('keeps the decrypted text and the link read from it out of the disk cache and the diagnostics log', async () => {
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`secret plans ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderIn(<PostItem post={post} />);
+    await screen.findByText('The linked post');
+    const onDisk = JSON.stringify(dehydrate(queryClient, persistOptions.dehydrateOptions));
+    expect(onDisk).not.toContain(LINKED_ID);
+    expect(onDisk).not.toContain('secret plans');
+    expect(queryClient.getQueryCache().findAll({ queryKey: queryKeys.post.linked(LINKED_ID) })).toHaveLength(0);
+    screen.unmount();
+    queryClient.clear();
+    setLinkPreviews(true);
+    fakeEngine.method('posts.get').mockRejectedValue(Object.assign(new Error('unreachable'), { code: 'NETWORK' }));
+    renderIn(<PostItem post={post} />);
+    expect(await screen.findByText(/yap\.pr/)).toBeTruthy();
+    const logged = getLogs().map((line) => line.message);
+    expect(logged.some((line) => line.includes('linkedPost'))).toBe(true);
+    expect(logged.some((line) => line.includes(LINKED_ID))).toBe(false);
+  });
+
+  it('reads nothing and keeps the plain link with Link previews off', async () => {
+    setLinkPreviews(false);
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderIn(<PostItem post={post} />);
+    expect(await screen.findByText(/yap\.pr/)).toBeTruthy();
+    expect(fakeEngine.method('posts.get')).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('quote-embed')).toBeNull();
+  });
+
+  it('shows a linked post the moderators hid as the hidden stub, never its content', async () => {
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue({ ...linked, moderation: { withheld: true } });
+    renderIn(<PostItem post={post} />);
+    expect(await screen.findByTestId('stub-hidden')).toBeTruthy();
+    expect(screen.queryByText('The linked post')).toBeNull();
   });
 });
 
