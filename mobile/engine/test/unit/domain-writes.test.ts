@@ -672,6 +672,9 @@ describe('profiles.update', () => {
       [link('  ')],
       [link('ann', 'git hub')],
       [link('ann', 'git:hub')],
+      [link('ann', 'GitHub')],
+      [link('ann', 'x'.repeat(17))],
+      [link('ann\nother')],
       [link('x'.repeat(250))],
       Array.from({ length: 17 }, (_, i) => link(`ann${i}`)),
     ]) {

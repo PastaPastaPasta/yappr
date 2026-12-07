@@ -271,7 +271,7 @@ const TEXT_FIELDS = ['displayName', 'bio', 'location', 'website', 'pronouns'] as
 /** Stored as given (trimmed); `''` clears. The display name differs: a blank one keeps the stored name. */
 const EXACT_FIELDS = ['bio', 'location', 'website', 'pronouns', 'bannerUri'] as const
 const PATCH_FIELDS: readonly string[] = [...TEXT_FIELDS, 'avatar', 'bannerUri', 'nsfw', 'socialLinks']
-const PLATFORM = /^[^\s:]+$/
+const PLATFORM = /^[a-z]{1,16}$/
 
 /** The patch as `updateProfile` takes it, after the checks web's form makes. `BAD_REQUEST` otherwise. */
 function toProfileUpdate(patch: ProfilePatchDTO): UpdateUnifiedProfileData {
@@ -321,7 +321,7 @@ function socialLinksField(links: unknown): SocialLink[] {
   const kept: SocialLink[] = []
   for (const link of links as unknown[]) {
     const { platform, handle } = (typeof link === 'object' && link !== null ? link : {}) as { platform?: unknown; handle?: unknown }
-    if (typeof platform !== 'string' || !PLATFORM.test(platform) || typeof handle !== 'string' || !handle.trim()) {
+    if (typeof platform !== 'string' || !PLATFORM.test(platform) || typeof handle !== 'string' || !handle.trim() || handle.includes('\n')) {
       throw badRequest('Each social link needs a platform and a handle')
     }
     const next = { platform, handle: handle.trim() }

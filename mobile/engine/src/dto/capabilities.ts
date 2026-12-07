@@ -32,7 +32,7 @@ export function pollVoting(): CapabilitiesDTO['pollVoting'] {
   return pollrIsV3() ? 'once' : null
 }
 
-/** `CapabilitiesDTO.socialLinkLimits`: lib's list limits, narrowed by what `yapprProfile` declares. */
+/** `CapabilitiesDTO.socialLinkLimits`: lib's list limits, each link's length and bytes narrowed by what `yapprProfile` declares. */
 export function socialLinkLimits(): CapabilitiesDTO['socialLinkLimits'] {
   const { maxItems, maxLength, maxBytes } = LIST_LIMITS.profileSocialLinks
   const declared = socialTextFieldLimits('yapprProfile', 'socialLinks[]')
