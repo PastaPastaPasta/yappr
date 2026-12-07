@@ -28,6 +28,8 @@ export interface LinkPreviewCardProps {
   preview: Loadable<CardLinkPreview>;
   /** The author is media-gated: the image box shows the gate instead. */
   mediaGated?: boolean;
+  /** The card is under its NSFW cover: the image box keeps its place, unfetched, until its Show (PRD FEED-12). */
+  mediaHeld?: boolean;
   onRevealMedia?: () => void;
   onPress?: (url: string) => void;
 }
@@ -41,6 +43,7 @@ export interface LinkPreviewCardProps {
 export function LinkPreviewCard({
   preview,
   mediaGated = false,
+  mediaHeld = false,
   onRevealMedia,
   onPress,
 }: LinkPreviewCardProps) {
@@ -87,14 +90,16 @@ export function LinkPreviewCard({
   } else if (image && failedImage !== image) {
     imageBox = (
       <View className={cn('aspect-video', youtube ? 'bg-black' : tw.bgSkeleton)}>
-        <Image
-          source={{ uri: image }}
+        {mediaHeld ? null : (
+          <Image
+            source={{ uri: image }}
           style={{ flex: 1 }}
-          contentFit="cover"
-          recyclingKey={image}
-          onError={() => setFailedImage(image)}
-          accessible={false}
-        />
+            contentFit="cover"
+            recyclingKey={image}
+            onError={() => setFailedImage(image)}
+            accessible={false}
+          />
+        )}
         {youtube ? (
           <View className="absolute inset-0 items-center justify-center">
             <View className="h-12 w-12 items-center justify-center rounded-full bg-red-600 shadow-lg">

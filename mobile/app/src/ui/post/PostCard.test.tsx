@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { Image } from 'expo-image';
 import { AccessibilityInfo } from 'react-native';
 
 import { singleAspectRatio } from './MediaGrid';
@@ -336,6 +337,60 @@ describe('PostCard gates', () => {
     expect(labels).toContain('Show media');
     fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'showMedia' } });
     expect(onRevealMedia).toHaveBeenCalled();
+  });
+
+  describe('the card’s own media under its NSFW cover (PRD FEED-12)', () => {
+    const imagesIn = (testID: string) => within(screen.getByTestId(testID, hidden)).UNSAFE_queryAllByType(Image);
+    const video = {
+      type: 'video' as const,
+      url: 'https://example.com/clip.mp4',
+      thumbnail: 'https://picsum.photos/id/1011/1200/675',
+    };
+
+    it('keeps the grid’s images and video posters in place, unfetched, until Show', () => {
+      render(<PostCard post={{ ...POSTS.nsfw, id: 'nsfw-grid-held', media: [...POSTS.nsfw.media, video] }} />);
+      expect(screen.getAllByRole('imagebutton', hidden)).toHaveLength(2);
+      expect(imagesIn('media-grid')).toHaveLength(0);
+      expect(screen.queryByText('Image unavailable', hidden)).toBeNull();
+      fireEvent.press(byId('sensitive-show'));
+      expect(imagesIn('media-grid').filter((i) => i.props.source.uri)).toHaveLength(2);
+    });
+
+    it('keeps the link-preview image in place, unfetched, until Show', () => {
+      render(
+        <PostCard post={{ ...POSTS.linkPreview, id: 'nsfw-preview-held', sensitive: true }} linkPreview={SAMPLE_PREVIEW} />,
+      );
+      expect(imagesIn('link-preview')).toHaveLength(0);
+      fireEvent.press(byId('sensitive-show'));
+      expect(imagesIn('link-preview')[0].props.source.uri).toBeTruthy();
+    });
+
+    it('loads at once when NSFW is set to always show', () => {
+      render(
+        <PostCard post={{ ...POSTS.nsfw, id: 'nsfw-always' }} nsfwGated={false} linkPreview={SAMPLE_PREVIEW} />,
+      );
+      expect(imagesIn('media-grid')).toHaveLength(1);
+      expect(imagesIn('link-preview')).toHaveLength(1);
+    });
+
+    it('keeps the media gate’s Show tiles on a covered post, and they fetch nothing', () => {
+      const onRevealMedia = jest.fn();
+      render(
+        <PostCard
+          post={{ ...POSTS.nsfw, id: 'nsfw-media-gated' }}
+          mediaGated
+          linkPreview={SAMPLE_PREVIEW}
+          onRevealMedia={onRevealMedia}
+        />,
+      );
+      expect(screen.getAllByTestId('media-gate', hidden)).toHaveLength(2);
+      fireEvent.press(byId('sensitive-show'));
+      expect(screen.getAllByTestId('media-gate')).toHaveLength(2);
+      expect(screen.queryByTestId('media-grid')).toBeNull();
+      expect(imagesIn('link-preview')).toHaveLength(0);
+      fireEvent.press(screen.getAllByTestId('media-gate-show')[0]);
+      expect(onRevealMedia).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('gates quoted media alone behind its own Show, and the Show media action', () => {

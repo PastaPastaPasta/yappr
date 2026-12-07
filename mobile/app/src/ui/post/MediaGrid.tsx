@@ -76,10 +76,12 @@ function PlayBadge({ gif }: { gif: boolean }) {
 
 function MediaCell({
   media,
+  held,
   onPress,
   className,
 }: {
   media: CardMedia;
+  held: boolean;
   onPress?: () => void;
   className?: string;
 }) {
@@ -88,8 +90,8 @@ function MediaCell({
   // one, both show the placeholder (an animated GIF's own URL would play).
   const still = media.type === 'image';
   // IPFS tries each gateway in turn (an error or 8 s moves on); failing all of them leaves Retry.
-  const source = useMediaUrlSource(still ? (media.thumbnail ?? media.url) : media.thumbnail);
-  const failed = !source.uri;
+  const source = useMediaUrlSource(held ? undefined : still ? (media.thumbnail ?? media.url) : media.thumbnail);
+  const failed = !held && !source.uri;
   const kind = mediaKindLabel(media.type);
   // A screen reader meets the cell as one control, so the visible Retry is out of its reach: offer it as an action.
   const canRetry = failed && source.retryable;
@@ -127,7 +129,7 @@ function MediaCell({
             </Pressable>
           ) : null}
         </View>
-      ) : (
+      ) : held ? null : (
         <Image
           source={{ uri: source.uri }}
           style={{ flex: 1 }}
@@ -149,6 +151,8 @@ export interface MediaGridProps {
   media: CardMedia[];
   /** Media from a non-followed author: one placeholder for the whole grid. */
   gated?: boolean;
+  /** The card is under its NSFW cover: the grid keeps its layout, unfetched, until its Show (PRD FEED-12). */
+  held?: boolean;
   onReveal?: () => void;
   onMediaPress?: (index: number) => void;
 }
@@ -158,7 +162,7 @@ export interface MediaGridProps {
  * item at its own clamped ratio; two side by side at 16:9 each; three with
  * the first spanning both rows; four in a 2 × 2; 2 pt gaps.
  */
-export function MediaGrid({ media, gated = false, onReveal, onMediaPress }: MediaGridProps) {
+export function MediaGrid({ media, gated = false, held = false, onReveal, onMediaPress }: MediaGridProps) {
   if (media.length === 0) return null;
   if (gated) return <MediaGatePlaceholder onReveal={onReveal} className="mt-3" />;
 
@@ -167,6 +171,7 @@ export function MediaGrid({ media, gated = false, onReveal, onMediaPress }: Medi
     <MediaCell
       key={index}
       media={items[index]}
+      held={held}
       className={className}
       onPress={onMediaPress && (() => onMediaPress(index))}
     />

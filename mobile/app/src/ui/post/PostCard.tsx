@@ -609,6 +609,7 @@ export const PostCard = memo(function PostCard({
         <MediaGrid
           media={post.media}
           gated={mediaGated}
+          held={covered}
           onReveal={onRevealMedia}
           onMediaPress={actions.onMediaPress}
         />
@@ -616,6 +617,7 @@ export const PostCard = memo(function PostCard({
           <LinkPreviewCard
             preview={linkPreview}
             mediaGated={mediaGated}
+            mediaHeld={covered}
             onRevealMedia={onRevealMedia}
             onPress={actions.onLinkPreviewPress}
           />
