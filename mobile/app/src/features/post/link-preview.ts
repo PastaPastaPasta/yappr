@@ -1,4 +1,4 @@
-import type { PostDTO } from '@engine/api';
+import type { LinkPreviewDTO, PostDTO } from '@engine/api';
 import { useMemo } from 'react';
 
 import { queryKeys } from '~/data/keys';
@@ -19,7 +19,6 @@ export function isYapprPostLink(url: string): boolean {
 /** The link a post's card would preview: its text's first link, past a legacy poll's own link (as PostCard shows it). */
 export function previewableLink(post: PostDTO): string | null {
   if (post.deleted || post.encrypted || post.moderation?.withheld || post.viewer?.authorBlocked) return null;
-  if (post.quoted || post.quotedPostId) return null;
   const pollLink = post.poll?.linkUrl;
   const url = extractFirstUrl(pollLink ? stripLink(post.content, pollLink) : post.content);
   return url && !isYapprPostLink(url) ? url : null;
@@ -31,7 +30,8 @@ const PREVIEW_STALE_MS = 60 * 60_000;
 /**
  * A post's link preview card (PRD FEED-12, UX_SPEC §2.4.7): nothing with
  * Link previews off (SET-04), nothing fetched for an author whose media is
- * gated (SAFE-07; the card shows the gate over what the link alone gives),
+ * gated (SAFE-07: the card shows the gate over what the link alone gives, or
+ * only the gate for a link its page would describe),
  * and no card for no metadata, an error or a timeout. While the engine
  * answers the link stays in the text.
  */
@@ -42,7 +42,7 @@ export function usePostLinkPreview(
   const { linkPreviews } = useContentSettings();
   const url = useMemo(() => (enabled && linkPreviews ? previewableLink(post) : null), [enabled, linkPreviews, post]);
   const network = !mediaGated;
-  const { data } = useEngineQuery(
+  const { data } = useEngineQuery<LinkPreviewDTO | null>(
     queryKeys.linkPreview(url ?? '', network),
     (api) => api.linkPreviews.get(url ?? '', { network }),
     {
@@ -51,8 +51,11 @@ export function usePostLinkPreview(
       retry: false,
       meta: NO_READ_RETRY,
       // Revealing the author's media keeps the card the link alone gave while its page is read.
-      placeholderData: () =>
-        network && url !== null ? queryClient.getQueryData(queryKeys.linkPreview(url, false)) : undefined,
+      placeholderData: () => {
+        if (!network || url === null) return undefined;
+        const offline = queryClient.getQueryData<LinkPreviewDTO | null>(queryKeys.linkPreview(url, false));
+        return offline?.gated ? undefined : offline;
+      },
     },
   );
   return url !== null && data ? data : undefined;

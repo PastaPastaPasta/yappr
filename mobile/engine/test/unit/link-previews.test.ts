@@ -67,8 +67,14 @@ describe('linkPreviews.get', () => {
     expect(preview?.title).toHaveLength(300)
   })
 
-  it('contacts nothing with the network off, so a link only its page could describe has no card', async () => {
-    expect(await linkPreviews.get('https://i.imgur.com/gallery-three', { network: false })).toBeNull()
+  it('contacts nothing with the network off: a link only its page could describe comes back gated', async () => {
+    const page = 'https://i.imgur.com/gallery-three'
+    const gated = await linkPreviews.get(page, { network: false })
+    expect(gated).toEqual({ url: page, gated: true })
+    expect(validate(linkPreviewDTO, gated)).toEqual([])
+    const ipfs = 'ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
+    expect(await linkPreviews.get(ipfs, { network: false })).toEqual({ url: ipfs, gated: true })
+    expect(await linkPreviews.get('https://dash.org/news', { network: false })).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
     const video = 'https://youtu.be/dQw4w9WgXcQ'
     expect(await linkPreviews.get(video, { network: false })).toMatchObject({ youtubeVideoId: 'dQw4w9WgXcQ' })
@@ -92,6 +98,25 @@ describe('linkPreviews.get', () => {
     expect(await linkPreviews.get('https://i.imgur.com/gallery-five')).toBeNull()
     fetchMock.mockResolvedValueOnce(html('<p>no metadata</p>'))
     expect(await linkPreviews.get('https://i.imgur.com/gallery-six')).toBeNull()
+  })
+
+  it('gives up on a fetch that outlasts its deadline', async () => {
+    vi.useFakeTimers()
+    try {
+      fetchMock.mockReturnValueOnce(new Promise<Response>(() => undefined))
+      const pending = linkPreviews.get('https://i.imgur.com/gallery-stalled')
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(await pending).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps whole characters when it caps long text', async () => {
+    fetchMock.mockResolvedValueOnce(html(`<title>${'😀'.repeat(400)}</title>`))
+    const preview = await linkPreviews.get('https://i.imgur.com/gallery-emoji')
+    expect(Array.from(preview?.title ?? '')).toHaveLength(300)
+    expect(preview?.title).toBe('😀'.repeat(300))
   })
 
   it('skips local hosts and refuses a missing link', async () => {

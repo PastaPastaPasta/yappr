@@ -148,9 +148,33 @@ describe('post link previews (PRD FEED-12)', () => {
     expect(screen.queryByTestId('media-gate')).toBeNull();
   });
 
-  it('previews nothing for a quote, a linked Yappr post, or a private, deleted or blocked post', () => {
-    const quoted = fixturePost({ id: 'quoted' });
+  it("shows a quote's link card under its quoted post, as web does", async () => {
+    get().mockResolvedValue(ARTICLE_PREVIEW);
+    const quoted = fixturePost({ id: 'quoted', content: 'The quoted words' });
     renderPost(followed({ id: 'quote', content: `So true ${ARTICLE}`, quotedPostId: 'quoted', quoted }));
+    expect(await screen.findByText('Cats on a keyboard')).toBeTruthy();
+    expect(screen.getByTestId('quote-embed')).toBeTruthy();
+    expect(screen.getByText('The quoted words')).toBeTruthy();
+    expect(screen.queryByText(/i\.imgur\.com\/gallery/)).toBeNull();
+  });
+
+  it('offers only the gate for a gated link its page would describe, and reads the page on Show', async () => {
+    const ipfs = 'ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi';
+    get().mockResolvedValueOnce({ url: ipfs, gated: true });
+    renderPost(unfollowed({ id: 'gated-page', content: `Pinned ${ipfs}` }));
+    expect(await screen.findByTestId('link-preview-gate')).toBeTruthy();
+    expect(get()).toHaveBeenCalledWith(ipfs, { network: false });
+    expect(screen.queryByTestId('link-preview')).toBeNull();
+    expect(screen.getByText(/ipfs:\/\/bafy/)).toBeTruthy();
+
+    get().mockResolvedValueOnce({ url: ipfs, title: 'Pinned page', image: 'https://ipfs.io/ipfs/bafy/cover.png' });
+    fireEvent.press(screen.getByTestId('media-gate-show'));
+    expect(screen.queryByTestId('link-preview-gate')).toBeNull();
+    expect(await screen.findByText('Pinned page')).toBeTruthy();
+    expect(get()).toHaveBeenLastCalledWith(ipfs, { network: true });
+  });
+
+  it('previews nothing for a linked Yappr post, or a private, deleted or blocked post', () => {
     renderPost(followed({ id: 'yappr', content: 'See https://yap.pr/post?id=4EfA9Jrvv3nnCFdSf7fad59851iiTRZ6Wcu6YVJ4iSeF' }));
     renderPost(followed({ id: 'private', content: ARTICLE, encrypted: true }));
     renderPost(followed({ id: 'deleted', content: ARTICLE, deleted: true }));

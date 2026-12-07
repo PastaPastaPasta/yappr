@@ -25,6 +25,8 @@ export interface CardLinkPreview {
   image?: string;
   siteName?: string;
   youtubeVideoId?: string;
+  /** Held back for an author whose media is gated: nothing was fetched, so only the gate shows. */
+  gated?: boolean;
 }
 
 /** A poll (UX_SPEC §2.4.8): its results, and the viewer's ballot where they can vote. */

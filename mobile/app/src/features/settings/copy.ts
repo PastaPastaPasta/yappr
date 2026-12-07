@@ -60,7 +60,8 @@ export const copy = {
   privacy: {
     linkPreviews: 'Link previews',
     linkPreviewsDescription: 'Show previews with titles, descriptions, and images for links',
-    linkPreviewsNote: 'Previews are fetched from the linked website, which can see that your device requested it.',
+    linkPreviewsNote:
+      "Most previews are made from the link itself, without contacting the website. Links to IPFS and a few image hosts are read directly from those services. Pictures that aren't on IPFS load through the wsrv.nl image service, so the sites hosting them don't see your IP address.",
     mediaGate: "Blur media from people you don't follow",
     mediaGateDescription:
       "Images and link previews from accounts you don't follow stay hidden behind a blurred placeholder until you tap to reveal them",

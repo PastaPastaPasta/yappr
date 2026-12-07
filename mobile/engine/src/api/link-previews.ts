@@ -17,13 +17,19 @@ export interface LinkPreviewDTO {
   description?: string
   image?: string
   youtubeVideoId?: string
+  /**
+   * Asked with the network off for a link only its page could describe:
+   * nothing was fetched, and the host offers the media gate in the card's
+   * place. The other optional fields are absent.
+   */
+  gated?: true
 }
 
 export interface LinkPreviewOptions {
   /**
    * False: answer from the link alone and contact nothing, as for an author
    * whose media the viewer holds back (SAFE-07). A link only its page could
-   * describe then has no card. Default true.
+   * describe is then `{ url, gated: true }`. Default true.
    */
   network?: boolean
 }
@@ -32,10 +38,12 @@ const MAX_URL = 2048
 const MAX_TITLE = 300
 const MAX_DESCRIPTION = 500
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{6,32}$/
+/** Inside the host's 30 s read deadline, whichever gateways lib tries. */
+const FETCH_DEADLINE_MS = 20_000
 
 const text = (value: string | undefined, max: number): string | undefined => {
   const trimmed = value?.replace(/\s+/g, ' ').trim()
-  return trimmed ? trimmed.slice(0, max) : undefined
+  return trimmed ? Array.from(trimmed).slice(0, max).join('') : undefined
 }
 
 const loadableImage = (value: string | undefined): string | undefined =>
@@ -70,12 +78,24 @@ const hostOf = (url: string): string | undefined => {
  * lib/link-preview/preview's steps without its page-lifetime cache: the host
  * caches answers, and a failed fetch must not stick for the engine's life.
  */
-async function buildPreview(url: string, network: boolean): Promise<LinkPreviewData | null> {
+async function withDeadline<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Preview took too long')), FETCH_DEADLINE_MS)
+  })
+  try {
+    return await Promise.race([work, expired])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function buildPreview(url: string): Promise<LinkPreviewData | null> {
   if (isDirectImageUrl(url)) return { url, siteName: hostOf(url), isDirectImage: true }
   const videoId = extractYouTubeVideoId(url)
   if (videoId) return { url, siteName: 'YouTube', youtubeVideoId: videoId }
-  if (!network || !canFetchPreview(url)) return null
-  const { content, contentType, resolvedUrl } = await fetchPreviewContent(url)
+  if (!canFetchPreview(url)) return null
+  const { content, contentType, resolvedUrl } = await withDeadline(fetchPreviewContent(url))
   const loadableUrl = resolvedUrl || url
   if (isImageContentType(contentType)) return { url: loadableUrl, siteName: hostOf(loadableUrl), isDirectImage: true }
   return parseHtmlForPreview(content, loadableUrl)
@@ -91,8 +111,11 @@ export const linkPreviews = {
   async get(url: string, options: LinkPreviewOptions = {}): Promise<LinkPreviewDTO | null> {
     if (typeof url !== 'string' || url.length === 0 || url.length > MAX_URL) throw new RpcError('Invalid link', 'BAD_REQUEST')
     if (shouldSkipPreview(url) || !isSafeMediaUrl(url)) return null
+    if (options.network === false && !isDirectImageUrl(url) && !extractYouTubeVideoId(url) && canFetchPreview(url)) {
+      return { url, gated: true }
+    }
     try {
-      const data = await buildPreview(url, options.network !== false)
+      const data = await buildPreview(url)
       return data ? toDTO(url, data) : null
     } catch {
       return null
