@@ -9,7 +9,7 @@ import { queryClient } from '~/state/query-client';
 import type { CardLinkPreview } from '~/ui/post/types';
 import { extractFirstUrl, stripLink } from '~/ui/rich-text/parse';
 
-/** Web `extractYapprPostId`'s hosts and route: such a link embeds the post, never a preview of yap.pr. */
+/** Web `extractYapprPostId`'s hosts and route: a link to a Yappr post never gets an external preview. */
 const YAPPR_POST_LINK = /^https?:\/\/(?:www\.)?yap\.pr(?:\/[^?#]*)?\/post(?:\/[^/?#]+)?\/?(?:[?#]|$)/i;
 
 export function isYapprPostLink(url: string): boolean {
@@ -19,7 +19,6 @@ export function isYapprPostLink(url: string): boolean {
 /** The link a post's card would preview: its text's first link, past a legacy poll's own link (as PostCard shows it). */
 export function previewableLink(post: PostDTO): string | null {
   if (post.deleted || post.encrypted || post.moderation?.withheld || post.viewer?.authorBlocked) return null;
-  // The quote slot is taken: a quote or a linked post shows there instead.
   if (post.quoted || post.quotedPostId) return null;
   const pollLink = post.poll?.linkUrl;
   const url = extractFirstUrl(pollLink ? stripLink(post.content, pollLink) : post.content);

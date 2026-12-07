@@ -289,7 +289,7 @@ export const PostItem = memo(function PostItem({
   // A post compose is still publishing: the optimistic card with its write status (PRD COMP-10).
   const pending = usePendingWriteStatus(listed.id);
   const mediaGated = cardProps.mediaGated ?? safety.gates.mediaGated;
-  const linkPreview = usePostLinkPreview(post, { mediaGated, enabled: !pending && !safety.hidden });
+  const linkPreview = usePostLinkPreview(post, { mediaGated, enabled: !pending && !safety.hidden && !(removed && !asStub) });
   const capabilities = useCapabilities();
   const { external } = useMediaUrls();
 

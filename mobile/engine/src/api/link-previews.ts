@@ -1,7 +1,8 @@
 import { isSafeMediaUrl } from '@/lib/media/remote-media'
-import { canFetchPreview } from '@/lib/link-preview/fetch'
-import { getLinkPreview } from '@/lib/link-preview/preview'
-import { shouldSkipPreview } from '@/lib/link-preview/urls'
+import { canFetchPreview, fetchPreviewContent, isImageContentType } from '@/lib/link-preview/fetch'
+import { parseHtmlForPreview } from '@/lib/link-preview/parse-html'
+import type { LinkPreviewData } from '@/lib/link-preview/types'
+import { extractYouTubeVideoId, isDirectImageUrl, shouldSkipPreview } from '@/lib/link-preview/urls'
 import { RpcError } from '../protocol/envelope'
 
 /**
@@ -41,7 +42,7 @@ const loadableImage = (value: string | undefined): string | undefined =>
   value && value.length <= MAX_URL && /^(https|ipfs):\/\//i.test(value) && isSafeMediaUrl(value) ? value : undefined
 
 /** Only fields with something in them; `null` when nothing worth a card is left (UX_SPEC §2.4.7). */
-function toDTO(url: string, data: Awaited<ReturnType<typeof getLinkPreview>>): LinkPreviewDTO | null {
+function toDTO(url: string, data: LinkPreviewData): LinkPreviewDTO | null {
   const youtubeVideoId = data.youtubeVideoId && YOUTUBE_ID.test(data.youtubeVideoId) ? data.youtubeVideoId : undefined
   const image = youtubeVideoId ? undefined : loadableImage(data.isDirectImage ? data.url : data.image)
   const title = text(data.title, MAX_TITLE)
@@ -57,9 +58,32 @@ function toDTO(url: string, data: Awaited<ReturnType<typeof getLinkPreview>>): L
   return dto
 }
 
+const hostOf = (url: string): string | undefined => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * lib/link-preview/preview's steps without its page-lifetime cache: the host
+ * caches answers, and a failed fetch must not stick for the engine's life.
+ */
+async function buildPreview(url: string, network: boolean): Promise<LinkPreviewData | null> {
+  if (isDirectImageUrl(url)) return { url, siteName: hostOf(url), isDirectImage: true }
+  const videoId = extractYouTubeVideoId(url)
+  if (videoId) return { url, siteName: 'YouTube', youtubeVideoId: videoId }
+  if (!network || !canFetchPreview(url)) return null
+  const { content, contentType, resolvedUrl } = await fetchPreviewContent(url)
+  const loadableUrl = resolvedUrl || url
+  if (isImageContentType(contentType)) return { url: loadableUrl, siteName: hostOf(loadableUrl), isDirectImage: true }
+  return parseHtmlForPreview(content, loadableUrl)
+}
+
 export const linkPreviews = {
   /**
-   * The card for a post's first link, built by lib's previewer: YouTube,
+   * The card for a post's first link, built with lib's previewer: YouTube,
    * image and ordinary links from the URL alone; only IPFS and a short list
    * of image hosts are fetched (lib/link-preview/fetch). Never rejects for a
    * link that fails: no metadata, an error or a timeout is `null`, no card.
@@ -67,9 +91,9 @@ export const linkPreviews = {
   async get(url: string, options: LinkPreviewOptions = {}): Promise<LinkPreviewDTO | null> {
     if (typeof url !== 'string' || url.length === 0 || url.length > MAX_URL) throw new RpcError('Invalid link', 'BAD_REQUEST')
     if (shouldSkipPreview(url) || !isSafeMediaUrl(url)) return null
-    if (options.network === false && canFetchPreview(url)) return null
     try {
-      return toDTO(url, await getLinkPreview(url))
+      const data = await buildPreview(url, options.network !== false)
+      return data ? toDTO(url, data) : null
     } catch {
       return null
     }

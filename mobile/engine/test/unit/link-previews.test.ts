@@ -72,6 +72,17 @@ describe('linkPreviews.get', () => {
     expect(fetchMock).not.toHaveBeenCalled()
     const video = 'https://youtu.be/dQw4w9WgXcQ'
     expect(await linkPreviews.get(video, { network: false })).toMatchObject({ youtubeVideoId: 'dQw4w9WgXcQ' })
+    const image = 'https://i.imgur.com/cat.png'
+    expect(await linkPreviews.get(image, { network: false })).toEqual({ url: image, siteName: 'i.imgur.com', image })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('asks again after a failed fetch rather than keeping the failure', async () => {
+    const url = 'https://i.imgur.com/gallery-retry'
+    fetchMock.mockRejectedValueOnce(new Error('offline'))
+    expect(await linkPreviews.get(url)).toBeNull()
+    fetchMock.mockResolvedValueOnce(html('<meta property="og:title" content="Back online">'))
+    expect(await linkPreviews.get(url)).toMatchObject({ title: 'Back online' })
   })
 
   it('has no card when the fetch fails or the page has nothing to show', async () => {
