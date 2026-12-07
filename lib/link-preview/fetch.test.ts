@@ -137,3 +137,72 @@ describe('preview resource boundaries (T-SEC-03)', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 })
+
+describe('cancelling a preview fetch', () => {
+  const ipfsLink = `ipfs://${CID}`
+  const html = () => new Response('<title>x</title>', { headers: { 'content-type': 'text/html' } })
+  const pendingUntilAborted = (_url: string, options: RequestInit) => new Promise<Response>((_, reject) => {
+    options.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+  })
+
+  it('starts no fetch when the signal is already aborted', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+    controller.abort()
+    await expect(fetchPreviewContent(ipfsLink, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(fetchPreviewContent(url, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('aborts the in-flight gateway request and sends no second GET', async () => {
+    const fetchMock = vi.fn(pendingUntilAborted)
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+    const result = fetchPreviewContent(ipfsLink, { signal: controller.signal })
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    controller.abort()
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(fetchMock.mock.calls[0][1].signal?.aborted).toBe(true)
+  })
+
+  it('aborts even when the in-flight fetch ignores its signal', async () => {
+    const fetchMock = vi.fn(() => new Promise<Response>(() => undefined))
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+    const result = fetchPreviewContent(ipfsLink, { signal: controller.signal })
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    controller.abort()
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('without a signal, still falls back to the next gateway on failure', async () => {
+    const fetchMock = vi.fn<(url: string, options: RequestInit) => Promise<Response>>()
+      .mockRejectedValueOnce(new Error('gateway down'))
+      .mockImplementation(async () => html())
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await fetchPreviewContent(ipfsLink)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result.resolvedUrl).toBe(fetchMock.mock.calls[1][0])
+    expect(result.resolvedUrl).not.toBe(fetchMock.mock.calls[0][0])
+  })
+
+  it('with an unaborted signal, falls back the same way and removes its listeners', async () => {
+    const fetchMock = vi.fn<(url: string, options: RequestInit) => Promise<Response>>()
+      .mockRejectedValueOnce(new Error('gateway down'))
+      .mockImplementation(async () => html())
+    vi.stubGlobal('fetch', fetchMock)
+    const { signal } = new AbortController()
+    const add = vi.spyOn(signal, 'addEventListener')
+    const remove = vi.spyOn(signal, 'removeEventListener')
+    await expect(fetchPreviewContent(ipfsLink, { signal })).resolves.toMatchObject({ content: '<title>x</title>' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(add).toHaveBeenCalledTimes(2)
+    expect(remove).toHaveBeenCalledTimes(2)
+    for (const [index, [, listener]] of add.mock.calls.entries()) {
+      expect(remove.mock.calls[index][1]).toBe(listener)
+    }
+  })
+})
