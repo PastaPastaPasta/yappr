@@ -207,14 +207,30 @@ describe('a private post in a feed', () => {
 });
 
 describe('the profile control', () => {
-  it('requests access to someone the viewer follows; shows nothing for someone they do not', async () => {
+  it('requests access to someone the viewer follows; shows only a badge for someone they do not', async () => {
     fakeEngine.method('privateFeed.access').mockResolvedValue({ hasFeed: true, status: 'none', messagingKey: 'ready' });
     fakeEngine.method('privateFeed.request').mockResolvedValue(ticket({ op: 'privateFeed.request', target: { identityId: ASKED } }));
     const { rerender } = renderIn(<PrivateFeedAccessButton ownerId={ASKED} following={false} name="Carol" />);
-    expect(screen.queryByTestId('profile-private-access')).toBeNull();
+    const badge = await screen.findByTestId('profile-private-badge');
+    expect(badge.props.accessibilityLabel).toBe('Carol has a private feed. Follow them to request access.');
+    expect(screen.getByText('Private feed')).toBeTruthy();
+    expect(screen.queryByTestId('profile-private-request')).toBeNull();
     rerender(<PrivateFeedAccessButton ownerId={ASKED} following name="Carol" />);
+    expect(screen.queryByTestId('profile-private-badge')).toBeNull();
     fireEvent.press(await screen.findByTestId('profile-private-request'));
     await waitFor(() => expect(fakeEngine.method('privateFeed.request')).toHaveBeenCalledWith(ASKED));
+  });
+
+  it("shows no badge when they have no private feed, or on the viewer's own profile", async () => {
+    const access = fakeEngine.method('privateFeed.access').mockResolvedValue({ hasFeed: false, status: 'none', messagingKey: 'ready' });
+    const { unmount } = renderIn(<PrivateFeedAccessButton ownerId={ASKED} following={false} name="Carol" />);
+    await waitFor(() => expect(access).toHaveBeenCalledWith(ASKED));
+    expect(screen.queryByTestId('profile-private-access')).toBeNull();
+    unmount();
+    access.mockResolvedValue({ hasFeed: true, status: 'self', messagingKey: 'ready' });
+    renderIn(<PrivateFeedAccessButton ownerId={VIEWER_ID} following={false} name="Alice" />);
+    await waitFor(() => expect(access).toHaveBeenCalledWith(VIEWER_ID));
+    expect(screen.queryByTestId('profile-private-access')).toBeNull();
   });
 
   it('lets an approved follower leave', async () => {

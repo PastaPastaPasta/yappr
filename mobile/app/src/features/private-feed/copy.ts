@@ -47,6 +47,9 @@ export const copy = {
     requested: 'Access requested',
     cancelled: 'Request cancelled',
     left: 'You left this private feed',
+    badge: 'Private feed',
+    badgeHint: 'Follow to request access',
+    badgeLabel: (name: string) => `${name} has a private feed. Follow them to request access.`,
   },
   messagingKey: {
     allowInWallet: 'Private posts use your messaging key, which your Dash wallet gives Yappr. Renew in your wallet and allow messaging when it asks.',
