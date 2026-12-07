@@ -21,6 +21,7 @@ export function previewText(conversation: Pick<ConversationDTO, 'lastMessage' | 
   if (flags.ended) return 'This group has ended.';
   if (flags.removed) return 'You are no longer a member of this group.';
   if (flags.unreadable) return 'Waiting for access…';
+  if (flags.unsaved) return 'Not saved: conversation limit reached';
   if (!lastMessage) return flags.draft ? 'New conversation' : 'No messages yet';
   const text = lastMessage.text.replace(/\s+/g, ' ').trim();
   return lastMessage.own ? `You: ${text}` : text;

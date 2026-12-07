@@ -29,6 +29,10 @@ import { DmLocked, DmSignedOut, InboxNotice, InboxSkeleton, RestoringBanner } fr
 import { Text } from '~/ui/Text';
 import { UnlockSheet } from './UnlockSheet';
 
+/** Web's self-state cap notice (`components/messages/dm-notices.tsx`). */
+const CAP_REACHED_NOTICE =
+  'You have reached the limit of about 290 saved conversations. New conversations still show here, but they are not saved, so your other devices will not see them. Blocking people who send you unwanted messages stops them taking up more room.';
+
 const openNew = () => router.push('/messages/new');
 const openNewGroup = () => router.push('/messages/new-group');
 const openSettings = () => router.push('/settings/messages');
@@ -299,6 +303,7 @@ export function InboxScreen() {
         <InboxNotice text="Couldn't check for new messages. Pull to try again." testID="messages-poll-error" />
       ) : null}
       {recovery ? <RestoringBanner recovery={recovery} /> : null}
+      {status.data?.capReached ? <InboxNotice text={CAP_REACHED_NOTICE} testID="messages-cap-reached" /> : null}
     </View>
   ) : null;
 

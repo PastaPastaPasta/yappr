@@ -42,6 +42,7 @@ describe('titles and previews (DM-01)', () => {
   it('says why a group cannot be read instead of a preview', () => {
     expect(previewText(conversation({ flags: { ...FLAGS, ended: true } }))).toBe('This group has ended.');
     expect(previewText(conversation({ flags: { ...FLAGS, unreadable: true } }))).toBe('Waiting for access…');
+    expect(previewText(conversation({ flags: { ...FLAGS, unsaved: true } }))).toBe('Not saved: conversation limit reached');
     expect(previewText(conversation({ lastMessage: null, flags: { ...FLAGS, draft: true } }))).toBe('New conversation');
   });
 
