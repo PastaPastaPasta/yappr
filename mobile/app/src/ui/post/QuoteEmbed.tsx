@@ -47,8 +47,9 @@ export function QuoteEmbed({
   onRevealMedia,
   onPress,
   spokenAs = 'Quote',
-  testID = 'quote-embed',
+  testID,
 }: QuoteEmbedProps) {
+  const idPrefix = testID ?? 'quote';
   const [revealed, reveal] = useSensitiveReveal(post.id);
   const c = useColors();
   const handle = handleOf(post.author);
@@ -70,7 +71,7 @@ export function QuoteEmbed({
               : post.content
       }`}
       onPress={onPress}
-      testID={testID}
+      testID={testID ?? 'quote-embed'}
       className={cn(FRAME, tw.pressed)}
     >
       <View className="flex-row items-center gap-1.5">
@@ -83,7 +84,7 @@ export function QuoteEmbed({
         </Text>
         <RelativeTime date={post.createdAt} prefix="· " variant="subhead" tone="secondary" />
       </View>
-      <ModerationLabel moderation={post.moderation} testID="quote-moderation-label" />
+      <ModerationLabel moderation={post.moderation} testID={`${idPrefix}-moderation-label`} />
       {post.deleted ? (
         <DeletedLine kind={post.kind} />
       ) : post.encrypted ? (
@@ -108,7 +109,7 @@ export function QuoteEmbed({
                 accessibilityLabel="Show media. Media from someone you don't follow."
                 onPress={onRevealMedia}
                 disabled={!onRevealMedia}
-                testID="quote-media-gate"
+                testID={`${idPrefix}-media-gate`}
                 className={cn('items-center justify-center gap-0.5 rounded-lg', tw.bgMuted, tw.pressedMuted)}
                 style={{ width: 64, height: 64 }}
               >

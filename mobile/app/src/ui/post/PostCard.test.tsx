@@ -180,7 +180,7 @@ describe('PostCard (feed)', () => {
         onRevealMedia={onRevealMedia}
       />,
     );
-    fireEvent.press(byId('quote-media-gate'));
+    fireEvent.press(byId('parent-embed-post-reply-media-gate'));
     expect(onRevealMedia).toHaveBeenCalledTimes(1);
     expect(byId('post-card-post-reply').props.accessibilityActions.map((a: { label: string }) => a.label)).toContain('Show media');
   });
