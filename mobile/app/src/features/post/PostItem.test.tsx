@@ -336,6 +336,15 @@ describe('PostItem links to Yappr posts (web internal post embed)', () => {
     expect(seeded?.quoted).toBeUndefined();
   });
 
+  it('embeds a linked post the moderators hid as the hidden stub, never its content', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue({ ...linked, moderation: { withheld: true } });
+    renderPost(fixturePost({ id: 'linker-hidden', content: `Read this ${link}` }));
+    expect(await screen.findByTestId('stub-hidden')).toBeTruthy();
+    expect(screen.queryByTestId('quote-embed')).toBeNull();
+    expect(screen.queryByText('The linked post')).toBeNull();
+    expect(screen.queryByText(/yap\.pr/)).toBeNull();
+  });
+
   it('keeps the link of a post that is not there, and opens it in the app rather than the browser', async () => {
     fakeEngine.method('posts.get').mockResolvedValue(null);
     renderPost(fixturePost({ id: 'dangling', content: `Gone ${link}` }));

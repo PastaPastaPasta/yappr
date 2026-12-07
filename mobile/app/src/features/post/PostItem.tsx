@@ -144,7 +144,7 @@ function useLinkedPost(post: PostDTO): { post: PostDTO; linkEmbed?: 'loading' | 
   const id = linkedId ?? '';
   const { data, isLoading } = useEngineQuery(queryKeys.post.detail(id), (api) => api.posts.get(id), {
     enabled: linkedId !== null,
-    persist: true,
+    staleTime: 5 * 60_000,
     meta: NO_READ_RETRY,
   });
   return useMemo(() => {
