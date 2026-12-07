@@ -194,6 +194,7 @@ function EditProfileForm({ profile, viewerId }: { profile: ProfileDTO; viewerId:
         onChangeText={set('website')}
         maxLength={FIXED_LIMITS.website}
         error={errors.website}
+        placeholder="yoursite.com"
         keyboardType="url"
         autoCapitalize="none"
         autoCorrect={false}

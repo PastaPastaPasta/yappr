@@ -70,6 +70,14 @@ export function isMediaUrl(value: string): boolean {
   return MEDIA_URL.test(value.trim());
 }
 
+/** A website typed without a scheme gets `https://` when it still fits, as web saves it (`lib/profile/edit-rows.ts`). */
+export function normalizeWebsite(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed || /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return trimmed;
+  const withScheme = `https://${trimmed}`;
+  return withScheme.length <= FIXED_LIMITS.website ? withScheme : trimmed;
+}
+
 export type FormErrors = Partial<Record<keyof ProfileForm, string>>;
 
 /** Per-field errors; empty when the form can be saved. */
@@ -84,8 +92,9 @@ export function validateForm(form: ProfileForm, limits: FormLimits): FormErrors 
   if (charCount(form.bio.trim()) > limits.profileLimits.bio) errors.bio = `At most ${limits.profileLimits.bio} characters`;
   if (charCount(form.pronouns.trim()) > FIXED_LIMITS.pronouns) errors.pronouns = `At most ${FIXED_LIMITS.pronouns} characters`;
   if (charCount(form.location.trim()) > FIXED_LIMITS.location) errors.location = `At most ${FIXED_LIMITS.location} characters`;
-  if (charCount(form.website.trim()) > FIXED_LIMITS.website) errors.website = `At most ${FIXED_LIMITS.website} characters`;
-  if (form.website.trim() && !/^https:\/\/\S+$/.test(form.website.trim())) errors.website = 'Website must start with https://';
+  const website = normalizeWebsite(form.website);
+  if (charCount(website) > FIXED_LIMITS.website) errors.website = `At most ${FIXED_LIMITS.website} characters`;
+  if (website && !/^https:\/\/\S+$/.test(website)) errors.website = 'Website must start with https://';
   const banner = form.bannerUri.trim();
   if (banner && !isMediaUrl(banner)) errors.bannerUri = "That doesn't look like an image link.";
   else if (banner.length > FIXED_LIMITS.banner) errors.bannerUri = `At most ${FIXED_LIMITS.banner} characters`;
@@ -104,8 +113,9 @@ const sameAvatar = (a: AvatarChoice, b: AvatarChoice) => JSON.stringify(a) === J
 export function patchOf(initial: ProfileForm, form: ProfileForm, creating: boolean): ProfilePatchDTO {
   const patch: ProfilePatchDTO = {};
   for (const field of TEXT_FIELDS) {
-    const next = form[field].trim();
-    if (creating ? next !== '' : next !== initial[field].trim()) patch[field] = next;
+    const clean = field === 'website' ? normalizeWebsite : (value: string) => value.trim();
+    const next = clean(form[field]);
+    if (creating ? next !== '' : next !== clean(initial[field])) patch[field] = next;
   }
   const banner = form.bannerUri.trim();
   if (creating ? banner !== '' : banner !== initial.bannerUri.trim()) patch.bannerUri = banner || null;
