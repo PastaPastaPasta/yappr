@@ -9,7 +9,7 @@ import { fakeEngine } from '~/data/testing/fake-engine';
 import { describeQueryKey, queryClient } from '~/state/query-client';
 import { VIEWER_ID, fixturePost } from '~/ui/post/fixtures';
 
-import { isYapprPostLink } from './link-preview';
+import { previewableLink } from './link-preview';
 import { PostItem } from './PostItem';
 
 jest.mock('~/engine', () => jest.requireActual('~/data/testing/fake-engine').engineModule);
@@ -216,25 +216,17 @@ describe('link preview query keys', () => {
   });
 });
 
-describe('isYapprPostLink', () => {
-  it.each([
-    'https://yap.pr/post?id=abc',
-    'https://www.yap.pr/post/?id=abc',
-    'http://YAP.PR/post/abc',
-    'https://yap.pr/devnet/post?id=abc',
-    'https://yap.pr/testing/post/abc#reply',
-  ])('%s is a Yappr post', (url) => {
-    expect(isYapprPostLink(url)).toBe(true);
+describe('previewableLink', () => {
+  const ID = '4EfA9Jrvv3nnCFdSf7fad59851iiTRZ6Wcu6YVJ4iSeF';
+
+  it("leaves out a link to a post on this build's yap.pr, which is embedded instead", () => {
+    expect(previewableLink(fixturePost({ content: `See https://yap.pr/devnet/post?id=${ID}` }))).toBeNull();
+    expect(previewableLink(fixturePost({ content: `See https://www.yap.pr/post/${ID}` }))).toBeNull();
   });
 
-  it.each([
-    'https://yap.pr/user?id=abc',
-    'https://yap.pr/posts',
-    'https://yap.pr.evil.example/post?id=abc',
-    'https://yap.pr@evil.example/post?id=abc',
-    'https://evil.example/post?id=abc',
-    'https://yap.pr/post/abc/engagements',
-  ])('%s is not', (url) => {
-    expect(isYapprPostLink(url)).toBe(false);
+  it('previews any other link, after a legacy poll link', () => {
+    expect(previewableLink(fixturePost({ content: 'See https://yap.pr/user?id=abc' }))).toBe('https://yap.pr/user?id=abc');
+    const poll = fixturePost({ content: `Vote https://pollr.app/p/1 ${ARTICLE}`, poll: { id: 'p1', linkUrl: 'https://pollr.app/p/1' } });
+    expect(previewableLink(poll)).toBe(ARTICLE);
   });
 });

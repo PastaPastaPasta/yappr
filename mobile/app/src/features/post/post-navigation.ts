@@ -1,10 +1,11 @@
 import type { PostDTO } from '@engine/api';
 import * as Clipboard from 'expo-clipboard';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { Platform, Share } from 'react-native';
 
 import { config } from '~/config';
+import { yapprPostLink } from '~/navigation/deep-links';
 import { webHandoffUrl, webUrl } from '~/navigation/web-urls';
 import { queryKeys } from '~/data/keys';
 import { appendLog, errorMessage } from '~/engine/logs';
@@ -57,6 +58,29 @@ export function openExternal(url: string | null): void {
     appendLog('warn', 'host', `Opening a link failed: ${errorMessage(error)}`);
     toast.error("Couldn't open the link");
   });
+}
+
+export interface PostLink {
+  id: string;
+  route: string;
+}
+
+/** A post on this build's yap.pr deployment, linked in a post's text (web embeds it): its id and app route, or null. */
+export function postLink(url: string | null): PostLink | null {
+  return url ? yapprPostLink(url, config.webBasePath) : null;
+}
+
+/** The embed of a linked post opens where its link goes: a shared reply's thread with the reply highlighted. */
+export function openLinkedPost(link: PostLink, post: PostDTO): void {
+  if (link.route === `/post/${link.id}`) openPost(post);
+  else router.push(link.route as Href);
+}
+
+/** A link in a post: a post on this build's yap.pr opens here; anything else, made safe by `external`, in the in-app browser. */
+export function openPostLink(url: string, external: (url: string) => string | null): void {
+  const link = yapprPostLink(url, config.webBasePath);
+  if (link) router.push(link.route as Href);
+  else openExternal(external(url));
 }
 
 /** The native share sheet with the post's yap.pr link and "{name} on Yappr" (PRD ENG-05). */

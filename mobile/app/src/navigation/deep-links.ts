@@ -314,3 +314,21 @@ export function toAppRoute(url: string, options: LinkOptions): string {
   const target = resolveLink(url, options);
   return target.kind === 'route' ? target.route : FALLBACK_ROUTE;
 }
+
+/** Web `YAPPR_POST_HOSTS`: an absolute link on yap.pr or www.yap.pr, with nothing else in the host. */
+const YAPPR_HOST = /^https?:\/\/(?:www\.)?yap\.pr(?=[/?#]|$)/i;
+const POST_ROUTE = /^\/post\/([1-9A-HJ-NP-Za-km-z]{43,44})(?:\?|$)/;
+
+/**
+ * A link in a post's text to a post on this build's yap.pr deployment (web
+ * `extractYapprPostId`): its id and app route (a reply link keeps its
+ * highlight), or null. Root-form links are this deployment's, as on web;
+ * another deployment's prefix is not.
+ */
+export function yapprPostLink(url: string, webBasePath: string): { id: string; route: string } | null {
+  if (!YAPPR_HOST.test(url)) return null;
+  const target = resolveLink(url, { initial: false, webBasePath, allowAppRoutes: false });
+  if (target.kind !== 'route') return null;
+  const id = POST_ROUTE.exec(target.route)?.[1];
+  return id ? { id, route: target.route } : null;
+}

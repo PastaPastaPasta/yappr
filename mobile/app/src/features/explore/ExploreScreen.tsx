@@ -11,7 +11,7 @@ import { useCapabilities } from '~/data/session';
 import { BlogsLink } from '~/features/blog/BlogsLink';
 import { PostingOpensBanner } from '~/features/moderation/PostingOpensBanner';
 import { openHashtag } from '~/features/post/post-navigation';
-import { refetchPolls } from '~/features/post/poll-vote';
+import { refetchCardReads } from '~/features/post/poll-vote';
 import { PostItem } from '~/features/post/PostItem';
 import { useHideUnreadablePrivate } from '~/features/post/hidden-private';
 import { cn } from '~/lib-allowlist';
@@ -140,7 +140,7 @@ export function ExploreScreen() {
       return;
     }
     setRefreshing(true);
-    refetchPolls();
+    refetchCardReads();
     // Top reads its page afresh rather than the engine's minute-old copy.
     (segment === 'top' ? freshTop.during(() => top.refetch()) : active.refetch())
       .then((result) => {
