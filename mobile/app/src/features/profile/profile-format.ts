@@ -3,7 +3,7 @@ import type { ProfileTab } from '@engine/api/profiles';
 
 import { config } from '~/config';
 import { webUrl } from '~/navigation/web-urls';
-import { formatNumber } from '~/lib-allowlist';
+import { formatNumber, getSocialLinkUrl } from '~/lib-allowlist';
 
 /** Pure helpers for the profile screens (PRD PROF-01 – PROF-12, UX_SPEC §4.12 – §4.14, copy §5.6). */
 
@@ -37,6 +37,33 @@ export function websiteLabel(website: string): string {
 /** The profile on yap.pr (devnet: under `/devnet`), for share and copy (PRD PROF-12). */
 export function profileWebUrl(identityId: string): string {
   return webUrl(config, '/user', { id: identityId });
+}
+
+const PLATFORM_LABELS: Record<string, string> = {
+  email: 'Email',
+  signal: 'Signal',
+  twitter: 'Twitter/X',
+  github: 'GitHub',
+  discord: 'Discord',
+  telegram: 'Telegram',
+  youtube: 'YouTube',
+  twitch: 'Twitch',
+  instagram: 'Instagram',
+  linkedin: 'LinkedIn',
+  mastodon: 'Mastodon',
+  nostr: 'Nostr',
+  other: 'Other',
+};
+
+/** The platform's name on a social-link pill, as web's (`Twitter/X`); an unknown platform shows as stored. */
+export function socialPlatformLabel(platform: string): string {
+  return Object.hasOwn(PLATFORM_LABELS, platform) ? PLATFORM_LABELS[platform] : platform;
+}
+
+/** Where a social link opens, as on web, but only an http(s) page: no `mailto:` or other scheme from a stored handle. */
+export function socialLinkUrl(platform: string, handle: string): string | null {
+  const url = getSocialLinkUrl(platform, handle);
+  return url && /^https?:\/\/[^\s/?#]+/i.test(url) ? url : null;
 }
 
 /** 1234 → "1.2K", as web's counts. */

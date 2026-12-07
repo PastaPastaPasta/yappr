@@ -50,3 +50,5 @@ export {
 export { postingOpensText } from '@/lib/posting-opens';
 // The @mentions a post's text names, as publishing reads them (deduped, normalized). Import-free.
 export { extractMentions } from '@/lib/post-helpers';
+// A profile's social-link handle as a link (x.com/…, github.com/…), or null when it can't be one. Imports nothing.
+export { getSocialLinkUrl } from '@/lib/profile-links';

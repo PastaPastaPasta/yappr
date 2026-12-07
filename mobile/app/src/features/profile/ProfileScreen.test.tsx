@@ -1,7 +1,8 @@
 import type { CapabilitiesDTO, PostDTO, ProfileDTO, SessionDTO } from '@engine/api';
 import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import { ActionSheetIOS, RefreshControl, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -146,6 +147,39 @@ describe('ProfileScreen', () => {
     expect(screen.getByTestId('profile-tabs-top')).toBeTruthy();
     expect(fakeEngine.method('profiles.posts')).toHaveBeenCalledWith({ id: OTHER, tab: 'posts', cursor: null });
     expect(await screen.findByText('No posts yet')).toBeTruthy();
+    expect(screen.queryByTestId('profile-social-links')).toBeNull();
+  });
+
+  it('shows the social links as pills, opening only the http(s) ones', async () => {
+    const open = jest.spyOn(WebBrowser, 'openBrowserAsync').mockResolvedValue({ type: 'opened' } as never);
+    fakeEngine.method('profiles.get').mockResolvedValue(
+      profile({
+        socialLinks: [
+          { platform: 'twitter', handle: '@sigrid' },
+          { platform: 'email', handle: 'sigrid@example.com' },
+          { platform: 'other', handle: 'javascript:alert(1)' },
+          { platform: 'discord', handle: 'sigrid#1234' },
+        ],
+      }),
+    );
+    renderProfile();
+    await flush();
+
+    const pills = within(screen.getByTestId('profile-social-links')).getAllByTestId('profile-social-link');
+    expect(pills.map((pill) => pill.props.accessibilityLabel)).toEqual([
+      'Twitter/X: @sigrid',
+      'Email: sigrid@example.com',
+      'Other: javascript:alert(1)',
+      'Discord: sigrid#1234',
+    ]);
+    expect(screen.getAllByRole('link', { name: /^(Twitter|Email|Other|Discord)/ })).toHaveLength(1);
+
+    fireEvent.press(screen.getByRole('link', { name: 'Twitter/X: @sigrid' }));
+    expect(open).toHaveBeenCalledWith('https://x.com/sigrid');
+    for (const name of ['Email: sigrid@example.com', 'Other: javascript:alert(1)', 'Discord: sigrid#1234']) {
+      fireEvent.press(screen.getByLabelText(name));
+    }
+    expect(open).toHaveBeenCalledTimes(1);
   });
 
   it('right-aligns an RTL paragraph of the bio', async () => {
