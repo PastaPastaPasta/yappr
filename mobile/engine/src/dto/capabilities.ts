@@ -5,6 +5,7 @@ import {
 } from '@/lib/contract-topology'
 import { dmIsV5, pollrHasEditableBallots, pollrIsConfigured, pollrIsV3, storefrontListingsCarryModLane } from '@/lib/constants'
 import { moderatedContract } from '@/lib/moderated-contracts'
+import { MAX_GROUP_MEMBERS } from '@/lib/dm/group'
 import { isAppConnectBuild } from '@/lib/app-connect/config'
 import { APP_CONNECT_CARRIERS } from '../session/app-connect-carriers'
 import { paymentIsChoosable } from '@/lib/payment-preference'
@@ -65,6 +66,7 @@ export function platformInfo(): PlatformInfoDTO {
       yappLocked: yappIsLocked(),
       yappPayments: paymentIsChoosable('post'),
       dm: dmIsV5() ? 'v5' : 'legacy',
+      groupMembers: MAX_GROUP_MEMBERS,
       walletSignIn: isAppConnectBuild() ? 'app-connect' : 'legacy',
       walletCarriers: isAppConnectBuild() ? [...APP_CONNECT_CARRIERS] : ['dash-key'],
       privateFeeds: privateFeedClientSupported(),
