@@ -353,15 +353,17 @@ export function ConversationScreen() {
   } else if (timeline.length === 0) {
     empty = (
       <View className="flex-1 items-center justify-center p-8">
-        <Text variant="body" tone="secondary" className="text-center" testID="dm-conversation-empty">
-          No messages yet. Start the conversation!
-        </Text>
+        {!conversation?.flags.unreachable && (
+          <Text variant="body" tone="secondary" className="text-center" testID="dm-conversation-empty">
+            No messages yet. Start the conversation!
+          </Text>
+        )}
       </View>
     );
   }
 
   const blockedReason = composerBlockedReason(
-    conversation && { kind: conversation.kind, flags: { ...conversation.flags, blocked: peerBlocked } },
+    conversation && { kind: conversation.kind, peer: conversation.peer, flags: { ...conversation.flags, blocked: peerBlocked } },
   );
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = messages;
   const loadOlder = () => {

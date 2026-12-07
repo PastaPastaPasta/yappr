@@ -84,6 +84,8 @@ export interface ConversationDTO {
     unsaved: boolean
     /** Opened with `startDirect` and nothing sent yet: nothing is on chain. */
     draft: boolean
+    /** 1:1 whose peer has no messaging key yet: nothing can be sent until they set one up. */
+    unreachable: boolean
   }
   /** Legacy, with read receipts: when the other person last read it (PRD DM-11 "Read"). Known once opened. */
   peerReadAt: Date | null

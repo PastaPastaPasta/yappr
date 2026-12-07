@@ -10,6 +10,7 @@ export const FLAGS: ConversationDTO['flags'] = {
   blocked: false,
   unsaved: false,
   draft: false,
+  unreachable: false,
 };
 
 export const BOB_ID = 'BobId1111111111111111111111111111111111111';

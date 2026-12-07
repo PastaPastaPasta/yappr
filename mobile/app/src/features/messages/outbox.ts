@@ -1,4 +1,4 @@
-import type { MessageDTO, WriteTicket } from '@engine/api';
+import type { ConversationDTO, MessageDTO, WriteTicket } from '@engine/api';
 import { useMemo } from 'react';
 import { create } from 'zustand';
 
@@ -14,6 +14,7 @@ import { toast } from '~/ui/toast';
 
 import { chronological, isPartOfSend, type OutboxStatus, type TimelineMessage } from './dm-model';
 import { useDrafts } from './drafts';
+import { noMessagingYet } from './no-messaging';
 
 /**
  * Sends of this device (PRD DM-04): each shows as a bubble at once, follows
@@ -131,7 +132,7 @@ const sendSpec: WriteSpec<SendVars> = {
     ticket.op === 'dm.send' && !!ticket.target && 'conversationKey' in ticket.target && ticket.target.conversationKey === key,
   // The cut-short send's bubble follows the restored ticket: its checks and retry act on it.
   onAdopted: (ticket, { entryId }) => applyTicket(entryId, ticket),
-  onRejected: (error) => {
+  onRejected: (error, { key }) => {
     // Refused before anything went out: the text is back in the composer, and the lock asks for the key.
     if (errorCode(error) === 'NO_KEY') {
       queryClient.invalidateQueries({ queryKey: queryKeys.dm.status }).catch(() => undefined);
@@ -140,6 +141,12 @@ const sendSpec: WriteSpec<SendVars> = {
     }
     if (errorCode(error) === 'BAD_REQUEST') {
       toast.error(errorMessage(error));
+      return true;
+    }
+    if (errorCode(error) === 'PEER_NO_MESSAGING') {
+      const conversations = queryClient.getQueryData<ConversationDTO[]>(queryKeys.dm.conversations);
+      toast.error(noMessagingYet(conversations?.find((c) => c.key === key)?.peer?.username));
+      queryClient.invalidateQueries({ queryKey: queryKeys.dm.conversations }).catch(() => undefined);
       return true;
     }
     return false;

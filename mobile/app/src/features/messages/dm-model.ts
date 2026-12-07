@@ -1,5 +1,7 @@
 import type { ConversationDTO, MessageDTO } from '@engine/api';
 
+import { noMessagingComposer } from './no-messaging';
+
 /**
  * Pure helpers for the Messages screens (PRD DM-01 – DM-11): titles,
  * previews, filtering, and the conversation timeline with day separators,
@@ -89,11 +91,12 @@ export function isValidIdentityId(text: string): boolean {
 
 /** Why the composer is replaced by a banner (DM-08, DM-10), or null when the user can send. */
 export function composerBlockedReason(
-  conversation: Pick<ConversationDTO, 'kind' | 'flags'> | undefined,
+  conversation: Pick<ConversationDTO, 'kind' | 'flags' | 'peer'> | undefined,
 ): string | null {
   if (!conversation) return null;
   const { flags } = conversation;
   if (conversation.kind === 'direct' && flags.blocked) return 'You blocked this person. Unblock them to send messages.';
+  if (conversation.kind === 'direct' && flags.unreachable) return noMessagingComposer(conversation.peer?.username);
   if (flags.ended) return 'This group has ended.';
   if (flags.removed) return 'You are no longer a member of this group.';
   // The owner's app resends a missing key by itself (#8): asking is only the fallback.
