@@ -85,6 +85,8 @@ const READS = new Set([
   'blogs.publishOutcome',
   'blogs.manage',
   'blogs.managePost',
+  // Link preview cards: lib's previewer, which keeps no state.
+  'linkPreviews.get',
 ]);
 const READ_MODULES = new Set(['feed', 'explore']);
 /**

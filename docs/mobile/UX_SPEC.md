@@ -1929,7 +1929,7 @@ A like, repost, bookmark or reply on a post this device just made and has not se
 | notifSettings.note | Yappr checks for new activity while the app is open. |
 | notifSettings.types | Likes — When someone likes your posts / Reposts — When someone reposts your content / Replies — When someone replies to you / Follows — When someone follows you / Mentions — When someone mentions you **(web)** |
 | privacy.linkPreviews | Link previews / Show previews with titles, descriptions, and images for links (web, title sentence-cased) |
-| privacy.linkPreviewsNote | Previews are fetched from the linked website, which can see that your device requested it. |
+| privacy.linkPreviewsNote | Most previews are made from the link itself, without contacting the website. Links to IPFS and a few image hosts are read directly from those services. Pictures that aren't on IPFS load through the wsrv.nl image service, so the sites hosting them don't see your IP address. |
 | privacy.mediaGate | Blur media from people you don't follow / Images and link previews from accounts you don't follow stay hidden behind a blurred placeholder until you tap to reveal them (web, title sentence-cased) |
 | privacy.nsfw | NSFW content / Warn first — Cover NSFW posts until you choose to show them / Always show — Show NSFW posts without a warning / Hide — Remove NSFW posts from your feeds **(web)** |
 | privacy.blocked | Blocked accounts |
