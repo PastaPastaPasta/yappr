@@ -237,6 +237,51 @@ describe('post link previews (PRD FEED-12)', () => {
       expect(get()).toHaveBeenCalledTimes(2);
     });
 
+    describe('when the cover closes over a page read still in flight', () => {
+      const SHOW = { ...SETTINGS, sensitiveContentMode: 'show' } as const;
+      const pageKey = queryKeys.linkPreview(ipfs, true);
+      let answer: (page: LinkPreviewDTO) => void = () => undefined;
+      beforeEach(() => {
+        fakeEngine.method('settings.get').mockResolvedValue(SHOW);
+        queryClient.setQueryData(queryKeys.settings, SHOW);
+        get().mockImplementation(async (_url: string, options?: { network?: boolean }) =>
+          options?.network ? new Promise<LinkPreviewDTO>((resolve) => (answer = resolve)) : { url: ipfs, gated: true },
+        );
+      });
+      const warnFirst = () =>
+        act(async () => {
+          fakeEngine.method('settings.get').mockResolvedValue(SETTINGS);
+          queryClient.setQueryData(queryKeys.settings, SETTINGS);
+        });
+
+      it('cancels the read, so the page never lands', async () => {
+        renderPost(followed({ id: 'nsfw-inflight', sensitive: true, content: `Pinned ${ipfs}` }));
+        expect(get()).toHaveBeenCalledWith(ipfs, { network: true });
+        expect(queryClient.getQueryState(pageKey)?.fetchStatus).toBe('fetching');
+
+        await warnFirst();
+        expect(screen.getByTestId('sensitive-gate')).toBeTruthy();
+        expect(queryClient.getQueryState(pageKey)?.fetchStatus).toBe('idle');
+        await act(async () => answer({ url: ipfs, title: 'Pinned page' }));
+        expect(queryClient.getQueryData(pageKey)).toBeUndefined();
+      });
+
+      it('keeps the read another card on screen still shows', async () => {
+        render(
+          <QueryClientProvider client={queryClient}>
+            <PostItem post={followed({ id: 'nsfw-inflight-shared', sensitive: true, content: `Pinned ${ipfs}` })} />
+            <PostItem post={followed({ id: 'plain-inflight-shared', content: `Also ${ipfs}` })} />
+          </QueryClientProvider>,
+        );
+        await warnFirst();
+        expect(queryClient.getQueryState(pageKey)?.fetchStatus).toBe('fetching');
+        await act(async () => answer({ url: ipfs, title: 'Pinned page' }));
+        expect(queryClient.getQueryData(pageKey)).toEqual({ url: ipfs, title: 'Pinned page' });
+        const plain = within(screen.getByTestId('post-card-plain-inflight-shared'));
+        expect(plain.getByText('Pinned page')).toBeTruthy();
+      });
+    });
+
     it('keeps a cached page behind the media gate for an author the viewer does not follow', async () => {
       queryClient.setQueryData(queryKeys.linkPreview(ipfs, true), { url: ipfs, title: 'Pinned page' });
       get().mockResolvedValueOnce({ url: ipfs, gated: true });
