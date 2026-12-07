@@ -253,7 +253,7 @@ export function GroupInfoScreen() {
         }
       : {
           title: 'Leave this group?',
-          message: 'It leaves your inbox now, and the owner removes you the next time they open the app.',
+          message: 'The owner removes you the next time they open the app. Until then you can still read new messages.',
           confirmText: 'Leave',
         };
     confirmAlert({ ...ask, destructive: true })
