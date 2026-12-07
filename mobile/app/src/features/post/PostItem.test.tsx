@@ -307,6 +307,64 @@ describe('PostItem actions', () => {
   });
 });
 
+describe('PostItem links to Yappr posts (web internal post embed)', () => {
+  const LINKED_ID = '4EfA9Jrvv3nnCFdSf7fad59851iiTRZ6Wcu6YVJ4iSeF';
+  const link = `https://yap.pr/devnet/post?id=${LINKED_ID}`;
+  const linked = fixturePost({ id: LINKED_ID, author: AUTHORS.carol, content: 'The linked post' });
+
+  it('embeds the first link to a post like a quote, without the link, and opens it in the app', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderPost(fixturePost({ id: 'linker', content: `Read this ${link}` }));
+    expect(screen.getByTestId('quote-skeleton')).toBeTruthy();
+
+    expect(await screen.findByTestId('quote-embed')).toBeTruthy();
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID);
+    expect(screen.getByText('The linked post')).toBeTruthy();
+    expect(screen.queryByText(/yap\.pr/)).toBeNull();
+    fireEvent.press(screen.getByTestId('quote-embed'));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/post/[id]', params: { id: LINKED_ID } });
+  });
+
+  it('seeds the detail screen with the post as it is, not with the embed as its quote', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderPost(fixturePost({ id: 'linker-open', content: `Read this ${link}` }));
+    await screen.findByTestId('quote-embed');
+    queryClient.removeQueries({ queryKey: queryKeys.post.detail('linker-open'), exact: true });
+    fireEvent.press(byId('post-card-linker-open'));
+    const seeded = queryClient.getQueryData<PostDTO>(queryKeys.post.detail('linker-open'));
+    expect(seeded).toMatchObject({ id: 'linker-open', content: `Read this ${link}` });
+    expect(seeded?.quoted).toBeUndefined();
+  });
+
+  it('keeps the link of a post that is not there, and opens it in the app rather than the browser', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(null);
+    renderPost(fixturePost({ id: 'dangling', content: `Gone ${link}` }));
+    const url = await screen.findByText(/yap\.pr/);
+    expect(screen.queryByTestId('quote-embed')).toBeNull();
+    expect(screen.queryByTestId('quote-skeleton')).toBeNull();
+    fireEvent.press(url);
+    expect(router.push).toHaveBeenLastCalledWith(`/post/${LINKED_ID}`);
+    expect(WebBrowser.openBrowserAsync).not.toHaveBeenCalled();
+  });
+
+  it('leaves a post with its own quote, and a link that is not the first, as they are', () => {
+    const quote = fixturePost({ id: 'quoting', content: `See ${link}`, quotedPostId: 'other', quoted: fixturePost({ id: 'other' }) });
+    const { unmount } = renderPost(quote);
+    unmount();
+    renderPost(fixturePost({ id: 'second-link', content: `https://dash.org then ${link}` }));
+    expect(fakeEngine.method('posts.get')).not.toHaveBeenCalled();
+  });
+
+  it("opens another deployment's post link in the browser", () => {
+    const other = `https://yap.pr/testing/post?id=${LINKED_ID}`;
+    renderPost(fixturePost({ id: 'other-site', content: `Over there ${other}` }));
+    expect(fakeEngine.method('posts.get')).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByText(/yap\.pr/));
+    expect(router.push).not.toHaveBeenCalled();
+    expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith(other);
+  });
+});
+
 describe('PostItem menu', () => {
   it("offers web's ⋯ items for someone else's post, in order", async () => {
     renderPost(POSTS.basic);

@@ -25,13 +25,15 @@ import {
   type PostCardProps,
 } from '~/ui/post/PostCard';
 import type { CardPoll, Loadable } from '~/ui/post/types';
+import { extractFirstUrl } from '~/ui/rich-text/parse';
 import { toast } from '~/ui/toast';
 
 import {
   copyText,
-  openExternal,
+  linkedPostId,
   openHashtag,
   openPost,
+  openPostLink,
   openUser,
   postWebUrl,
   sharePost,
@@ -122,6 +124,34 @@ function useShownPost(post: PostDTO): {
     // A failed read is asked again on the next press, rather than blocking the controls for good.
     reloadMarks: isError ? () => refetch().catch(() => undefined) : null,
   };
+}
+
+/**
+ * Web's internal post embed: when the text's first link is a post on this
+ * build's yap.pr, a post that quotes none embeds it in the quote slot. While
+ * it loads the slot waits; a post that can't be read leaves the link as it is.
+ */
+function useLinkedPost(post: PostDTO): { post: PostDTO; linkEmbed?: 'loading' | 'shown' } {
+  const embeddable =
+    !post.quoted &&
+    !post.quotedPostId &&
+    !post.encrypted &&
+    !post.deleted &&
+    !post.moderation?.withheld &&
+    !post.viewer?.authorBlocked;
+  const content = post.content;
+  const linkedId = useMemo(() => (embeddable ? linkedPostId(extractFirstUrl(content)) : null), [embeddable, content]);
+  const id = linkedId ?? '';
+  const { data, isLoading } = useEngineQuery(queryKeys.post.detail(id), (api) => api.posts.get(id), {
+    enabled: linkedId !== null,
+    persist: true,
+    meta: NO_READ_RETRY,
+  });
+  return useMemo(() => {
+    if (linkedId === null) return { post };
+    if (data) return { post: { ...post, quoted: data }, linkEmbed: 'shown' };
+    return isLoading ? { post, linkEmbed: 'loading' } : { post };
+  }, [post, linkedId, data, isLoading]);
 }
 
 /** The poll a post shows (`posts.poll`), as the card renders it, with how the viewer can vote on it. */
@@ -264,7 +294,8 @@ export const PostItem = memo(function PostItem({
   hideUnreadablePrivate = false,
   ...cardProps
 }: PostItemProps) {
-  const { post: shownPost, marksPending, marksLoading, reloadMarks } = useShownPost(listed);
+  const { post: repostTarget, marksPending, marksLoading, reloadMarks } = useShownPost(listed);
+  const { post: shownPost, linkEmbed } = useLinkedPost(repostTarget);
   const poll = usePoll(shownPost);
   const listedRemoved = usePostRemoved(listed.id);
   const shownRemoved = usePostRemoved(shownPost.id);
@@ -380,7 +411,8 @@ export const PostItem = memo(function PostItem({
     const quoted = post.quoted;
     const actions: PostCardActions = {
       // The detail card is the open post: tapping it again would push it twice.
-      onPress: detail ? undefined : () => openPost(post),
+      // The detail is seeded with the post as it is: a seeded quote would show beside the link.
+      onPress: detail ? undefined : () => openPost(linkEmbed === 'shown' ? { ...post, quoted: undefined } : post),
       onCountPress: openEngagements,
       onAuthorPress: () => openUser(post.author.id),
       onReposterPress: reposterId ? () => openUser(reposterId) : undefined,
@@ -401,8 +433,8 @@ export const PostItem = memo(function PostItem({
       onShare: () => sharePost(post),
       onQuotePress: quoted ? () => openPost(quoted) : undefined,
       onMediaPress: (index) => router.push({ pathname: '/media', params: { postId: post.id, index: String(index) } }),
-      onLinkPress: (url) => openExternal(external(url)),
-      onLinkPreviewPress: (url) => openExternal(external(url)),
+      onLinkPress: (url) => openPostLink(url, external),
+      onLinkPreviewPress: (url) => openPostLink(url, external),
       onMentionPress: openUser,
       onHashtagPress: openHashtag,
       onCashtagPress: openHashtag,
@@ -412,7 +444,7 @@ export const PostItem = memo(function PostItem({
       },
     };
     return { actions, onSelect };
-  }, [post, own, marksPending, reloadMarks, viewerId, capabilities, external, detail, onRemoveBookmark, listed]);
+  }, [post, own, marksPending, reloadMarks, viewerId, capabilities, external, detail, onRemoveBookmark, listed, linkEmbed]);
   // A private post: decrypted for the viewer, or why not (and what to do about it).
   const privateCard = usePrivateBody(post, {
     variant: detail ? 'detail' : 'feed',
@@ -442,6 +474,7 @@ export const PostItem = memo(function PostItem({
         {...cardProps}
         variant="optimistic"
         post={post}
+        linkEmbed={linkEmbed}
         viewerId={viewerId ?? undefined}
         writeStatus={pending}
         actions={{ onAuthorPress: actions.onAuthorPress }}
@@ -463,6 +496,7 @@ export const PostItem = memo(function PostItem({
       // A tag longer than the contract stores (61 characters on dev, 63 elsewhere) shows as plain text.
       tagMaxLength={tagMaxLength(capabilities?.hashtagsInline === true)}
       poll={poll}
+      linkEmbed={linkEmbed}
       repostQuoteCounts={repostQuoteCounts}
       actions={actions}
       menu={menu}

@@ -101,6 +101,12 @@ export interface PostCardProps {
   poll?: Loadable<CardPoll>;
   /** The quoted post is still loading (shows the quote skeleton). */
   quoteLoading?: boolean;
+  /**
+   * The text's first link is a post on yap.pr, embedded in the quote slot
+   * (web's internal post embed): `shown` as `post.quoted`, or still loading.
+   * Either way the link leaves the text.
+   */
+  linkEmbed?: 'loading' | 'shown';
   /** The quoted post under the viewer's NSFW mode; defaults to `post.quoted.sensitive`. */
   quoteNsfwGated?: boolean;
   /** The quoted author is media-gated for the viewer (their own follow state, not this author's). */
@@ -433,6 +439,7 @@ export const PostCard = memo(function PostCard({
   linkPreview,
   poll,
   quoteLoading = false,
+  linkEmbed,
   quoteNsfwGated,
   quoteMediaGated = false,
   replyingTo,
@@ -471,7 +478,7 @@ export const PostCard = memo(function PostCard({
     () => (pollLink ? stripLink(post.content, pollLink) : post.content),
     [post.content, pollLink],
   );
-  const previewShown = linkPreview !== undefined && linkPreview !== 'error';
+  const firstUrlHidden = (linkPreview !== undefined && linkPreview !== 'error') || linkEmbed !== undefined;
 
   const ripple = useRipple();
   // Live like the visible time, so the screen reader does not keep the first one.
@@ -539,6 +546,8 @@ export const PostCard = memo(function PostCard({
       if (post.quotedRemoved) quoteSlot = <PostStub state="removed" variant="embed" />;
       else if (quoteLoading) quoteSlot = <QuoteSkeleton />;
       else quoteSlot = <PostStub state="unavailable" variant="embed" />;
+    } else if (linkEmbed === 'loading') {
+      quoteSlot = <QuoteSkeleton />;
     }
     body = (
       <>
@@ -549,7 +558,7 @@ export const PostCard = memo(function PostCard({
               text={content}
               variant={detail ? 'bodyLarge' : 'body'}
               numberOfLines={clamped ? FEED_MAX_LINES : undefined}
-              hideFirstUrl={previewShown}
+              hideFirstUrl={firstUrlHidden}
               tagMaxLength={tagMaxLength}
               onLineCount={variant === 'feed' && !clamped ? measureClamp : undefined}
               onMentionPress={actions.onMentionPress}
@@ -637,7 +646,7 @@ export const PostCard = memo(function PostCard({
       a11yActions.push({ name: 'showMedia', label: 'Show media', run: onRevealMedia });
     // Everything tappable inside the card, which VoiceOver can't reach on its own.
     if (!post.deleted && !post.encrypted) {
-      for (const target of inlineTargets(displayText(content, previewShown), tagMaxLength)) {
+      for (const target of inlineTargets(displayText(content, firstUrlHidden), tagMaxLength)) {
         const label = `Open ${target.type === 'url' ? splitUrl(target.value).display : target.value}`;
         if (!a11yActions.some((a) => a.name === label)) {
           a11yActions.push({
