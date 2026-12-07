@@ -158,7 +158,15 @@ export function GroupInfoScreen() {
   const maxMembers = useCapabilities()?.groupMembers ?? null;
 
   const rename = useWrite(renameGroupWrite);
-  const add = useWrite(addMemberWrite);
+  const [adding, setAdding] = useState(false);
+  // Closed once an add lands, as on web: the next pick waits for the roster read that counts it.
+  const add = useWrite({
+    ...addMemberWrite,
+    onConfirmed: (ticket, vars) => {
+      addMemberWrite.onConfirmed?.(ticket, vars);
+      setAdding(false);
+    },
+  });
   const remove = useWrite(removeMemberWrite);
   const resend = useWrite(reinviteWrite);
   const leave = useWrite(leaveGroupWrite);
@@ -178,7 +186,6 @@ export function GroupInfoScreen() {
   }, [owned, key]);
 
   const [renaming, setRenaming] = useState(false);
-  const [adding, setAdding] = useState(false);
   const picker = usePickerReveal();
 
   const header = <Stack.Screen options={{ title: 'Group info' }} />;

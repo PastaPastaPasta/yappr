@@ -2249,6 +2249,30 @@ describe('Group info (DM-07, DM-08)', () => {
     expect(screen.queryByTestId('group-add-picker')).toBeNull();
   });
 
+  it('refuses a pick in an open picker once the group fills, without writing', async () => {
+    const CAROL = 'CarolId11111111111111111111111111111111111';
+    const DAVE = 'DaveId111111111111111111111111111111111111';
+    fakeEngine.setStatus({ state: 'ready', info: { capabilities: { dm: 'v5', groupMembers: 3 } as never } });
+    fakeEngine
+      .method('graph.followers')
+      .mockResolvedValue({ items: [{ ...BOB, id: DAVE, username: 'dave', displayName: 'Dave' }], cursor: null, hasMore: false });
+    const owned = group({ ownerId: VIEWER, isOwner: true });
+    await openInfo(owned);
+    fireEvent.press(screen.getByTestId('group-add'));
+    await act(async () => {});
+    expect(screen.getByTestId('group-add-picker')).toBeTruthy();
+
+    fakeEngine.method('dm.conversations').mockResolvedValue([{ ...owned, members: [VIEWER, BOB_ID, CAROL] }]);
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.dm.conversations });
+    });
+    expect(screen.getByText('Members (3/3)')).toBeTruthy();
+    fireEvent.press(screen.getByTestId(`picker-user-${DAVE}`));
+    await act(async () => {});
+    expect(useToastStore.getState().current?.message).toBe('A group can have at most 3 members.');
+    expect(fakeEngine.method('dm.addMember')).not.toHaveBeenCalled();
+  });
+
   it('sends a link to a legacy account\'s group info to the inbox (#23)', async () => {
     fakeEngine.setStatus({ info: { capabilities: { dm: 'legacy' } as never } });
     await openInfo(group());
@@ -2281,10 +2305,12 @@ describe('Group info (DM-07, DM-08)', () => {
       fakeEngine.emit('write.status', advance(added, { state: 'confirmed' }));
     });
     await act(async () => {});
+    // Closed once the add lands, as on web.
     expect(screen.getByTestId('group-add').props).toMatchObject({
-      accessibilityLabel: 'Done adding',
+      accessibilityLabel: 'Add members',
       accessibilityState: { busy: false },
     });
+    expect(screen.queryByTestId('group-add-picker')).toBeNull();
     expect(useToastStore.getState().current?.message).toBe('Member added');
     expect(screen.getByTestId(`group-member-${CAROL}`)).toBeTruthy();
   });
