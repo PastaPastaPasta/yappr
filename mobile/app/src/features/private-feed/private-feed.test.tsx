@@ -6,6 +6,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { Alert, type AlertButton } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { queryKeys } from '~/data/keys';
 import { useSessionStore } from '~/data/session';
 import { advance, fakeEngine, ticket } from '~/data/testing/fake-engine';
 import { destinationOf } from '~/features/notifications/notification-model';
@@ -223,14 +224,22 @@ describe('the profile control', () => {
 
   it("shows no badge when they have no private feed, or on the viewer's own profile", async () => {
     const access = fakeEngine.method('privateFeed.access').mockResolvedValue({ hasFeed: false, status: 'none', messagingKey: 'ready' });
+    const loaded = (id: string) => waitFor(() => expect(queryClient.getQueryState(queryKeys.privateFeed.access(id))?.status).toBe('success'));
     const { unmount } = renderIn(<PrivateFeedAccessButton ownerId={ASKED} following={false} name="Carol" />);
-    await waitFor(() => expect(access).toHaveBeenCalledWith(ASKED));
+    await loaded(ASKED);
     expect(screen.queryByTestId('profile-private-access')).toBeNull();
     unmount();
     access.mockResolvedValue({ hasFeed: true, status: 'self', messagingKey: 'ready' });
     renderIn(<PrivateFeedAccessButton ownerId={VIEWER_ID} following={false} name="Alice" />);
-    await waitFor(() => expect(access).toHaveBeenCalledWith(VIEWER_ID));
+    await loaded(VIEWER_ID);
     expect(screen.queryByTestId('profile-private-access')).toBeNull();
+  });
+
+  it('keeps Private follower for an approved viewer who unfollowed, so they can still leave', async () => {
+    fakeEngine.method('privateFeed.access').mockResolvedValue({ hasFeed: true, status: 'approved', messagingKey: 'ready' });
+    renderIn(<PrivateFeedAccessButton ownerId={MEMBER} following={false} name="Carol" />);
+    await screen.findByTestId('profile-private-approved');
+    expect(screen.queryByTestId('profile-private-badge')).toBeNull();
   });
 
   it('lets an approved follower leave', async () => {

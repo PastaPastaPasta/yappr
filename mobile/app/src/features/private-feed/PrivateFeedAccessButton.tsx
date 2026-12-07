@@ -102,8 +102,9 @@ function PrivateFeedBadge({ name }: { name: string }) {
  * the Follow button, for a signed-in viewer looking at someone with a
  * private feed: Request access, Pending (tap to cancel), Private follower
  * (tap to leave), or Removed with Ask again. A viewer who doesn't follow
- * them sees only a Private feed badge, as on web (they follow first).
- * Nothing when they have no private feed.
+ * them and has no request or access sees only a Private feed badge, as on
+ * web (they follow first); unfollowing keeps access, so Pending and
+ * Private follower stay. Nothing when they have no private feed.
  */
 export function PrivateFeedAccessButton({ ownerId, following, name }: { ownerId: string; following: boolean; name: string }) {
   const { data } = usePrivateAccess(ownerId);
@@ -112,7 +113,11 @@ export function PrivateFeedAccessButton({ ownerId, following, name }: { ownerId:
   if (!data?.hasFeed || data.status === 'self') return null;
   return (
     <View className="mt-2 flex-row justify-end" testID="profile-private-access">
-      {following ? control(data.status, ownerId, name, landing !== undefined) : <PrivateFeedBadge name={name} />}
+      {!following && (data.status === 'none' || data.status === 'revoked') ? (
+        <PrivateFeedBadge name={name} />
+      ) : (
+        control(data.status, ownerId, name, landing !== undefined)
+      )}
     </View>
   );
 }
