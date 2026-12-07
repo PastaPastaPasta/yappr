@@ -89,6 +89,10 @@ export const queryKeys = {
     pollAll: [...root, 'poll'] as const,
     /** `safety.ownReport`: the viewer's report on this post or reply. */
     ownReport: (id: string) => [...root, 'post', id, 'ownReport'] as const,
+    /** `posts.get` for a post linked in another's text (its embed), apart from the detail, so a refresh reads every embed again. */
+    linked: (id: string) => [...root, 'linkedPost', id] as const,
+    /** Every linked-post embed: a prefix of the key above. */
+    linkedAll: [...root, 'linkedPost'] as const,
   },
 
   profile: {

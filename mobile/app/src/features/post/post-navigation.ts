@@ -60,9 +60,20 @@ export function openExternal(url: string | null): void {
   });
 }
 
-/** A post on this build's yap.pr deployment, linked in a post's text (web embeds it): its id, or null. */
-export function linkedPostId(url: string | null): string | null {
-  return url ? (yapprPostLink(url, config.webBasePath)?.id ?? null) : null;
+export interface PostLink {
+  id: string;
+  route: string;
+}
+
+/** A post on this build's yap.pr deployment, linked in a post's text (web embeds it): its id and app route, or null. */
+export function postLink(url: string | null): PostLink | null {
+  return url ? yapprPostLink(url, config.webBasePath) : null;
+}
+
+/** The embed of a linked post opens where its link goes: a shared reply's thread with the reply highlighted. */
+export function openLinkedPost(link: PostLink, post: PostDTO): void {
+  if (link.route === `/post/${link.id}`) openPost(post);
+  else router.push(link.route as Href);
 }
 
 /** A link in a post: a post on this build's yap.pr opens here; anything else, made safe by `external`, in the in-app browser. */

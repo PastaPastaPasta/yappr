@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { Image } from 'expo-image';
 import { AccessibilityInfo } from 'react-native';
 
 import { singleAspectRatio } from './MediaGrid';
@@ -277,6 +278,17 @@ describe('PostCard gates', () => {
     expect(labels).toContain('Show media');
     fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'showMedia' } });
     expect(onRevealMedia).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the quoted thumbnail unfetched under the NSFW cover, in its place, until Show', () => {
+    // Its own quoted id: a reveal is remembered per post for the session.
+    const quoted = { ...POSTS.quote.quoted!, id: 'quoted-nsfw-thumb' };
+    render(<PostCard post={{ ...POSTS.quote, id: 'quote-nsfw-thumb', quoted }} quoteNsfwGated />);
+    expect(screen.getByTestId('quote-thumb-covered', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(0);
+    fireEvent.press(byId('sensitive-show'));
+    expect(screen.queryByTestId('quote-thumb-covered')).toBeNull();
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(1);
   });
 
   it('shows the quoted thumbnail, with no Show, when its media is not gated', () => {

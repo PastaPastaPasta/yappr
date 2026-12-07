@@ -12,6 +12,7 @@ import { sendWrite, useLandingIntent } from '~/data/writes';
 import { usePendingWriteStatus } from '~/features/compose/pending-posts';
 import { PendingPrivateBody, usePrivateBody } from '~/features/private-feed/PrivatePostBody';
 import { tagMaxLength } from '~/features/compose/text';
+import { useContentSettings } from '~/features/safety/content-settings';
 import { usePostSafety } from '~/features/safety/use-post-safety';
 import { showActionSheet, type SheetAction } from '~/ui/action-sheet';
 import type { MenuItem } from '~/ui/ContextMenu';
@@ -25,18 +26,20 @@ import {
   type PostCardProps,
 } from '~/ui/post/PostCard';
 import type { CardPoll, Loadable } from '~/ui/post/types';
-import { extractFirstUrl } from '~/ui/rich-text/parse';
+import { extractFirstUrl, stripLink } from '~/ui/rich-text/parse';
 import { toast } from '~/ui/toast';
 
 import {
   copyText,
-  linkedPostId,
   openHashtag,
+  openLinkedPost,
   openPost,
   openPostLink,
   openUser,
+  postLink,
   postWebUrl,
   sharePost,
+  type PostLink,
 } from './post-navigation';
 import { HIDE_PRIVATE_LABEL, hidePrivateFromMenu, useHideUnreadablePrivate } from './hidden-private';
 import { pollVoteKey, pollVoteWrite } from './poll-vote';
@@ -127,31 +130,39 @@ function useShownPost(post: PostDTO): {
 }
 
 /**
- * Web's internal post embed: when the text's first link is a post on this
- * build's yap.pr, a post that quotes none embeds it in the quote slot. While
- * it loads the slot waits; a post that can't be read leaves the link as it is.
+ * Web's internal post embed: when the text's first link (after a legacy
+ * poll's, which the card leaves out) is a post on this build's yap.pr, a post
+ * that quotes none embeds it in the quote slot. While it loads the slot
+ * waits; a post that can't be read leaves the link as it is. With Link
+ * previews off nothing is read and the link stays (PRD FEED-12).
  */
-function useLinkedPost(post: PostDTO): { post: PostDTO; linkEmbed?: 'loading' | 'shown' } {
+function useLinkedPost(post: PostDTO): { post: PostDTO; linkEmbed?: 'loading' | 'shown'; link: PostLink | null } {
+  const { linkPreviews } = useContentSettings();
   const embeddable =
+    linkPreviews &&
     !post.quoted &&
     !post.quotedPostId &&
     !post.encrypted &&
     !post.deleted &&
     !post.moderation?.withheld &&
     !post.viewer?.authorBlocked;
-  const content = post.content;
-  const linkedId = useMemo(() => (embeddable ? linkedPostId(extractFirstUrl(content)) : null), [embeddable, content]);
-  const id = linkedId ?? '';
-  const { data, isLoading } = useEngineQuery(queryKeys.post.detail(id), (api) => api.posts.get(id), {
-    enabled: linkedId !== null,
+  const { content } = post;
+  const pollLink = post.poll?.linkUrl;
+  const link = useMemo(
+    () => (embeddable ? postLink(extractFirstUrl(pollLink ? stripLink(content, pollLink) : content)) : null),
+    [embeddable, content, pollLink],
+  );
+  const id = link?.id ?? '';
+  const { data, isLoading } = useEngineQuery(queryKeys.post.linked(id), (api) => api.posts.get(id), {
+    enabled: link !== null,
     staleTime: 5 * 60_000,
     meta: NO_READ_RETRY,
   });
   return useMemo(() => {
-    if (linkedId === null) return { post };
-    if (data) return { post: { ...post, quoted: data }, linkEmbed: 'shown' };
-    return isLoading ? { post, linkEmbed: 'loading' } : { post };
-  }, [post, linkedId, data, isLoading]);
+    if (link === null) return { post, link };
+    if (data) return { post: { ...post, quoted: data }, linkEmbed: 'shown', link };
+    return isLoading ? { post, linkEmbed: 'loading', link } : { post, link };
+  }, [post, link, data, isLoading]);
 }
 
 /** The poll a post shows (`posts.poll`), as the card renders it, with how the viewer can vote on it. */
@@ -295,7 +306,7 @@ export const PostItem = memo(function PostItem({
   ...cardProps
 }: PostItemProps) {
   const { post: repostTarget, marksPending, marksLoading, reloadMarks } = useShownPost(listed);
-  const { post: shownPost, linkEmbed } = useLinkedPost(repostTarget);
+  const { post: shownPost, linkEmbed, link: embedLink } = useLinkedPost(repostTarget);
   const poll = usePoll(shownPost);
   const listedRemoved = usePostRemoved(listed.id);
   const shownRemoved = usePostRemoved(shownPost.id);
@@ -431,7 +442,9 @@ export const PostItem = memo(function PostItem({
       onLike: like,
       onBookmark: bookmark,
       onShare: () => sharePost(post),
-      onQuotePress: quoted ? () => openPost(quoted) : undefined,
+      onQuotePress: quoted
+        ? () => (linkEmbed === 'shown' && embedLink ? openLinkedPost(embedLink, quoted) : openPost(quoted))
+        : undefined,
       onMediaPress: (index) => router.push({ pathname: '/media', params: { postId: post.id, index: String(index) } }),
       onLinkPress: (url) => openPostLink(url, external),
       onLinkPreviewPress: (url) => openPostLink(url, external),
@@ -444,7 +457,7 @@ export const PostItem = memo(function PostItem({
       },
     };
     return { actions, onSelect };
-  }, [post, own, marksPending, reloadMarks, viewerId, capabilities, external, detail, onRemoveBookmark, listed, linkEmbed]);
+  }, [post, own, marksPending, reloadMarks, viewerId, capabilities, external, detail, onRemoveBookmark, listed, linkEmbed, embedLink]);
   // A private post: decrypted for the viewer, or why not (and what to do about it).
   const privateCard = usePrivateBody(post, {
     variant: detail ? 'detail' : 'feed',

@@ -1,4 +1,4 @@
-import type { CapabilitiesDTO, PostDTO, SessionDTO } from '@engine/api';
+import type { CapabilitiesDTO, PostDTO, SessionDTO, SettingsDTO } from '@engine/api';
 import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -18,6 +18,7 @@ import { AUTHORS, POSTS, VIEWER_ID, fixturePost } from '~/ui/post/fixtures';
 import { useToastStore } from '~/ui/toast';
 
 import { useHiddenPrivateStore, useHideUnreadablePrivate } from './hidden-private';
+import { refetchCardReads } from './poll-vote';
 import { PostItem } from './PostItem';
 import { likeWrite } from './post-writes';
 
@@ -311,6 +312,15 @@ describe('PostItem links to Yappr posts (web internal post embed)', () => {
   const LINKED_ID = '4EfA9Jrvv3nnCFdSf7fad59851iiTRZ6Wcu6YVJ4iSeF';
   const link = `https://yap.pr/devnet/post?id=${LINKED_ID}`;
   const linked = fixturePost({ id: LINKED_ID, author: AUTHORS.carol, content: 'The linked post' });
+  const REPLY_ID = 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec';
+  const setLinkPreviews = (on: boolean) =>
+    queryClient.setQueryData(queryKeys.settings, {
+      linkPreviewsEnabled: on,
+      gateMediaFromNonFollowed: false,
+      sensitiveContentMode: 'blur',
+    } as SettingsDTO);
+
+  beforeEach(() => setLinkPreviews(true));
 
   it('embeds the first link to a post like a quote, without the link, and opens it in the app', async () => {
     fakeEngine.method('posts.get').mockResolvedValue(linked);
@@ -362,6 +372,43 @@ describe('PostItem links to Yappr posts (web internal post embed)', () => {
     unmount();
     renderPost(fixturePost({ id: 'second-link', content: `https://dash.org then ${link}` }));
     expect(fakeEngine.method('posts.get')).not.toHaveBeenCalled();
+  });
+
+  it('opens the embed of a shared reply link at the reply, highlighted in its thread', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderPost(fixturePost({ id: 'reply-linker', content: `This reply ${link}&reply=${REPLY_ID}` }));
+    fireEvent.press(await screen.findByTestId('quote-embed'));
+    expect(router.push).toHaveBeenLastCalledWith(`/post/${LINKED_ID}?reply=${REPLY_ID}`);
+  });
+
+  it('reads nothing and keeps the plain link with Link previews off, which still opens in the app', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    queryClient.setQueryData(queryKeys.post.linked(LINKED_ID), linked);
+    setLinkPreviews(false);
+    renderPost(fixturePost({ id: 'previews-off', content: `Read this ${link}` }));
+    expect(fakeEngine.method('posts.get')).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('quote-embed')).toBeNull();
+    fireEvent.press(screen.getByText(/yap\.pr/));
+    expect(router.push).toHaveBeenLastCalledWith(`/post/${LINKED_ID}`);
+  });
+
+  it('reads the embeds again on a pull to refresh: a post gone since gives its link back', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderPost(fixturePost({ id: 'refreshed', content: `Read this ${link}` }));
+    await screen.findByTestId('quote-embed');
+    fakeEngine.method('posts.get').mockResolvedValue(null);
+    await act(async () => refetchCardReads());
+    expect(await screen.findByText(/yap\.pr/)).toBeTruthy();
+    expect(screen.queryByTestId('quote-embed')).toBeNull();
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledTimes(2);
+  });
+
+  it("embeds the first link after a legacy poll's, which the card leaves out", async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    const pollUrl = 'https://pollr.app/p/1';
+    renderPost(fixturePost({ id: 'poll-linker', content: `Vote ${pollUrl} and ${link}`, poll: { id: 'p1', linkUrl: pollUrl } }));
+    expect(await screen.findByTestId('quote-embed')).toBeTruthy();
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID);
   });
 
   it("opens another deployment's post link in the browser", () => {

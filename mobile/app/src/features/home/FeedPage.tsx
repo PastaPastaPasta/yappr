@@ -6,7 +6,7 @@ import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } f
 import { RefreshControl, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
-import { refetchPolls } from '~/features/post/poll-vote';
+import { refetchCardReads } from '~/features/post/poll-vote';
 import { PostItem } from '~/features/post/PostItem';
 import { useHideUnreadablePrivate } from '~/features/post/hidden-private';
 import { engineSupervisor } from '~/engine';
@@ -164,7 +164,7 @@ export function FeedPage({ tab, sort, window, readable, live, offline, ref }: Fe
       return;
     }
     setRefreshing(true);
-    refetchPolls();
+    refetchCardReads();
     refresh()
       .then((error) => {
         if (error && items.length > 0) toast.error(readErrorMessage(error, { offline }) ?? REFRESH_FAILED_MESSAGE);

@@ -13,9 +13,13 @@ export interface PollVoteVars {
 
 export const pollVoteKey = (pollId: string) => `poll:${pollId}`;
 
-/** A pull to refresh reads the polls on screen again too: they are their own queries, not part of a post. */
-export function refetchPolls(): void {
+/**
+ * A pull to refresh reads the polls and linked-post embeds on screen again
+ * too: they are their own queries, not part of a post.
+ */
+export function refetchCardReads(): void {
   queryClient.invalidateQueries({ queryKey: queryKeys.post.pollAll }).catch(() => undefined);
+  queryClient.invalidateQueries({ queryKey: queryKeys.post.linkedAll }).catch(() => undefined);
 }
 
 /** How long after a confirmed ballot the poll is read again: long enough for every node to have it. */
