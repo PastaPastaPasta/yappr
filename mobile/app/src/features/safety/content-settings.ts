@@ -10,11 +10,14 @@ export interface ContentSettings {
   nsfwMode: NsfwMode;
   /** Hold back media from authors the viewer doesn't follow (PRD SAFE-07). */
   gateMedia: boolean;
-  /** Link previews (SET-04), which also embed linked Yappr posts (PRD FEED-12). */
+  /** Preview cards for links (PRD SET-04, FEED-12); off, nothing is fetched for them. */
   linkPreviews: boolean;
 }
 
-/** Used until the engine answers: nothing flagged or unfollowed shows, and nothing is fetched for links, before it does. */
+/**
+ * Web's defaults, used until the engine answers: nothing flagged or unfollowed shows before it does,
+ * and no link is previewed until the viewer's choice is known.
+ */
 export const DEFAULT_CONTENT_SETTINGS: ContentSettings = { nsfwMode: 'blur', gateMedia: true, linkPreviews: false };
 
 /**

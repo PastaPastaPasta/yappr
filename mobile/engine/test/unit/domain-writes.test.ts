@@ -63,7 +63,7 @@ const m = vi.hoisted(() => ({
   invalidateBlockCache: vi.fn(),
 }))
 
-const FLAGS = ['repostsAreQuotes', 'deletesAreTombstones', 'contractTakesReports', 'mediaCarriesHashes', 'hashtagsAreInline', 'mentionsAreInline']
+const FLAGS = ['repostsAreQuotes', 'deletesAreTombstones', 'contractTakesReports', 'profilesAreReportable', 'mediaCarriesHashes', 'hashtagsAreInline', 'mentionsAreInline']
 vi.mock('@/lib/contract-topology', async (load) => {
   const actual = await load<Record<string, unknown>>()
   return {
@@ -560,6 +560,31 @@ describe('graph and safety writes', () => {
     await expect(safety.report(TARGET, 0)).rejects.toMatchObject({ code: 'NOT_SUPPORTED' })
   })
 
+  it('reports a profile (v13 `about: 1`) where the contract takes them, never one\'s own and never with a box', async () => {
+    const { tickets, outcome, safety } = engine()
+    const PROFILE = { id: AUTHOR, kind: 'profile' as const, ownerId: AUTHOR, rootPostId: null }
+    await expect(safety.report(PROFILE, 0)).rejects.toMatchObject({ code: 'NOT_SUPPORTED' })
+    m.topology.profilesAreReportable = true
+    await expect(safety.report({ ...PROFILE, ownerId: VIEWER }, 0)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    await expect(safety.report({ ...PROFILE, rootPostId: id('Root') } as never, 0)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    await expect(safety.report({ ...PROFILE, id: VIEWER, ownerId: VIEWER }, 0)).rejects.toMatchObject({ code: 'BAD_REQUEST', message: 'You cannot report yourself' })
+    await expect(safety.report({ ...PROFILE, kind: 'user' } as never, 0)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+
+    m.reportService.fileReport.mockResolvedValue({ success: true, transactionHash: id('Report'), confirmed: false })
+    const ticket = await outcome(safety.report(PROFILE, 3, ' spam bot ', { encrypted: true }))
+    expect(m.reportService.fileReport).toHaveBeenCalledWith(VIEWER, { kind: 'profile', targetId: AUTHOR, targetOwnerId: AUTHOR, reason: 3, note: 'spam bot' })
+    expect(m.buildReportBox).not.toHaveBeenCalled()
+    expect(ticket).toMatchObject({ op: 'report', target: PROFILE, state: 'unconfirmed', documents: [{ type: 'report', id: id('Report') }] })
+    m.reportService.getOwnReport.mockResolvedValue({ id: id('Report') })
+    expect(await tickets.check(ticket.id)).toMatchObject({ state: 'confirmed' })
+    expect(m.reportService.getOwnReport).toHaveBeenLastCalledWith(VIEWER, 'profile', AUTHOR)
+
+    m.reportService.getOwnReport.mockResolvedValue({ id: id('Report'), reason: 3, note: null, createdAt: 1000, status: null, resolution: null, moderatedAt: null })
+    expect(await safety.ownReport(PROFILE)).toMatchObject({ id: id('Report'), reason: 3 })
+    m.reportService.withdrawReport.mockResolvedValue({ success: true, transactionHash: id('Report') })
+    expect(await outcome(safety.withdrawReport(PROFILE, id('Report')))).toMatchObject({ op: 'report.withdraw', state: 'confirmed', target: PROFILE })
+  })
+
   it("reports a private post with the moderators' box, and never boxless because a read failed", async () => {
     const { outcome, safety } = engine()
     const privateTarget = post(TARGET.id, { encryptedContent: new Uint8Array(4), nonce: new Uint8Array(24), keyGeneration: 1, feed: 1 })
@@ -652,6 +677,48 @@ describe('profiles.update', () => {
     await expect(profiles.update({ bannerUri: 'http://example.com/image.png' })).rejects.toMatchObject({ code: 'BAD_REQUEST' })
     await expect(profiles.update({ avatar: { uri: 'http://example.com/image.png' } })).rejects.toMatchObject({ code: 'BAD_REQUEST' })
     await expect(profiles.update({ handle: 'x' } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  })
+
+  it('passes social links through trimmed, clears them with an empty list, and refuses ones the profile cannot store', async () => {
+    const { tickets, profiles } = engine()
+    m.profileService.updateProfile.mockResolvedValue({})
+    const ticket = await profiles.update({ socialLinks: [{ platform: 'github', handle: ' ann ' }, { platform: 'mastodon', handle: '@ann@mas.to' }] })
+    expect(await settled(tickets, ticket.id)).toMatchObject({ state: 'confirmed' })
+    expect(m.profileService.updateProfile).toHaveBeenLastCalledWith(VIEWER, {
+      socialLinks: [{ platform: 'github', handle: 'ann' }, { platform: 'mastodon', handle: '@ann@mas.to' }],
+    }, expect.anything())
+    await settled(tickets, (await profiles.update({ socialLinks: [] })).id)
+    expect(m.profileService.updateProfile).toHaveBeenLastCalledWith(VIEWER, { socialLinks: [] }, expect.anything())
+
+    const link = (handle: string, platform = 'github') => ({ platform, handle })
+    for (const socialLinks of [
+      'github:ann',
+      [link('ann'), link(' ann')],
+      [link('  ')],
+      [link('ann', 'git hub')],
+      [link('ann', 'git:hub')],
+      [link('ann', 'GitHub')],
+      [link('ann', 'x'.repeat(17))],
+      [link('ann\nother')],
+      [link('x'.repeat(250))],
+      Array.from({ length: 17 }, (_, i) => link(`ann${i}`)),
+    ]) {
+      await expect(profiles.update({ socialLinks } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    }
+  })
+
+  it('checks a links edit by reading the list back', async () => {
+    const { tickets, profiles } = engine()
+    m.profileService.updateProfile.mockImplementation(async (_owner: string, _update: unknown, options: { onUnconfirmed: () => void }) => {
+      options.onUnconfirmed()
+      return {}
+    })
+    const ticket = await profiles.update({ socialLinks: [{ platform: 'github', handle: 'ann' }] })
+    expect(await settled(tickets, ticket.id)).toMatchObject({ state: 'unconfirmed' })
+    m.profileService.getProfile.mockResolvedValue({ displayName: 'Ann', socialLinks: [] })
+    expect(await tickets.check(ticket.id)).not.toMatchObject({ state: 'confirmed' })
+    m.profileService.getProfile.mockResolvedValue({ displayName: 'Ann', socialLinks: [{ platform: 'github', handle: 'ann' }] })
+    expect(await tickets.check(ticket.id)).toMatchObject({ state: 'confirmed' })
   })
 
   it('puts lib\'s "document 1 of 2" on the ticket, for "Saving… (1 of 2)" (D-L3a-006)', async () => {

@@ -3,7 +3,7 @@ import { isUnconfirmed, settleUnconfirmed } from '@/lib/unconfirmed-writes'
 import { RpcError } from '../protocol/envelope'
 import { badRequest, isIdentityId } from '../dto/hydrate'
 import { NotSentError, type WriteHandler, type WriteRunContext } from './tickets'
-import type { TargetRef, TicketDocument, WriteTicket } from './types'
+import type { ReportTargetRef, TargetRef, TicketDocument, WriteTicket } from './types'
 
 /**
  * What the domain write handlers (M7b) share: input checks, the identity a
@@ -25,6 +25,18 @@ export function assertTarget(target: unknown): asserts target is TargetRef {
   assertId(ref.ownerId, 'target.ownerId')
   if (ref.kind !== 'post' && ref.kind !== 'reply') throw badRequest('target.kind must be "post" or "reply"')
   if (ref.rootPostId !== null && ref.rootPostId !== undefined) assertId(ref.rootPostId, 'target.rootPostId')
+}
+
+/** What a report names: a post or reply, or a profile (`{id, kind: 'profile', ownerId: id, rootPostId: null}`). */
+export function assertReportTarget(target: unknown): asserts target is ReportTargetRef {
+  const ref = target as Partial<ReportTargetRef> | null
+  if (ref?.kind !== 'profile') {
+    assertTarget(target)
+    return
+  }
+  assertId(ref.id, 'target.id')
+  if (ref.ownerId !== ref.id) throw badRequest('A profile target names the reported identity as its owner')
+  if (ref.rootPostId !== null) throw badRequest('A profile target has no rootPostId')
 }
 
 const HOSTED_URL = /^(https|ipfs):\/\/\S+$/
@@ -117,7 +129,14 @@ export function relationProbe<A>(
 /** The post or reply a ticket names, for probes. */
 export function ticketTarget(ticket: WriteTicket): TargetRef {
   const target = ticket.target
-  if (!target || !('kind' in target)) throw new Error('This write names no post')
+  if (!target || !('kind' in target) || target.kind === 'profile') throw new Error('This write names no post')
+  return target
+}
+
+/** The post, reply or profile a report ticket names, for probes. */
+export function ticketReportTarget(ticket: WriteTicket): ReportTargetRef {
+  const target = ticket.target
+  if (!target || !('kind' in target)) throw new Error('This write names no report target')
   return target
 }
 

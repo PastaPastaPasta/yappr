@@ -21,6 +21,7 @@ describe('engine method kinds', () => {
     'dpns.check',
     'feed.home',
     'posts.get',
+    'linkPreviews.get',
   ])('%s is a read: replayed once after a restart, with the 30 s read deadline (SR-15)', (path) => {
     expect(methodKind(path)).toBe('read');
     expect(methodTimeoutMs(path)).toBe(30_000);

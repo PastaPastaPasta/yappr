@@ -20,6 +20,9 @@ export interface ActionSheetRequest {
   actions: SheetAction[];
 }
 
+/** More rows than this can outgrow a small phone: the sheet then scrolls (the social-link types). */
+const SHORT_LIST = 8;
+
 const useActionSheet = create<{ request: ActionSheetRequest | null; open: boolean }>()(() => ({
   request: null,
   open: false,
@@ -60,7 +63,13 @@ export function ActionSheetHost() {
   const ripple = useRipple();
   if (Platform.OS === 'ios') return null;
   return (
-    <Sheet open={open} onClose={close} title={request?.title} testID="action-sheet">
+    <Sheet
+      open={open}
+      onClose={close}
+      title={request?.title}
+      scrollable={(request?.actions.length ?? 0) > SHORT_LIST}
+      testID="action-sheet"
+    >
       {request?.actions.map((action) => (
         <Pressable
           android_ripple={ripple}

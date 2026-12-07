@@ -6,6 +6,7 @@ import {
   avatarChoiceOf,
   avatarDtoOf,
   formFromProfile,
+  isFormDirty,
   isMediaUrl,
   normalizeWebsite,
   partialSaveFailure,
@@ -25,6 +26,7 @@ import {
   websiteLabel,
   websiteUrl,
 } from './profile-format';
+import { FALLBACK_SOCIAL_LINK_LIMITS } from './social-links';
 
 const ID = 'as7CNcWaqWqJND2pxfnKjc6da6AhWVpsXGR92yraATc';
 
@@ -39,14 +41,22 @@ const profile = (overrides: Partial<ProfileDTO> = {}): ProfileDTO => ({
   ...overrides,
 });
 
-const DEV_LIMITS = { profileLimits: { displayName: 25, bio: 140 }, dashpayProfile: true };
-const V2_LIMITS = { profileLimits: { displayName: 50, bio: 160 }, dashpayProfile: false };
+const DEV_LIMITS = {
+  profileLimits: { displayName: 25, bio: 140 },
+  dashpayProfile: true,
+  socialLinkLimits: FALLBACK_SOCIAL_LINK_LIMITS,
+};
+const V2_LIMITS = {
+  profileLimits: { displayName: 50, bio: 160 },
+  dashpayProfile: false,
+  socialLinkLimits: FALLBACK_SOCIAL_LINK_LIMITS,
+};
 
 describe('profile-format', () => {
   it('says when the user joined', () => {
     expect(joinedLabel(new Date(2026, 8, 14))).toBe('Joined Sep 2026');
-    expect(joinedLabel(undefined)).toBeNull();
-    expect(joinedLabel('not a date')).toBeNull();
+    expect(joinedLabel(undefined)).toBe('Joined recently');
+    expect(joinedLabel('not a date')).toBe('Joined recently');
   });
 
   it('links websites over http(s) only, and shows them without the scheme', () => {
@@ -167,6 +177,40 @@ describe('edit-profile-form', () => {
     expect(patchOf(initial, initial, true)).toEqual({ displayName: 'Jana Abara', bio: 'Hi' });
   });
 
+  it('sends the whole links list only when it changed, and an empty one to clear it', () => {
+    const links = [{ platform: 'github', handle: 'jana' }];
+    const initial = formFromProfile(profile({ socialLinks: links }), 'thumbs');
+    expect(initial.socialLinks).toEqual(links);
+    expect(patchOf(initial, { ...initial, socialLinks: [{ platform: 'github', handle: 'jana' }] }, false)).toEqual({});
+    const more = [...links, { platform: 'twitter', handle: 'jana' }];
+    expect(patchOf(initial, { ...initial, socialLinks: more }, false)).toEqual({ socialLinks: more });
+    expect(patchOf(initial, { ...initial, socialLinks: [] }, false)).toEqual({ socialLinks: [] });
+    const fresh = formFromProfile(profile({ hasProfile: false }), 'thumbs');
+    expect(patchOf(fresh, fresh, true)).not.toHaveProperty('socialLinks');
+    expect(patchOf(fresh, { ...fresh, socialLinks: links }, true)).toMatchObject({ socialLinks: links });
+  });
+
+  it('saves the add row with the list, checks it, and counts only its handle as a change', () => {
+    const initial = formFromProfile(profile({ socialLinks: [{ platform: 'github', handle: 'jana' }] }), 'thumbs');
+    const typed = { ...initial, linkDraft: { platform: 'twitter', handle: ' jana_films ' } };
+    expect(patchOf(initial, typed, false)).toEqual({
+      socialLinks: [
+        { platform: 'github', handle: 'jana' },
+        { platform: 'twitter', handle: 'jana_films' },
+      ],
+    });
+    expect(validateForm(typed, DEV_LIMITS)).toEqual({});
+    expect(validateForm({ ...typed, linkDraft: { platform: 'twitter', handle: 'jana films' } }, DEV_LIMITS)).toEqual({
+      linkDraft: 'Only letters, numbers, and underscores allowed',
+    });
+    expect(validateForm({ ...typed, linkDraft: { platform: 'github', handle: 'jana' } }, DEV_LIMITS)).toEqual({
+      linkDraft: 'This link is already added',
+    });
+    expect(isFormDirty(initial, typed)).toBe(true);
+    expect(isFormDirty(initial, { ...initial, linkDraft: { platform: 'github', handle: ' ' } })).toBe(false);
+    expect(patchOf(initial, { ...initial, linkDraft: { platform: 'github', handle: ' ' } }, false)).toEqual({});
+  });
+
   it('accepts https and ipfs image links', () => {
     expect(isMediaUrl('https://example.com/a.png')).toBe(true);
     expect(isMediaUrl('ipfs://bafy123')).toBe(true);
@@ -227,6 +271,7 @@ describe('partialSaveFailure (#20)', () => {
     const patch = { bio: 'Hi', pronouns: 'she/her', location: 'Lagos', website: 'https://jana.film' };
     expect(partialSaveFailure(failed(1, 2), patch)).toBe("Couldn't save pronouns, location and website. Try again.");
     expect(partialSaveFailure(failed(1, 2), { pronouns: 'she/her' })).toBe("Couldn't save pronouns. Try again.");
+    expect(partialSaveFailure(failed(1, 2), { socialLinks: [] })).toBe("Couldn't save links. Try again.");
     expect(partialSaveFailure(failed(1, 2), { bannerUri: null, nsfw: true })).toBe(
       "Couldn't save banner and NSFW setting. Try again.",
     );

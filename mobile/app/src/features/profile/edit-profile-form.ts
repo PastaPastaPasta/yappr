@@ -1,5 +1,7 @@
 import type { AvatarDTO, CapabilitiesDTO, ProfileDTO, ProfilePatchDTO, WriteTicket } from '@engine/api';
 
+import { sameSocialLinks, socialLinkProblem, type SocialLink } from './social-links';
+
 /**
  * The Edit profile form as plain data (PRD PROF-06 – PROF-08): its values
  * from a profile, its validation, and the patch `profiles.update` takes,
@@ -21,9 +23,12 @@ export interface ProfileForm {
   nsfw: boolean;
   /** `null`: the identity's default avatar. */
   avatar: AvatarChoice;
+  socialLinks: SocialLink[];
+  /** The link being typed in the add row: saved with the rest, as web keeps a half-typed row. */
+  linkDraft: SocialLink;
 }
 
-export type FormLimits = Pick<CapabilitiesDTO, 'profileLimits' | 'dashpayProfile'>;
+export type FormLimits = Pick<CapabilitiesDTO, 'profileLimits' | 'dashpayProfile' | 'socialLinkLimits'>;
 
 /** The stored avatar as a choice: the identity's own default counts as none. */
 export function avatarChoiceOf(avatar: AvatarDTO, identityId: string, defaultStyle: string): AvatarChoice {
@@ -55,6 +60,8 @@ export function formFromProfile(profile: ProfileDTO, defaultStyle: string): Prof
     bannerUri: profile.bannerUrl ?? '',
     nsfw: profile.nsfw === true,
     avatar: avatarChoiceOf(profile.avatar, profile.id, defaultStyle),
+    socialLinks: (profile.socialLinks ?? []).map(({ platform, handle }) => ({ platform, handle })),
+    linkDraft: { platform: 'twitter', handle: '' },
   };
 }
 
@@ -98,12 +105,27 @@ export function validateForm(form: ProfileForm, limits: FormLimits): FormErrors 
   const banner = form.bannerUri.trim();
   if (banner && !isMediaUrl(banner)) errors.bannerUri = "That doesn't look like an image link.";
   else if (banner.length > FIXED_LIMITS.banner) errors.bannerUri = `At most ${FIXED_LIMITS.banner} characters`;
+  const { platform, handle } = form.linkDraft;
+  const linkProblem = handle.trim() ? socialLinkProblem(form.socialLinks, platform, handle, limits.socialLinkLimits) : null;
+  if (linkProblem) errors.linkDraft = linkProblem;
   return errors;
 }
 
 const TEXT_FIELDS = ['displayName', 'bio', 'pronouns', 'location', 'website'] as const;
 
 const sameAvatar = (a: AvatarChoice, b: AvatarChoice) => JSON.stringify(a) === JSON.stringify(b);
+
+/** The links a save stores: the list, and the add row's link when one is typed (`validateForm` checks it). */
+export function linksToSave(form: ProfileForm): SocialLink[] {
+  const handle = form.linkDraft.handle.trim();
+  return handle ? [...form.socialLinks, { platform: form.linkDraft.platform, handle }] : form.socialLinks;
+}
+
+/** Whether the user changed anything; picking a platform for an empty add row is not a change. */
+export function isFormDirty(initial: ProfileForm, form: ProfileForm): boolean {
+  const key = (f: ProfileForm) => JSON.stringify({ ...f, linkDraft: undefined, socialLinks: linksToSave(f) });
+  return key(form) !== key(initial);
+}
 
 /**
  * The patch for `profiles.update`: only the fields that changed (all of the
@@ -121,6 +143,8 @@ export function patchOf(initial: ProfileForm, form: ProfileForm, creating: boole
   if (creating ? banner !== '' : banner !== initial.bannerUri.trim()) patch.bannerUri = banner || null;
   if (creating ? form.nsfw : form.nsfw !== initial.nsfw) patch.nsfw = form.nsfw;
   if (creating ? form.avatar !== null : !sameAvatar(form.avatar, initial.avatar)) patch.avatar = form.avatar;
+  const links = linksToSave(form);
+  if (creating ? links.length > 0 : !sameSocialLinks(links, initial.socialLinks)) patch.socialLinks = links;
   return patch;
 }
 
@@ -148,6 +172,7 @@ const SECOND_DOCUMENT_FIELDS: readonly [keyof ProfilePatchDTO, string][] = [
   ['website', 'website'],
   ['bannerUri', 'banner'],
   ['nsfw', 'NSFW setting'],
+  ['socialLinks', 'links'],
 ];
 
 /** Engine codes whose own copy says what to do (credits, YAPP): the partial-save wording never hides them. */

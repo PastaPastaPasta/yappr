@@ -1,4 +1,4 @@
-import type { CapabilitiesDTO, SessionDTO, UserSummaryDTO } from '@engine/api';
+import type { CapabilitiesDTO, ProfileDTO, SessionDTO, UserSummaryDTO } from '@engine/api';
 import { useNetInfo } from '@react-native-community/netinfo';
 import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
@@ -360,6 +360,117 @@ it('sets the NSFW flag', async () => {
   expect(fakeEngine.method('posts.publish')).toHaveBeenCalledWith(expect.objectContaining({ sensitive: true }));
 });
 
+const ownProfile = (nsfw: boolean | undefined): ProfileDTO => ({
+  id: VIEWER_ID,
+  username: 'alice',
+  usernames: ['alice'],
+  displayName: 'Alice',
+  avatar: { uri: null, dicebear: { style: 'thumbs', seed: VIEWER_ID } },
+  hasProfile: true,
+  ...(nsfw === undefined ? {} : { nsfw }),
+  stats: { posts: 0, followers: 0, following: 0 },
+});
+
+it('starts a new post marked NSFW when the author’s profile is (web compose-modal)', async () => {
+  fakeEngine.method('profiles.get').mockResolvedValue(ownProfile(true));
+  fakeEngine.method('posts.publish').mockResolvedValue(ticket({ op: 'post.publish' }));
+  await renderCompose();
+  expect(byId('compose-nsfw')).toBeChecked();
+  type('spicy');
+  await act(async () => fireEvent.press(postButton()));
+  expect(fakeEngine.method('posts.publish')).toHaveBeenCalledWith(expect.objectContaining({ sensitive: true }));
+});
+
+it.each([
+  ['no profile', null],
+  ['a profile without the flag', ownProfile(undefined)],
+  ['a profile not marked NSFW', ownProfile(false)],
+])('leaves NSFW off for %s', async (_label, profile) => {
+  fakeEngine.method('profiles.get').mockResolvedValue(profile);
+  await renderCompose();
+  expect(byId('compose-nsfw')).not.toBeChecked();
+});
+
+it('leaves NSFW off when the profile cannot be read, even once a later read succeeds', async () => {
+  queryClient.setQueryDefaults(queryKeys.profile.detail(VIEWER_ID), { retry: false });
+  fakeEngine.method('profiles.get').mockRejectedValue(Object.assign(new Error('read failed'), { code: 'NETWORK' }));
+  await renderCompose();
+  expect(queryClient.getQueryState(queryKeys.profile.detail(VIEWER_ID))?.status).toBe('error');
+  expect(byId('compose-nsfw')).not.toBeChecked();
+
+  fakeEngine.method('profiles.get').mockResolvedValue(ownProfile(true));
+  await act(async () => queryClient.refetchQueries({ queryKey: queryKeys.profile.detail(VIEWER_ID) }));
+  expect(queryClient.getQueryData<ProfileDTO>(queryKeys.profile.detail(VIEWER_ID))?.nsfw).toBe(true);
+  expect(byId('compose-nsfw')).not.toBeChecked();
+});
+
+it('marks a quote NSFW from the profile, and offers no NSFW on a reply (web flags no reply)', async () => {
+  const target = fixturePost({ id: 'target-nsfw' });
+  queryClient.setQueryData(queryKeys.post.detail('target-nsfw'), target);
+  fakeEngine.method('posts.get').mockResolvedValue(target);
+  fakeEngine.method('profiles.get').mockResolvedValue(ownProfile(true));
+  jest.mocked(useLocalSearchParams).mockReturnValue({ quote: 'target-nsfw' });
+  await renderCompose();
+  expect(byId('compose-nsfw')).toBeChecked();
+  screen.unmount();
+
+  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'target-nsfw' });
+  await renderCompose();
+  expect(screen.queryByTestId('compose-nsfw')).toBeNull();
+});
+
+it('publishes a reply unmarked, even from a draft saved marked NSFW', async () => {
+  const reply: ComposeContext = { mode: 'reply', targetId: 'target-old' };
+  const target = fixturePost({ id: 'target-old', author: AUTHORS.bob });
+  queryClient.setQueryData(queryKeys.post.detail('target-old'), target);
+  fakeEngine.method('posts.get').mockResolvedValue(target);
+  fakeEngine.method('posts.publish').mockResolvedValue(ticket({ op: 'post.publish' }));
+  saveDraft(VIEWER_ID, { context: reply, parts: [{ text: 'old reply', postedId: null }], sensitive: true, mediaUrl: '', updatedAt: Date.now() });
+  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'target-old' });
+  await renderCompose();
+  expect(byId('compose-input-0')).toHaveTextContent('old reply');
+  expect(screen.queryByTestId('compose-nsfw')).toBeNull();
+  await act(async () => fireEvent.press(postButton()));
+  expect(fakeEngine.method('posts.publish')).toHaveBeenCalledWith(expect.objectContaining({ sensitive: false }));
+  const [entry] = Object.values(usePendingPosts.getState().entries);
+  expect(entry?.draft.sensitive).toBe(false);
+  expect(entry?.post.sensitive).toBe(false);
+});
+
+it('never overrides a choice made before the profile arrives', async () => {
+  let resolveProfile: (profile: ProfileDTO) => void = () => undefined;
+  fakeEngine.method('profiles.get').mockReturnValue(new Promise<ProfileDTO>((resolve) => (resolveProfile = resolve)));
+  await renderCompose();
+  fireEvent.press(byId('compose-nsfw'));
+  fireEvent.press(byId('compose-nsfw'));
+  expect(byId('compose-nsfw')).not.toBeChecked();
+  await act(async () => resolveProfile(ownProfile(true)));
+  expect(byId('compose-nsfw')).not.toBeChecked();
+});
+
+it('lets the author turn the profile’s NSFW default off', async () => {
+  fakeEngine.method('profiles.get').mockResolvedValue(ownProfile(true));
+  await renderCompose();
+  fireEvent.press(byId('compose-nsfw'));
+  expect(byId('compose-nsfw')).not.toBeChecked();
+  await act(async () => queryClient.invalidateQueries({ queryKey: queryKeys.profile.detail(VIEWER_ID) }));
+  expect(byId('compose-nsfw')).not.toBeChecked();
+});
+
+it('keeps a restored draft’s NSFW choice over the profile’s', async () => {
+  saveDraft(VIEWER_ID, {
+    context: POST,
+    parts: [{ text: 'kept text', postedId: null }],
+    sensitive: false,
+    mediaUrl: '',
+    updatedAt: Date.now(),
+  });
+  fakeEngine.method('profiles.get').mockResolvedValue(ownProfile(true));
+  await renderCompose();
+  expect(byId('compose-input-0')).toHaveTextContent('kept text');
+  expect(byId('compose-nsfw')).not.toBeChecked();
+});
+
 it('takes a hosted image link and refuses anything else, never naming URL schemes (#27)', async () => {
   fakeEngine.method('posts.publish').mockResolvedValue(ticket({ op: 'post.publish' }));
   await renderCompose();
@@ -644,6 +755,45 @@ it('counts the text as posted: whitespace that posting trims is not over the lim
   type(`${'a'.repeat(20)}\n\n`);
   expect(byId('compose-counter')).toHaveAccessibleName('0 characters left');
   expect(postButton()).toBeEnabled();
+});
+
+it('refuses a reply into a thread whose root was removed, with web\'s copy', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, flatThreads: true } } });
+  const target = fixturePost({ id: 'reply-1', kind: 'reply', author: AUTHORS.bob, parentId: 'root-1', rootPostId: 'root-1' });
+  fakeEngine.method('posts.get').mockImplementation(async (id: string) => (id === 'reply-1' ? target : null));
+  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'reply-1' });
+  await renderCompose();
+  await act(async () => {});
+  expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith('root-1');
+  expect(byId('compose-root-removed')).toHaveTextContent(
+    'The post that started this thread was removed, so nothing in it can be replied to.',
+  );
+  type('hi');
+  expect(postButton()).toBeDisabled();
+});
+
+it('replies into a thread whose root is there', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, flatThreads: true } } });
+  const target = fixturePost({ id: 'reply-1', kind: 'reply', author: AUTHORS.bob, parentId: 'root-1', rootPostId: 'root-1' });
+  fakeEngine.method('posts.get').mockImplementation(async (id: string) => (id === 'reply-1' ? target : fixturePost({ id })));
+  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'reply-1' });
+  await renderCompose();
+  await act(async () => {});
+  expect(screen.queryByTestId('compose-root-removed')).toBeNull();
+  type('hi');
+  expect(postButton()).toBeEnabled();
+});
+
+it('holds Reply until the thread root has been read', async () => {
+  fakeEngine.setStatus({ state: 'ready', info: { capabilities: { ...CAPABILITIES, flatThreads: true } } });
+  const target = fixturePost({ id: 'reply-1', kind: 'reply', author: AUTHORS.bob, parentId: 'root-1', rootPostId: 'root-1' });
+  fakeEngine.method('posts.get').mockImplementation((id: string) => (id === 'reply-1' ? Promise.resolve(target) : new Promise(() => undefined)));
+  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'reply-1' });
+  await renderCompose();
+  await act(async () => {});
+  type('hi');
+  expect(postButton()).toBeDisabled();
+  expect(screen.queryByTestId('compose-root-removed')).toBeNull();
 });
 
 it('a deleted target says so', async () => {

@@ -62,6 +62,15 @@ export function LinkPreviewCard({
     );
   }
 
+  if (preview.gated) {
+    if (!mediaGated) return null;
+    return (
+      <View className={FRAME} testID="link-preview-gate">
+        <MediaGatePlaceholder onReveal={onRevealMedia} className="rounded-none" />
+      </View>
+    );
+  }
+
   const host = displayHost(preview.url);
   const youtube = preview.youtubeVideoId;
   // A YouTube thumbnail goes through the image proxy like any other remote image.

@@ -277,7 +277,7 @@ export interface CapabilitiesDTO {
   postingMayBeClosed: boolean
   /** The highest report reason code the contract accepts: 8, or 9 (sexual content involving minors) on v13. */
   reportReasonMax: number
-  /** v13: profiles can be reported too (web only for now; the engine reports posts and replies). */
+  /** v13: profiles can be reported too (`safety.report` with a `ProfileTargetRef`). */
   profileReports: boolean
   /** The moderators' action fee a report pays, in credits (v13: 50M), or null where reports are free. */
   reportFeeCredits: number | null
@@ -303,6 +303,8 @@ export interface CapabilitiesDTO {
   profileLimits: { displayName: number; bio: number }
   /** v10: the DashPay profile plus the `yapprProfile` extension. */
   dashpayProfile: boolean
+  /** A profile's social links: how many, and each stored `platform:handle`'s code points and UTF-8 bytes. */
+  socialLinkLimits: { maxItems: number; maxLength: number; maxBytes: number }
   yappLocked: boolean
   /**
    * Posts may pay with YAPP or with credits, as the user's `payWith` setting says (web's

@@ -509,7 +509,8 @@ export const PostCard = memo(function PostCard({
     () => (pollLink ? stripLink(post.content, pollLink) : post.content),
     [post.content, pollLink],
   );
-  const firstUrlHidden = (linkPreview !== undefined && linkPreview !== 'error') || linkEmbed !== undefined;
+  const previewShown = linkPreview !== undefined && linkPreview !== 'error' && !(typeof linkPreview === 'object' && linkPreview.gated);
+  const firstUrlHidden = previewShown || linkEmbed !== undefined;
 
   const ripple = useRipple();
   // Live like the visible time, so the screen reader does not keep the first one.
@@ -690,7 +691,7 @@ export const PostCard = memo(function PostCard({
         a11yActions.push({ name: link.label, label: link.label, run: link.onPress });
     }
     const previewImage =
-      typeof linkPreview === 'object' && Boolean(linkPreview.youtubeVideoId ?? linkPreview.image);
+      typeof linkPreview === 'object' && Boolean(linkPreview.gated || (linkPreview.youtubeVideoId ?? linkPreview.image));
     const { quoted } = post;
     const embedMediaHidden = (embed: CardPost | undefined, embedGated: boolean) =>
       embedGated &&
@@ -721,7 +722,7 @@ export const PostCard = memo(function PostCard({
       if (post.quoted && !post.quoted.viewer?.authorBlocked)
         a11yActions.push({ name: 'quote', label: 'Open quoted post', run: actions.onQuotePress });
       const openPreview = actions.onLinkPreviewPress;
-      const previewUrl = typeof linkPreview === 'object' ? external(linkPreview.url) : null;
+      const previewUrl = typeof linkPreview === 'object' && !linkPreview.gated ? external(linkPreview.url) : null;
       if (openPreview && previewUrl) {
         a11yActions.push({ name: 'preview', label: 'Open link preview', run: () => openPreview(previewUrl) });
       }

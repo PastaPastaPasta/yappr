@@ -97,6 +97,7 @@ describe('toAppRoute: other app routes', () => {
     `yappr://media?postId=${X}&index=0`,
     `yappr://block/${X}`,
     `yappr://report/${X}?kind=post`,
+    `yappr://report/${X}?kind=profile`,
   ];
 
   it.each([...sensitive, 'yappr-dev:///__gallery', 'yappr://settings/privacy', 'yappr://messages/new'])(

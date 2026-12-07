@@ -99,6 +99,8 @@ export const queryKeys = {
     all: [...root, 'profile'] as const,
     /** `profiles.get` (identity id or DPNS name). */
     detail: (idOrName: string) => [...root, 'profile', idOrName] as const,
+    /** `safety.ownReport`: the viewer's report on this profile. */
+    ownReport: (identityId: string) => [...root, 'profile', identityId, 'ownReport'] as const,
     /** `profiles.posts`. */
     posts: (id: string, tab: ProfileTab, window?: RankingWindow) =>
       [...root, 'profile', id, 'posts', { tab, window: window ?? 'all' }] as const,
@@ -220,4 +222,11 @@ export const queryKeys = {
   },
   /** `moderation.postingOpening`: when posting opens, while the contract waits for its first team. */
   postingOpening: [...root, 'moderation', 'postingOpening'] as const,
+  /**
+   * `linkPreviews.get`: a link's preview card, read from the link alone when `network` is false. Never
+   * persisted. The link is in an object part, which `describeQueryKey` leaves out of the diagnostics log.
+   */
+  linkPreview: (url: string, network: boolean) => [...root, 'linkPreview', { url, network }] as const,
+  /** Every link preview: a prefix of the key above. */
+  linkPreviewAll: [...root, 'linkPreview'] as const,
 } as const;

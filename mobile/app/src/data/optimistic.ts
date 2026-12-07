@@ -288,7 +288,10 @@ export function setFollowing(authorId: string, follows: boolean): () => void {
 
 /** The fields of a `ProfileDTO` an edit changes. `undefined` clears an optional one. */
 export type ProfileChange = Partial<
-  Pick<ProfileDTO, 'displayName' | 'bio' | 'location' | 'website' | 'pronouns' | 'bannerUrl' | 'nsfw' | 'avatar' | 'hasProfile'>
+  Pick<
+    ProfileDTO,
+    'displayName' | 'bio' | 'location' | 'website' | 'pronouns' | 'bannerUrl' | 'nsfw' | 'avatar' | 'hasProfile' | 'socialLinks'
+  >
 >;
 
 /** A profile's `id`, `usernames` and `hasProfile` tell a `ProfileDTO` from a user row or an author. */
