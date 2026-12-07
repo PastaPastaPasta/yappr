@@ -45,8 +45,8 @@ const V2_LIMITS = { profileLimits: { displayName: 50, bio: 160 }, dashpayProfile
 describe('profile-format', () => {
   it('says when the user joined', () => {
     expect(joinedLabel(new Date(2026, 8, 14))).toBe('Joined Sep 2026');
-    expect(joinedLabel(undefined)).toBeNull();
-    expect(joinedLabel('not a date')).toBeNull();
+    expect(joinedLabel(undefined)).toBe('Joined recently');
+    expect(joinedLabel('not a date')).toBe('Joined recently');
   });
 
   it('links websites over http(s) only, and shows them without the scheme', () => {
