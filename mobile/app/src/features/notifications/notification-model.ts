@@ -57,6 +57,27 @@ export function visibleFilters(toggles: NotificationToggles | undefined): readon
   return FILTERS.filter((filter) => filter.toggle === null || toggles[filter.toggle]);
 }
 
+const FILTER_OF: Partial<Record<NotificationType, MobileFilter>> = {
+  like: 'like',
+  repost: 'repost',
+  quote: 'repost',
+  reply: 'reply',
+  follow: 'follow',
+  mention: 'mention',
+};
+
+/** The filters holding an unread notification, as web's tab dots: All for any, quotes under Reposts. */
+export function filtersWithUnread(items: readonly NotificationDTO[]): ReadonlySet<MobileFilter> {
+  const unread = new Set<MobileFilter>();
+  for (const item of items) {
+    if (item.read) continue;
+    unread.add('all');
+    const filter = FILTER_OF[item.type];
+    if (filter) unread.add(filter);
+  }
+  return unread;
+}
+
 export function emptyCopy(filter: MobileFilter): string {
   return FILTERS.find((def) => def.value === filter)?.empty ?? FILTERS[0].empty;
 }

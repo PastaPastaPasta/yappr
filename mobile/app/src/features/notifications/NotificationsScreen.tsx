@@ -30,6 +30,7 @@ import { useColors } from '~/ui/tokens';
 import {
   destinationOf,
   emptyCopy,
+  filtersWithUnread,
   groupNotifications,
   parseFilter,
   snippetOf,
@@ -138,6 +139,15 @@ export function NotificationsScreen() {
   const list = useNotificationList(filter, signedIn);
   const rows = useMemo(() => groupNotifications(list.items), [list.items]);
   const badge = useUnreadCount(viewerId);
+  // Another filter's chip reads the All list already held; only the shown list is fetched. That
+  // copy isn't refetched, so All follows the shown list and the engine's enabled-type count.
+  const allList = useNotificationList('all', false);
+  const unreadShown = filtersWithUnread(list.items);
+  const unreadHeld = filter === 'all' ? unreadShown : filtersWithUnread([...allList.items, ...list.items]);
+  const chips = filters.map((option) => ({
+    ...option,
+    dot: option.value === 'all' ? badge > 0 || unreadShown.has('all') : unreadHeld.has(option.value),
+  }));
   const canMarkAll = signedIn && (badge > 0 || rows.some((row) => row.unreadIds.length > 0));
 
   const onRowPress = useCallback((row: NotificationRowModel) => {
@@ -270,7 +280,7 @@ export function NotificationsScreen() {
           signedIn ? (
             <>
               <EngineBanner />
-              <FilterChips options={filters} value={filter} onChange={setChosen} testID="notifications-filters" />
+              <FilterChips options={chips} value={filter} onChange={setChosen} testID="notifications-filters" />
             </>
           ) : null
         }

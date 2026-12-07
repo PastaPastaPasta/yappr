@@ -1148,6 +1148,7 @@ Each screen lists: route, stories, layout from top to bottom, states, interactio
 ```
 
 - **Row:** type icon 20 (decorative colors 1.2) in a 40 column, then avatar `md` (or stacked `xs` avatars for grouped likes), the sentence ("**Alice** liked your post", name `body.strong`, phrase `body`), the snippet (`subhead`, `text.secondary`, 2 lines, quoted), time (`caption`, `text.secondary`). Likes that keep no time of their own (dev, v11) show no time at all, never when this device saw them.
+- **Filter chips:** a chip holding an unread notification carries the 8 pt unread dot after its label, as web's tabs do (quotes under Reposts; All for any enabled type). No count: one taken from the loaded pages would be partial, and grouped likes make it ambiguous.
 - **End of the list:** nothing; the list just ends.
 - **Tap:** opens the target and marks read. Swipe actions: none in 1.0.
 - **Signed out:** empty state "Sign in to see your notifications" + "Sign in".
