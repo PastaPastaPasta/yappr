@@ -573,7 +573,6 @@ export const PostCard = memo(function PostCard({
           post={post.quoted}
           nsfwGated={quoteNsfwGated ?? post.quoted.sensitive}
           mediaGated={quoteMediaGated}
-          mediaHeld={covered}
           onRevealMedia={onRevealMedia}
           onPress={actions.onQuotePress}
         />
@@ -653,7 +652,6 @@ export const PostCard = memo(function PostCard({
         post={parentEmbedded}
         nsfwGated={parentCovered}
         mediaGated={replyParentMediaGated}
-        mediaHeld={covered}
         onRevealMedia={onRevealMedia}
         onPress={actions.onReplyParentPress}
         spokenAs="Replying to"

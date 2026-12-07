@@ -11,6 +11,7 @@ import { colors, tw } from '../tokens';
 import { useMediaUrls } from '../media-url';
 import { EMBED_FRAME } from './embed-frame';
 import { MediaGatePlaceholder } from './MediaGrid';
+import { useMediaHeld } from './SensitiveGate';
 import type { CardLinkPreview, Loadable } from './types';
 
 /**
@@ -47,6 +48,7 @@ export function LinkPreviewCard({
   // Keyed by URL, so a recycled cell retries.
   const [failedImage, setFailedImage] = useState<string>();
   const urls = useMediaUrls();
+  const mediaHeld = useMediaHeld();
 
   // Refuse malformed URLs before rendering a card.
   if (preview === 'error' || (preview !== 'loading' && !isSafeMediaUrl(preview.url))) return null;
@@ -87,14 +89,16 @@ export function LinkPreviewCard({
   } else if (image && failedImage !== image) {
     imageBox = (
       <View className={cn('aspect-video', youtube ? 'bg-black' : tw.bgSkeleton)}>
-        <Image
-          source={{ uri: image }}
-          style={{ flex: 1 }}
-          contentFit="cover"
-          recyclingKey={image}
-          onError={() => setFailedImage(image)}
-          accessible={false}
-        />
+        {mediaHeld ? null : (
+          <Image
+            source={{ uri: image }}
+            style={{ flex: 1 }}
+            contentFit="cover"
+            recyclingKey={image}
+            onError={() => setFailedImage(image)}
+            accessible={false}
+          />
+        )}
         {youtube ? (
           <View className="absolute inset-0 items-center justify-center">
             <View className="h-12 w-12 items-center justify-center rounded-full bg-red-600 shadow-lg">

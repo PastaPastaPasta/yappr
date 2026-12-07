@@ -9,6 +9,7 @@ import { Button } from '../Button';
 import { Text } from '../Text';
 import { colors, motion, tw, useColors } from '../tokens';
 import { useMediaUrlSource } from '../use-media-source';
+import { useMediaHeld } from './SensitiveGate';
 import type { CardMedia } from './types';
 
 const VIDEO = 16 / 9;
@@ -76,10 +77,12 @@ function PlayBadge({ gif }: { gif: boolean }) {
 
 function MediaCell({
   media,
+  held,
   onPress,
   className,
 }: {
   media: CardMedia;
+  held: boolean;
   onPress?: () => void;
   className?: string;
 }) {
@@ -88,8 +91,8 @@ function MediaCell({
   // one, both show the placeholder (an animated GIF's own URL would play).
   const still = media.type === 'image';
   // IPFS tries each gateway in turn (an error or 8 s moves on); failing all of them leaves Retry.
-  const source = useMediaUrlSource(still ? (media.thumbnail ?? media.url) : media.thumbnail);
-  const failed = !source.uri;
+  const source = useMediaUrlSource(held ? undefined : still ? (media.thumbnail ?? media.url) : media.thumbnail);
+  const failed = !held && !source.uri;
   const kind = mediaKindLabel(media.type);
   // A screen reader meets the cell as one control, so the visible Retry is out of its reach: offer it as an action.
   const canRetry = failed && source.retryable;
@@ -127,7 +130,7 @@ function MediaCell({
             </Pressable>
           ) : null}
         </View>
-      ) : (
+      ) : held ? null : (
         <Image
           source={{ uri: source.uri }}
           style={{ flex: 1 }}
@@ -159,6 +162,7 @@ export interface MediaGridProps {
  * the first spanning both rows; four in a 2 × 2; 2 pt gaps.
  */
 export function MediaGrid({ media, gated = false, onReveal, onMediaPress }: MediaGridProps) {
+  const held = useMediaHeld();
   if (media.length === 0) return null;
   if (gated) return <MediaGatePlaceholder onReveal={onReveal} className="mt-3" />;
 
@@ -167,6 +171,7 @@ export function MediaGrid({ media, gated = false, onReveal, onMediaPress }: Medi
     <MediaCell
       key={index}
       media={items[index]}
+      held={held}
       className={className}
       onPress={onMediaPress && (() => onMediaPress(index))}
     />

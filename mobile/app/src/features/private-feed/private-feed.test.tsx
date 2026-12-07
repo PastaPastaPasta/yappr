@@ -1,6 +1,7 @@
 import type { CapabilitiesDTO, PostDTO, PrivateFeedOverviewDTO, SessionDTO, UserSummaryDTO } from '@engine/api';
 import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import type { ReactElement, ReactNode } from 'react';
 import { Alert, type AlertButton } from 'react-native';
@@ -97,6 +98,24 @@ describe('a private post in a feed', () => {
     expect(screen.queryByText('Only approved followers can see this.')).toBeNull();
     expect(screen.getByTestId(`reply-btn-${post.id}`)).toBeTruthy();
     expect(fakeEngine.method('privateFeed.read')).toHaveBeenCalledWith(post.id);
+  });
+
+  it('holds a decrypted image under the post’s NSFW cover until Show (PRD FEED-12)', async () => {
+    const flagged: PostDTO = { ...post, id: 'private-nsfw-image', sensitive: true };
+    fakeEngine.method('privateFeed.read').mockResolvedValue({
+      state: 'open',
+      text: 'for my followers\n\nhttps://img.example/a.png',
+      feedOwnerId: OWNER,
+      own: false,
+      followerCount: null,
+    });
+    renderIn(<PostItem post={flagged} />);
+    expect(await screen.findByText('for my followers', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.getByTestId('media-grid', { includeHiddenElements: true })).toBeTruthy();
+    const mediaImages = () => screen.UNSAFE_queryAllByType(Image).filter((i) => i.props.recyclingKey === 'https://img.example/a.png');
+    expect(mediaImages()).toHaveLength(0);
+    fireEvent.press(screen.getByTestId('sensitive-show'));
+    expect(mediaImages()).toHaveLength(1);
   });
 
   it('asks a viewer who has not asked to request access, and sends the request natively', async () => {
