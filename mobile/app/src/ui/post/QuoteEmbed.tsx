@@ -30,14 +30,25 @@ export interface QuoteEmbedProps {
   /** The gated thumbnail's "Show": reveals the card's media. */
   onRevealMedia?: () => void;
   onPress?: () => void;
+  /** What the screen reader calls the embed: a quote, or the post a reply answers. */
+  spokenAs?: string;
+  testID?: string;
 }
 
 /**
- * A quoted post inside a card (UX_SPEC §2.4.5, web embedded-post-card.tsx):
+ * A quoted post, or a reply's parent, inside a card (UX_SPEC §2.4.5, web embedded-post-card.tsx):
  * a one-line author row, up to four lines of text and the first image as a
- * thumbnail. The whole frame opens the quoted post.
+ * thumbnail. The whole frame opens the post it shows.
  */
-export function QuoteEmbed({ post, nsfwGated = false, mediaGated = false, onRevealMedia, onPress }: QuoteEmbedProps) {
+export function QuoteEmbed({
+  post,
+  nsfwGated = false,
+  mediaGated = false,
+  onRevealMedia,
+  onPress,
+  spokenAs = 'Quote',
+  testID = 'quote-embed',
+}: QuoteEmbedProps) {
   const [revealed, reveal] = useSensitiveReveal(post.id);
   const c = useColors();
   const handle = handleOf(post.author);
@@ -49,7 +60,7 @@ export function QuoteEmbed({ post, nsfwGated = false, mediaGated = false, onReve
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Quote: ${post.author.displayName}, ${
+      accessibilityLabel={`${spokenAs}: ${post.author.displayName}, ${
         post.deleted
           ? stubText('deleted', post.kind)
           : post.encrypted
@@ -59,7 +70,7 @@ export function QuoteEmbed({ post, nsfwGated = false, mediaGated = false, onReve
               : post.content
       }`}
       onPress={onPress}
-      testID="quote-embed"
+      testID={testID}
       className={cn(FRAME, tw.pressed)}
     >
       <View className="flex-row items-center gap-1.5">

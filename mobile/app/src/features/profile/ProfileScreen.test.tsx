@@ -471,12 +471,49 @@ describe('ProfileScreen', () => {
 
     expect(screen.getByTestId('post-card-r-named')).toHaveTextContent(`Replying to @${named.author.username}`, { exact: false });
     expect(screen.getByTestId('post-card-r-nameless')).toHaveTextContent('Replying to Nameless...Id1234', { exact: false });
-    expect(screen.getByTestId('post-card-r-nameless')).not.toHaveTextContent('User 1234', { exact: false });
+    expect(screen.getByTestId('post-card-r-nameless')).not.toHaveTextContent('@User 1234', { exact: false });
     expect(screen.getByTestId('stub-parent-r-gone')).toHaveTextContent('This post is unavailable.');
     expect(screen.getByTestId('stub-parent-r-gone-reply')).toHaveTextContent('This reply is unavailable.');
     expect(screen.getByTestId('post-card-r-deleted')).toHaveTextContent(`Replying to @${named.author.username}`, { exact: false });
     expect(screen.getByTestId('stub-parent-r-deleted')).toHaveTextContent('This post was deleted by its author.');
     expect(screen.queryByTestId('stub-parent-r-named')).toBeNull();
+  });
+
+  it('embeds the parent of each reply on the Replies tab, gated and blocked as a quote is, and opens it', async () => {
+    const capabilities = { rankings: true, repostable: { post: true, reply: true }, bookmarkable: { post: true, reply: false } };
+    fakeEngine.setStatus({ info: { capabilities: capabilities as CapabilitiesDTO } });
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    const parent = fixturePost({ id: 'p-shown', content: 'What should we ship first?' });
+    const flagged = fixturePost({ id: 'p-nsfw', content: 'spicy parent', sensitive: true });
+    const blocked = fixturePost({ id: 'p-blocked', content: 'from a blocked account', viewer: { ...fixturePost().viewer!, authorBlocked: true } });
+    const reply = (id: string, extra: object) => ({ ...fixturePost({ id, kind: 'reply' }), parentRemoved: false, ...extra }) as PostDTO;
+    fakeEngine.method('profiles.posts').mockResolvedValue({
+      items: [reply('r-shown', { parent }), reply('r-nsfw', { parent: flagged }), reply('r-blocked', { parent: blocked })],
+      cursor: null,
+      hasMore: false,
+    });
+    renderProfile();
+    await flush();
+    fireEvent.press(screen.getByTestId('profile-tabs-replies'));
+    await flush();
+
+    const embed = screen.getByTestId('parent-embed-r-shown');
+    expect(embed).toHaveTextContent('What should we ship first?', { exact: false });
+    expect(screen.getByTestId('post-card-r-shown')).toHaveTextContent(`Replying to @${parent.author.username}`, { exact: false });
+    expect(screen.getByTestId('post-card-r-shown').props.accessibilityLabel).toContain(
+      `Replying to @${parent.author.username}: ${parent.author.displayName}, What should we ship first?.`,
+    );
+    fireEvent.press(embed);
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/post/[id]', params: { id: 'p-shown' } });
+
+    expect(screen.getByTestId('parent-embed-r-nsfw')).toBeTruthy();
+    expect(screen.queryByText('spicy parent')).toBeNull();
+    expect(screen.getByText('spicy parent', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.getByTestId('post-card-r-nsfw').props.accessibilityLabel).not.toContain('spicy parent');
+
+    expect(screen.queryByTestId('parent-embed-r-blocked')).toBeNull();
+    expect(screen.getByTestId('stub-parent-r-blocked')).toHaveTextContent('Post from an account you blocked');
+    expect(screen.getByTestId('post-card-r-blocked')).not.toHaveTextContent('from a blocked account', { exact: false });
   });
 
   it('loads the tab picked, with each tab’s own empty state', async () => {

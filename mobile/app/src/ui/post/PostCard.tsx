@@ -60,6 +60,8 @@ export interface PostCardActions extends RichTextHandlers {
   onBookmark?: () => void;
   onShare?: () => void;
   onQuotePress?: () => void;
+  /** Open the reply's parent, from its embed under "Replying to". */
+  onReplyParentPress?: () => void;
   onMediaPress?: (index: number) => void;
   onLinkPreviewPress?: (url: string) => void;
   onVotePress?: (choices: number[]) => void;
@@ -109,6 +111,12 @@ export interface PostCardProps {
   replyingTo?: string;
   /** The parent is deleted or gone: its stub under "Replying to". */
   replyParentStub?: ReplyParentStub;
+  /** The parent itself, embedded under "Replying to" as a quote is (a profile's Replies tab). */
+  replyParent?: CardPost;
+  /** The parent under the viewer's NSFW mode; defaults to `replyParent.sensitive`. */
+  replyParentNsfwGated?: boolean;
+  /** The parent's author is media-gated for the viewer. */
+  replyParentMediaGated?: boolean;
   /** The author's name is still resolving: skeleton bars in the header. */
   authorPending?: boolean;
   /** Engine capabilities for this post's kind. */
@@ -360,6 +368,21 @@ function pressInline(
   }
 }
 
+/** The parent's stub: the one given, or a deleted line for a parent that is itself deleted; none on a deleted reply. */
+function parentStubOf(post: CardPost, stub?: ReplyParentStub, parent?: CardPost): ReplyParentStub | undefined {
+  if (post.deleted) return undefined;
+  if (stub) return stub;
+  return parent?.deleted ? { state: 'deleted', kind: parent.kind } : undefined;
+}
+
+/** The parent embed, spoken: its blocked or hidden stub, or its author and (uncovered) text. */
+function spokenParent(parent: CardPost, covered: boolean): string {
+  if (parent.viewer?.authorBlocked) return `${stubText('blocked', parent.kind)}.`;
+  if (parent.moderation?.withheld) return stubText('hidden', parent.kind);
+  const hidden = covered || parent.encrypted;
+  return `${parent.author.displayName}${hidden ? '' : `, ${parent.content}`}.`;
+}
+
 /** The screen-reader summary of a card (UX_SPEC §6.2). */
 function postAccessibilityLabel(
   post: CardPost,
@@ -369,6 +392,8 @@ function postAccessibilityLabel(
     repostedBy?: string;
     replyingTo?: string;
     replyParentStub?: ReplyParentStub;
+    replyParent?: CardPost;
+    replyParentCovered: boolean;
     quoteCovered: boolean;
     /** Detail: the counts row's reposts and quotes, which the summary repeats (D-L4a-009). */
     repostSplit?: RepostQuoteCounts | null;
@@ -380,8 +405,9 @@ function postAccessibilityLabel(
 ): string {
   const parts = [`${post.author.displayName}, ${handleOf(post.author)}, ${extras.time}.`];
   if (extras.repostedBy) parts.push(`Reposted by ${extras.repostedBy}.`);
-  const parentStub = post.deleted ? undefined : extras.replyParentStub;
-  if (extras.replyingTo && !parentStub) parts.push(`Replying to ${extras.replyingTo}.`);
+  const parentStub = parentStubOf(post, extras.replyParentStub, extras.replyParent);
+  const parent = post.deleted || parentStub ? undefined : extras.replyParent;
+  if (extras.replyingTo && !parentStub && !parent) parts.push(`Replying to ${extras.replyingTo}.`);
   const moderated = post.moderation ? moderationLabelText(post.moderation) : null;
   if (moderated) parts.push(`${moderated}.`);
   if (post.deleted) parts.push(stubText('deleted', post.kind));
@@ -404,6 +430,8 @@ function postAccessibilityLabel(
   if (parentStub) {
     if (extras.replyingTo) parts.push(`Replying to ${extras.replyingTo}.`);
     parts.push(parentStub.state === 'unavailable' ? `Replying to a ${parentStub.kind === 'reply' ? 'reply' : 'post'} that is unavailable.` : stubText('deleted', parentStub.kind));
+  } else if (parent) {
+    parts.push(`Replying to${extras.replyingTo ? ` ${extras.replyingTo}` : ''}: ${spokenParent(parent, extras.replyParentCovered)}`);
   }
   const { replies, reposts, quotes, likes } = post.stats;
   const split = repostSplitParts(extras.repostSplit);
@@ -437,6 +465,9 @@ export const PostCard = memo(function PostCard({
   quoteMediaGated = false,
   replyingTo,
   replyParentStub,
+  replyParent,
+  replyParentNsfwGated,
+  replyParentMediaGated = false,
   authorPending = false,
   canRepost = true,
   canBookmark = true,
@@ -499,7 +530,9 @@ export const PostCard = memo(function PostCard({
   }
 
   const gated = (nsfwGated ?? post.sensitive) && !post.deleted;
-  const parentStub = post.deleted ? undefined : replyParentStub;
+  const parentStub = parentStubOf(post, replyParentStub, replyParent);
+  const parent = post.deleted || parentStub ? undefined : replyParent;
+  const parentCovered = (replyParentNsfwGated ?? parent?.sensitive) === true;
   const covered = gated && !revealed;
   const detail = variant === 'detail';
   const posting =
@@ -593,6 +626,29 @@ export const PostCard = memo(function PostCard({
     );
   }
 
+  let parentSlot: ReactNode = null;
+  if (parentStub) {
+    parentSlot = (
+      <PostStub state={parentStub.state} kind={parentStub.kind} variant="embed" testID={`stub-parent-${post.id}`} />
+    );
+  } else if (parent?.viewer?.authorBlocked) {
+    parentSlot = <PostStub state="blocked" kind={parent.kind} variant="embed" testID={`stub-parent-${post.id}`} />;
+  } else if (parent?.moderation?.withheld) {
+    parentSlot = <PostStub state="hidden" kind={parent.kind} variant="embed" testID={`stub-parent-${post.id}`} />;
+  } else if (parent) {
+    parentSlot = (
+      <QuoteEmbed
+        post={parent}
+        nsfwGated={parentCovered}
+        mediaGated={replyParentMediaGated}
+        onRevealMedia={onRevealMedia}
+        onPress={actions.onReplyParentPress}
+        spokenAs="Replying to"
+        testID={`parent-embed-${post.id}`}
+      />
+    );
+  }
+
   // The card is one screen-reader element, so everything tappable inside it
   // that is actually shown is offered as a custom action (UX_SPEC §6.2).
   const pollBallotNow = pollShown
@@ -626,14 +682,19 @@ export const PostCard = memo(function PostCard({
     const previewImage =
       typeof linkPreview === 'object' && Boolean(linkPreview.youtubeVideoId ?? linkPreview.image);
     const { quoted } = post;
-    const quoteMediaHidden =
-      quoteMediaGated &&
-      quoted !== undefined &&
-      !quoted.viewer?.authorBlocked &&
-      !quoted.deleted &&
-      !quoted.encrypted &&
-      quoted.media.length > 0;
-    if ((mediaGated && (post.media.length > 0 || previewImage || privateMedia)) || quoteMediaHidden)
+    const embedMediaHidden = (embed: CardPost | undefined, embedGated: boolean) =>
+      embedGated &&
+      embed !== undefined &&
+      !embed.viewer?.authorBlocked &&
+      !embed.moderation?.withheld &&
+      !embed.deleted &&
+      !embed.encrypted &&
+      embed.media.length > 0;
+    if (
+      (mediaGated && (post.media.length > 0 || previewImage || privateMedia)) ||
+      embedMediaHidden(quoted, quoteMediaGated) ||
+      embedMediaHidden(parent, replyParentMediaGated)
+    )
       a11yActions.push({ name: 'showMedia', label: 'Show media', run: onRevealMedia });
     // Everything tappable inside the card, which VoiceOver can't reach on its own.
     if (!post.deleted && !post.encrypted) {
@@ -691,6 +752,13 @@ export const PostCard = memo(function PostCard({
           a11yActions.push({ name: 'poll-withdraw', label: 'Withdraw vote', run: saving ? undefined : () => vote([]) });
       }
     }
+    if (parent && !parent.viewer?.authorBlocked && !parent.moderation?.withheld) {
+      a11yActions.push({
+        name: 'parent',
+        label: `Open the ${parent.kind === 'reply' ? 'reply' : 'post'} it replies to`,
+        run: actions.onReplyParentPress,
+      });
+    }
   }
   const cardMenu = variant === 'compact' ? undefined : menu;
   const onMore = variant === 'compact' ? undefined : actions.onMore;
@@ -720,6 +788,8 @@ export const PostCard = memo(function PostCard({
               repostedBy: reposter,
               replyingTo,
               replyParentStub,
+              replyParent,
+              replyParentCovered: parentCovered,
               quoteCovered: (quoteNsfwGated ?? post.quoted?.sensitive) === true,
               repostSplit: detail ? repostQuoteCounts : undefined,
               privateText,
@@ -754,7 +824,7 @@ export const PostCard = memo(function PostCard({
             }
             actions={actions}
           />
-          {parentStub ? null : replyingTo ? (
+          {parentSlot ? null : replyingTo ? (
             <Text variant="subhead" tone="secondary" numberOfLines={1}>
               Replying to{' '}
               <Text variant="subhead" tone="link">
@@ -768,7 +838,7 @@ export const PostCard = memo(function PostCard({
               {body}
             </SensitiveGate>
           </View>
-          {parentStub ? (
+          {parentSlot ? (
             <View className="mt-3">
               <Text variant="subhead" tone="secondary" numberOfLines={1}>
                 Replying to
@@ -778,7 +848,7 @@ export const PostCard = memo(function PostCard({
                   </Text>
                 ) : null}
               </Text>
-              <PostStub state={parentStub.state} kind={parentStub.kind} variant="embed" testID={`stub-parent-${post.id}`} />
+              {parentSlot}
             </View>
           ) : null}
           {showActionBar ? (
