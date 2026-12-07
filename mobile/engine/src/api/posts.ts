@@ -516,9 +516,15 @@ export const posts = {
    * One post or reply with its author, stats and quoted post. A v10 bare
    * repost resolves to its target, as web's post page redirects to it.
    * `null` only when proved reads find nothing under the id; a read that
-   * fails rejects (`NETWORK`, `TIMEOUT` or `RATE_LIMITED`).
+   * fails rejects (`NETWORK`, `TIMEOUT` or `RATE_LIMITED`). `fresh` skips
+   * lib's two-minute document cache, so a post deleted or hidden since is
+   * seen as such (a post linked in another's text, read again on refresh).
    */
-  async get(id: string): Promise<PostDTO | null> {
+  async get(id: string, options?: { fresh?: boolean }): Promise<PostDTO | null> {
+    if (options?.fresh) {
+      postService.clearCache(id)
+      replyService.clearCache(id)
+    }
     const post = await loadFocus(id)
     if (!post) return null
     const [dto] = await enrichToDTOs([withLoadingAuthor(post)])

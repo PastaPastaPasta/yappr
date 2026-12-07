@@ -155,7 +155,7 @@ function useLinkedPost(post: PostDTO): { post: PostDTO; linkEmbed?: 'loading' | 
     [embeddable, content, pollLink],
   );
   const id = link?.id ?? '';
-  const { data, isLoading } = useEngineQuery(queryKeys.post.linked(id), (api) => api.posts.get(id), {
+  const { data, isLoading } = useEngineQuery(queryKeys.post.linked(id), (api) => api.posts.get(id, { fresh: true }), {
     enabled: link !== null,
     staleTime: 5 * 60_000,
     meta: NO_READ_RETRY,

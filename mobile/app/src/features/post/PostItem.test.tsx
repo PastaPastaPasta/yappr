@@ -334,7 +334,7 @@ describe('PostItem links to Yappr posts (web internal post embed)', () => {
     expect(screen.getByTestId('quote-skeleton')).toBeTruthy();
 
     expect(await screen.findByTestId('quote-embed')).toBeTruthy();
-    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID);
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID, { fresh: true });
     expect(screen.getByText('The linked post')).toBeTruthy();
     expect(screen.queryByText(/yap\.pr/)).toBeNull();
     fireEvent.press(screen.getByTestId('quote-embed'));
@@ -414,7 +414,7 @@ describe('PostItem links to Yappr posts (web internal post embed)', () => {
     const pollUrl = 'https://pollr.app/p/1';
     renderPost(fixturePost({ id: 'poll-linker', content: `Vote ${pollUrl} and ${link}`, poll: { id: 'p1', linkUrl: pollUrl } }));
     expect(await screen.findByTestId('quote-embed')).toBeTruthy();
-    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID);
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID, { fresh: true });
   });
 
   it("opens another deployment's post link in the browser", () => {

@@ -309,6 +309,19 @@ describe('posts.get and posts.thread: missing vs unreadable', () => {
     expect(m.documentExists.mock.calls.map(([doc]) => doc.type).sort()).toEqual(['post', 'post', 'reply', 'reply'])
   })
 
+  it('skips lib\'s document cache for a fresh read only', async () => {
+    m.postService.getPostById.mockResolvedValue(null)
+    m.replyService.getReplyById.mockResolvedValue(null)
+    m.documentExists.mockResolvedValue(false)
+    m.postService.clearCache.mockClear()
+    m.replyService.clearCache.mockClear()
+    await posts.get(POST_ID)
+    expect(m.postService.clearCache).not.toHaveBeenCalled()
+    expect(await posts.get(POST_ID, { fresh: true })).toBeNull()
+    expect(m.postService.clearCache).toHaveBeenCalledWith(POST_ID)
+    expect(m.replyService.clearCache).toHaveBeenCalledWith(POST_ID)
+  })
+
   it('answers null without a read for an id no document can have', async () => {
     m.postService.getPostById.mockResolvedValue(null)
     m.replyService.getReplyById.mockResolvedValue(null)
