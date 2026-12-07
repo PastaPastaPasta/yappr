@@ -122,12 +122,12 @@ export function useParentPost(parentId: string | undefined) {
 }
 
 /**
- * Why each of the thread's missing posts is gone (`moderation.missingStates`),
- * one lookup for all of them. Not persisted: a removal can be restored. While
+ * Why each of the thread's missing posts (or the missing post itself) is gone
+ * (`moderation.missingStates`), one lookup for all of them. Not persisted: a removal can be restored. While
  * a widened thread's lookup runs, the stubs already answered keep their state.
  */
 export function useMissingStates(targets: MissingTargetDTO[]) {
-  const ids = [...new Set(targets.map((target) => `${target.kind}:${target.proven}:${target.id}`))].sort();
+  const ids = [...new Set(targets.map((target) => `${target.kind ?? 'any'}:${target.proven}:${target.id}`))].sort();
   return useEngineQuery(queryKeys.missingStates(ids), (api) => api.moderation.missingStates(targets), {
     enabled: ids.length > 0,
     placeholderData: keepPreviousData,

@@ -207,6 +207,42 @@ describe('ThreadScreen', () => {
     }
   });
 
+  it('shows a post the moderators removed, opened by link, as removed with their reason (POST-04)', async () => {
+    jest.useFakeTimers();
+    try {
+      fakeEngine.method('posts.thread').mockResolvedValue(threadOf([], { focus: null }));
+      fakeEngine.method('moderation.missingStates').mockResolvedValue({ missing: { state: 'removed', reason: 'Spam' } });
+      renderThread('missing');
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(NOT_FOUND_RECHECK_MS);
+      });
+      expect(fakeEngine.method('moderation.missingStates')).toHaveBeenCalledWith([{ id: 'missing', proven: false }]);
+      expect(screen.getByTestId('post-removed')).toBeTruthy();
+      expect(screen.getByText('This post was removed by community moderators.')).toBeTruthy();
+      expect(screen.getByText('Reason: Spam')).toBeTruthy();
+      expect(screen.queryByText('Post not found')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps "Post not found" when the removal lookup finds no takedown', async () => {
+    jest.useFakeTimers();
+    try {
+      fakeEngine.method('posts.thread').mockResolvedValue(threadOf([], { focus: null }));
+      fakeEngine.method('moderation.missingStates').mockResolvedValue({ missing: { state: 'unavailable' } });
+      renderThread('missing');
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(NOT_FOUND_RECHECK_MS);
+      });
+      expect(screen.getByText('Post not found')).toBeTruthy();
+      expect(screen.getByTestId('post-not-found-retry')).toBeTruthy();
+      expect(screen.queryByText(/removed by community moderators/)).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('shows a spinner in place of Try again while it re-reads', async () => {
     jest.useFakeTimers();
     try {

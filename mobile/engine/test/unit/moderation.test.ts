@@ -161,6 +161,23 @@ describe('moderation.missingStates', () => {
     expect(m.readRemovals.mock.calls.map(([kind, batch]) => [kind, batch.length])).toEqual([['reply', 100], ['reply', 1], ['post', 1]])
   })
 
+  it('reads both types for a target of unknown kind, and never proves it the author\'s delete', async () => {
+    m.readRemovals.mockImplementation(async (kind: string) => (kind === 'reply' ? removals(removal(A)) : new Map()))
+    expect(await moderation.missingStates([{ id: A, proven: false }, { id: B, proven: false }]))
+      .toEqual({ [A]: { state: 'removed', reason: 'Spam' }, [B]: { state: 'unavailable' } })
+    expect(m.readRemovals.mock.calls).toEqual([['post', [A, B]], ['reply', [A, B]]])
+    expect(m.provenAbsent).not.toHaveBeenCalled()
+  })
+
+  it('still names a takedown of unknown kind when the other type\'s read fails', async () => {
+    m.readRemovals.mockImplementation(async (kind: string) => {
+      if (kind === 'reply') throw new Error('offline')
+      return removals(removal(A))
+    })
+    expect(await moderation.missingStates([{ id: A, proven: false }, { id: B, proven: false }]))
+      .toEqual({ [A]: { state: 'removed', reason: 'Spam' }, [B]: { state: 'unavailable' } })
+  })
+
   it('rejects a malformed target', async () => {
     await expect(moderation.missingStates([{ id: 'nope', kind: 'reply', proven: true }])).rejects.toThrow('base58')
     await expect(moderation.missingStates([{ id: A, kind: 'blog' as 'post', proven: true }])).rejects.toThrow('kind')
