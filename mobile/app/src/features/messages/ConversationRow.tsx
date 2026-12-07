@@ -44,7 +44,7 @@ export const ConversationRow = memo(function ConversationRow({ conversation, onP
       tone="secondary"
       numberOfLines={1}
       className={inlineHandle ? 'grow shrink' : undefined}
-      style={peer?.username ? undefined : monoFont}
+      style={[peer?.username ? undefined : monoFont, inlineHandle ? { maxWidth: '50%' } : undefined]}
       testID="conversation-handle"
     >
       {handle}

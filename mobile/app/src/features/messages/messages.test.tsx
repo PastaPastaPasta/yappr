@@ -2459,9 +2459,22 @@ describe('inbox row handle', () => {
     }
   });
 
+  it('caps a long handle at half the line, so the name keeps the rest', () => {
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 390, height: 844, scale: 3, fontScale: 1 });
+    try {
+      const peer = { ...conversation().peer!, username: 'b'.repeat(63) };
+      render(<ConversationRow conversation={conversation({ peer })} onPress={jest.fn()} />);
+      expect(StyleSheet.flatten(screen.getByTestId('conversation-handle').props.style).maxWidth).toBe('50%');
+    } finally {
+      dimensions.mockRestore();
+    }
+  });
+
   it('puts the handle under the name at accessibility text sizes', () => {
     render(<ConversationRow conversation={conversation()} onPress={jest.fn()} />);
-    expect(hostViewAbove(screen.getByTestId('conversation-handle'))).not.toBe(hostViewAbove(screen.getByText('Bob Builder')));
+    const handle = screen.getByTestId('conversation-handle');
+    expect(hostViewAbove(handle)).not.toBe(hostViewAbove(screen.getByText('Bob Builder')));
+    expect(StyleSheet.flatten(handle.props.style).maxWidth).toBeUndefined();
   });
 
   it('shows the truncated id for a peer with no username', () => {
