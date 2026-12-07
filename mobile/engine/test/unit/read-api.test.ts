@@ -70,6 +70,7 @@ vi.mock('@/lib/services/dpns-service', async (load) => ({
 const { feed } = await import('../../src/api/feed')
 const { startWithSignal } = await import('../../src/rpc/call-signal')
 const { posts } = await import('../../src/api/posts')
+const { clearPrivateIds, withoutPrivateIds } = await import('../../src/private-ids')
 const { profiles } = await import('../../src/api/profiles')
 const { graph } = await import('../../src/api/graph')
 const { explore } = await import('../../src/api/explore')
@@ -358,6 +359,75 @@ describe('posts.get and posts.thread: missing vs unreadable', () => {
     m.documentExists.mockRejectedValue(new Error('wait_for_state_transition_result timed out'))
     await expect(posts.get(POST_ID)).rejects.toMatchObject({ code: 'TIMEOUT' })
   })
+
+})
+
+describe('posts.get for a link in a private post', () => {
+  const POST_ID = docId('Linked')
+  const VIEWER = id('Viewer')
+  const linked = { ...post('Linked', 1), id: POST_ID }
+  const knownBlockStatus = () =>
+    m.postService.enrichPostsBatch.mockImplementation(async (list: Post[]) =>
+      list.map(item => ({ ...item, _enrichment: { authorIsBlocked: false } })))
+
+  beforeEach(() => clearPrivateIds())
+
+  it('keeps its ids out of forwarded logs, and rejects with its code only', async () => {
+    m.postService.getPostById.mockResolvedValue(null)
+    m.replyService.getReplyById.mockResolvedValue(null)
+    m.documentExists.mockRejectedValue(new Error(`transport error: Failed to fetch ${POST_ID}`))
+    const failure = await posts.get(POST_ID, { fresh: true, private: true }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'NETWORK', message: 'The linked post could not be read' })
+    expect(withoutPrivateIds(`Error getting post ${POST_ID}`)).toBe('Error getting post [private]')
+  })
+
+  it('hides an id run into a longer base58 token, as a gateway\'s error text can', async () => {
+    m.postService.getPostById.mockResolvedValue(null)
+    m.replyService.getReplyById.mockResolvedValue(null)
+    m.documentExists.mockRejectedValue(new Error('unavailable'))
+    await posts.get(POST_ID, { fresh: true, private: true }).catch(() => undefined)
+    expect(withoutPrivateIds(`grpc status: abc${POST_ID}xyz failed`)).toBe('grpc status: abc[private]xyz failed')
+    expect(withoutPrivateIds(`other ${id('Other')}`)).toBe(`other ${id('Other')}`)
+  })
+
+  it('hides a 43-character id with one base58 character beside it', async () => {
+    const short = 'Short'.padEnd(43, 'x')
+    m.postService.getPostById.mockResolvedValue(null)
+    m.replyService.getReplyById.mockResolvedValue(null)
+    m.documentExists.mockRejectedValue(new Error('unavailable'))
+    await posts.get(short, { fresh: true, private: true }).catch(() => undefined)
+    expect(withoutPrivateIds(`id ${short}z failed`)).toBe('id [private]z failed')
+    expect(withoutPrivateIds(`id z${short} failed`)).toBe('id z[private] failed')
+  })
+
+  it('hides the author it read, never the viewer', async () => {
+    m.viewer = VIEWER
+    knownBlockStatus()
+    m.postService.getPostById.mockResolvedValue(linked)
+    expect((await posts.get(POST_ID, { fresh: true, private: true }))?.id).toBe(POST_ID)
+    expect(withoutPrivateIds(`profile ${AUTHOR} for ${VIEWER}`)).toBe(`profile [private] for ${VIEWER}`)
+  })
+
+  it('hides nothing for a public read', async () => {
+    m.viewer = VIEWER
+    knownBlockStatus()
+    m.postService.getPostById.mockResolvedValue(linked)
+    await posts.get(POST_ID, { fresh: true })
+    expect(withoutPrivateIds(`post ${POST_ID} by ${AUTHOR}`)).toBe(`post ${POST_ID} by ${AUTHOR}`)
+  })
+
+  it('rejects when the author\'s block status could not be read, rather than showing the post', async () => {
+    m.viewer = VIEWER
+    m.postService.getPostById.mockResolvedValue(linked)
+    await expect(posts.get(POST_ID, { fresh: true, private: true })).rejects.toMatchObject({
+      code: 'NETWORK',
+      message: 'The linked post could not be read',
+    })
+  })
+})
+
+describe('posts.get and posts.thread: missing vs unreadable (continued)', () => {
+  const POST_ID = docId('Gone')
 
   it('reads again when the proof finds the post lib reported missing, and rejects if it still cannot', async () => {
     m.postService.getPostById.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...post('Gone', 1), id: POST_ID })

@@ -12,6 +12,7 @@ import { LOG_LEVELS, type LogLevel } from './protocol/envelope'
 import initWasm from './shims/wasm-sdk'
 import { avatarStyles } from './avatar-source'
 import { preconnectQuorumService } from './preconnect'
+import { withoutPrivateIds } from './private-ids'
 
 /**
  * The engine inside the hidden WebView. Serves the API over the
@@ -74,7 +75,7 @@ for (const [method, level] of Object.entries(levels) as [keyof typeof levels, Lo
     // Filtered before formatting: on devnet (NEXT_PUBLIC_LOG_LEVEL=debug) lib logs a lot.
     if (LOG_LEVELS.indexOf(level) < LOG_LEVELS.indexOf(forwardFrom)) return
     try {
-      dispatcher.log(level, formatConsoleArgs(args))
+      dispatcher.log(level, withoutPrivateIds(formatConsoleArgs(args)))
     } catch {
       // Logging must never break the engine.
     }

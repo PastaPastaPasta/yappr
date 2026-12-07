@@ -24,6 +24,7 @@ import {
   viewerId, withLoadingAuthor,
 } from '../dto/hydrate'
 import { emptyPage, endOnProofDirectionBug, nextPage, pageOfList } from '../dto/paging'
+import { hidePrivateIds } from '../private-ids'
 import { RpcError } from '../protocol/envelope'
 import { callSignal, throwIfCancelled } from '../rpc/call-signal'
 import { assembleFlatThread, assembleV2Thread, flattenThreads, isHiddenStub, RENDERED_DEPTH, type FlatReply } from '../dto/thread'
@@ -186,13 +187,43 @@ function forgetDocument(id: string): void {
   replyService.clearCache(id)
 }
 
-async function loadFocus(id: string, fresh = false): Promise<Post | null> {
+async function loadFocus(id: string, fresh = false, seen?: (ids: readonly (string | null | undefined)[]) => void): Promise<Post | null> {
   if (fresh) forgetDocument(id)
   const post = await loadPostProved(id)
   const target = post && isBareRepost(post) ? quotedTargetIdOf(post) : undefined
+  seen?.([target])
   if (!target || target === id) return post
   if (fresh) forgetDocument(target)
   return loadPostProved(target)
+}
+
+async function readPost(id: string, fresh: boolean): Promise<PostDTO | null> {
+  const post = await loadFocus(id, fresh)
+  if (!post) return null
+  const [dto] = await enrichToDTOs([withLoadingAuthor(post)])
+  return dto ?? null
+}
+
+/**
+ * `readPost` for an id from a private post's text: every id it leads to,
+ * except the viewer's own, is hidden from forwarded logs as soon as it is
+ * known. A block status the enrichment could not read rejects rather than
+ * reading as "not blocked", so a blocked author's post is never shown.
+ */
+async function readPrivatePost(id: string, fresh: boolean): Promise<PostDTO | null> {
+  const viewer = viewerId()
+  const hide = (ids: readonly (string | null | undefined)[]) => hidePrivateIds(ids.filter(seen => seen !== viewer))
+  hide([id])
+  const post = await loadFocus(id, fresh, hide)
+  if (!post) return null
+  hide([post.id, post.author.id, quotedTargetIdOf(post), post.parentId, post.rootPostId])
+  const [enriched] = await postService.enrichPostsBatch([withLoadingAuthor(post)])
+  hide([enriched?.quotedPost?.author.id])
+  if (viewer && typeof enriched?._enrichment?.authorIsBlocked !== 'boolean') {
+    throw new RpcError('Block status unknown', 'NETWORK')
+  }
+  const [dto] = await toPostDTOs(enriched ? [enriched] : [])
+  return dto ?? null
 }
 
 /**
@@ -528,13 +559,18 @@ export const posts = {
    * fails rejects (`NETWORK`, `TIMEOUT` or `RATE_LIMITED`). `fresh` skips
    * lib's two-minute document cache, for a bare repost's target too, so a
    * post deleted or hidden since is seen as such (a post linked in
-   * another's text, read again on refresh).
+   * another's text, read again on refresh). `private`: the id came from a
+   * private post's decrypted text, so the ids it leads to stay out of the
+   * forwarded logs, and a failure rejects with its code and no upstream text.
    */
-  async get(id: string, options?: { fresh?: boolean }): Promise<PostDTO | null> {
-    const post = await loadFocus(id, options?.fresh === true)
-    if (!post) return null
-    const [dto] = await enrichToDTOs([withLoadingAuthor(post)])
-    return dto ?? null
+  async get(id: string, options?: { fresh?: boolean; private?: boolean }): Promise<PostDTO | null> {
+    const fresh = options?.fresh === true
+    if (options?.private !== true) return readPost(id, fresh)
+    try {
+      return await readPrivatePost(id, fresh)
+    } catch (error) {
+      throw new RpcError('The linked post could not be read', readFailure(error).code)
+    }
   },
 
   /**
