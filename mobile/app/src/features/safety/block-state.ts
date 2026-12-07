@@ -254,6 +254,7 @@ const BLOCK_FILTERED: InvalidateQueryFilters[] = [
   { queryKey: queryKeys.bookmarks },
   { queryKey: queryKeys.notificationsAll },
   { queryKey: queryKeys.blockStatusAll },
+  { queryKey: queryKeys.post.linkedAll },
   detailOr(queryKeys.post.all, 'thread'),
   detailOr(queryKeys.profile.all, 'posts'),
 ];

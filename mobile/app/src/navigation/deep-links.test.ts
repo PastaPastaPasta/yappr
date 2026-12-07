@@ -1,4 +1,4 @@
-import { FALLBACK_ROUTE, resolveLink, toAppRoute, type LinkOptions } from './deep-links';
+import { FALLBACK_ROUTE, resolveLink, toAppRoute, yapprPostLink, type LinkOptions } from './deep-links';
 
 const X = '4EfA9Jrvv3nnCFdSf7fad59851iiTRZ6Wcu6YVJ4iSeF';
 const Y = 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec';
@@ -239,5 +239,33 @@ describe('resolveLink: what a link does beyond its route (SR-13, PRD NET-11)', (
     expect(toAppRoute('yappr://following', signedIn)).toBe(`/user/${X}/following`);
     expect(resolveLink('yappr://followers', release).kind).toBe('unsupported');
     expect(resolveLink('yappr://followers?id=bad', signedIn).kind).toBe('unsupported');
+  });
+});
+
+describe('yapprPostLink: post links in post text', () => {
+  it.each([
+    [`https://yap.pr/post?id=${X}`, '', { id: X, route: `/post/${X}` }],
+    [`https://www.yap.pr/post/?id=${X}`, '', { id: X, route: `/post/${X}` }],
+    [`http://YAP.PR/post/${X}`, '', { id: X, route: `/post/${X}` }],
+    [`https://yap.pr/post?id=${X}&reply=${Y}`, '', { id: X, route: `/post/${X}?reply=${Y}` }],
+    [`https://yap.pr/devnet/post?id=${X}`, '/devnet', { id: X, route: `/post/${X}` }],
+    [`https://yap.pr/post?id=${X}`, '/devnet', { id: X, route: `/post/${X}` }],
+  ])('%s (prefix %j) → %j', (url, webBasePath, link) => {
+    expect(yapprPostLink(url, webBasePath)).toEqual(link);
+  });
+
+  it.each([
+    [`https://yap.pr/testing/post?id=${X}`, ''],
+    [`https://yap.pr/devnet/post?id=${X}`, ''],
+    [`https://yap.pr/staging/post?id=${X}`, '/devnet'],
+    [`https://yap.pr/post?id=bad`, ''],
+    [`https://yap.pr/post/engagements?id=${X}`, ''],
+    [`https://yap.pr/user?id=${X}`, ''],
+    [`https://yap.pr.evil.example/post?id=${X}`, ''],
+    [`https://yap.pr@evil.example/post?id=${X}`, ''],
+    [`https://evil.example/post?id=${X}`, ''],
+    [`yappr://post?id=${X}`, ''],
+  ])('%s (prefix %j) → null', (url, webBasePath) => {
+    expect(yapprPostLink(url, webBasePath)).toBeNull();
   });
 });

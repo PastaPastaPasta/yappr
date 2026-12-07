@@ -418,6 +418,39 @@ describe('PostCard gates', () => {
     expect(onRevealMedia).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps the quoted thumbnail unfetched under the NSFW cover, in its place, until Show', () => {
+    // Its own quoted id: a reveal is remembered per post for the session.
+    const quoted = { ...POSTS.quote.quoted!, id: 'quoted-nsfw-thumb' };
+    render(<PostCard post={{ ...POSTS.quote, id: 'quote-nsfw-thumb', quoted }} quoteNsfwGated />);
+    expect(screen.getByTestId('quote-thumb-covered', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(0);
+    fireEvent.press(byId('sensitive-show'));
+    expect(screen.queryByTestId('quote-thumb-covered')).toBeNull();
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(1);
+  });
+
+  it('keeps an embed’s thumbnail unfetched under the card’s own NSFW cover until its Show', () => {
+    const quoted = { ...POSTS.quote.quoted!, id: 'quoted-in-nsfw-card', sensitive: false };
+    const { unmount } = render(
+      <PostCard post={{ ...POSTS.quote, id: 'nsfw-quoting', sensitive: true, quoted }} quoteNsfwGated={false} />,
+    );
+    expect(screen.getByTestId('quote-thumb-covered', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(0);
+    fireEvent.press(byId('sensitive-show'));
+    expect(screen.queryByTestId('quote-thumb-covered')).toBeNull();
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(1);
+    unmount();
+
+    const parent = { ...quoted, id: 'parent-in-nsfw-card' };
+    render(
+      <PostCard post={{ ...POSTS.reply, id: 'nsfw-reply', sensitive: true }} replyingTo="@carol" replyParent={parent} />,
+    );
+    expect(screen.getByTestId('parent-embed-nsfw-reply-thumb-covered', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(0);
+    fireEvent.press(byId('sensitive-show'));
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(1);
+  });
+
   it('shows the quoted thumbnail, with no Show, when its media is not gated', () => {
     render(<PostCard post={POSTS.quote} onRevealMedia={jest.fn()} />);
     expect(screen.queryByTestId('quote-media-gate')).toBeNull();

@@ -1,7 +1,8 @@
-import type { CapabilitiesDTO, PostDTO, SessionDTO } from '@engine/api';
+import type { CapabilitiesDTO, PostDTO, SessionDTO, SettingsDTO } from '@engine/api';
 import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as Clipboard from 'expo-clipboard';
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { ActionSheetIOS, Alert, Share, type AlertButton } from 'react-native';
@@ -19,6 +20,7 @@ import { AUTHORS, POSTS, VIEWER_ID, fixturePost } from '~/ui/post/fixtures';
 import { useToastStore } from '~/ui/toast';
 
 import { useHiddenPrivateStore, useHideUnreadablePrivate } from './hidden-private';
+import { refetchCardReads } from './poll-vote';
 import { PostItem } from './PostItem';
 import { likeWrite } from './post-writes';
 
@@ -310,6 +312,129 @@ describe('PostItem actions', () => {
     renderPost(fixturePost({ id: 'long-tag', content: `see ${tag}` }));
     fireEvent.press(screen.getByText(tag));
     expect(router.push).toHaveBeenLastCalledWith({ pathname: '/hashtag/[tag]', params: { tag: tag.slice(1) } });
+  });
+});
+
+describe('PostItem links to Yappr posts (web internal post embed)', () => {
+  const LINKED_ID = '4EfA9Jrvv3nnCFdSf7fad59851iiTRZ6Wcu6YVJ4iSeF';
+  const link = `https://yap.pr/devnet/post?id=${LINKED_ID}`;
+  const linked = fixturePost({ id: LINKED_ID, author: AUTHORS.carol, content: 'The linked post' });
+  const REPLY_ID = 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec';
+  const setLinkPreviews = (on: boolean) =>
+    queryClient.setQueryData(queryKeys.settings, {
+      linkPreviewsEnabled: on,
+      gateMediaFromNonFollowed: false,
+      sensitiveContentMode: 'blur',
+    } as SettingsDTO);
+
+  beforeEach(() => setLinkPreviews(true));
+
+  it('embeds the first link to a post like a quote, without the link, and opens it in the app', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderPost(fixturePost({ id: 'linker', content: `Read this ${link}` }));
+    expect(screen.getByTestId('quote-skeleton')).toBeTruthy();
+
+    expect(await screen.findByTestId('quote-embed')).toBeTruthy();
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID, { fresh: true });
+    expect(screen.getByText('The linked post')).toBeTruthy();
+    expect(screen.queryByText(/yap\.pr/)).toBeNull();
+    fireEvent.press(screen.getByTestId('quote-embed'));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/post/[id]', params: { id: LINKED_ID } });
+  });
+
+  it('seeds the detail screen with the post as it is, not with the embed as its quote', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderPost(fixturePost({ id: 'linker-open', content: `Read this ${link}` }));
+    await screen.findByTestId('quote-embed');
+    queryClient.removeQueries({ queryKey: queryKeys.post.detail('linker-open'), exact: true });
+    fireEvent.press(byId('post-card-linker-open'));
+    const seeded = queryClient.getQueryData<PostDTO>(queryKeys.post.detail('linker-open'));
+    expect(seeded).toMatchObject({ id: 'linker-open', content: `Read this ${link}` });
+    expect(seeded?.quoted).toBeUndefined();
+  });
+
+  it('embeds a linked post the moderators hid as the hidden stub, never its content', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue({ ...linked, moderation: { withheld: true } });
+    renderPost(fixturePost({ id: 'linker-hidden', content: `Read this ${link}` }));
+    expect(await screen.findByTestId('stub-hidden')).toBeTruthy();
+    expect(screen.queryByTestId('quote-embed')).toBeNull();
+    expect(screen.queryByText('The linked post')).toBeNull();
+    expect(screen.queryByText(/yap\.pr/)).toBeNull();
+  });
+
+  it('keeps the link of a post that is not there, and opens it in the app rather than the browser', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(null);
+    renderPost(fixturePost({ id: 'dangling', content: `Gone ${link}` }));
+    const url = await screen.findByText(/yap\.pr/);
+    expect(screen.queryByTestId('quote-embed')).toBeNull();
+    expect(screen.queryByTestId('quote-skeleton')).toBeNull();
+    fireEvent.press(url);
+    expect(router.push).toHaveBeenLastCalledWith(`/post/${LINKED_ID}`);
+    expect(WebBrowser.openBrowserAsync).not.toHaveBeenCalled();
+  });
+
+  it('leaves a post with its own quote, and a link that is not the first, as they are', () => {
+    const quote = fixturePost({ id: 'quoting', content: `See ${link}`, quotedPostId: 'other', quoted: fixturePost({ id: 'other' }) });
+    const { unmount } = renderPost(quote);
+    unmount();
+    renderPost(fixturePost({ id: 'second-link', content: `https://dash.org then ${link}` }));
+    expect(fakeEngine.method('posts.get')).not.toHaveBeenCalled();
+  });
+
+  it("holds a linked post's thumbnail under the linking post's NSFW cover (Warn first) until Show", async () => {
+    const withImage = { ...linked, media: [{ type: 'image' as const, url: 'https://example.com/linked.jpg' }] };
+    fakeEngine.method('posts.get').mockResolvedValue(withImage);
+    renderPost(fixturePost({ id: 'nsfw-linker', sensitive: true, content: `Read this ${link}` }));
+    expect(await screen.findByTestId('quote-thumb-covered', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(0);
+    fireEvent.press(screen.getByTestId('sensitive-show'));
+    expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(1);
+  });
+
+  it('opens the embed of a shared reply link at the reply, highlighted in its thread', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderPost(fixturePost({ id: 'reply-linker', content: `This reply ${link}&reply=${REPLY_ID}` }));
+    fireEvent.press(await screen.findByTestId('quote-embed'));
+    expect(router.push).toHaveBeenLastCalledWith(`/post/${LINKED_ID}?reply=${REPLY_ID}`);
+  });
+
+  it('reads nothing and keeps the plain link with Link previews off, which still opens in the app', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    queryClient.setQueryData(queryKeys.post.linked(LINKED_ID), linked);
+    setLinkPreviews(false);
+    renderPost(fixturePost({ id: 'previews-off', content: `Read this ${link}` }));
+    expect(fakeEngine.method('posts.get')).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('quote-embed')).toBeNull();
+    fireEvent.press(screen.getByText(/yap\.pr/));
+    expect(router.push).toHaveBeenLastCalledWith(`/post/${LINKED_ID}`);
+  });
+
+  it('reads the embeds again on a pull to refresh: a post gone since gives its link back', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderPost(fixturePost({ id: 'refreshed', content: `Read this ${link}` }));
+    await screen.findByTestId('quote-embed');
+    fakeEngine.method('posts.get').mockResolvedValue(null);
+    await act(async () => refetchCardReads());
+    expect(await screen.findByText(/yap\.pr/)).toBeTruthy();
+    expect(screen.queryByTestId('quote-embed')).toBeNull();
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledTimes(2);
+  });
+
+  it("embeds the first link after a legacy poll's, which the card leaves out", async () => {
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    const pollUrl = 'https://pollr.app/p/1';
+    renderPost(fixturePost({ id: 'poll-linker', content: `Vote ${pollUrl} and ${link}`, poll: { id: 'p1', linkUrl: pollUrl } }));
+    expect(await screen.findByTestId('quote-embed')).toBeTruthy();
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID, { fresh: true });
+  });
+
+  it("opens another deployment's post link in the browser", () => {
+    const other = `https://yap.pr/testing/post?id=${LINKED_ID}`;
+    renderPost(fixturePost({ id: 'other-site', content: `Over there ${other}` }));
+    expect(fakeEngine.method('posts.get')).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByText(/yap\.pr/));
+    expect(router.push).not.toHaveBeenCalled();
+    expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith(other);
   });
 });
 

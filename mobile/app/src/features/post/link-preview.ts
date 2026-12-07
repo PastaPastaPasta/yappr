@@ -9,19 +9,17 @@ import { queryClient } from '~/state/query-client';
 import type { CardLinkPreview } from '~/ui/post/types';
 import { extractFirstUrl, stripLink } from '~/ui/rich-text/parse';
 
-/** Web `extractYapprPostId`'s hosts and route: a link to a Yappr post never gets an external preview. */
-const YAPPR_POST_LINK = /^https?:\/\/(?:www\.)?yap\.pr(?:\/[^?#]*)?\/post(?:\/[^/?#]+)?\/?(?:[?#]|$)/i;
+import { postLink } from './post-navigation';
 
-export function isYapprPostLink(url: string): boolean {
-  return YAPPR_POST_LINK.test(url);
-}
-
-/** The link a post's card would preview: its text's first link, past a legacy poll's own link (as PostCard shows it). */
+/**
+ * The link a post's card would preview: its text's first link, past a legacy poll's own link (as PostCard
+ * shows it). A link to a post on this build's yap.pr is embedded instead (`postLink`), never previewed.
+ */
 export function previewableLink(post: PostDTO): string | null {
   if (post.deleted || post.encrypted || post.moderation?.withheld || post.viewer?.authorBlocked) return null;
   const pollLink = post.poll?.linkUrl;
   const url = extractFirstUrl(pollLink ? stripLink(post.content, pollLink) : post.content);
-  return url && !isYapprPostLink(url) ? url : null;
+  return url && !postLink(url) ? url : null;
 }
 
 /** Long enough for a scroll back up the feed; a preview is the linked page's, not the viewer's. */

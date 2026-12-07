@@ -13,7 +13,7 @@ import { Text } from '../Text';
 import { tw, useColors } from '../tokens';
 import { RelativeTime } from '../RelativeTime';
 import { PrivatePostPlaceholder } from './PrivatePostPlaceholder';
-import { SensitiveGate, useSensitiveReveal } from './SensitiveGate';
+import { SensitiveGate, useMediaHeld, useSensitiveReveal } from './SensitiveGate';
 import { EMBED_FRAME } from './embed-frame';
 import { DeletedLine, stubText } from './PostStub';
 import { ModerationLabel } from './ModerationLabel';
@@ -54,9 +54,13 @@ export function QuoteEmbed({
   const c = useColors();
   const handle = handleOf(post.author);
   const urls = useMediaUrls();
+  const cardHeld = useMediaHeld();
   const first = post.media[0];
   const source = first ? (first.thumbnail ?? (first.type === 'video' ? undefined : first.url)) : undefined;
-  const thumb = source && !mediaGated ? urls.media(source) : undefined;
+  const covered = nsfwGated && !revealed;
+  // Under an NSFW cover, its own or its card's, the thumbnail keeps its place but is not fetched until "Show" (PRD FEED-12).
+  const held = covered || cardHeld;
+  const thumb = source && !mediaGated && !held ? urls.media(source) : undefined;
 
   return (
     <Pressable
@@ -66,7 +70,7 @@ export function QuoteEmbed({
           ? stubText('deleted', post.kind)
           : post.encrypted
             ? 'private post'
-            : nsfwGated && !revealed
+            : covered
               ? 'NSFW post, hidden'
               : post.content
       }`}
@@ -103,6 +107,8 @@ export function QuoteEmbed({
                 recyclingKey={thumb}
                 accessible={false}
               />
+            ) : source && held && !mediaGated ? (
+              <View style={{ width: 64, height: 64 }} testID={`${idPrefix}-thumb-covered`} />
             ) : source && mediaGated ? (
               <Pressable
                 accessibilityRole="button"
