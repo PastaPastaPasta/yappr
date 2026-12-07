@@ -245,6 +245,8 @@ function Composer({ identityId, username, context }: ComposerProps) {
   );
   const [parts, setParts] = useState<DraftPart[]>(() => (initial?.parts.length ? initial.parts : [EMPTY_PART]));
   const [sensitive, setSensitive] = useState(initial?.sensitive ?? false);
+  // A reply carries no NSFW flag (web `publishThread`), whatever a draft from before this saved.
+  const canMarkSensitive = context.mode !== 'reply';
   const [mediaUrl, setMediaUrl] = useState(initial?.mediaUrl ?? '');
   const [mediaOpen, setMediaOpen] = useState((initial?.mediaUrl ?? '') !== '');
   const [visibility, setVisibility] = useState<Visibility>(initial?.visibility ?? 'public');
@@ -274,6 +276,18 @@ function Composer({ identityId, username, context }: ComposerProps) {
     persist: true,
   });
   const author = viewerAuthor(identityId, username, profile.data);
+
+  // A new post or quote starts marked NSFW when the author's profile is (web `compose-modal.tsx`); a restored
+  // draft, or a choice already made, keeps its own.
+  const [sensitiveDecided, setSensitiveDecided] = useState(initial !== null || !canMarkSensitive);
+  if (!sensitiveDecided && (profile.data !== undefined || profile.isError)) {
+    setSensitiveDecided(true);
+    if (profile.data?.nsfw === true) setSensitive(true);
+  }
+  const toggleSensitive = () => {
+    setSensitiveDecided(true);
+    setSensitive(!sensitive);
+  };
 
   // Private posting (web's visibility selector): a reply in a private thread is private whatever is chosen.
   // A reply to a private post is private when its thread is (web `useInheritedEncryption`); under a public
@@ -459,7 +473,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
         identityId,
         context,
         parts,
-        sensitive,
+        sensitive: canMarkSensitive && sensitive,
         mediaUrl: mediaUrl.trim() || null,
         target: targetPost,
         author,
@@ -530,7 +544,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
         {privateFeeds && !targetPending && replySourceKnown && !replyPrivate ? (
           <VisibilityChip value={visibility} onChange={setVisibility} hasFeed={ownFeed} />
         ) : null}
-        <NsfwToggle on={sensitive} onToggle={() => setSensitive(!sensitive)} />
+        {canMarkSensitive ? <NsfwToggle on={sensitive} onToggle={toggleSensitive} /> : null}
         <Button
           label={postLabel}
           size="sm"
