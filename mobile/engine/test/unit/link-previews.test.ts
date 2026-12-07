@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { linkPreviews } from '../../src/api/link-previews'
+import { startWithSignal } from '../../src/rpc/call-signal'
 import { linkPreviewDTO, validate } from '../../src/dto/validate'
 
 const fetchMock = vi.fn<typeof fetch>()
@@ -110,6 +111,45 @@ describe('linkPreviews.get', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  describe('a page read through IPFS gateways', () => {
+    const ipfs = 'ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
+    /** A gateway that never answers, and fails as fetch does once its request is aborted. */
+    const stalled = (_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_, reject) =>
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))),
+      )
+    const signalOf = (call: number) => fetchMock.mock.calls[call][1]?.signal
+
+    it('tries no further gateway once the host abandons the call', async () => {
+      fetchMock.mockImplementation(stalled)
+      const call = new AbortController()
+      const pending = startWithSignal(call.signal, () => linkPreviews.get(ipfs, { network: true }))
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+      call.abort()
+      expect(await pending).toBeNull()
+      expect(signalOf(0)?.aborted).toBe(true)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('aborts the gateway in flight when the deadline passes, and tries no other', async () => {
+      vi.useFakeTimers()
+      try {
+        fetchMock.mockImplementation(stalled)
+        const pending = linkPreviews.get(ipfs, { network: true })
+        await vi.advanceTimersByTimeAsync(19_999)
+        const inFlight = fetchMock.mock.calls.length - 1
+        expect(signalOf(inFlight)?.aborted).toBe(false)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(signalOf(inFlight)?.aborted).toBe(true)
+        expect(await pending).toBeNull()
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(fetchMock).toHaveBeenCalledTimes(inFlight + 1)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 
   it('keeps whole characters when it caps long text', async () => {
