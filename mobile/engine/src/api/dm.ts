@@ -684,7 +684,10 @@ export function createDmModule(options: DmModuleOptions) {
       return groupTicket({ action: 'resendKeys', key: keyOf(key), memberId: identityIdOf(memberId, 'member ID') })
     },
 
-    /** Member: leave. The owner removes you the next time they open the app. */
+    /**
+     * Member: leave. The owner's app removes you when it reads the leave, unless the owner
+     * replaced the group's base first; that leave is then ignored (DM_V5 §6.4, known gap).
+     */
     async leaveGroup(key: string): Promise<WriteTicket> {
       return groupTicket({ action: 'leave', key: keyOf(key) })
     },

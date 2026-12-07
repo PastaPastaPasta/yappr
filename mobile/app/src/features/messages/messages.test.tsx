@@ -2232,7 +2232,7 @@ describe('Group info (DM-07, DM-08)', () => {
     fakeEngine.method('dm.leaveGroup').mockResolvedValue(left);
     fireEvent.press(screen.getByTestId('group-leave'));
     await act(async () => {});
-    expect(alert).toHaveBeenCalledWith('Leave group?', "You'll stop getting messages from this group.", expect.anything(), expect.anything());
+    expect(alert).toHaveBeenCalledWith('Leave this group?', "Leaving sends a request to the owner's app. You can still read new messages until you're removed.", expect.anything(), expect.anything());
     expect(fakeEngine.method('dm.leaveGroup')).toHaveBeenCalledWith(GROUP);
     expect(pathname()).toBe('/messages');
     expect(screen.queryByText('Builders')).toBeNull();

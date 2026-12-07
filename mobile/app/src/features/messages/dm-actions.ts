@@ -89,9 +89,10 @@ async function commitArchive(key: string): Promise<void> {
 /**
  * A group just left (PRD DM-08): out of the inbox at once, while the leave
  * (`ticketId`) goes out. Back if the leave fails (the tracker says so), or
- * if the account changes first; once it is confirmed the engine keeps it out
- * itself. An outcome that stays unknown keeps it out for this session: lib
- * hides a group it sees left.
+ * if the account changes first. Once it is confirmed the engine files it
+ * under Archived, and a newer message brings it back, read-only, until the
+ * owner removes the member. An outcome that stays unknown keeps it out for
+ * this session: lib hides a group it sees left.
  */
 export function hideWhileLeaving(key: string, ticketId: string): void {
   hideLocally(key);

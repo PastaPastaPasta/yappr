@@ -1239,7 +1239,7 @@ Each screen lists: route, stories, layout from top to bottom, states, interactio
 
 - **Ended or left:** the actions are replaced by the state text.
 - **Re-invite** (owner's member menu): the fallback when the app's own key resends could not reach a member; toast "Invite sent".
-- **Leave:** after the confirm, the inbox at once, without the group; it comes back only if the leave is proved not to have gone out, or the account changes first.
+- **Leave:** after the confirm, the inbox at once, without the group. While the leave is still going out (or its outcome stays unknown), the group stays out of the inbox; it comes back only if the leave is proved not to have gone out, or the account changes first. Once the leave is confirmed, the group sits under Archived; a newer message brings it back to the inbox, read-only, until the owner's app removes the member.
 - **Legacy (testnet):** no groups; a link here goes to the inbox.
 - Confirmations use the confirm dialog (2.13) with copy 5.8.
 - **Add members:** the person picker opens under the row. Focusing its search scrolls the row to the top of the screen, so the results show between the field and the keyboard on both platforms, never under it.
@@ -1839,7 +1839,7 @@ A like, repost, bookmark or reply on a post this device just made and has not se
 | dm.group.remove | Remove {name} from the group? / They won't see new messages. / Remove / Member removed |
 | dm.group.reinvite | Re-invite / Invite sent (owner's member menu) |
 | dm.group.end | End this group? / Nobody will be able to send messages to it any more. This cannot be undone. / End group / Group ended **(web)** |
-| dm.group.leave | Leave group? / You'll stop getting messages from this group. / Leave / You left the group |
+| dm.group.leave | Leave this group? / Leaving sends a request to the owner's app. You can still read new messages until you're removed. / Leave / You left the group |
 | dm.state.ended | This group has ended. **(web)** |
 | dm.state.left | You are no longer a member of this group. **(web)** |
 | dm.state.noKeys | Waiting for access to this group. If this doesn't clear, ask the owner to re-invite you. (composer banner) / Waiting for access… (inbox preview) |
