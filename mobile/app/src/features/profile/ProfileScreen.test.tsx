@@ -352,6 +352,22 @@ describe('ProfileScreen', () => {
     expect(screen.queryByText('Get a username')).toBeNull();
   });
 
+  it('says "Joined recently" for an identity without a profile document, as web, but not when the read fails', async () => {
+    fakeEngine
+      .method('profiles.get')
+      .mockResolvedValue(profile({ hasProfile: false, bio: undefined, location: undefined, website: undefined, pronouns: undefined, joinedAt: undefined }));
+    renderProfile();
+    await flush();
+    expect(screen.getByText('Joined recently')).toBeTruthy();
+
+    queryClient.clear();
+    fakeEngine.method('profiles.get').mockRejectedValue(new Error('The profile could not be read'));
+    renderProfile();
+    await flush();
+    expect(screen.getByTestId('profile-error')).toBeTruthy();
+    expect(screen.queryByText('Joined recently')).toBeNull();
+  });
+
   it('keeps a non-followed banner gated until the media setting says otherwise', async () => {
     let settle: (value: { gateMediaFromNonFollowed: boolean; sensitiveContentMode: 'blur' }) => void = () => undefined;
     fakeEngine.method('settings.get').mockReturnValue(new Promise((resolve) => (settle = resolve)));
