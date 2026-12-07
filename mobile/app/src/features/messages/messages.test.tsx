@@ -2186,6 +2186,23 @@ describe('New group (DM-06)', () => {
     expect(useToastStore.getState().current?.message).toBe('Group created');
     expect(pathname()).toBe('/messages');
   });
+
+  it("counts members against the engine's cap, the creator included, and picks nobody past it (web new group)", async () => {
+    const CAROL = 'CarolId11111111111111111111111111111111111';
+    fakeEngine.setStatus({ state: 'ready', info: { capabilities: { dm: 'v5', groupMembers: 2 } as never } });
+    signIn();
+    fakeEngine.method('dm.status').mockResolvedValue(status());
+    fakeEngine
+      .method('graph.followers')
+      .mockResolvedValue({ items: [BOB, { ...BOB, id: CAROL, username: 'carol', displayName: 'Carol' }], cursor: null, hasMore: false });
+    await renderAt('/messages/new-group');
+    expect(screen.getByText('1 of 2 members, including you')).toBeTruthy();
+    fireEvent.press(screen.getByTestId(`picker-user-${BOB_ID}`));
+    expect(screen.getByText('2 of 2 members, including you')).toBeTruthy();
+    fireEvent.press(screen.getByTestId(`picker-user-${CAROL}`));
+    expect(useToastStore.getState().current?.message).toBe('A group can have at most 2 members.');
+    expect(screen.queryByTestId(`chip-remove-${CAROL}`)).toBeNull();
+  });
 });
 
 describe('Group info (DM-07, DM-08)', () => {
@@ -2253,6 +2270,48 @@ describe('Group info (DM-07, DM-08)', () => {
     alert.mockRestore();
   });
 
+  it("shows the member count against the engine's cap, and offers no add once the group is full (web group settings)", async () => {
+    fakeEngine.setStatus({ state: 'ready', info: { capabilities: { dm: 'v5', groupMembers: 3 } as never } });
+    await openInfo(group({ ownerId: VIEWER, isOwner: true }));
+    expect(screen.getByText('Members (2/3)')).toBeTruthy();
+    expect(screen.getByTestId('group-add').props.accessibilityState).toMatchObject({ disabled: false });
+    expect(screen.getByTestId('group-add-note')).toHaveTextContent('New members can read messages sent after they join.');
+
+    fakeEngine.method('dm.conversations').mockResolvedValue([group({ ownerId: VIEWER, isOwner: true, members: [VIEWER, BOB_ID, 'CarolId11111111111111111111111111111111111'] })]);
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.dm.conversations });
+    });
+    expect(screen.getByText('Members (3/3)')).toBeTruthy();
+    expect(screen.getByTestId('group-add').props.accessibilityState).toMatchObject({ disabled: true });
+    expect(screen.getByTestId('group-add-note')).toHaveTextContent('A group can have at most 3 members.');
+    fireEvent.press(screen.getByTestId('group-add'));
+    expect(screen.queryByTestId('group-add-picker')).toBeNull();
+  });
+
+  it('refuses a pick in an open picker once the group fills, without writing', async () => {
+    const CAROL = 'CarolId11111111111111111111111111111111111';
+    const DAVE = 'DaveId111111111111111111111111111111111111';
+    fakeEngine.setStatus({ state: 'ready', info: { capabilities: { dm: 'v5', groupMembers: 3 } as never } });
+    fakeEngine
+      .method('graph.followers')
+      .mockResolvedValue({ items: [{ ...BOB, id: DAVE, username: 'dave', displayName: 'Dave' }], cursor: null, hasMore: false });
+    const owned = group({ ownerId: VIEWER, isOwner: true });
+    await openInfo(owned);
+    fireEvent.press(screen.getByTestId('group-add'));
+    await act(async () => {});
+    expect(screen.getByTestId('group-add-picker')).toBeTruthy();
+
+    fakeEngine.method('dm.conversations').mockResolvedValue([{ ...owned, members: [VIEWER, BOB_ID, CAROL] }]);
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.dm.conversations });
+    });
+    expect(screen.getByText('Members (3/3)')).toBeTruthy();
+    fireEvent.press(screen.getByTestId(`picker-user-${DAVE}`));
+    await act(async () => {});
+    expect(useToastStore.getState().current?.message).toBe('A group can have at most 3 members.');
+    expect(fakeEngine.method('dm.addMember')).not.toHaveBeenCalled();
+  });
+
   it('sends a link to a legacy account\'s group info to the inbox (#23)', async () => {
     fakeEngine.setStatus({ info: { capabilities: { dm: 'legacy' } as never } });
     await openInfo(group());
@@ -2285,10 +2344,12 @@ describe('Group info (DM-07, DM-08)', () => {
       fakeEngine.emit('write.status', advance(added, { state: 'confirmed' }));
     });
     await act(async () => {});
+    // Closed once the add lands, as on web.
     expect(screen.getByTestId('group-add').props).toMatchObject({
-      accessibilityLabel: 'Done adding',
+      accessibilityLabel: 'Add members',
       accessibilityState: { busy: false },
     });
+    expect(screen.queryByTestId('group-add-picker')).toBeNull();
     expect(useToastStore.getState().current?.message).toBe('Member added');
     expect(screen.getByTestId(`group-member-${CAROL}`)).toBeTruthy();
   });

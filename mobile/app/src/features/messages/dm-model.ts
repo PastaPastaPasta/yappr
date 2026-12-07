@@ -11,6 +11,9 @@ import { noMessagingComposer } from './no-messaging';
 /** A group's member count: "1 member", "3 members" (web `memberCount`). */
 export const memberCount = (count: number): string => `${count} member${count === 1 ? '' : 's'}`;
 
+/** Why a full group takes nobody else (web, `MAX_GROUP_MEMBERS`). */
+export const groupFullMessage = (max: number): string => `A group can have at most ${max} members.`;
+
 /** "Builders", "Group" for an unnamed group, or the 1:1 peer's name. */
 export function conversationTitle(conversation: Pick<ConversationDTO, 'kind' | 'name' | 'peer'>): string {
   if (conversation.kind === 'group') return conversation.name?.trim() || 'Group';

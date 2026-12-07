@@ -311,6 +311,8 @@ export interface CapabilitiesDTO {
   yappPayments: boolean
   /** Messages: DM v5 (1:1 and groups, no read receipts) or legacy 1:1 with read receipts (`dmIsV5`). */
   dm: 'v5' | 'legacy'
+  /** The most members a DM v5 group holds, the owner included (100). */
+  groupMembers: number
   /**
    * Wallet sign-in: `app-connect` (protocol 14 networks, `session.appConnect*`, with the pinned anchor
    * and group) or the legacy two-step key exchange (`session.*KeyExchange`).
