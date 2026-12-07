@@ -390,6 +390,16 @@ describe('posts.get for a link in a private post', () => {
     expect(withoutPrivateIds(`other ${id('Other')}`)).toBe(`other ${id('Other')}`)
   })
 
+  it('hides a 43-character id with one base58 character beside it', async () => {
+    const short = 'Short'.padEnd(43, 'x')
+    m.postService.getPostById.mockResolvedValue(null)
+    m.replyService.getReplyById.mockResolvedValue(null)
+    m.documentExists.mockRejectedValue(new Error('unavailable'))
+    await posts.get(short, { fresh: true, private: true }).catch(() => undefined)
+    expect(withoutPrivateIds(`id ${short}z failed`)).toBe('id [private]z failed')
+    expect(withoutPrivateIds(`id z${short} failed`)).toBe('id z[private] failed')
+  })
+
   it('hides the author it read, never the viewer', async () => {
     m.viewer = VIEWER
     knownBlockStatus()

@@ -21,7 +21,7 @@ export function withoutPrivateIds(text: string): string {
 /** An id is a whole run, or sits inside a longer one (a gateway's error text can run it into its neighbours). */
 function hideInRun(run: string): string {
   if (run.length < 43) return run
-  if (run.length <= 44) return privateIds.has(run) ? '[private]' : run
+  if (privateIds.has(run)) return '[private]'
   let shown = run
   for (const id of privateIds) if (shown.includes(id)) shown = shown.split(id).join('[private]')
   return shown
