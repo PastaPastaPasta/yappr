@@ -37,19 +37,6 @@ export const ConversationRow = memo(function ConversationRow({ conversation, onP
   const peer = group ? null : conversation.peer;
   const handle = peer ? handleOf(peer) : null;
   const largeText = useLargeText();
-  const inlineHandle = handle !== null && !largeText;
-  const handleText = (
-    <Text
-      variant="subhead"
-      tone="secondary"
-      numberOfLines={1}
-      className={inlineHandle ? 'grow shrink' : undefined}
-      style={[peer?.username ? undefined : monoFont, inlineHandle ? { maxWidth: '50%' } : undefined]}
-      testID="conversation-handle"
-    >
-      {handle}
-    </Text>
-  );
   const spokenTime = useRelativeTime(at, 'spoken');
   const label = [
     group ? `${title}, group, ${memberCount(conversation.members.length)}` : title,
@@ -79,19 +66,35 @@ export const ConversationRow = memo(function ConversationRow({ conversation, onP
       <ConversationAvatar conversation={conversation} size="md" />
       <View className="flex-1 gap-0.5">
         <View className="flex-row items-center gap-2">
-          <Text
-            variant="bodyStrong"
-            numberOfLines={1}
-            className={inlineHandle ? undefined : 'flex-1'}
-            style={inlineHandle ? { flexShrink: 10 } : undefined}
-            tone={conversation.flags.hidden ? 'secondary' : 'primary'}
+          <View
+            className={cn('flex-1', largeText ? 'gap-0.5' : 'flex-row items-center gap-2')}
+            testID="conversation-names"
           >
-            {title}
-          </Text>
-          {inlineHandle ? handleText : null}
-          {at ? <RelativeTime date={at} variant="caption" tone="secondary" className="shrink-0" /> : null}
+            <Text
+              variant="bodyStrong"
+              numberOfLines={1}
+              style={{ flexShrink: 10 }}
+              tone={conversation.flags.hidden ? 'secondary' : 'primary'}
+            >
+              {title}
+            </Text>
+            {handle ? (
+              <Text
+                variant="subhead"
+                tone="secondary"
+                numberOfLines={1}
+                className="shrink"
+                style={[peer?.username ? undefined : monoFont, largeText ? undefined : { maxWidth: '50%' }]}
+                testID="conversation-handle"
+              >
+                {handle}
+              </Text>
+            ) : null}
+          </View>
+          {at ? (
+            <RelativeTime date={at} variant="caption" tone="secondary" className="shrink-0" testID="conversation-time" />
+          ) : null}
         </View>
-        {handle && largeText ? handleText : null}
         <View className="flex-row items-center gap-2">
           <Text
             variant="subhead"

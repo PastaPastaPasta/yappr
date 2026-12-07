@@ -2450,10 +2450,30 @@ describe('inbox row handle', () => {
       render(<ConversationRow conversation={conversation()} onPress={jest.fn()} />);
       const handle = screen.getByTestId('conversation-handle');
       const name = screen.getByText('Bob Builder');
+      const names = screen.getByTestId('conversation-names');
       expect(handle).toHaveTextContent('@bob');
-      expect(hostViewAbove(handle)).toBe(hostViewAbove(name));
+      expect(hostViewAbove(handle)).toBe(names);
+      expect(hostViewAbove(name)).toBe(names);
+      expect(names.props.className).toContain('flex-row');
       expect(StyleSheet.flatten(name.props.style).flexShrink).toBe(10);
       expect(screen.getByTestId('conversation-d:alice-bob').props.accessibilityLabel).toMatch(/^Bob Builder, @bob, /);
+    } finally {
+      dimensions.mockRestore();
+    }
+  });
+
+  it('keeps the time right-aligned outside the name and handle, as in group rows', () => {
+    const dimensions = jest.spyOn(Dimensions, 'get').mockReturnValue({ width: 390, height: 844, scale: 3, fontScale: 1 });
+    try {
+      for (const row of [conversation(), conversation({ kind: 'group', name: 'Builders', peer: null })]) {
+        render(<ConversationRow conversation={row} onPress={jest.fn()} />);
+        const names = screen.getByTestId('conversation-names');
+        const time = screen.getByTestId('conversation-time');
+        expect(names.props.className).toContain('flex-1');
+        expect(hostViewAbove(time)).toBe(hostViewAbove(names));
+        expect(time.props.className).toContain('shrink-0');
+        screen.unmount();
+      }
     } finally {
       dimensions.mockRestore();
     }
@@ -2464,7 +2484,9 @@ describe('inbox row handle', () => {
     try {
       const peer = { ...conversation().peer!, username: 'b'.repeat(63) };
       render(<ConversationRow conversation={conversation({ peer })} onPress={jest.fn()} />);
-      expect(StyleSheet.flatten(screen.getByTestId('conversation-handle').props.style).maxWidth).toBe('50%');
+      const handle = screen.getByTestId('conversation-handle');
+      expect(StyleSheet.flatten(handle.props.style).maxWidth).toBe('50%');
+      expect(handle.props.className).not.toContain('grow');
     } finally {
       dimensions.mockRestore();
     }
@@ -2473,7 +2495,10 @@ describe('inbox row handle', () => {
   it('puts the handle under the name at accessibility text sizes', () => {
     render(<ConversationRow conversation={conversation()} onPress={jest.fn()} />);
     const handle = screen.getByTestId('conversation-handle');
-    expect(hostViewAbove(handle)).not.toBe(hostViewAbove(screen.getByText('Bob Builder')));
+    const names = screen.getByTestId('conversation-names');
+    expect(hostViewAbove(handle)).toBe(names);
+    expect(names.props.className).toContain('flex-1');
+    expect(names.props.className).not.toContain('flex-row');
     expect(StyleSheet.flatten(handle.props.style).maxWidth).toBeUndefined();
   });
 
