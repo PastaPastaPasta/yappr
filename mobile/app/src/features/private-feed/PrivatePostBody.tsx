@@ -71,6 +71,11 @@ export interface PrivateLinkEmbed {
   onPress?: () => void;
 }
 
+function linkedPress(embed: PrivateLinkEmbed | undefined): (() => void) | undefined {
+  const linked = embed?.post;
+  return linked && !linked.viewer?.authorBlocked && !linked.moderation?.withheld ? embed?.onPress : undefined;
+}
+
 function LinkedPostEmbed({ embed }: { embed: PrivateLinkEmbed }) {
   const { post } = embed;
   if (!post) return <QuoteSkeleton />;
@@ -191,6 +196,8 @@ export function usePrivateBody(
   unreadable?: boolean;
   /** The decrypted post has an image (behind the media gate, if any). */
   privateMedia?: boolean;
+  /** Opens the post its text links to, as the card's screen-reader action; none while it loads or shows a stub. */
+  privateLinkPress?: () => void;
 } {
   const read = usePrivatePost(post, options.enabled);
   const viewerId = useViewerId();
@@ -221,6 +228,7 @@ export function usePrivateBody(
       />
     ),
     canReply: canReplyTo(post, state),
+    privateLinkPress: linkedPress(options.linkEmbed),
     privateText: state?.state === 'open' ? splitImage(state.text).text : undefined,
   };
 }

@@ -17,6 +17,8 @@ declare module '@tanstack/react-query' {
       persist?: boolean;
       /** `false` keeps NET-03's backoff away from this read (`data/read-retry.ts`). Use `NO_READ_RETRY`. */
       readRetry?: boolean;
+      /** A read made from decrypted text: a failure logs its code only, never the engine's message (`PRIVATE_READ`). */
+      privateRead?: boolean;
     };
   }
 }
@@ -82,7 +84,8 @@ function nextPageFailed(query: Query): boolean {
 function logReadFailure(error: unknown, query: Query<unknown, unknown, unknown>): void {
   const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
   const what = describeQueryKey(query.queryKey) || 'query';
-  appendLog('warn', 'host', `Read ${what} failed${typeof code === 'string' ? ` (${code})` : ''}: ${errorMessage(error)}`);
+  const failed = `Read ${what} failed${typeof code === 'string' ? ` (${code})` : ''}`;
+  appendLog('warn', 'host', query.meta?.privateRead === true ? failed : `${failed}: ${errorMessage(error)}`);
 }
 
 export const queryClient = new QueryClient({

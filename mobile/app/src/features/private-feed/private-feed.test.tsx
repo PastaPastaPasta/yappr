@@ -229,13 +229,13 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     fakeEngine.method('posts.get').mockResolvedValue(linked);
     renderIn(<PostItem post={post} />);
     expect(await screen.findByText('The linked post')).toBeTruthy();
-    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID, { fresh: true });
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID, { fresh: true, private: true });
     expect(within(screen.getByTestId('private-post-open')).getByTestId('quote-embed')).toBeTruthy();
     expect(screen.queryByText(/yap\.pr/)).toBeNull();
     fireEvent.press(screen.getByTestId('quote-embed'));
     expect(router.push).toHaveBeenLastCalledWith({ pathname: '/post/[id]', params: { id: LINKED_ID } });
     const card = screen.getByTestId(`post-card-${post.id}`);
-    expect(card.props.accessibilityActions).toContainEqual({ name: 'quote', label: 'Open quoted post' });
+    expect(card.props.accessibilityActions).toContainEqual({ name: 'linked', label: 'Open linked post' });
   });
 
   it('embeds a locked post’s teaser link as web does, and once open only the body’s', async () => {
@@ -268,12 +268,47 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     screen.unmount();
     queryClient.clear();
     setLinkPreviews(true);
-    fakeEngine.method('posts.get').mockRejectedValue(Object.assign(new Error('unreachable'), { code: 'NETWORK' }));
+    fakeEngine
+      .method('posts.get')
+      .mockRejectedValue(Object.assign(new Error(`Document ${LINKED_ID} upstream detail`), { code: 'NETWORK' }));
     renderIn(<PostItem post={post} />);
     expect(await screen.findByText(/yap\.pr/)).toBeTruthy();
     const logged = getLogs().map((line) => line.message);
-    expect(logged.some((line) => line.includes('linkedPost'))).toBe(true);
-    expect(logged.some((line) => line.includes(LINKED_ID))).toBe(false);
+    expect(logged).toContain('Read linkedPost failed (NETWORK)');
+    expect(logged.some((line) => line.includes(LINKED_ID) || line.includes('upstream detail'))).toBe(false);
+  });
+
+  it('reads no block status keyed by the linked author: posts.get already says whether they are blocked', async () => {
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    fakeEngine
+      .method('safety.isBlocked')
+      .mockRejectedValue(Object.assign(new Error(`Block lookup ${AUTHORS.bob.id} upstream detail`), { code: 'NETWORK' }));
+    renderIn(<PostItem post={post} />);
+    expect(await screen.findByText('The linked post')).toBeTruthy();
+    const asked = fakeEngine.method('safety.isBlocked').mock.calls.flatMap((call) => call[0] as string[]);
+    expect(asked).not.toContain(AUTHORS.bob.id);
+    const logged = getLogs().map((line) => line.message);
+    expect(logged.some((line) => line.includes(AUTHORS.bob.id) || line.includes('upstream detail'))).toBe(false);
+  });
+
+  it('embeds the link of a private post that also quotes a post, and opens the linked post', async () => {
+    const QUOTED_ID = 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec';
+    const quoting: PostDTO = {
+      ...post,
+      id: 'private-quote-link',
+      quotedPostId: QUOTED_ID,
+      quoted: fixturePost({ id: QUOTED_ID, author: AUTHORS.bob, content: 'The quoted post' }),
+    };
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderIn(<PostItem post={quoting} />);
+    expect(await screen.findByText('The linked post')).toBeTruthy();
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID, { fresh: true, private: true });
+    expect(within(screen.getByTestId('private-post-open')).getByTestId('quote-embed')).toBeTruthy();
+    expect(screen.queryByText(/yap\.pr/)).toBeNull();
+    fireEvent.press(screen.getByTestId('quote-embed'));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/post/[id]', params: { id: LINKED_ID } });
   });
 
   it('reads nothing and keeps the plain link with Link previews off', async () => {
@@ -294,7 +329,7 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     expect(screen.queryByText('The linked post')).toBeNull();
     expect(screen.queryByTestId('quote-embed')).toBeNull();
     const actions = screen.getByTestId(`post-card-${post.id}`).props.accessibilityActions as { name: string }[];
-    expect(actions.map((a) => a.name)).not.toContain('quote');
+    expect(actions.map((a) => a.name)).not.toContain('linked');
   });
 
   it('embeds the teaser’s link when the post can’t be read', async () => {
@@ -304,7 +339,7 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     renderIn(<PostItem post={teased} />);
     expect(await screen.findByTestId('private-retry')).toBeTruthy();
     expect(await screen.findByText('The linked post')).toBeTruthy();
-    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID, { fresh: true });
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID, { fresh: true, private: true });
   });
 
   it('embeds only the body’s link once open, when the teaser links another post', async () => {

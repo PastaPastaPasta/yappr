@@ -70,6 +70,7 @@ vi.mock('@/lib/services/dpns-service', async (load) => ({
 const { feed } = await import('../../src/api/feed')
 const { startWithSignal } = await import('../../src/rpc/call-signal')
 const { posts } = await import('../../src/api/posts')
+const { withoutPrivateIds } = await import('../../src/private-ids')
 const { profiles } = await import('../../src/api/profiles')
 const { graph } = await import('../../src/api/graph')
 const { explore } = await import('../../src/api/explore')
@@ -357,6 +358,15 @@ describe('posts.get and posts.thread: missing vs unreadable', () => {
     await expect(posts.thread(POST_ID)).rejects.toMatchObject({ code: 'NETWORK' })
     m.documentExists.mockRejectedValue(new Error('wait_for_state_transition_result timed out'))
     await expect(posts.get(POST_ID)).rejects.toMatchObject({ code: 'TIMEOUT' })
+  })
+
+  it('keeps a private read\'s ids out of forwarded logs, and rejects it with its code only', async () => {
+    m.postService.getPostById.mockResolvedValue(null)
+    m.replyService.getReplyById.mockResolvedValue(null)
+    m.documentExists.mockRejectedValue(new Error(`transport error: Failed to fetch ${POST_ID}`))
+    const failure = await posts.get(POST_ID, { fresh: true, private: true }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'NETWORK', message: 'The linked post could not be read' })
+    expect(withoutPrivateIds(`Error getting post ${POST_ID}`)).toBe('Error getting post [private]')
   })
 
   it('reads again when the proof finds the post lib reported missing, and rejects if it still cannot', async () => {

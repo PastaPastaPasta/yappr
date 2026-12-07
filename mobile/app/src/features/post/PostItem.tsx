@@ -5,12 +5,17 @@ import { memo, useMemo } from 'react';
 import { queryKeys } from '~/data/keys';
 import { usePostRemoved } from '~/data/optimistic';
 import { useEngineQuery } from '~/data/queries';
-import { NO_READ_RETRY } from '~/data/read-retry';
+import { NO_READ_RETRY, PRIVATE_READ } from '~/data/read-retry';
 import { requireAuth } from '~/data/require-auth';
 import { useCapabilities, useProvisionalViewerId, useViewerId } from '~/data/session';
 import { sendWrite, useLandingIntent } from '~/data/writes';
 import { usePendingWriteStatus } from '~/features/compose/pending-posts';
-import { PendingPrivateBody, usePrivateBody, usePrivateLinkText } from '~/features/private-feed/PrivatePostBody';
+import {
+  PendingPrivateBody,
+  usePrivateBody,
+  usePrivateLinkText,
+  type PrivateLinkEmbed,
+} from '~/features/private-feed/PrivatePostBody';
 import { tagMaxLength } from '~/features/compose/text';
 import { useContentSettings } from '~/features/safety/content-settings';
 import { usePostSafety } from '~/features/safety/use-post-safety';
@@ -132,46 +137,80 @@ function useShownPost(post: PostDTO): {
 }
 
 /**
+ * `posts.get` for the post a card's text links to. From a private post's
+ * text (`fromPrivate`) it stays in memory, and neither the engine nor the
+ * query log records the ids it names or the engine's message.
+ */
+function useLinkedPostRead(link: PostLink | null, fromPrivate: boolean) {
+  const id = link?.id ?? '';
+  return useEngineQuery(
+    fromPrivate ? queryKeys.post.privateLinked(id) : queryKeys.post.linked(id),
+    (api) => api.posts.get(id, fromPrivate ? { fresh: true, private: true } : { fresh: true }),
+    { enabled: link !== null, staleTime: 5 * 60_000, meta: fromPrivate ? PRIVATE_READ : NO_READ_RETRY },
+  );
+}
+
+/**
  * Web's internal post embed: when the text's first link (after a legacy
  * poll's, which the card leaves out) is a post on this build's yap.pr, a post
  * that quotes none embeds it in the quote slot. While it loads the slot
  * waits; a post that can't be read leaves the link as it is. With Link
- * previews off nothing is read and the link stays (PRD FEED-12). A private
- * post embeds from `privateText` (`usePrivateLinkText`), read into memory only.
+ * previews off nothing is read and the link stays (PRD FEED-12).
  */
-function useLinkedPost(
-  post: PostDTO,
-  privateText: string | null,
-): { post: PostDTO; linkEmbed?: 'loading' | 'shown'; link: PostLink | null } {
+function useLinkedPost(post: PostDTO): { post: PostDTO; linkEmbed?: 'loading' | 'shown'; link: PostLink | null } {
   const { linkPreviews } = useContentSettings();
-  const { encrypted } = post;
   const embeddable =
     linkPreviews &&
     !post.quoted &&
     !post.quotedPostId &&
-    (!encrypted || privateText !== null) &&
+    !post.encrypted &&
     !post.deleted &&
     !post.moderation?.withheld &&
     !post.viewer?.authorBlocked;
   const { content } = post;
   const pollLink = post.poll?.linkUrl;
-  const link = useMemo(() => {
-    if (!embeddable) return null;
-    const source = encrypted ? (privateText ?? '') : pollLink ? stripLink(content, pollLink) : content;
-    return postLink(extractFirstUrl(source));
-  }, [embeddable, encrypted, privateText, content, pollLink]);
-  const id = link?.id ?? '';
-  const key = encrypted ? queryKeys.post.privateLinked(id) : queryKeys.post.linked(id);
-  const { data, isLoading } = useEngineQuery(key, (api) => api.posts.get(id, { fresh: true }), {
-    enabled: link !== null,
-    staleTime: 5 * 60_000,
-    meta: NO_READ_RETRY,
-  });
+  const link = useMemo(
+    () => (embeddable ? postLink(extractFirstUrl(pollLink ? stripLink(content, pollLink) : content)) : null),
+    [embeddable, content, pollLink],
+  );
+  const { data, isLoading } = useLinkedPostRead(link, false);
   return useMemo(() => {
     if (link === null) return { post, link };
     if (data) return { post: { ...post, quoted: data }, linkEmbed: 'shown', link };
     return isLoading ? { post, linkEmbed: 'loading', link } : { post, link };
   }, [post, link, data, isLoading]);
+}
+
+/**
+ * A private post's internal post embed (web `PrivatePostContent`): the first
+ * link to a post in `text` (`usePrivateLinkText`). The private body shows
+ * it, apart from any post the private post quotes.
+ */
+function usePrivateLinkedPost(post: PostDTO, text: string | null): { link: PostLink | null; linked?: PostDTO; loading: boolean } {
+  const { linkPreviews } = useContentSettings();
+  const embeddable =
+    linkPreviews && text !== null && !post.deleted && !post.moderation?.withheld && !post.viewer?.authorBlocked;
+  const link = useMemo(() => (embeddable ? postLink(extractFirstUrl(text ?? '')) : null), [embeddable, text]);
+  const { data, isLoading } = useLinkedPostRead(link, true);
+  return { link, linked: link ? (data ?? undefined) : undefined, loading: link !== null && isLoading };
+}
+
+/** What the private body embeds for the post its text links to: nothing for no link, or a read that found none. */
+function privateLinkEmbed(
+  link: PostLink | null,
+  linked: PostDTO | undefined,
+  loading: boolean,
+  gates: { nsfwGated: boolean; mediaGated: boolean } | undefined,
+  onRevealMedia: () => void,
+): PrivateLinkEmbed | undefined {
+  if (link === null || (!linked && !loading)) return undefined;
+  return {
+    post: linked,
+    nsfwGated: gates?.nsfwGated,
+    mediaGated: gates?.mediaGated ?? false,
+    onRevealMedia,
+    onPress: linked ? () => openLinkedPost(link, linked) : undefined,
+  };
 }
 
 /** The poll a post shows (`posts.poll`), as the card renders it, with how the viewer can vote on it. */
@@ -319,7 +358,8 @@ export const PostItem = memo(function PostItem({
   // A post compose is still publishing: the optimistic card with its write status (PRD COMP-10).
   const pending = usePendingWriteStatus(listed.id);
   const privateLinkText = usePrivateLinkText(repostTarget, !pending);
-  const { post: shownPost, linkEmbed, link: embedLink } = useLinkedPost(repostTarget, privateLinkText);
+  const { post: shownPost, linkEmbed, link: embedLink } = useLinkedPost(repostTarget);
+  const privateLink = usePrivateLinkedPost(repostTarget, privateLinkText);
   const poll = usePoll(shownPost);
   const listedRemoved = usePostRemoved(listed.id);
   const shownRemoved = usePostRemoved(shownPost.id);
@@ -330,7 +370,7 @@ export const PostItem = memo(function PostItem({
   // media stay ungated meanwhile (SAFE-07), and with nobody signed in last time everything is gated.
   const safetyViewerId = useProvisionalViewerId();
   // Blocks, the NSFW mode and the media gate (PRD G-6, SAFE-06, SAFE-07).
-  const safety = usePostSafety(listed, shownPost, removal, safetyViewerId, listedParent);
+  const safety = usePostSafety(listed, shownPost, removal, safetyViewerId, listedParent, privateLink.linked);
   const safePost = safety.post;
   // The parent deleted on this device: its stub at once, as its own card goes.
   const parentDeletedLocally = usePostRemoved(safety.parent?.id ?? '');
@@ -345,6 +385,11 @@ export const PostItem = memo(function PostItem({
     const shown = quoted === safePost.quoted ? safePost : { ...safePost, quoted };
     return asStub ? { ...shown, deleted: true } : shown;
   }, [asStub, quotedDeletedLocally, safePost]);
+  const linkedDeletedLocally = usePostRemoved(safety.linked?.post.id ?? '');
+  const privateLinked = useMemo(() => {
+    const linked = safety.linked?.post;
+    return linked && linkedDeletedLocally ? { ...linked, deleted: true } : linked;
+  }, [safety.linked, linkedDeletedLocally]);
   const mediaGated = cardProps.mediaGated ?? safety.gates.mediaGated;
   const linkPreview = usePostLinkPreview(post, { mediaGated, enabled: !pending && !safety.hidden && !(removed && !asStub) });
   const capabilities = useCapabilities();
@@ -488,16 +533,7 @@ export const PostItem = memo(function PostItem({
     // The card's own gate (its props win over the safety gates, as PostCard spreads them).
     mediaGated,
     onRevealMedia: cardProps.onRevealMedia ?? safety.gates.onRevealMedia,
-    linkEmbed:
-      post.encrypted && linkEmbed !== undefined
-        ? {
-            post: post.quoted,
-            nsfwGated: cardProps.quoteNsfwGated ?? safety.gates.quoteNsfwGated,
-            mediaGated: cardProps.quoteMediaGated ?? safety.gates.quoteMediaGated,
-            onRevealMedia: cardProps.onRevealMedia ?? safety.gates.onRevealMedia,
-            onPress: actions.onQuotePress,
-          }
-        : undefined,
+    linkEmbed: privateLinkEmbed(privateLink.link, privateLinked, privateLink.loading, safety.linked, cardProps.onRevealMedia ?? safety.gates.onRevealMedia),
   });
   // A private post locked for the viewer offers to leave them all out of feeds, until they do.
   const offerHidePrivate = privateCard.unreadable === true && !hidingPrivate;

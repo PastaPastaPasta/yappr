@@ -28,6 +28,9 @@ const SHORTEST = READ_RETRY_DELAYS_MS[0];
  */
 export const NO_READ_RETRY = { readRetry: false } as const;
 
+/** {@link NO_READ_RETRY} for a read made from decrypted text: its failure is logged without the engine's message. */
+export const PRIVATE_READ = { readRetry: false, privateRead: true } as const;
+
 /**
  * A read that re-reads on a schedule of its own: a poll (the new-posts
  * pill, the DM status), one with its own retry backoff (DMs, the block

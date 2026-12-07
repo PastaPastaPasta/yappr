@@ -152,6 +152,8 @@ export interface PostCardProps {
    * place of the "Private post" panel.
    */
   privateBody?: ReactNode;
+  /** Opens the post a private post's text links to (its body's embed), for screen readers. */
+  privateLinkPress?: () => void;
   /** Whether Reply is offered; by default not on a private or deleted post. */
   canReply?: boolean;
   /** A private post's decrypted text, for the screen-reader summary. */
@@ -485,6 +487,7 @@ export const PostCard = memo(function PostCard({
   menu,
   actions = {},
   privateBody,
+  privateLinkPress,
   canReply: replyable,
   privateText,
   privateAction,
@@ -709,9 +712,8 @@ export const PostCard = memo(function PostCard({
       embedMediaHidden(parentEmbedded, replyParentMediaGated)
     )
       a11yActions.push({ name: 'showMedia', label: 'Show media', run: onRevealMedia });
-    // A private post shows only the post its text links to, not a quote of its own.
-    if (post.encrypted && !post.deleted && linkEmbed !== undefined && post.quoted && !post.quoted.viewer?.authorBlocked)
-      a11yActions.push({ name: 'quote', label: 'Open quoted post', run: actions.onQuotePress });
+    if (post.encrypted && !post.deleted && privateLinkPress)
+      a11yActions.push({ name: 'linked', label: 'Open linked post', run: privateLinkPress });
     // Everything tappable inside the card, which VoiceOver can't reach on its own.
     if (!post.deleted && !post.encrypted) {
       for (const target of inlineTargets(displayText(content, firstUrlHidden), tagMaxLength)) {
