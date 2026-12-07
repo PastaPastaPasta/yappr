@@ -252,8 +252,8 @@ export function GroupInfoScreen() {
           confirmText: 'End group',
         }
       : {
-          title: 'Leave group?',
-          message: "You'll stop getting messages from this group.",
+          title: 'Leave this group?',
+          message: 'It leaves your inbox now, and the owner removes you the next time they open the app.',
           confirmText: 'Leave',
         };
     confirmAlert({ ...ask, destructive: true })
