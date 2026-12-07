@@ -21,7 +21,6 @@ import { loadUserStats } from '@/lib/services/social-stats-service'
 import { avatarSeedMaxLength, profileSources, profileTextLimits } from '@/lib/profile/v10-profile'
 import { settlePendingWrites } from '@/lib/services/identity-nonce'
 import { DICEBEAR_STYLES, unifiedProfileService, type DiceBearStyle, type UpdateUnifiedProfileData } from '@/lib/services/unified-profile-service'
-import { socialLinkAddProblem } from '@/lib/social-link-validation'
 import { ListLimitError, socialLinkToString } from '@/lib/typed-array-codecs'
 import type { Post, SocialLink } from '@/lib/types'
 import { RpcError } from '../protocol/envelope'
@@ -272,7 +271,7 @@ const TEXT_FIELDS = ['displayName', 'bio', 'location', 'website', 'pronouns'] as
 /** Stored as given (trimmed); `''` clears. The display name differs: a blank one keeps the stored name. */
 const EXACT_FIELDS = ['bio', 'location', 'website', 'pronouns', 'bannerUri'] as const
 const PATCH_FIELDS: readonly string[] = [...TEXT_FIELDS, 'avatar', 'bannerUri', 'nsfw', 'socialLinks']
-const PLATFORM = /^[a-z]{1,16}$/
+const PLATFORM = /^[^\s:]+$/
 
 /** The patch as `updateProfile` takes it, after the checks web's form makes. `BAD_REQUEST` otherwise. */
 function toProfileUpdate(patch: ProfilePatchDTO): UpdateUnifiedProfileData {
@@ -317,7 +316,7 @@ function toProfileUpdate(patch: ProfilePatchDTO): UpdateUnifiedProfileData {
 /** The links as stored: trimmed, each `platform:handle` within the stored limits, no repeats. */
 function socialLinksField(links: unknown): SocialLink[] {
   if (!Array.isArray(links)) throw badRequest('socialLinks must be a list')
-  const { maxItems } = socialLinkLimits()
+  const { maxItems, maxLength, maxBytes } = socialLinkLimits()
   if (links.length > maxItems) throw badRequest(`At most ${maxItems} social links`)
   const kept: SocialLink[] = []
   for (const link of links as unknown[]) {
@@ -326,8 +325,9 @@ function socialLinksField(links: unknown): SocialLink[] {
       throw badRequest('Each social link needs a platform and a handle')
     }
     const next = { platform, handle: handle.trim() }
-    const problem = socialLinkAddProblem(kept, next, platform)
-    if (problem) throw badRequest(problem)
+    const stored = socialLinkToString(next)
+    if (characters(stored) > maxLength || textBytes(stored) > maxBytes) throw badRequest('That handle is too long. Shorten it and try again.')
+    if (kept.some(other => socialLinkToString(other) === stored)) throw badRequest('This link is already added')
     kept.push(next)
   }
   return kept

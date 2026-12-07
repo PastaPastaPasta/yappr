@@ -3,7 +3,7 @@ import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import type { ReactElement } from 'react';
-import { Alert, type AlertButton } from 'react-native';
+import { ActionSheetIOS, Alert, type AlertButton } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { queryKeys } from '~/data/keys';
@@ -16,6 +16,7 @@ import { useToastStore } from '~/ui/toast';
 
 import { BookmarksScreen } from './BookmarksScreen';
 import { EditProfileScreen } from './EditProfileScreen';
+import { SOCIAL_PLATFORMS } from './profile-format';
 import { profileUpdateWrite } from './profile-writes';
 
 jest.mock('~/engine', () => jest.requireActual('~/data/testing/fake-engine').engineModule);
@@ -120,6 +121,7 @@ beforeEach(() => {
       capabilities: {
         profileLimits: { displayName: 25, bio: 140 },
         dashpayProfile: true,
+        socialLinkLimits: { maxItems: 16, maxLength: 256, maxBytes: 256 },
         repostable: { post: true, reply: true },
         bookmarkable: { post: true, reply: false },
       } as CapabilitiesDTO,
@@ -323,17 +325,21 @@ describe('EditProfileScreen', () => {
     expect(screen.getByTestId('edit-save')).toBeEnabled();
     expect(tryLeave()).toBe(true);
 
+    const sheet = jest.spyOn(ActionSheetIOS, 'showActionSheetWithOptions').mockImplementation((options, callback) => {
+      expect(options.options).toEqual([...SOCIAL_PLATFORMS.map((p) => p.label), 'Cancel']);
+      callback(options.options.indexOf('Mastodon'));
+    });
     fireEvent.press(screen.getByTestId('edit-link-platform'));
-    fireEvent.press(screen.getByText('Mastodon'));
-    expect(screen.queryByTestId('edit-link-platforms')).toBeNull();
+    expect(sheet).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText('Link type: Mastodon')).toBeTruthy();
     expect(screen.getByTestId('edit-link-handle').props.placeholder).toBe('@user@instance');
 
     fireEvent.changeText(screen.getByTestId('edit-link-handle'), 'jana');
-    fireEvent.press(screen.getByTestId('edit-link-add'));
-    expect(screen.getByTestId('edit-link-error')).toHaveTextContent('Use format @user@instance.social');
+    expect(screen.getByText('Use format @user@instance.social')).toBeTruthy();
+    expect(screen.getByTestId('edit-link-add')).toBeDisabled();
+    expect(screen.getByTestId('edit-save')).toBeDisabled();
     fireEvent.changeText(screen.getByTestId('edit-link-handle'), ' @jana@mastodon.social ');
-    expect(screen.queryByTestId('edit-link-error')).toBeNull();
+    expect(screen.queryByText('Use format @user@instance.social')).toBeNull();
     fireEvent.press(screen.getByTestId('edit-link-add'));
     expect(screen.getByTestId('edit-link-1')).toHaveTextContent(/Mastodon.*@jana@mastodon\.social/);
     expect(screen.getByTestId('edit-link-handle')).toHaveDisplayValue('');
@@ -344,6 +350,21 @@ describe('EditProfileScreen', () => {
         { platform: 'twitter', handle: 'jana_films' },
         { platform: 'mastodon', handle: '@jana@mastodon.social' },
       ],
+    });
+  });
+
+  it('saves a typed link the user did not add, and asks before discarding one', async () => {
+    fakeEngine.method('profiles.get').mockResolvedValue(PROFILE);
+    fakeEngine.method('profiles.update').mockResolvedValue(ticket({ op: 'profile.update', target: { identityId: VIEWER } }));
+    renderScreen(<EditProfileScreen />);
+    await flush();
+
+    expect(screen.getByTestId('edit-save')).toBeDisabled();
+    fireEvent.changeText(screen.getByTestId('edit-link-handle'), 'jana_films ');
+    expect(tryLeave()).toBe(true);
+    await act(async () => fireEvent.press(screen.getByTestId('edit-save')));
+    expect(fakeEngine.method('profiles.update')).toHaveBeenCalledWith({
+      socialLinks: [{ platform: 'twitter', handle: 'jana_films' }],
     });
   });
 

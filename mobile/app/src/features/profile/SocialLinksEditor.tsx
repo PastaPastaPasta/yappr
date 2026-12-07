@@ -1,68 +1,68 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { Pressable, View } from 'react-native';
 import { ChevronDownIcon, PlusIcon, XMarkIcon } from 'react-native-heroicons/outline';
 
 import { cn } from '~/lib-allowlist';
+import { showActionSheet } from '~/ui/action-sheet';
 import { Button } from '~/ui/Button';
 import { IconButton } from '~/ui/IconButton';
 import type { TextResetHandle } from '~/ui/native-text';
-import { RadioGroup } from '~/ui/RadioGroup';
-import { Sheet } from '~/ui/Sheet';
 import { Text } from '~/ui/Text';
 import { TextField } from '~/ui/TextField';
 import { tw, useColors } from '~/ui/tokens';
 
 import { SOCIAL_PLATFORMS, socialPlatformLabel } from './profile-format';
-import {
-  handleMaxLength,
-  maxSocialLinks,
-  socialLinkProblem,
-  type SocialLink,
-  type SocialLinkLimits,
-} from './social-links';
-
-const PLATFORM_OPTIONS = SOCIAL_PLATFORMS.map((p) => ({ value: p.id as string, title: p.label }));
+import { handleMaxLength, maxSocialLinks, type SocialLink, type SocialLinkLimits } from './social-links';
 
 const placeholderOf = (platform: string) => SOCIAL_PLATFORMS.find((p) => p.id === platform)?.placeholder ?? 'handle';
 
-/** Edit profile's links (web `components/profile/profile-edit-form.tsx`): the saved ones, each removable, and a row to add one. */
+/**
+ * Edit profile's links (web `components/profile/profile-edit-form.tsx`): the
+ * saved ones, each removable, and a row to add one. The row's link is the
+ * form's (`linkDraft`), so Save stores it even without Add, and `error`
+ * (`validateForm`) holds Save back until it is fixed.
+ */
 export function SocialLinksEditor({
   links,
-  onChange,
+  draft,
+  error,
+  onLinksChange,
+  onDraftChange,
   limits,
   disabled,
 }: {
   links: SocialLink[];
-  onChange: (links: SocialLink[]) => void;
+  draft: SocialLink;
+  error: string | undefined;
+  onLinksChange: (links: SocialLink[]) => void;
+  onDraftChange: (draft: SocialLink) => void;
   limits: SocialLinkLimits;
   disabled: boolean;
 }) {
   const c = useColors();
-  const [platform, setPlatform] = useState('twitter');
-  const [handle, setHandle] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [pickerOpen, setPickerOpen] = useState(false);
   const handleRef = useRef<TextResetHandle>(null);
   const canAdd = links.length < maxSocialLinks(limits);
+  const label = socialPlatformLabel(draft.platform);
 
   const add = () => {
-    const problem = socialLinkProblem(links, platform, handle, limits);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    onChange([...links, { platform, handle: handle.trim() }]);
+    if (error || !draft.handle.trim()) return;
+    onLinksChange([...links, { platform: draft.platform, handle: draft.handle.trim() }]);
     handleRef.current?.reset('');
-    setHandle('');
-    setError(null);
+    onDraftChange({ ...draft, handle: '' });
   };
+
+  const pickPlatform = () =>
+    showActionSheet({
+      title: 'Link type',
+      actions: SOCIAL_PLATFORMS.map((p) => ({ label: p.label, onPress: () => onDraftChange({ ...draft, platform: p.id }) })),
+    });
 
   return (
     <View className="gap-2" testID="edit-links">
       <Text variant="subheadStrong">Links</Text>
       {links.map((link, index) => (
         <View
-          key={`${link.platform}:${link.handle}`}
+          key={index}
           className={cn('min-h-12 flex-row items-center gap-2 rounded-lg pl-3', tw.bgMuted)}
           testID={`edit-link-${index}`}
         >
@@ -75,7 +75,7 @@ export function SocialLinksEditor({
           <IconButton
             icon={XMarkIcon}
             accessibilityLabel={`Remove ${socialPlatformLabel(link.platform)} link`}
-            onPress={() => onChange(links.filter((_, i) => i !== index))}
+            onPress={() => onLinksChange(links.filter((_, i) => i !== index))}
             disabled={disabled}
             testID={`edit-link-remove-${index}`}
           />
@@ -86,65 +86,43 @@ export function SocialLinksEditor({
           <View className="flex-row items-start gap-2">
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Link type: ${socialPlatformLabel(platform)}`}
-              onPress={() => setPickerOpen(true)}
+              accessibilityLabel={`Link type: ${label}`}
+              onPress={pickPlatform}
               disabled={disabled}
               className={cn('min-h-[42px] flex-row items-center gap-1 rounded-lg border px-3', tw.borderStrong, tw.pressed)}
               testID="edit-link-platform"
             >
-              <Text variant="subhead">{socialPlatformLabel(platform)}</Text>
+              <Text variant="subhead">{label}</Text>
               <ChevronDownIcon size={14} color={c.textSecondary} />
             </Pressable>
             <TextField
               ref={handleRef}
-              value={handle}
-              onChangeText={(text) => {
-                setHandle(text);
-                setError(null);
-              }}
-              accessibilityLabel={`${socialPlatformLabel(platform)} handle`}
-              placeholder={placeholderOf(platform)}
-              maxLength={handleMaxLength(platform, limits)}
+              value={draft.handle}
+              onChangeText={(handle) => onDraftChange({ ...draft, handle })}
+              accessibilityLabel={`${label} handle`}
+              placeholder={placeholderOf(draft.platform)}
+              maxLength={handleMaxLength(draft.platform, limits)}
               autoCapitalize="none"
               autoCorrect={false}
               returnKeyType="done"
               onSubmitEditing={add}
               editable={!disabled}
+              error={error}
               className="flex-1"
               testID="edit-link-handle"
             />
           </View>
-          {error ? (
-            <Text variant="caption" tone="destructive" accessibilityLiveRegion="polite" testID="edit-link-error">
-              {error}
-            </Text>
-          ) : null}
           <Button
             label="Add link"
             variant="secondary"
             size="sm"
             icon={PlusIcon}
             onPress={add}
-            disabled={disabled || !handle.trim()}
+            disabled={disabled || !draft.handle.trim() || error !== undefined}
             layoutStyle={{ alignSelf: 'flex-start' }}
             testID="edit-link-add"
           />
         </>
-      ) : null}
-      {pickerOpen ? (
-        <Sheet open onClose={() => setPickerOpen(false)} title="Link type" scrollable testID="edit-link-platforms">
-          <RadioGroup
-            options={PLATFORM_OPTIONS}
-            value={platform}
-            onChange={(next) => {
-              setPlatform(next);
-              setError(null);
-              setPickerOpen(false);
-            }}
-            accessibilityLabel="Link type"
-            testID="edit-link-platform-options"
-          />
-        </Sheet>
       ) : null}
     </View>
   );

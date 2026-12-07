@@ -31,6 +31,7 @@ import {
   FIXED_LIMITS,
   formFromProfile,
   isEmptyPatch,
+  isFormDirty,
   patchOf,
   validateForm,
   type ProfileForm,
@@ -86,7 +87,7 @@ function EditProfileForm({ profile, viewerId }: { profile: ProfileDTO; viewerId:
   const valid = Object.keys(errors).length === 0;
   // Edited since the modal opened. Without a profile document the pre-filled name already
   // makes a patch (the first save creates the profile), but leaving then loses nothing.
-  const dirty = JSON.stringify(form) !== JSON.stringify(initial);
+  const dirty = isFormDirty(initial, form);
   const canSave = valid && !isEmptyPatch(patch) && !saving && !unsure;
   const locked = saving || unsure;
   const set = <K extends keyof ProfileForm>(key: K) => (value: ProfileForm[K]) => setForm((f) => ({ ...f, [key]: value }));
@@ -206,8 +207,11 @@ function EditProfileForm({ profile, viewerId }: { profile: ProfileDTO; viewerId:
       />
       <SocialLinksEditor
         links={form.socialLinks}
-        onChange={set('socialLinks')}
-        limits={limits.socialLinkLimits ?? FALLBACK_SOCIAL_LINK_LIMITS}
+        draft={form.linkDraft}
+        error={errors.linkDraft}
+        onLinksChange={set('socialLinks')}
+        onDraftChange={set('linkDraft')}
+        limits={limits.socialLinkLimits}
         disabled={locked}
       />
     </>

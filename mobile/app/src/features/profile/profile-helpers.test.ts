@@ -6,6 +6,7 @@ import {
   avatarChoiceOf,
   avatarDtoOf,
   formFromProfile,
+  isFormDirty,
   isMediaUrl,
   normalizeWebsite,
   partialSaveFailure,
@@ -25,6 +26,7 @@ import {
   websiteLabel,
   websiteUrl,
 } from './profile-format';
+import { FALLBACK_SOCIAL_LINK_LIMITS } from './social-links';
 
 const ID = 'as7CNcWaqWqJND2pxfnKjc6da6AhWVpsXGR92yraATc';
 
@@ -39,8 +41,16 @@ const profile = (overrides: Partial<ProfileDTO> = {}): ProfileDTO => ({
   ...overrides,
 });
 
-const DEV_LIMITS = { profileLimits: { displayName: 25, bio: 140 }, dashpayProfile: true };
-const V2_LIMITS = { profileLimits: { displayName: 50, bio: 160 }, dashpayProfile: false };
+const DEV_LIMITS = {
+  profileLimits: { displayName: 25, bio: 140 },
+  dashpayProfile: true,
+  socialLinkLimits: FALLBACK_SOCIAL_LINK_LIMITS,
+};
+const V2_LIMITS = {
+  profileLimits: { displayName: 50, bio: 160 },
+  dashpayProfile: false,
+  socialLinkLimits: FALLBACK_SOCIAL_LINK_LIMITS,
+};
 
 describe('profile-format', () => {
   it('says when the user joined', () => {
@@ -178,6 +188,27 @@ describe('edit-profile-form', () => {
     const fresh = formFromProfile(profile({ hasProfile: false }), 'thumbs');
     expect(patchOf(fresh, fresh, true)).not.toHaveProperty('socialLinks');
     expect(patchOf(fresh, { ...fresh, socialLinks: links }, true)).toMatchObject({ socialLinks: links });
+  });
+
+  it('saves the add row with the list, checks it, and counts only its handle as a change', () => {
+    const initial = formFromProfile(profile({ socialLinks: [{ platform: 'github', handle: 'jana' }] }), 'thumbs');
+    const typed = { ...initial, linkDraft: { platform: 'twitter', handle: ' jana_films ' } };
+    expect(patchOf(initial, typed, false)).toEqual({
+      socialLinks: [
+        { platform: 'github', handle: 'jana' },
+        { platform: 'twitter', handle: 'jana_films' },
+      ],
+    });
+    expect(validateForm(typed, DEV_LIMITS)).toEqual({});
+    expect(validateForm({ ...typed, linkDraft: { platform: 'twitter', handle: 'jana films' } }, DEV_LIMITS)).toEqual({
+      linkDraft: 'Only letters, numbers, and underscores allowed',
+    });
+    expect(validateForm({ ...typed, linkDraft: { platform: 'github', handle: 'jana' } }, DEV_LIMITS)).toEqual({
+      linkDraft: 'This link is already added',
+    });
+    expect(isFormDirty(initial, typed)).toBe(true);
+    expect(isFormDirty(initial, { ...initial, linkDraft: { platform: 'github', handle: ' ' } })).toBe(false);
+    expect(patchOf(initial, { ...initial, linkDraft: { platform: 'github', handle: ' ' } }, false)).toEqual({});
   });
 
   it('accepts https and ipfs image links', () => {
