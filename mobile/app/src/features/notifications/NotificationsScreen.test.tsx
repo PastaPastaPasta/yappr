@@ -416,6 +416,7 @@ describe('Notifications', () => {
 
     it('keeps the other chips\' dots from the All list on another filter, without reading it again', async () => {
       signIn();
+      useNotificationBadge.setState({ viewer: viewer.identityId, unread: 3 });
       list().mockImplementation(({ filter }: { filter: string }) =>
         Promise.resolve(page(filter === 'all' ? NOTIFICATIONS : NOTIFICATIONS.filter((n) => n.type === filter))),
       );
@@ -437,6 +438,22 @@ describe('Notifications', () => {
 
       expect(list()).toHaveBeenCalledTimes(1);
       expect(dotted()).toEqual(['all', 'like']);
+    });
+
+    it('drops the All dot for a type turned off while another filter is shown', async () => {
+      signIn();
+      useNotificationBadge.setState({ viewer: viewer.identityId, unread: 1 });
+      const like = NOTIFICATIONS.filter((n) => n.id === 'like-1');
+      list().mockImplementation(({ filter }: { filter: string }) => Promise.resolve(page(filter === 'all' ? like : [])));
+      await renderScreen();
+
+      await act(async () => fireEvent.press(screen.getByTestId('notifications-filters-follow')));
+      expect(dotted()).toEqual(['all', 'like']);
+      await act(async () => {
+        queryClient.setQueryData(queryKeys.settings, settings({ likes: false }));
+        useNotificationBadge.setState({ viewer: viewer.identityId, unread: 0 });
+      });
+      expect(dotted()).toEqual([]);
     });
 
     it('dots All from the unread count when no loaded list holds anything unread', async () => {
