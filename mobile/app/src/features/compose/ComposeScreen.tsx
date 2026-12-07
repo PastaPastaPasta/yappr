@@ -245,6 +245,8 @@ function Composer({ identityId, username, context }: ComposerProps) {
   );
   const [parts, setParts] = useState<DraftPart[]>(() => (initial?.parts.length ? initial.parts : [EMPTY_PART]));
   const [sensitive, setSensitive] = useState(initial?.sensitive ?? false);
+  // A reply carries no NSFW flag (web `publishThread`), whatever a draft from before this saved.
+  const canMarkSensitive = context.mode !== 'reply';
   const [mediaUrl, setMediaUrl] = useState(initial?.mediaUrl ?? '');
   const [mediaOpen, setMediaOpen] = useState((initial?.mediaUrl ?? '') !== '');
   const [visibility, setVisibility] = useState<Visibility>(initial?.visibility ?? 'public');
@@ -276,8 +278,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
   const author = viewerAuthor(identityId, username, profile.data);
 
   // A new post or quote starts marked NSFW when the author's profile is (web `compose-modal.tsx`); a restored
-  // draft, or a choice already made, keeps its own. A reply carries no flag (web `publishThread`).
-  const canMarkSensitive = context.mode !== 'reply';
+  // draft, or a choice already made, keeps its own.
   const [sensitiveDecided, setSensitiveDecided] = useState(initial !== null || !canMarkSensitive);
   if (!sensitiveDecided && (profile.data !== undefined || profile.isError)) {
     setSensitiveDecided(true);
@@ -472,7 +473,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
         identityId,
         context,
         parts,
-        sensitive,
+        sensitive: canMarkSensitive && sensitive,
         mediaUrl: mediaUrl.trim() || null,
         target: targetPost,
         author,

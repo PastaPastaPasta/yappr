@@ -1,7 +1,7 @@
 import type { CapabilitiesDTO, ProfileDTO, SessionDTO, UserSummaryDTO } from '@engine/api';
 import { useNetInfo } from '@react-native-community/netinfo';
 import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { ActionSheetIOS, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -392,11 +392,10 @@ it.each([
 });
 
 it('leaves NSFW off when the profile cannot be read, even once a later read succeeds', async () => {
+  queryClient.setQueryDefaults(queryKeys.profile.detail(VIEWER_ID), { retry: false });
   fakeEngine.method('profiles.get').mockRejectedValue(Object.assign(new Error('read failed'), { code: 'NETWORK' }));
   await renderCompose();
-  await waitFor(() => expect(queryClient.getQueryState(queryKeys.profile.detail(VIEWER_ID))?.status).toBe('error'), {
-    timeout: 4000,
-  });
+  expect(queryClient.getQueryState(queryKeys.profile.detail(VIEWER_ID))?.status).toBe('error');
   expect(byId('compose-nsfw')).not.toBeChecked();
 
   fakeEngine.method('profiles.get').mockResolvedValue(ownProfile(true));
@@ -418,6 +417,24 @@ it('marks a quote NSFW from the profile, and offers no NSFW on a reply (web flag
   jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'target-nsfw' });
   await renderCompose();
   expect(screen.queryByTestId('compose-nsfw')).toBeNull();
+});
+
+it('publishes a reply unmarked, even from a draft saved marked NSFW', async () => {
+  const reply: ComposeContext = { mode: 'reply', targetId: 'target-old' };
+  const target = fixturePost({ id: 'target-old', author: AUTHORS.bob });
+  queryClient.setQueryData(queryKeys.post.detail('target-old'), target);
+  fakeEngine.method('posts.get').mockResolvedValue(target);
+  fakeEngine.method('posts.publish').mockResolvedValue(ticket({ op: 'post.publish' }));
+  saveDraft(VIEWER_ID, { context: reply, parts: [{ text: 'old reply', postedId: null }], sensitive: true, mediaUrl: '', updatedAt: Date.now() });
+  jest.mocked(useLocalSearchParams).mockReturnValue({ replyTo: 'target-old' });
+  await renderCompose();
+  expect(byId('compose-input-0')).toHaveTextContent('old reply');
+  expect(screen.queryByTestId('compose-nsfw')).toBeNull();
+  await act(async () => fireEvent.press(postButton()));
+  expect(fakeEngine.method('posts.publish')).toHaveBeenCalledWith(expect.objectContaining({ sensitive: false }));
+  const [entry] = Object.values(usePendingPosts.getState().entries);
+  expect(entry?.draft.sensitive).toBe(false);
+  expect(entry?.post.sensitive).toBe(false);
 });
 
 it('never overrides a choice made before the profile arrives', async () => {
