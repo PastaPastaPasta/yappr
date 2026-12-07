@@ -393,6 +393,25 @@ describe('Messages inbox (DM-01, DM-02)', () => {
     expect(list?.props.testID).toBe('messages-list');
   });
 
+  it('says the conversation limit is reached above the rows, and marks a conversation it could not save (web dm-notices)', async () => {
+    signIn();
+    fakeEngine.method('dm.status').mockResolvedValue(status());
+    fakeEngine.method('dm.conversations').mockResolvedValue([conversation()]);
+    await renderAt('/messages');
+    const list = largeTitleScrollView(screen.UNSAFE_root);
+    expect(screen.queryByTestId('messages-cap-reached')).toBeNull();
+
+    fakeEngine.method('dm.conversations').mockResolvedValue([conversation({ flags: { ...FLAGS, unsaved: true } })]);
+    await act(async () => {
+      queryClient.setQueryData(queryKeys.dm.status, status({ capReached: true }));
+      await queryClient.invalidateQueries({ queryKey: queryKeys.dm.conversations });
+    });
+    expect(screen.getByTestId('messages-cap-reached')).toHaveTextContent(/limit of about 290 saved conversations/);
+    expect(screen.getByText('Not saved: conversation limit reached')).toBeTruthy();
+    // A banner in the list's header: the list stays the screen's first view (UX_SPEC §3.4).
+    expect(largeTitleScrollView(screen.UNSAFE_root)).toBe(list);
+  });
+
   it('while the engine has not loaded the messages yet, shows the skeleton, never the welcome or a failed check (QA D-L4a-001)', async () => {
     signIn();
     fakeEngine.method('dm.status').mockResolvedValue(status({ ready: false }));
