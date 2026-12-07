@@ -41,17 +41,24 @@ export function usePostLinkPreview(
   const { linkPreviews } = useContentSettings();
   const url = useMemo(() => (enabled && linkPreviews ? previewableLink(post) : null), [enabled, linkPreviews, post]);
   const network = !mediaGated && !nsfwCovered;
+  // Under the cover, a page already read for this link lays the card out as Show will, unfetched (SAFE-06).
+  const readFromCache =
+    !mediaGated &&
+    nsfwCovered &&
+    url !== null &&
+    queryClient.getQueryData(queryKeys.linkPreview(url, true)) !== undefined;
+  const full = network || readFromCache;
   const { data } = useEngineQuery<LinkPreviewDTO | null>(
-    queryKeys.linkPreview(url ?? '', network),
-    (api) => api.linkPreviews.get(url ?? '', { network }),
+    queryKeys.linkPreview(url ?? '', full),
+    (api) => api.linkPreviews.get(url ?? '', { network: full }),
     {
-      enabled: url !== null,
+      enabled: url !== null && !readFromCache,
       staleTime: PREVIEW_STALE_MS,
       retry: false,
       meta: NO_READ_RETRY,
       // Revealing the author's media keeps the card the link alone gave while its page is read.
       placeholderData: () => {
-        if (!network || url === null) return undefined;
+        if (!full || url === null) return undefined;
         const offline = queryClient.getQueryData<LinkPreviewDTO | null>(queryKeys.linkPreview(url, false));
         return offline?.gated ? undefined : offline;
       },

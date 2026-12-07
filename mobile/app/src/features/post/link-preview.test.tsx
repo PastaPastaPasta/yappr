@@ -1,7 +1,9 @@
 import type { CapabilitiesDTO, LinkPreviewDTO, PostDTO, SessionDTO, SettingsDTO } from '@engine/api';
 import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
+import { Image } from 'expo-image';
 import * as WebBrowser from 'expo-web-browser';
+import { View } from 'react-native';
 
 import { queryKeys } from '~/data/keys';
 import { useSessionStore } from '~/data/session';
@@ -188,6 +190,33 @@ describe('post link previews (PRD FEED-12)', () => {
       fireEvent.press(screen.getByTestId('sensitive-show'));
       expect(await screen.findByText('Pinned page')).toBeTruthy();
       expect(get()).toHaveBeenLastCalledWith(ipfs, { network: true });
+    });
+
+    it('lays out a page already read for the link, unfetched, so Show changes nothing but the image', async () => {
+      const page = { url: ipfs, title: 'Pinned page', image: 'https://i.imgur.com/cats.png' };
+      queryClient.setQueryData(queryKeys.linkPreview(ipfs, true), page);
+      renderPost(followed({ id: 'nsfw-cached-ipfs', sensitive: true, content: `Pinned ${ipfs}` }));
+      const card = () => within(screen.getByTestId('link-preview', { includeHiddenElements: true }));
+      const views = () => card().UNSAFE_getAllByType(View).length;
+      expect(card().getByText('Pinned page', { includeHiddenElements: true })).toBeTruthy();
+      expect(card().UNSAFE_queryAllByType(Image)).toHaveLength(0);
+      const before = views();
+      expect(get()).not.toHaveBeenCalled();
+
+      fireEvent.press(screen.getByTestId('sensitive-show'));
+      expect(card().getByText('Pinned page')).toBeTruthy();
+      expect(card().UNSAFE_getAllByType(Image)).toHaveLength(1);
+      expect(views()).toBe(before);
+      expect(get()).not.toHaveBeenCalled();
+    });
+
+    it('keeps a cached page behind the media gate for an author the viewer does not follow', async () => {
+      queryClient.setQueryData(queryKeys.linkPreview(ipfs, true), { url: ipfs, title: 'Pinned page' });
+      get().mockResolvedValueOnce({ url: ipfs, gated: true });
+      renderPost(unfollowed({ id: 'nsfw-cached-gated', sensitive: true, content: `Pinned ${ipfs}` }));
+      expect(await screen.findByTestId('link-preview-gate', { includeHiddenElements: true })).toBeTruthy();
+      expect(screen.queryByText('Pinned page', { includeHiddenElements: true })).toBeNull();
+      expect(get()).toHaveBeenCalledWith(ipfs, { network: false });
     });
 
     it('still shows a card the link alone gives, read without the network', async () => {
