@@ -21,11 +21,14 @@ export type PostingOpeningDTO = PostingOpening
  * the hole counts as proved absent (a reply stub, a missing parent). A removed
  * thread root is asked unproven, as web's page stub does, so where authors
  * cannot delete it reads "unavailable" without a record, and where they can
- * it is proved here before it may read as the author's delete.
+ * it is proved here before it may read as the author's delete. `kind` is
+ * omitted when the caller cannot tell a post from a reply (a direct link, as
+ * web's detail page): both types' records are read and nothing is proved, so
+ * it never reads as the author's delete.
  */
 export interface MissingTargetDTO {
   id: string
-  kind: TargetKind
+  kind?: TargetKind
   proven: boolean
 }
 
@@ -52,15 +55,19 @@ async function readRemovals(kind: TargetKind, ids: string[]): Promise<Map<string
   }
 }
 
-async function missingStatesOf(kind: TargetKind, proven: boolean, ids: string[]): Promise<Array<[string, MissingStateDTO]>> {
-  const removals = await readRemovals(kind, ids)
-  const unclaimed = removals && !proven && authorDeletesLeaveHoles()
-    ? ids.filter(id => removals.get(id)?.restoredAt !== null)
+const KINDS: TargetKind[] = ['post', 'reply']
+
+async function missingStatesOf(kind: TargetKind | undefined, proven: boolean, ids: string[]): Promise<Array<[string, MissingStateDTO]>> {
+  const reads = await Promise.all((kind ? [kind] : KINDS).map(k => readRemovals(k, ids)))
+  const recordsRead = reads.every(read => read !== null)
+  const removalOf = (id: string) => reads.map(read => read?.get(id)).find(Boolean) ?? null
+  const unclaimed = kind && recordsRead && !proven && authorDeletesLeaveHoles()
+    ? ids.filter(id => removalOf(id)?.restoredAt !== null)
     : []
-  const provedHere = unclaimed.length > 0 ? await provenAbsent(kind, unclaimed) : new Set<string>()
+  const provedHere = kind && unclaimed.length > 0 ? await provenAbsent(kind, unclaimed) : new Set<string>()
   return ids.map((id) => {
-    const removal = removals?.get(id) ?? null
-    const state = missingDocumentState(removal, proven || provedHere.has(id), { recordsRead: removals !== null })
+    const removal = removalOf(id)
+    const state = missingDocumentState(removal, proven || provedHere.has(id), { recordsRead })
     if (state === 'removed') return [id, removal?.reason ? { state, reason: removal.reason } : { state }]
     return [id, { state: state === 'loadFailed' ? 'failed' : state }]
   })
@@ -71,7 +78,9 @@ function assertMissingTargets(targets: unknown): asserts targets is MissingTarge
   for (const target of targets as Partial<MissingTargetDTO>[]) {
     if (typeof target !== 'object' || target === null) throw badRequest('each target must be an object')
     assertId(target.id, 'target.id')
-    if (target.kind !== 'post' && target.kind !== 'reply') throw badRequest('target.kind must be "post" or "reply"')
+    if (target.kind !== undefined && target.kind !== 'post' && target.kind !== 'reply') {
+      throw badRequest('target.kind must be "post", "reply" or omitted')
+    }
     if (typeof target.proven !== 'boolean') throw badRequest('target.proven must be a boolean')
   }
 }
@@ -115,9 +124,9 @@ export const moderation = {
    */
   async missingStates(targets: MissingTargetDTO[]): Promise<Record<string, MissingStateDTO>> {
     assertMissingTargets(targets)
-    const groups = new Map<string, { kind: TargetKind; proven: boolean; ids: Set<string> }>()
+    const groups = new Map<string, { kind: TargetKind | undefined; proven: boolean; ids: Set<string> }>()
     for (const { id, kind, proven } of targets) {
-      const key = `${kind}:${proven}`
+      const key = `${kind ?? 'any'}:${proven}`
       const group = groups.get(key) ?? { kind, proven, ids: new Set<string>() }
       group.ids.add(id)
       groups.set(key, group)

@@ -15,7 +15,9 @@ import { Button } from '~/ui/Button';
 import { EmptyState, ErrorState } from '~/ui/EmptyState';
 import { LinkText } from '~/ui/LinkText';
 import { OfflineBanner } from '~/ui/OfflineBanner';
+import { PostStub } from '~/ui/post/PostStub';
 import { Screen } from '~/ui/Screen';
+import { PostSkeleton } from '~/ui/Skeleton';
 import { Spinner } from '~/ui/Spinner';
 import { Text } from '~/ui/Text';
 import { toast } from '~/ui/toast';
@@ -89,11 +91,15 @@ export function ThreadScreen({ id, highlightId }: { id: string; highlightId?: st
     !thread.removedAncestorIds.includes(parentId);
   const parentQuery = useParentPost(needsParent ? parentId : undefined);
   const parentMissing = needsParent && parentQuery.isSuccess && parentQuery.data === null;
+  // Nothing under the id: a direct link can't tell a post from a reply, so its removal is looked up as either (web).
+  const notFound = thread !== undefined && !thread.focus && !seed;
   const targets = useMemo(
-    () => missingTargets(thread, parentMissing ? parentId : undefined),
-    [thread, parentMissing, parentId],
+    () => (notFound ? [{ id, proven: false }] : missingTargets(thread, parentMissing ? parentId : undefined)),
+    [notFound, id, thread, parentMissing, parentId],
   );
-  const missing = useMissingStates(targets).data;
+  const missingQuery = useMissingStates(targets);
+  const missing = missingQuery.data;
+  const notFoundState = notFound ? missing?.[id] : undefined;
 
   const repliesError = query.isError && !query.isFetchNextPageError ? readErrorMessage(query.error) : null;
   // The last read lost a focus already shown: keep its replies, but never offer it as live.
@@ -159,9 +165,11 @@ export function ThreadScreen({ id, highlightId }: { id: string; highlightId?: st
   const loadMore = useCallback(() => {
     if (hasNextPage && !isFetchingNextPage) fetchNextPage().catch(() => undefined);
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  const refetchMissing = missingQuery.refetch;
   const retry = useCallback(() => {
     refetch().catch(() => undefined);
-  }, [refetch]);
+    if (notFound) refetchMissing().catch(() => undefined);
+  }, [refetch, refetchMissing, notFound]);
 
   // The viewer deleted (or hid) the post this screen is about: leave it (data README, `removal`).
   const wasRemoved = useRef(focusRemoved);
@@ -204,8 +212,26 @@ export function ThreadScreen({ id, highlightId }: { id: string; highlightId?: st
   const title = focus?.kind === 'reply' ? 'Reply' : 'Post';
   const header = <Stack.Screen options={{ title }} />;
 
+  // A post community moderators removed: their stub and reason in place of "not found" (PRD POST-04).
+  if (notFoundState?.state === 'removed') {
+    return (
+      <Screen>
+        {header}
+        <PostStub state="removed" reason={notFoundState.reason} testID="post-removed" />
+      </Screen>
+    );
+  }
+  // Until the removal lookup first answers, neither "removed" nor "not found" is known yet.
+  if (notFound && !notFoundState && missingQuery.isFetching) {
+    return (
+      <Screen>
+        {header}
+        <PostSkeleton />
+      </Screen>
+    );
+  }
   // Nothing under the id, and nothing shown before (POST-01).
-  if (!id || (thread && !thread.focus && !seed)) {
+  if (!id || notFound) {
     return (
       <Screen>
         {header}
@@ -217,7 +243,7 @@ export function ThreadScreen({ id, highlightId }: { id: string; highlightId?: st
           testID="post-not-found"
         >
           {/* The engine can't tell a missing post from a failed read (posts.get), so offer a re-read. */}
-          {!id ? null : query.isFetching ? (
+          {!id ? null : query.isFetching || missingQuery.isFetching ? (
             <View className="mt-3 h-11 items-center justify-center" testID="post-not-found-checking">
               <Spinner size="sm" />
             </View>
