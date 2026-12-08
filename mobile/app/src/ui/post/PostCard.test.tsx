@@ -443,6 +443,34 @@ describe('PostCard gates', () => {
     expect(card().props.accessibilityLabel).toContain(quoted.content);
   });
 
+  it('lets a screen reader show a covered reply parent in place, as the embed’s own Show does', () => {
+    const parent = { ...POSTS.liked, id: 'parent-nsfw-a11y', content: 'spicy parent', sensitive: true };
+    render(<PostCard post={POSTS.reply} replyingTo="@carol" replyParent={parent} actions={{ onReplyParentPress: jest.fn() }} />);
+    const card = () => byId('post-card-post-reply');
+    const labels = () => card().props.accessibilityActions.map((a: { label: string }) => a.label);
+    expect(labels().indexOf('Show the post it replies to')).toBe(labels().indexOf('Open the post it replies to') - 1);
+    expect(card().props.accessibilityLabel).not.toContain('spicy parent');
+
+    fireEvent(card(), 'accessibilityAction', { nativeEvent: { actionName: 'showParent' } });
+    expect(screen.getByText('spicy parent')).toBeTruthy();
+    expect(labels()).not.toContain('Show the post it replies to');
+    expect(card().props.accessibilityLabel).toContain('Replying to @carol: Carol, spicy parent.');
+  });
+
+  it('offers no Show for a parent that is not covered, or one the cover cannot hide', () => {
+    const { rerender } = render(<PostCard post={POSTS.reply} replyParent={POSTS.liked} actions={{ onReplyParentPress: jest.fn() }} />);
+    const names = () => byId('post-card-post-reply').props.accessibilityActions.map((a: { name: string }) => a.name);
+    expect(names()).not.toContain('showParent');
+    rerender(
+      <PostCard
+        post={POSTS.reply}
+        replyParent={{ ...POSTS.liked, id: 'parent-deleted-nsfw', deleted: true, sensitive: true }}
+        actions={{ onReplyParentPress: jest.fn() }}
+      />,
+    );
+    expect(names()).not.toContain('showParent');
+  });
+
   it('keeps an embed’s thumbnail unfetched under the card’s own NSFW cover until its Show', () => {
     const quoted = { ...POSTS.quote.quoted!, id: 'quoted-in-nsfw-card', sensitive: false };
     const { unmount } = render(
@@ -493,6 +521,20 @@ describe('PostCard gates', () => {
     const names = byId(`post-card-${POSTS.private.id}`).props.accessibilityActions.map((a: { name: string }) => a.name);
     expect(names.indexOf('private')).toBeGreaterThan(-1);
     expect(names.indexOf('parent')).toBeGreaterThan(names.indexOf('private'));
+  });
+
+  it("offers Show for a private reply's covered parent after its body's action, before Open", () => {
+    render(
+      <PostCard
+        post={{ ...POSTS.private, kind: 'reply' }}
+        privateAction={{ label: 'Request access', run: jest.fn() }}
+        replyParent={{ ...POSTS.basic, id: 'private-parent-nsfw', sensitive: true }}
+        actions={{ onReplyParentPress: jest.fn() }}
+      />,
+    );
+    const names = byId(`post-card-${POSTS.private.id}`).props.accessibilityActions.map((a: { name: string }) => a.name);
+    expect(names.indexOf('showParent')).toBeGreaterThan(names.indexOf('private'));
+    expect(names.indexOf('parent')).toBe(names.indexOf('showParent') + 1);
   });
 
   it("offers a covered private post's body action only once it is shown", () => {

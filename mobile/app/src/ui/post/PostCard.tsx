@@ -545,6 +545,8 @@ export const PostCard = memo(function PostCard({
     (quoteNsfwGated ?? post.quoted.sensitive) &&
     !quoteRevealed &&
     embedCanBeCovered(post.quoted);
+  // The embedded reply parent's cover, shared with its embed the same way.
+  const [parentRevealed, revealParent] = useSensitiveReveal(replyParent?.id ?? '');
   const { external } = useMediaUrls();
   // A link's post shown in the quote slot is named as what it is.
   const quoteNoun = linkEmbed === 'shown' ? 'linked post' : 'quoted post';
@@ -597,7 +599,8 @@ export const PostCard = memo(function PostCard({
   const parentStub = parentStubOf(post, replyParentStub, replyParent);
   const parent = post.deleted || parentStub ? undefined : replyParent;
   const parentEmbedded = parent && !parent.viewer?.authorBlocked && !parent.moderation?.withheld ? parent : undefined;
-  const parentCovered = (replyParentNsfwGated ?? parent?.sensitive) === true;
+  const parentGated = (replyParentNsfwGated ?? parent?.sensitive) === true;
+  const parentCovered = parentGated && !parentRevealed;
   const covered = gated && !revealed;
   const detail = variant === 'detail';
   const posting =
@@ -722,7 +725,7 @@ export const PostCard = memo(function PostCard({
     parentSlot = (
       <QuoteEmbed
         post={parentEmbedded}
-        nsfwGated={parentCovered}
+        nsfwGated={parentGated}
         mediaGated={replyParentMediaGated}
         onRevealMedia={onRevealMedia}
         onPress={actions.onReplyParentPress}
@@ -853,13 +856,15 @@ export const PostCard = memo(function PostCard({
       }
     }
     if (parentEmbedded) {
-      const parentAction = {
-        name: 'parent',
-        label: `Open the ${parentEmbedded.kind === 'reply' ? 'reply' : 'post'} it replies to`,
-        run: actions.onReplyParentPress,
-      };
-      if (post.encrypted) afterPrivateBody = [...afterPrivateBody, parentAction];
-      else a11yActions.push(parentAction);
+      const parentNoun = parentEmbedded.kind === 'reply' ? 'reply' : 'post';
+      const parentActions = [
+        ...(parentCovered && embedCanBeCovered(parentEmbedded)
+          ? [{ name: 'showParent', label: `Show the ${parentNoun} it replies to`, run: revealParent }]
+          : []),
+        { name: 'parent', label: `Open the ${parentNoun} it replies to`, run: actions.onReplyParentPress },
+      ];
+      if (post.encrypted) afterPrivateBody = [...afterPrivateBody, ...parentActions];
+      else a11yActions.push(...parentActions);
     }
   }
   const cardMenu = variant === 'compact' ? undefined : menu;
