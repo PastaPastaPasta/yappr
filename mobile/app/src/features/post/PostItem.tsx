@@ -460,7 +460,10 @@ export const PostItem = memo(function PostItem({
   // A private post the reader can't open, left out of a list that hides those (undecided while it is read).
   const privateRead = usePrivatePost(post, !pending);
   const hiddenUnreadable =
-    hideUnreadablePrivate && post.encrypted && (privateRead.isLoading || lockedForViewer(post, privateRead.data, viewerId));
+    hideUnreadablePrivate &&
+    post.encrypted &&
+    post.author.id !== viewerId &&
+    (privateRead.isLoading || lockedForViewer(post, privateRead.data, viewerId));
   // Removal lookups for the stubs this card shows: none for a card that is not drawn, deleted or blocked.
   const stubsShown =
     !pending && !safety.hidden && !(removed && !asStub) && !hiddenUnreadable && !post.deleted && !post.viewer?.authorBlocked;
