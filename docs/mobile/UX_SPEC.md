@@ -1238,6 +1238,7 @@ Each screen lists: route, stories, layout from top to bottom, states, interactio
 ```
 
 - **Ended or left:** the actions are replaced by the state text.
+- **Waiting for keys** (a member who can't read the group yet): no Leave row; the state text "You can leave once you have access to this group." stands in its place, since the leave could not be sent until the keys arrive.
 - **Re-invite** (owner's member menu): the fallback when the app's own key resends could not reach a member; toast "Invite sent".
 - **Leave:** after the confirm, the inbox at once, without the group. While the leave is still going out (or its outcome stays unknown), the group stays out of the inbox; it comes back only if the leave is proved not to have gone out, or the account changes first. Once the leave is confirmed, the group sits under Archived; a newer message brings it back to the inbox, read-only, until the owner's app removes the member.
 - **Legacy (testnet):** no groups; a link here goes to the inbox.
@@ -1842,6 +1843,7 @@ A like, repost, bookmark or reply on a post this device just made and has not se
 | dm.group.leave | Leave this group? / Leaving sends a request to the owner's app. You can still read new messages until you're removed. / Leave / You left the group |
 | dm.state.ended | This group has ended. **(web)** |
 | dm.state.left | You are no longer a member of this group. **(web)** |
+| dm.state.waitingKeys | You can leave once you have access to this group. **(web)** |
 | dm.state.noKeys | Waiting for access to this group. If this doesn't clear, ask the owner to re-invite you. (composer banner) / Waiting for access… (inbox preview) |
 | dm.state.blocked | You blocked this person. Unblock them to send messages. **(web)** |
 | dm.archive | Archive conversation (menus) / Archive (iOS swipe) |
