@@ -2606,6 +2606,12 @@ describe('inbox row handle', () => {
     const peer = { ...conversation().peer!, username: null };
     render(<ConversationRow conversation={conversation({ peer })} onPress={jest.fn()} />);
     expect(screen.getByTestId('conversation-handle')).toHaveTextContent('BobId111...111111');
+    expect(screen.getByTestId('conversation-handle').props.ellipsizeMode).toBe('middle');
+  });
+
+  it("shortens a long @username at its end, keeping where it starts", () => {
+    render(<ConversationRow conversation={conversation()} onPress={jest.fn()} />);
+    expect(screen.getByTestId('conversation-handle').props.ellipsizeMode).toBe('tail');
   });
 
   it('shows no handle for a group', () => {
