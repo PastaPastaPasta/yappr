@@ -16,7 +16,10 @@ const chainKey = key => diagnostic ? `diagnostic/${key}` : key;
 function add(result) { results.push(result); console.log(`${result.status.toUpperCase()} ${result.key}: ${result.detail}`); }
 async function record(key, fn) {
   const start = Date.now();
-  try { add({ key, status: 'pass', detail: await fn(), ms: Date.now() - start }); }
+  try {
+    const detail = await fn();
+    add(typeof detail === 'object' ? { key, status: 'skip', detail: detail.skip, ms: Date.now() - start } : { key, status: 'pass', detail, ms: Date.now() - start });
+  }
   catch (error) { add({ key, status: 'fail', detail: String(error.message ?? error), ms: Date.now() - start }); }
 }
 async function worker(network) {

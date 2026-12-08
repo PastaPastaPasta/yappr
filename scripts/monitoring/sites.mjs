@@ -21,7 +21,7 @@ export async function smokeSite(expected) {
   const html = await fetchText(expected.url, signal);
   const build = /(?:\\?"buildId\\?"\s*:\s*\\?")([^"\\]+)/.exec(html)?.[1];
   if (!expected.buildId) throw new Error('Missing deployment buildId expectation');
-  if (build !== expected.buildId) throw new Error(`buildId ${build ?? 'missing'}; expected ${expected.buildId} (${expected.commit})`);
+  if (build !== expected.buildId) throw Object.assign(new Error(`buildId ${build ?? 'missing'}; expected ${expected.buildId} (${expected.commit})`), { build });
   if (!expected.config?.skip) {
     const tag = [...html.matchAll(/<meta\b[^>]*>/g)].map(match => match[0]).find(tag => /name="yappr-contract-config"/.test(tag));
     const encoded = tag && /content="([^"]*)"/.exec(tag)?.[1];
@@ -64,12 +64,44 @@ export async function smokeSite(expected) {
   return `HTTP 200; buildId ${build}; ${urls.length} bundles; ${expected.config?.pins?.length ?? 0} contract ids${expected.config?.skip ? `; NOTICE ${expected.config.skip}` : ''}`;
 }
 
+// Cloudflare builds the mirror on every master push, while Pages deploys only
+// after CI, so the two disagree for a while around each merge. Longer than that
+// is a mirror that failed to build or to follow a rollback.
+export const MIRROR_DEPLOY_GRACE_MS = 60 * 60 * 1000;
+
+/** Why a mirror on another commit is a deploy in flight, or undefined when it is stale. */
+export async function mirrorInFlight(expected, build, { repo = process.env.GITHUB_REPOSITORY, token = process.env.GH_TOKEN, now = Date.now() } = {}) {
+  if (!repo || !/^[0-9a-f]{7,40}$/.test(build ?? '') || !expected.commit) return undefined;
+  const response = await fetch(`https://api.github.com/repos/${repo}/compare/${expected.commit}...${build}`, {
+    signal: AbortSignal.timeout(20000),
+    headers: { accept: 'application/vnd.github+json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+  });
+  if (response.status !== 200) return undefined;
+  const { status, ahead_by: ahead, behind_by: behind, commits = [], base_commit: base } = await response.json();
+  // Ahead: the mirror built a newer master commit that Pages has not deployed
+  // yet. Behind: Pages deployed a commit the mirror has not built yet.
+  const newest = status === 'ahead' && ahead === commits.length ? commits.at(-1) : status === 'behind' ? base : undefined;
+  const date = Date.parse(newest?.commit?.committer?.date ?? '');
+  const age = now - date;
+  if (!(age >= 0 && age < MIRROR_DEPLOY_GRACE_MS)) return undefined;
+  const minutes = Math.round(age / 60000);
+  return status === 'ahead'
+    ? `deploy in flight: mirror buildId ${build} is ${ahead} commit(s) ahead of deployed ${expected.buildId}, committed ${minutes} min ago`
+    : `deploy in flight: mirror buildId ${build} is ${behind} commit(s) behind deployed ${expected.buildId}, committed ${minutes} min ago`;
+}
+
 export async function siteChecks(manifest, record) {
   for (const site of SITES) {
     await record(`site/${site.name}`, async () => {
       const expected = manifest?.sites?.find(entry => entry.name === site.name);
       if (!expected || expected.url !== site.url) throw new Error('Missing trusted deployment expectation; see docs/MONITORING.md');
-      return smokeSite(expected);
+      try {
+        return await smokeSite(expected);
+      } catch (error) {
+        const inFlight = site.name === 'mirror' && error.build && await mirrorInFlight(expected, error.build).catch(() => undefined);
+        if (inFlight) return { skip: `${inFlight}; ${error.message}` };
+        throw error;
+      }
     });
   }
 }

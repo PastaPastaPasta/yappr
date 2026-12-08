@@ -51,6 +51,8 @@ jobs:
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name monitoring-expectations --dir monitoring-deployment
       - name: Check sites and chains (read-only)
         if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/monitoring/run.mjs --manifest monitoring-deployment/monitoring-expectations.json
       - name: Open, update, or resolve incident issues
         env:
