@@ -685,8 +685,10 @@ export function createDmModule(options: DmModuleOptions) {
     },
 
     /**
-     * Member: leave. The owner's app removes you when it reads the leave, unless the owner
-     * replaced the group's base first; that leave is then ignored (DM_V5 §6.4, known gap).
+     * Member: send a leave request. The owner's app queues your removal when it reads a
+     * leave on the current base and attempts at most one removal per group per poll.
+     * Failed removals are retried after backoff. If the owner replaced the group's base
+     * before reading the leave, the old-base request is ignored (DM_V5 §6.4, known gap).
      */
     async leaveGroup(key: string): Promise<WriteTicket> {
       return groupTicket({ action: 'leave', key: keyOf(key) })
