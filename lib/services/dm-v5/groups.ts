@@ -202,7 +202,7 @@ async function ownerWriteRounds(ctx: DmContext, conv: GroupConv, change: Change,
     await (ctx.sleep ?? realSleep)(nonceBackoffMs(transportRetries++))
   }
   for (let round = 0; round < MAX_OWNER_ROUNDS; round++) {
-    const held = { roster: conv.roster, lastRoster: conv.lastRoster }
+    const held = { roster: conv.roster, lastRoster: conv.lastRoster, unreadable: conv.unreadable }
     conv.lastRoster = null
     conv.roster = null
     await applyGroups(ctx, [conv])

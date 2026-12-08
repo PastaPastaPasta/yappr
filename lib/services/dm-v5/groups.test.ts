@@ -582,6 +582,18 @@ describe('leave path after a refused roster write', () => {
     expect(conv.roster).toBe(doc)
   })
 
+  it('stays readable when the owner loop re-reads a roster it cannot open', async () => {
+    const { alice } = world()
+    const { conv } = await createGroup(alice.ctx, 'Team', [BOB_ID])
+    const read = alice.chain.groupDocs.bind(alice.chain)
+    alice.chain.groupDocs = async (...args: Parameters<typeof read>) =>
+      (await read(...args)).map((doc) => ({ ...doc, blob: doc.blob.map((byte) => byte ^ 0xff) }))
+    await expect(renameGroup(alice.ctx, conv, 'Renamed')).rejects.toThrow('The group roster could not be read.')
+    expect(conv.unreadable).toBe(false)
+    alice.chain.groupDocs = read
+    await say(alice.ctx, conv, 'still here')
+  })
+
   it('resets a group backoff once it no longer needs owner work (review 3 #3)', async () => {
     const { ledger, alice, conv } = await leftGroup()
     refuseReplaces(alice.chain, () => true)
