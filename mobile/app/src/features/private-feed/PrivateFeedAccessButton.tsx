@@ -114,21 +114,21 @@ export function PrivateFeedAccessButton({ ownerId, following, name }: { ownerId:
   const { data: exists } = usePrivateFeedExists(ownerId, signedOut);
   // A request or cancel still on its way shows as busy.
   const landing = useLandingIntent(accessKey(ownerId));
+  let shown: ReactNode = null;
   if (signedOut) {
-    return exists ? (
-      <View className="mt-2 flex-row justify-end" testID="profile-private-access">
-        <PrivateFeedBadge name={name} />
-      </View>
-    ) : null;
-  }
-  if (!data?.hasFeed || data.status === 'self') return null;
-  return (
-    <View className="mt-2 flex-row justify-end" testID="profile-private-access">
-      {!following && (data.status === 'none' || data.status === 'revoked') ? (
+    if (exists) shown = <PrivateFeedBadge name={name} />;
+  } else if (data?.hasFeed && data.status !== 'self') {
+    shown =
+      !following && (data.status === 'none' || data.status === 'revoked') ? (
         <PrivateFeedBadge name={name} />
       ) : (
         control(data.status, ownerId, name, landing !== undefined)
-      )}
+      );
+  }
+  if (!shown) return null;
+  return (
+    <View className="mt-2 flex-row justify-end" testID="profile-private-access">
+      {shown}
     </View>
   );
 }

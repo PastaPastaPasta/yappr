@@ -536,6 +536,15 @@ describe('the profile control', () => {
     expect(screen.queryByTestId('profile-private-access')).toBeNull();
   });
 
+  it('reads nothing and shows nothing while the session is still restoring', async () => {
+    useSessionStore.setState({ status: 'unknown', session: null, accounts: [] });
+    renderIn(<PrivateFeedAccessButton ownerId={ASKED} following={false} name="Carol" />);
+    await act(async () => undefined);
+    expect(fakeEngine.method('privateFeed.access')).not.toHaveBeenCalled();
+    expect(fakeEngine.method('privateFeed.hasFeed')).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('profile-private-access')).toBeNull();
+  });
+
   it('reads no feed of its own for a signed-in viewer', async () => {
     fakeEngine.method('privateFeed.access').mockResolvedValue({ hasFeed: true, status: 'none', messagingKey: 'ready' });
     renderIn(<PrivateFeedAccessButton ownerId={ASKED} following={false} name="Carol" />);
