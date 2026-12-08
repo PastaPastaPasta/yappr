@@ -455,10 +455,10 @@ export const PostItem = memo(function PostItem({
     const shown = quoted === safePost.quoted ? safePost : { ...safePost, quoted };
     return asStub ? { ...shown, deleted: true } : shown;
   }, [asStub, quotedDeletedLocally, safePost]);
-  // Removal lookups for the stubs this card shows: none for a card that is not drawn, deleted or private.
+  // Removal lookups for the stubs this card shows: none for a card that is not drawn or is deleted.
   const stubsShown = !pending && !safety.hidden && !(removed && !asStub) && !post.deleted;
   const quoteStub = useMissingStub(
-    stubsShown && !post.encrypted && !post.quoted && post.quotedPostId
+    stubsShown && !post.quoted && post.quotedPostId
       ? { id: post.quotedPostId, kind: post.quotedKind, proven: post.quotedRemoved }
       : undefined,
   );

@@ -329,8 +329,78 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID, { fresh: true, private: true });
     expect(within(screen.getByTestId('private-post-open')).getByTestId('quote-embed')).toBeTruthy();
     expect(screen.queryByText(/yap\.pr/)).toBeNull();
-    fireEvent.press(screen.getByTestId('quote-embed'));
+    fireEvent.press(within(screen.getByTestId('private-post-open')).getByTestId('quote-embed'));
     expect(router.push).toHaveBeenLastCalledWith({ pathname: '/post/[id]', params: { id: LINKED_ID } });
+    // Its own quote is drawn too, under the private body, as on web.
+    expect(screen.getAllByTestId('quote-embed')).toHaveLength(2);
+    expect(screen.getByText('The quoted post')).toBeTruthy();
+  });
+
+  it("says why a private post's own quote is gone, as for any post", async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    missingStates.mockResolvedValue({ 'gone-quote': { state: 'removed', reason: 'Spam' } });
+    fakeEngine
+      .method('privateFeed.read')
+      .mockResolvedValue({ state: 'locked', reason: 'none', feedOwnerId: OWNER, own: false, messagingKey: 'ready' });
+    renderIn(<PostItem post={{ ...post, id: 'private-gone-quote', content: '', quotedPostId: 'gone-quote', quotedKind: 'post' }} />);
+    await screen.findByTestId('private-post-locked');
+    expect(await screen.findByText(/Reason: Spam/)).toBeTruthy();
+    expect(missingStates).toHaveBeenCalledWith([{ id: 'gone-quote', kind: 'post', proven: false }]);
+    expect(screen.getByTestId('post-card-private-gone-quote').props.accessibilityLabel).toContain(
+      'Quote: This post was removed by community moderators. Reason: Spam',
+    );
+  });
+
+  it("draws a locked private post's own quote, and opens it", async () => {
+    const QUOTED_ID = 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec';
+    const quoting: PostDTO = {
+      ...post,
+      id: 'private-quote-only',
+      content: '',
+      quotedPostId: QUOTED_ID,
+      quoted: fixturePost({ id: QUOTED_ID, author: AUTHORS.bob, content: 'The quoted post' }),
+    };
+    fakeEngine
+      .method('privateFeed.read')
+      .mockResolvedValue({ state: 'locked', reason: 'none', feedOwnerId: OWNER, own: false, messagingKey: 'ready' });
+    renderIn(<PostItem post={quoting} />);
+    expect(await screen.findByText('The quoted post')).toBeTruthy();
+    await screen.findByTestId('private-post-locked');
+    const card = screen.getByTestId('post-card-private-quote-only');
+    expect(card.props.accessibilityLabel).toContain('Quote: Bob Builder, The quoted post.');
+    const names = card.props.accessibilityActions.map((a: { name: string }) => a.name);
+    expect(names).toContain('quote');
+    expect(names.indexOf('private')).toBeGreaterThanOrEqual(0);
+    expect(names.indexOf('private')).toBeLessThan(names.indexOf('quote'));
+    fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'quote' } });
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/post/[id]', params: { id: QUOTED_ID } });
+    jest.mocked(router.push).mockClear();
+    fireEvent.press(screen.getByTestId('quote-embed'));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/post/[id]', params: { id: QUOTED_ID } });
+  });
+
+  it("lets a screen reader show a private post's NSFW quote in place, and then speaks it", async () => {
+    const QUOTED_ID = 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ed';
+    const quoting: PostDTO = {
+      ...post,
+      id: 'private-nsfw-quote',
+      content: '',
+      quotedPostId: QUOTED_ID,
+      quoted: fixturePost({ id: QUOTED_ID, author: AUTHORS.bob, content: 'The flagged quote', sensitive: true }),
+    };
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open('only for you'));
+    renderIn(<PostItem post={quoting} />);
+    await screen.findByText('only for you');
+    const card = () => screen.getByTestId('post-card-private-nsfw-quote');
+    const names = () => card().props.accessibilityActions.map((a: { name: string }) => a.name);
+    expect(names()).toEqual(expect.arrayContaining(['showQuote', 'quote']));
+    expect(names().indexOf('showQuote')).toBeLessThan(names().indexOf('quote'));
+    expect(card().props.accessibilityLabel).not.toContain('The flagged quote');
+
+    fireEvent(card(), 'accessibilityAction', { nativeEvent: { actionName: 'showQuote' } });
+    expect(names()).not.toContain('showQuote');
+    expect(card().props.accessibilityLabel).toContain('Quote: Bob Builder, The flagged quote.');
+    expect(router.push).not.toHaveBeenCalled();
   });
 
   it('reads nothing and keeps the plain link with Link previews off', async () => {

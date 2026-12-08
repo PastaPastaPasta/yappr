@@ -429,6 +429,20 @@ describe('PostCard gates', () => {
     expect(screen.UNSAFE_queryAllByType(Image)).toHaveLength(1);
   });
 
+  it('lets a screen reader show a covered quote in place, as the embed’s own Show does', () => {
+    const quoted = { ...POSTS.quote.quoted!, id: 'quoted-nsfw-a11y' };
+    render(<PostCard post={{ ...POSTS.quote, id: 'quote-nsfw-a11y', quoted }} quoteNsfwGated actions={{ onQuotePress: jest.fn() }} />);
+    const card = () => byId('post-card-quote-nsfw-a11y');
+    const names = () => card().props.accessibilityActions.map((a: { name: string }) => a.name);
+    expect(names().indexOf('showQuote')).toBe(names().indexOf('quote') - 1);
+    expect(card().props.accessibilityLabel).not.toContain(quoted.content);
+
+    fireEvent(card(), 'accessibilityAction', { nativeEvent: { actionName: 'showQuote' } });
+    expect(screen.queryByTestId('sensitive-gate')).toBeNull();
+    expect(names()).not.toContain('showQuote');
+    expect(card().props.accessibilityLabel).toContain(quoted.content);
+  });
+
   it('keeps an embed’s thumbnail unfetched under the card’s own NSFW cover until its Show', () => {
     const quoted = { ...POSTS.quote.quoted!, id: 'quoted-in-nsfw-card', sensitive: false };
     const { unmount } = render(
