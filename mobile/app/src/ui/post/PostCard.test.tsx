@@ -448,7 +448,7 @@ describe('PostCard gates', () => {
     render(<PostCard post={POSTS.reply} replyingTo="@carol" replyParent={parent} actions={{ onReplyParentPress: jest.fn() }} />);
     const card = () => byId('post-card-post-reply');
     const labels = () => card().props.accessibilityActions.map((a: { label: string }) => a.label);
-    expect(labels().indexOf('Show the post it replies to')).toBe(labels().indexOf('Open the post it replies to') - 1);
+    expect(labels().slice(-2)).toEqual(['Show the post it replies to', 'Open the post it replies to']);
     expect(card().props.accessibilityLabel).not.toContain('spicy parent');
 
     fireEvent(card(), 'accessibilityAction', { nativeEvent: { actionName: 'showParent' } });
@@ -469,6 +469,17 @@ describe('PostCard gates', () => {
       />,
     );
     expect(names()).not.toContain('showParent');
+    // A private parent the cover does not take: Open only, and nothing of its text.
+    rerender(
+      <PostCard
+        post={POSTS.reply}
+        replyParent={{ ...POSTS.liked, id: 'parent-private-nsfw', content: 'sealed', encrypted: true, sensitive: true }}
+        actions={{ onReplyParentPress: jest.fn() }}
+      />,
+    );
+    expect(names()).toContain('parent');
+    expect(names()).not.toContain('showParent');
+    expect(byId('post-card-post-reply').props.accessibilityLabel).not.toContain('sealed');
   });
 
   it('keeps an embed’s thumbnail unfetched under the card’s own NSFW cover until its Show', () => {
@@ -533,6 +544,7 @@ describe('PostCard gates', () => {
       />,
     );
     const names = byId(`post-card-${POSTS.private.id}`).props.accessibilityActions.map((a: { name: string }) => a.name);
+    expect(names.indexOf('private')).toBeGreaterThan(-1);
     expect(names.indexOf('showParent')).toBeGreaterThan(names.indexOf('private'));
     expect(names.indexOf('parent')).toBe(names.indexOf('showParent') + 1);
   });
