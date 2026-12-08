@@ -159,6 +159,8 @@ interface PrivateLinkRead {
   failed: boolean;
 }
 
+const linkedPostOf = (read: PrivateLinkRead) => read.post;
+
 /**
  * {@link useLinkedPostRead} for a link in a private post's text: it stays in
  * memory, and neither the engine nor the query log records the ids it names
@@ -166,12 +168,12 @@ interface PrivateLinkRead {
  */
 function usePrivateLinkedPostRead(link: PostLink | null) {
   const id = link?.id ?? '';
-  return useEngineQuery(queryKeys.post.privateLinked(id), (api) => readPrivateLinked(api, id), {
+  return useEngineQuery<PrivateLinkRead, PostDTO | null>(queryKeys.post.privateLinked(id), (api) => readPrivateLinked(api, id), {
     enabled: link !== null,
     // A failed read stays stale, so reconnecting or showing the card again reads it once more;
-    // a confirmed miss keeps its answer. The mark goes with the cached answer.
+    // a confirmed miss keeps its answer.
     staleTime: (query) => (query.state.data?.failed ? 0 : LINKED_STALE_MS),
-    select: (read) => read.post,
+    select: linkedPostOf,
     meta: PRIVATE_READ,
   });
 }
