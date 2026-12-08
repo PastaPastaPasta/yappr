@@ -291,9 +291,10 @@ const grantsToReads = new RequestDeduplicator<string, GrantDocument[]>(0)
  * {@link fetchGrantsTo} for the viewer's decrypting reads only: one owner's
  * private posts mounting together share one read in flight. Never for a
  * decision made after a write, which could join a read that predates it.
+ * `fresh` (a pull to refresh) never joins a plain read that started before it.
  */
-export async function readGrantsTo(ownerId: string, viewerId: string): Promise<GrantDocument[]> {
-  return grantsToReads.dedupe(`${ownerId}:${viewerId}`, () => fetchGrantsTo(ownerId, viewerId))
+export async function readGrantsTo(ownerId: string, viewerId: string, options: { fresh?: boolean } = {}): Promise<GrantDocument[]> {
+  return grantsToReads.dedupe(`${ownerId}:${viewerId}:${options.fresh ? 'fresh' : ''}`, () => fetchGrantsTo(ownerId, viewerId))
 }
 
 /**

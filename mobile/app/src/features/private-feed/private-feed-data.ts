@@ -26,6 +26,14 @@ export const memberKey = (memberId: string) => `privateFeed.member:${memberId}`;
 export const OWNER_KEY = 'privateFeed.owner';
 
 /**
+ * Owners a pull to refresh is reading afresh: until it settles (TanStack's
+ * retries of a failed read included), their access and badge reads skip the
+ * engine's short cache of their feeds, so a feed opened meanwhile shows, and
+ * private posts read where the viewer stands anew.
+ */
+const refreshing = new Map<string, number>();
+
+/**
  * A private post or reply for the viewer (`privateFeed.read`); not read for
  * a post that isn't private, nor while `enabled` is false (an optimistic
  * card, which is not on the chain yet).
@@ -36,7 +44,8 @@ export function usePrivatePost(post: Pick<PostDTO, 'id' | 'encrypted'>, enabled 
   return useEngineQuery(
     // The viewer is in the key: an account switch never shows another account's decryption.
     [...queryKeys.privateFeed.post(id), viewerId ?? ''],
-    (api) => api.privateFeed.read(id),
+    // During a pull, a locked post reads where the viewer stands anew (an approval just now opens it).
+    (api) => (refreshing.size > 0 ? api.privateFeed.read(id, { fresh: true }) : api.privateFeed.read(id)),
     { enabled: enabled && post.encrypted, staleTime: STALE_MS },
   );
 }
@@ -46,13 +55,6 @@ export function canReplyTo(post: Pick<PostDTO, 'encrypted' | 'deleted'>, private
   if (post.deleted) return false;
   return !post.encrypted || privateState?.state === 'open';
 }
-
-/**
- * Owners a pull to refresh is reading afresh: until it settles (TanStack's
- * retries of a failed read included), their access and badge reads skip the
- * engine's short cache of their feeds, so a feed opened meanwhile shows.
- */
-const refreshing = new Map<string, number>();
 
 /** Where the viewer stands with `ownerId`'s private feed; signed out or where the network has none, not read. */
 export function usePrivateAccess(ownerId: string, enabled = true) {
@@ -98,10 +100,9 @@ function refreshFeedOf(ownerId: string): void {
 
 /** A profile's pull to refresh: whether the owner has a private feed (signed out), and the reader's standing and private posts. */
 export async function refreshPrivateFeedState(ownerId: string): Promise<void> {
-  refresh(queryKeys.privateFeed.posts);
   refreshing.set(ownerId, (refreshing.get(ownerId) ?? 0) + 1);
   try {
-    const reads = [queryKeys.privateFeed.exists(ownerId), queryKeys.privateFeed.access(ownerId)];
+    const reads = [queryKeys.privateFeed.exists(ownerId), queryKeys.privateFeed.access(ownerId), queryKeys.privateFeed.posts];
     // A first read still running would be joined, not run again, so it would not be fresh: stop it first.
     await Promise.all(reads.map((queryKey) => queryClient.cancelQueries({ queryKey })));
     await Promise.all(reads.map((queryKey) => queryClient.invalidateQueries({ queryKey })));

@@ -40,6 +40,7 @@ describe('fresh access reads', () => {
   it.each([
     ['newest grant', (fresh?: boolean) => fetchNewestGrant(owner, viewer, { fresh })],
     ['follow request', (fresh?: boolean) => fetchFollowRequest(owner, viewer, { fresh })],
+    ['decrypting grants', (fresh?: boolean) => readGrantsTo(owner, viewer, { fresh })],
   ])('never joins a %s read that started before a pull to refresh', async (_name, read) => {
     let answer: (docs: Map<string, unknown>) => void = () => undefined
     query.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))

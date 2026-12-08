@@ -310,17 +310,47 @@ describe('ProfileScreen', () => {
     await flush();
     expect(access).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenLastCalledWith('p-locked');
 
-    access.mockResolvedValue({ hasFeed: true, status: 'none', messagingKey: 'ready' });
+    access.mockResolvedValue({ hasFeed: true, status: 'approved', messagingKey: 'ready' });
+    read.mockResolvedValue({ state: 'open', text: 'Approved just now', feedOwnerId: OTHER, own: false, followerCount: null } as never);
     await act(async () => {
       screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
     });
     await flush();
     expect(access).toHaveBeenCalledTimes(2);
     expect(access).toHaveBeenLastCalledWith(OTHER, { fresh: true });
-    // The locked post is read again: the pull may be what opens it.
+    // The locked post is read again, afresh: the pull may be what opens it.
     expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenLastCalledWith('p-locked', { fresh: true });
+    expect(screen.getByText('Approved just now')).toBeTruthy();
     expect(fakeEngine.method('privateFeed.hasFeed')).not.toHaveBeenCalled();
+  });
+
+  it('reads a locked post afresh when the pull comes before its first read is back', async () => {
+    fakeEngine.setStatus({
+      info: { capabilities: { privateFeeds: true, repostable: { post: true, reply: true }, bookmarkable: { post: true, reply: true } } as CapabilitiesDTO },
+    });
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    fakeEngine.method('privateFeed.access').mockResolvedValue({ hasFeed: true, status: 'approved', messagingKey: 'ready' });
+    const locked = fixturePost({ id: 'p-locked', author: { ...fixturePost().author, id: OTHER }, encrypted: true }) as PostDTO;
+    fakeEngine.method('profiles.posts').mockResolvedValue({ items: [locked], cursor: null, hasMore: false });
+    let answerFirst: (dto: unknown) => void = () => undefined;
+    const read = fakeEngine
+      .method('privateFeed.read')
+      .mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve; }) as never)
+      .mockResolvedValue({ state: 'open', text: 'Approved just now', feedOwnerId: OTHER, own: false, followerCount: null } as never);
+    renderProfile();
+    await flush();
+    expect(read).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+    });
+    await flush();
+    expect(read).toHaveBeenLastCalledWith('p-locked', { fresh: true });
+    await act(async () => answerFirst({ state: 'locked', reason: 'pending', feedOwnerId: OTHER, own: false, messagingKey: 'ready' }));
+    expect(screen.getByText('Approved just now')).toBeTruthy();
   });
 
   it('reads private feed access afresh on a pull to refresh, retry included, and only then', async () => {

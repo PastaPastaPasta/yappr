@@ -30,6 +30,10 @@ const chain = vi.hoisted(() => ({
   failNextDelete: false,
   /** Creates of these types land, but report themselves unconfirmed (a confirmation wait that timed out). */
   unconfirmedTypes: new Set<string>(),
+  /** The document type of every query, in order. */
+  queried: [] as string[],
+  /** The next query of each type here waits for its promise (a read still in flight). */
+  holds: new Map<string, Promise<void>>(),
 }))
 
 type Doc = Record<string, unknown> & { $id: string; $ownerId: string; $type: string; $createdAt: number }
@@ -95,7 +99,17 @@ async function deleteDocument(_contract: string, type: string, id: string, owner
 }
 
 vi.mock('@/lib/services/evo-sdk-service', () => ({
-  getEvoSdk: async () => ({ documents: { query: async (q: Parameters<typeof query>[0]) => query(q) } }),
+  getEvoSdk: async () => ({
+    documents: {
+      query: async (q: Parameters<typeof query>[0]) => {
+        chain.queried.push(q.documentTypeName)
+        const held = chain.holds.get(q.documentTypeName)
+        chain.holds.delete(q.documentTypeName)
+        await held
+        return query(q)
+      },
+    },
+  }),
   evoSdkService: { isConnectionError: () => false },
 }))
 vi.mock('@/lib/services/state-transition-service', () => ({ stateTransitionService: { createDocument, deleteDocument } }))
@@ -150,8 +164,8 @@ Object.assign(globalThis, {
 
 const ident = (n: number) => bs58.encode(new Uint8Array(32).fill(n))
 const secret = (n: number) => new Uint8Array(32).fill(n)
-const [O, F, G] = [ident(1), ident(2), ident(3)]
-const keys: Record<string, Uint8Array> = { [O]: secret(41), [F]: secret(42), [G]: secret(43) }
+const [O, F, G, H, J] = [ident(1), ident(2), ident(3), ident(4), ident(5)]
+const keys: Record<string, Uint8Array> = { [O]: secret(41), [F]: secret(42), [G]: secret(43), [H]: secret(44), [J]: secret(45) }
 
 type Api = typeof import('../../src/api/private-feed')
 type WriteTicket = import('../../src/writes/types').WriteTicket
@@ -214,10 +228,10 @@ async function privatePost(author: string, text: string): Promise<string> {
   return id
 }
 
-/** O's private feed, turned on if no test before has (so a test can run on its own). */
-async function ownerFeedOn(): Promise<void> {
-  as(O)
-  chain.wallet.add(O)
+/** `owner`'s private feed (O's by default), turned on if no test before has (so a test can run on its own). */
+async function ownerFeedOn(owner = O): Promise<void> {
+  as(owner)
+  chain.wallet.add(owner)
   if (!(await api.privateFeedReads.overview()).enabled) expect((await settle(writes.enable())).state).toBe('confirmed')
 }
 
@@ -493,5 +507,43 @@ describe('privateFeed: a pull to refresh', () => {
     expect(await api.privateFeedReads.hasFeed(G)).toBe(false)
     expect(await api.privateFeedReads.access(G, { fresh: true })).toEqual({ hasFeed: true, status: 'none', messagingKey: 'ready' })
     expect(await api.privateFeedReads.hasFeed(G)).toBe(true)
+  })
+
+  /** Holds the next query of `type` until the returned function is called. */
+  const hold = (type: string) => {
+    let release = () => undefined as void
+    chain.holds.set(type, new Promise<void>((resolve) => { release = resolve }))
+    return () => release()
+  }
+
+  it('reads the feeds once, and the grant and request past lookups already in flight', async () => {
+    await ownerFeedOn(H)
+    as(J)
+    const releases = [hold('privateFeedGrant'), hold('followRequest')]
+    const earlier = api.privateFeedReads.access(H)
+    await vi.waitFor(() => expect(chain.holds.size).toBe(0))
+    chain.queried = []
+    expect(await api.privateFeedReads.access(H, { fresh: true })).toEqual({ hasFeed: true, status: 'none', messagingKey: 'ready' })
+    expect(chain.queried.sort()).toEqual(['followRequest', 'privateFeed', 'privateFeedGrant'])
+    for (const release of releases) release()
+    expect((await earlier).status).toBe('none')
+  })
+
+  it('opens a locked post right after an approval, past a read that started before it', async () => {
+    await ownerFeedOn(H)
+    const id = await privatePost(H, 'for approved followers')
+    as(J)
+    expect((await settle(writes.request(H))).state).toBe('confirmed')
+    expect(await api.privateFeedReads.read(id)).toMatchObject({ state: 'locked', reason: 'pending' })
+
+    const release = hold('privateFeedGrant')
+    const earlier = api.privateFeedReads.read(id)
+    await vi.waitFor(() => expect(chain.holds.size).toBe(0))
+    as(H)
+    expect((await settle(writes.approve(J))).state).toBe('confirmed')
+    as(J)
+    expect(await api.privateFeedReads.read(id, { fresh: true })).toMatchObject({ state: 'open', text: 'for approved followers' })
+    release()
+    await earlier
   })
 })

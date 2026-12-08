@@ -174,18 +174,19 @@ async function openFeedKeys(viewerId: string, ownerId: string, doc: PrivateFeedD
  * very feed (a member revoked here may still be granted its history through a
  * later feed's carry), then each later feed this viewer can open, newest
  * first, walking back through the carries (a fresh start breaks one walk, not
- * the ones from older retained grants).
+ * the ones from older retained grants). `fresh` (a pull to refresh) reads the
+ * owner's feeds and the viewer's grants anew when the keys here fall short.
  */
 export async function contentKeyFor(
-  viewerId: string, ownerId: string, feed: number, keyGeneration: number, encryptionPrivateKey?: Uint8Array,
+  viewerId: string, ownerId: string, feed: number, keyGeneration: number, encryptionPrivateKey?: Uint8Array, options: { fresh?: boolean } = {},
 ): Promise<ContentKeyResult> {
   try {
     // Keys already on this device answer without a read.
     const direct = await directKey(viewerId, ownerId, feed, keyGeneration, encryptionPrivateKey)
     if (direct && 'cek' in direct) return direct
     const isOwner = viewerId === ownerId
-    const feeds = await fetchFeeds(ownerId)
-    const grants = isOwner ? [] : await readGrantsTo(ownerId, viewerId)
+    const feeds = await fetchFeeds(ownerId, options)
+    const grants = isOwner ? [] : await readGrantsTo(ownerId, viewerId, options)
     const grantIn = (number: number) => grants.find((grant) => grant.feed === number) ?? null
     let fallback: LockReason | null = null
     const note = (reason: LockReason) => {
@@ -275,15 +276,15 @@ export function otherFeedOwner(post: { author: { id: string }; rootOwnerId?: str
  * content is not private.
  */
 export async function decryptPostOrReply(
-  post: ThreadedContent, viewerId: string, encryptionPrivateKey?: Uint8Array, rootOwnerHint?: string,
+  post: ThreadedContent, viewerId: string, encryptionPrivateKey?: Uint8Array, rootOwnerHint?: string, options: { fresh?: boolean } = {},
 ): Promise<{ outcome: DecryptOutcome; feedOwnerId: string } | null> {
   const content = privateContentOf(post)
   if (!content) return null
   const { owner, certain } = await privateFeedOwnerOf(post, rootOwnerHint)
-  const outcome = await decryptPrivateContent({ ...content, feedOwnerId: owner }, viewerId, encryptionPrivateKey)
+  const outcome = await decryptPrivateContent({ ...content, feedOwnerId: owner }, viewerId, encryptionPrivateKey, options)
   const other = otherFeedOwner(post, owner, rootOwnerHint)
   if (outcome.ok || certain || !other || other === owner) return { outcome, feedOwnerId: owner }
-  const second = await decryptPrivateContent({ ...content, feedOwnerId: other }, viewerId, encryptionPrivateKey)
+  const second = await decryptPrivateContent({ ...content, feedOwnerId: other }, viewerId, encryptionPrivateKey, options)
   return second.ok ? { outcome: second, feedOwnerId: other } : { outcome, feedOwnerId: owner }
 }
 
@@ -302,8 +303,8 @@ export function privateContentOf(
 }
 
 /** Decrypt `content` for `viewerId` (see {@link contentKeyFor}). */
-export async function decryptPrivateContent(content: PrivateContent, viewerId: string, encryptionPrivateKey?: Uint8Array): Promise<DecryptOutcome> {
-  const key = await contentKeyFor(viewerId, content.feedOwnerId, content.feed, content.keyGeneration, encryptionPrivateKey)
+export async function decryptPrivateContent(content: PrivateContent, viewerId: string, encryptionPrivateKey?: Uint8Array, options: { fresh?: boolean } = {}): Promise<DecryptOutcome> {
+  const key = await contentKeyFor(viewerId, content.feedOwnerId, content.feed, content.keyGeneration, encryptionPrivateKey, options)
   if ('reason' in key) return { ok: false, reason: key.reason }
   try {
     const text = decryptContent(key.cek, content.encryptedContent, content.nonce, {
