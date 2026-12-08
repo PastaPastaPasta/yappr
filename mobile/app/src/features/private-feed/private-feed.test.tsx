@@ -500,6 +500,7 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     await waitFor(() => expect(fakeEngine.method('posts.get')).toHaveBeenCalledTimes(3));
     await act(async () => answer(linked));
     expect(await screen.findByText('The linked post')).toBeTruthy();
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledTimes(3);
   });
 
   it('lets a screen reader show a linked NSFW post in place, and then speaks it', async () => {
