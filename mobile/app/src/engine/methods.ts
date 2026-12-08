@@ -57,6 +57,7 @@ const READS = new Set([
   // Private feeds: reads (a replayed `read` may store keys it recovered, the same keys either engine would).
   'privateFeed.read',
   'privateFeed.access',
+  'privateFeed.hasFeed',
   'privateFeed.overview',
   'privateFeed.requests',
   'privateFeed.followers',

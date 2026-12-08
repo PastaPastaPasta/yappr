@@ -14,6 +14,8 @@ describe('engine method kinds', () => {
     'dm.messages',
     'dm.createdGroup',
     'dm.refresh',
+    'privateFeed.access',
+    'privateFeed.hasFeed',
     'safety.followedBlockLists',
     'safety.reportsOpen',
     'safety.blockListChoices',

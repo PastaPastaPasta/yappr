@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { ArrowPathIcon, CheckIcon, ClockIcon, LockClosedIcon } from 'react-native-heroicons/outline';
 
+import { useSessionStore } from '~/data/session';
 import { useLandingIntent } from '~/data/writes';
 import { cn } from '~/lib-allowlist';
 import { Button } from '~/ui/Button';
@@ -10,7 +11,7 @@ import { Text } from '~/ui/Text';
 import { tw, useColors } from '~/ui/tokens';
 
 import { copy } from './copy';
-import { accessKey, confirmLeave, requestAccess, usePrivateAccess } from './private-feed-data';
+import { accessKey, confirmLeave, requestAccess, usePrivateAccess, usePrivateFeedExists } from './private-feed-data';
 
 /** The control for one access state; null for the viewer's own feed. */
 function control(status: PrivateAccessDTO['status'], ownerId: string, name: string, busy: boolean): ReactNode {
@@ -104,20 +105,30 @@ function PrivateFeedBadge({ name }: { name: string }) {
  * (tap to leave), or Removed with Ask again. A viewer who doesn't follow
  * them and has no request or access sees only a Private feed badge, as on
  * web (they follow first); unfollowing keeps access, so Pending and
- * Private follower stay. Nothing when they have no private feed.
+ * Private follower stay. Signed out, the badge alone, as on web. Nothing
+ * when they have no private feed.
  */
 export function PrivateFeedAccessButton({ ownerId, following, name }: { ownerId: string; following: boolean; name: string }) {
+  const signedOut = useSessionStore((s) => s.status === 'signed-out');
   const { data } = usePrivateAccess(ownerId);
+  const { data: exists } = usePrivateFeedExists(ownerId, signedOut);
   // A request or cancel still on its way shows as busy.
   const landing = useLandingIntent(accessKey(ownerId));
-  if (!data?.hasFeed || data.status === 'self') return null;
-  return (
-    <View className="mt-2 flex-row justify-end" testID="profile-private-access">
-      {!following && (data.status === 'none' || data.status === 'revoked') ? (
+  let shown: ReactNode = null;
+  if (signedOut) {
+    if (exists) shown = <PrivateFeedBadge name={name} />;
+  } else if (data?.hasFeed && data.status !== 'self') {
+    shown =
+      !following && (data.status === 'none' || data.status === 'revoked') ? (
         <PrivateFeedBadge name={name} />
       ) : (
         control(data.status, ownerId, name, landing !== undefined)
-      )}
+      );
+  }
+  if (!shown) return null;
+  return (
+    <View className="mt-2 flex-row justify-end" testID="profile-private-access">
+      {shown}
     </View>
   );
 }
