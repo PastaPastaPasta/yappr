@@ -729,7 +729,10 @@ export const PostCard = memo(function PostCard({
     )
       a11yActions.push({ name: 'showMedia', label: 'Show media', run: onRevealMedia });
     const linkOpen = post.encrypted && !post.deleted ? privateLink?.open : undefined;
-    if (linkOpen && linkCovered) a11yActions.push({ name: 'showLinked', label: 'Show linked post', run: revealLink });
+    // A private or deleted linked post shows its placeholder or deleted line, never a cover: Show would change nothing.
+    if (linkOpen && linkCovered && !privateLink?.post.encrypted && !privateLink?.post.deleted) {
+      a11yActions.push({ name: 'showLinked', label: 'Show linked post', run: revealLink });
+    }
     if (linkOpen) a11yActions.push({ name: 'linked', label: 'Open linked post', run: linkOpen });
     // Everything tappable inside the card, which VoiceOver can't reach on its own.
     if (!post.deleted && !post.encrypted) {
