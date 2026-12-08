@@ -622,6 +622,55 @@ describe('PostItem removal', () => {
     expect(screen.getByTestId('post-card-their-reply')).toBeTruthy();
   });
 
+  it("gives a removed quote's stub the moderators' reason once its removal lookup answers", async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    missingStates.mockResolvedValue({ 'taken-down': { state: 'removed', reason: 'Harassment' } });
+    renderPost(fixturePost({ id: 'quoting', content: 'Look at this', quotedPostId: 'taken-down', quotedKind: 'post', quotedRemoved: true }));
+    expect(byId('stub-removed')).toHaveTextContent('This post was removed by community moderators.');
+    await act(async () => undefined);
+
+    expect(missingStates).toHaveBeenCalledWith([{ id: 'taken-down', kind: 'post', proven: true }]);
+    expect(byId('stub-removed')).toHaveTextContent(/removed by community moderators\.\s*Reason: Harassment/);
+    expect(byId('post-card-quoting').props.accessibilityLabel).toContain(
+      'Quote: This post was removed by community moderators. Reason: Harassment',
+    );
+  });
+
+  it('looks nothing up for a quote that is there', async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    renderPost(fixturePost({ id: 'quoting-ok', quotedPostId: 'there', quoted: fixturePost({ id: 'there' }) }));
+    await act(async () => undefined);
+    expect(missingStates).not.toHaveBeenCalled();
+  });
+
+  it('asks why an unresolved quote of a reply is gone, and says it was a removed reply', async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    missingStates.mockResolvedValue({ 'gone-reply': { state: 'removed', reason: 'Spam' } });
+    renderPost(fixturePost({ id: 'quoting-reply', quotedPostId: 'gone-reply', quotedKind: 'reply' }));
+    expect(byId('stub-unavailable')).toHaveTextContent('This reply is unavailable.');
+    expect(byId('post-card-quoting-reply').props.accessibilityLabel).toContain('Quote: This reply is unavailable.');
+    await act(async () => undefined);
+
+    expect(missingStates).toHaveBeenCalledWith([{ id: 'gone-reply', kind: 'reply', proven: false }]);
+    expect(byId('stub-removed')).toHaveTextContent(/This reply was removed by community moderators\.\s*Reason: Spam/);
+    expect(byId('post-card-quoting-reply').props.accessibilityLabel).toContain(
+      'Quote: This reply was removed by community moderators. Reason: Spam',
+    );
+  });
+
+  it('asks again on a pull to refresh after the removal lookup failed', async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    missingStates.mockResolvedValue({ 'taken-down': { state: 'failed' } });
+    renderPost(fixturePost({ id: 'quoting-retry', quotedPostId: 'taken-down', quotedRemoved: true }));
+    await act(async () => undefined);
+    expect(byId('stub-failed')).toBeTruthy();
+
+    missingStates.mockResolvedValue({ 'taken-down': { state: 'removed', reason: 'Harassment' } });
+    await act(async () => refetchCardReads());
+    expect(missingStates).toHaveBeenCalledTimes(2);
+    expect(byId('stub-removed')).toHaveTextContent(/Reason: Harassment/);
+  });
+
   it('shows a quote of a reply deleted here as the deleted line at once (RC16-I-04)', async () => {
     const reply = fixturePost({ id: 'my-reply', kind: 'reply', author: AUTHORS.alice, content: 'The reply before its delete' });
     const quote = fixturePost({ id: 'the-quote', content: 'Quoting it', quotedPostId: 'my-reply', quoted: reply });

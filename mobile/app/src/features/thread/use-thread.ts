@@ -122,7 +122,7 @@ export function useParentPost(parentId: string | undefined) {
 }
 
 /**
- * Why each of the thread's missing posts (or the missing post itself) is gone
+ * Why each missing post (a thread's, a card's quote or reply parent) is gone
  * (`moderation.missingStates`), one lookup for all of them. Not persisted: a removal can be restored. While
  * a widened thread's lookup runs, the stubs already answered keep their state.
  */

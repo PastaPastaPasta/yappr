@@ -35,7 +35,7 @@ import {
   type PostCardProps,
 } from '~/ui/post/PostCard';
 import { useSensitiveReveal } from '~/ui/post/SensitiveGate';
-import type { CardPoll, Loadable } from '~/ui/post/types';
+import type { CardKind, CardPoll, Loadable } from '~/ui/post/types';
 import { extractFirstUrl, stripLink } from '~/ui/rich-text/parse';
 import { toast } from '~/ui/toast';
 
@@ -56,12 +56,22 @@ import { HIDE_PRIVATE_LABEL, hidePrivateFromMenu, useHideUnreadablePrivate } fro
 import { usePostLinkPreview } from './link-preview';
 import { pollVoteKey, pollVoteWrite } from './poll-vote';
 import { readEngageStats } from './post-stats';
+import { useMissingStub } from './missing-stub';
 import { useRepostQuoteCounts } from './repost-quote-counts';
 import { bookmarkWrite, deleteWrite, followWrite, likeWrite, repostWrite, targetOf } from './post-writes';
 
 export interface PostItemProps
-  extends Omit<PostCardProps, 'post' | 'actions' | 'menu' | 'viewerId' | 'canRepost' | 'canBookmark' | 'poll'> {
+  extends Omit<
+    PostCardProps,
+    'post' | 'actions' | 'menu' | 'viewerId' | 'canRepost' | 'canBookmark' | 'poll' | 'quoteStub'
+  > {
   post: PostDTO;
+  /**
+   * The reply's parent was proved absent (a profile's Replies tab): its stub
+   * says why once its removal lookup answers (removed, with the moderators'
+   * reason, or deleted), and "unavailable" until then. `kind` when known.
+   */
+  replyParentMissing?: { id: string; kind?: CardKind };
   /**
    * A post this device deleted: `hide` (default) leaves lists at once;
    * `stub` shows the "deleted" line in its place, for threads (replies
@@ -374,6 +384,7 @@ export const PostItem = memo(function PostItem({
   onRemoveBookmark,
   hideUnreadablePrivate = false,
   replyParent: listedParent,
+  replyParentMissing,
   ...cardProps
 }: PostItemProps) {
   const { post: repostTarget, marksPending, marksLoading, reloadMarks } = useShownPost(listed);
@@ -407,6 +418,23 @@ export const PostItem = memo(function PostItem({
     const shown = quoted === safePost.quoted ? safePost : { ...safePost, quoted };
     return asStub ? { ...shown, deleted: true } : shown;
   }, [asStub, quotedDeletedLocally, safePost]);
+  // Removal lookups for the stubs this card shows: none for a card that is not drawn, deleted or private.
+  const stubsShown = !pending && !safety.hidden && !(removed && !asStub) && !post.deleted;
+  const quoteStub = useMissingStub(
+    stubsShown && !post.encrypted && !post.quoted && post.quotedPostId
+      ? { id: post.quotedPostId, kind: post.quotedKind, proven: post.quotedRemoved }
+      : undefined,
+  );
+  const parentFound = useMissingStub(
+    stubsShown && replyParentMissing
+      ? { id: replyParentMissing.id, kind: replyParentMissing.kind, proven: true }
+      : undefined,
+  );
+  const replyParentStub =
+    cardProps.replyParentStub ??
+    (replyParentMissing
+      ? { kind: replyParentMissing.kind ?? 'post', ...(parentFound ?? { state: 'unavailable' as const }) }
+      : undefined);
   const linkedDeletedLocally = usePostRemoved(safety.linked?.post.id ?? '');
   const privateLinked = useMemo(() => {
     const linked = safety.linked?.post;
@@ -598,6 +626,8 @@ export const PostItem = memo(function PostItem({
       linkPreview={linkPreview}
       {...cardProps}
       replyParent={replyParent}
+      replyParentStub={replyParentStub}
+      quoteStub={quoteStub}
       post={post}
       viewerId={viewerId ?? undefined}
       canRepost={capabilities?.repostable[post.kind] ?? true}

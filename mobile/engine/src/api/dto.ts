@@ -142,6 +142,8 @@ export interface PostDTO {
   parentId?: string
   rootPostId?: string
   quotedPostId?: string
+  /** Which record `quotedPostId` names: a quote of a reply stores the reply's id. */
+  quotedKind?: 'post' | 'reply'
   /** The quoted post when it was resolved; absent when not quoted or not loaded. */
   quoted?: PostDTO
   /** The quoted post was proved removed; render the removed stub. */
@@ -627,6 +629,7 @@ export function toPostDTO(post: Post, options: PostMappingOptions): PostDTO {
     parentId: post.parentId || undefined,
     rootPostId: post.rootPostId || undefined,
     quotedPostId: (post.quotedPostId ?? post.quotedReplyId) || undefined,
+    quotedKind: post.quotedPostId ? 'post' : post.quotedReplyId ? 'reply' : undefined,
     quoted: post.quotedPost ? toPostDTO(post.quotedPost, options) : undefined,
     quotedRemoved: post.quotedPostRemoved === true,
     bareRepost: isBareRepost(post),

@@ -22,7 +22,7 @@ import { sendWrite } from '~/data/writes';
 import { appendLog, errorMessage } from '~/engine/logs';
 import { copyText } from '~/features/post/post-navigation';
 import { refetchCardReads } from '~/features/post/poll-vote';
-import { PostItem } from '~/features/post/PostItem';
+import { PostItem, type PostItemProps } from '~/features/post/PostItem';
 import { PrivateFeedAccessButton } from '~/features/private-feed/PrivateFeedAccessButton';
 import { blockWrite, useAuthorBlocked, useBlockBusy } from '~/features/safety/block-state';
 import { copy as safetyCopy } from '~/features/safety/copy';
@@ -35,7 +35,6 @@ import { handleOf } from '~/ui/handle';
 import { Spinner } from '~/ui/Spinner';
 import { toast } from '~/ui/toast';
 import { TopTabs } from '~/ui/Tabs';
-import type { ReplyParentStub } from '~/ui/post/PostCard';
 import { PostSkeleton } from '~/ui/Skeleton';
 import { tw, useColors } from '~/ui/tokens';
 
@@ -77,10 +76,13 @@ const replyingTo = (item: ProfileItem) => {
   return parent ? handleOf(parent.author) : undefined;
 };
 
-/** A Replies-tab row whose parent was proved gone: the card shows its stub (a deleted parent's comes from the parent). */
-const replyParentStub = (item: ProfileItem): ReplyParentStub | undefined =>
-  'parentRemoved' in item && item.parentRemoved && !item.parent
-    ? { state: 'unavailable', kind: item.parentRemovedKind ?? 'post' }
+/**
+ * A Replies-tab row whose parent was proved gone: the card shows its stub, as
+ * its removal lookup says (a deleted parent's comes from the parent).
+ */
+const replyParentMissing = (item: ProfileItem): PostItemProps['replyParentMissing'] =>
+  'parentRemoved' in item && item.parentRemoved && !item.parent && item.parentId
+    ? { id: item.parentId, kind: item.parentRemovedKind }
     : undefined;
 
 function ProfileTabList({
@@ -220,7 +222,7 @@ function ProfileTabList({
               post={item.post}
               replyingTo={replyingTo(item.post)}
               replyParent={replyParent(item.post)}
-              replyParentStub={replyParentStub(item.post)}
+              replyParentMissing={replyParentMissing(item.post)}
             />
           );
         }
