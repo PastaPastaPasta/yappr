@@ -79,51 +79,57 @@ async function compare(repo, token, base, head) {
   return response.json();
 }
 
+/** Whether `sha` (full) is `build` (a full or short id). */
+const isBuild = (sha, build) => typeof sha === 'string' && sha.startsWith(build);
+
 /**
- * When `head` first moved past `base` on its first-parent line: the committer
- * date of the first commit after `base` there (a merge's time). Undefined
- * unless `head` descends from `base` and every commit between them is listed.
+ * The first-parent line from `head` back to `base` (exclusive), newest first,
+ * or undefined unless `head` descends from `base` along it and every commit
+ * between them is listed. A branch merged in sits off this line.
  */
-async function firstMovedPast(repo, token, base, head) {
+async function firstParentLine(repo, token, base, head) {
   const { status, ahead_by: ahead, commits = [] } = await compare(repo, token, base, head);
   if (status !== 'ahead' || ahead !== commits.length) return undefined;
   const bySha = new Map(commits.map(commit => [commit.sha, commit]));
-  let current = commits.at(-1);
-  if (!current?.sha?.startsWith(head)) return undefined;
-  for (let steps = 0; steps < commits.length; steps++) {
-    const parent = current.parents?.[0]?.sha;
-    if (!parent) return undefined;
-    if (parent.startsWith(base)) return { ahead, at: Date.parse(current.commit?.committer?.date ?? '') };
-    current = bySha.get(parent);
-    if (!current) return undefined;
+  const parents = new Set(commits.flatMap(commit => (commit.parents ?? []).map(parent => parent.sha)));
+  const tips = commits.filter(commit => !parents.has(commit.sha));
+  if (tips.length !== 1) return undefined;
+  const line = [];
+  for (let current = tips[0]; current; current = bySha.get(current.parents?.[0]?.sha)) {
+    line.push(current);
+    if (isBuild(current.parents?.[0]?.sha, base)) return line;
   }
   return undefined;
 }
 
 /**
  * Why a mirror on another commit is a deploy in flight, or undefined when it
- * is stale. Ahead: the mirror built a master commit Pages has not deployed
- * yet. Behind: Pages deployed a commit the mirror has not built yet. Either
- * way the gap is timed from when the newer side first moved past the older
- * one, so later merges do not extend it.
+ * is stale. Ahead: the mirror built a commit on master's own first-parent
+ * line past the deployed one, which Pages has not deployed yet. Behind: Pages
+ * deployed a commit whose first-parent line passes the mirror's. Either way
+ * the gap is timed from the first commit past the older side on that line
+ * (usually a merge), so later merges do not extend it.
  */
 export async function mirrorInFlight(expected, build, options = {}) {
   const { repo, token, now } = { repo: process.env.GITHUB_REPOSITORY, token: process.env.GH_TOKEN, now: Date.now(), ...options };
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo ?? '') || !SHA.test(build ?? '') || !SHA.test(expected.commit ?? '')) return undefined;
-  const ahead = await firstMovedPast(repo, token, expected.commit, build);
-  let moved = ahead;
-  if (ahead) {
-    // Only a commit on master is on its way to Pages; a fork's or a branch's never deploys.
-    const { status } = await compare(repo, token, build, 'master');
-    if (status !== 'ahead' && status !== 'identical') return undefined;
+  if (!/^[\w-]+(?:\.[\w-]+)*\/[\w-]+(?:\.[\w-]+)*$/.test(repo ?? '') || !SHA.test(build ?? '') || !SHA.test(expected.commit ?? '')) return undefined;
+  let line = await firstParentLine(repo, token, expected.commit, 'master');
+  let ahead = line?.findIndex(commit => isBuild(commit.sha, build)) ?? -1;
+  let gap;
+  if (ahead >= 0) {
+    gap = line.length - ahead;
   } else {
-    moved = await firstMovedPast(repo, token, build, expected.commit);
+    ahead = -1;
+    line = await firstParentLine(repo, token, build, expected.commit);
+    if (!line || !isBuild(line[0].sha, expected.commit)) return undefined;
+    gap = line.length;
   }
-  if (!moved) return undefined;
-  const age = now - moved.at;
+  const age = now - Date.parse(line.at(-1).commit?.committer?.date ?? '');
   if (!(age >= 0 && age < MIRROR_DEPLOY_GRACE_MS)) return undefined;
   const minutes = Math.round(age / 60000);
-  return `deploy in flight: mirror buildId ${build} is ${moved.ahead} commit(s) ${ahead ? 'ahead of' : 'behind'} deployed ${expected.buildId}, ${ahead ? 'master' : 'the deployed commit'} moved ${minutes} min ago`;
+  return ahead >= 0
+    ? `deploy in flight: mirror buildId ${build} is ${gap} commit(s) ahead of deployed ${expected.buildId} on master, which moved ${minutes} min ago`
+    : `deploy in flight: mirror buildId ${build} is ${gap} commit(s) behind deployed ${expected.buildId}, which moved past it ${minutes} min ago`;
 }
 
 export async function siteChecks(manifest, record) {
