@@ -83,6 +83,8 @@ export const ConversationRow = memo(function ConversationRow({ conversation, onP
                 variant="subhead"
                 tone="secondary"
                 numberOfLines={1}
+                // A bare id is already shortened to its two ends: keep both when it must shorten again.
+                ellipsizeMode={peer?.username ? 'tail' : 'middle'}
                 className="shrink"
                 style={[peer?.username ? undefined : monoFont, largeText ? undefined : { maxWidth: '50%' }]}
                 testID="conversation-handle"
