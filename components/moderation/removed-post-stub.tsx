@@ -27,6 +27,8 @@ interface RemovedPostStubProps {
    * the author's delete meanwhile, so no absence is proved here.
    */
   removedByModerator?: boolean
+  /** Told what the stub says once it knows (a bare repost leaves lists when its target proved gone). */
+  onState?: (state: ReturnType<typeof missingDocumentState>) => void
 }
 
 /** A stub's frame: a feed item (`card`) or an inline quote box (`embed`). */
@@ -49,7 +51,7 @@ function stubFrameClass(variant: 'card' | 'embed', className?: string): string {
  * takedown shows the moderators' reason when the record gives one, and
  * nothing else of what the record kept.
  */
-export function RemovedPostStub({ documentId, kind, className, variant = 'embed', proven = false, removedByModerator = false }: RemovedPostStubProps) {
+export function RemovedPostStub({ documentId, kind, className, variant = 'embed', proven = false, removedByModerator = false, onState }: RemovedPostStubProps) {
   // Null until (and unless) a record is found.
   const [removal, setRemoval] = useState<DocumentRemoval | null>(null)
   // True once the record lookup ANSWERED. On v10 a proven hole with no record
@@ -95,6 +97,9 @@ export function RemovedPostStub({ documentId, kind, className, variant = 'embed'
 
   const noun = kind === 'reply' ? 'reply' : 'post'
   const state = missingDocumentState(removal, proven || provedHere, { recordsRead })
+  useEffect(() => {
+    onState?.(state)
+  }, [state, onState])
   const Icon = state === 'loadFailed' ? ExclamationTriangleIcon : state === 'deleted' ? TrashIcon : ShieldExclamationIcon
   return (
     <div

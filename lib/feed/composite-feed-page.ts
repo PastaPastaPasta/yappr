@@ -146,6 +146,8 @@ interface SubQuerySlots {
   replyCounts: number;
   quoteCounts: number;
   quotedPosts: number;
+  /** While the budget allows: the replies this page quotes, joined only to prove a removed one absent. */
+  quotedReplies: number;
   profiles: number;
   usernames: number;
   /** Anonymous only: the quoted posts' authors' profiles (bound to the join). */
@@ -258,6 +260,14 @@ function buildFeedPageQuery(options: CompositeFeedPageOptions): {
     });
   }
 
+  // The replies this page quotes (a bare repost of a reply included), joined
+  // the same way so a reply a moderator removed is proved absent here too.
+  // Ahead of the extensions, which have a fallback read; it has none.
+  const quotedReplyField = kind === 'post' && !options.sourcePosts ? quoteFieldFor('reply') : null;
+  const quotedReplies = quotedReplyField && quotedReplyField !== quoteField && subQueries.length < MAX_SUB_QUERIES
+    ? slot({ documentType: 'reply', bind: fromPage(quotedReplyField, '$id') })
+    : -1;
+
   // v10 splits a profile in two: the slots above bind the DashPay profile,
   // and the `yapprProfile` extensions join only while the budget allows (a
   // logged-in page has none left); otherwise the profile loader fetches them.
@@ -298,6 +308,7 @@ function buildFeedPageQuery(options: CompositeFeedPageOptions): {
       replyCounts,
       quoteCounts,
       quotedPosts,
+      quotedReplies,
       profiles,
       usernames,
       quotedAuthorProfiles,
@@ -599,9 +610,11 @@ async function decodeFeedPage(
   // removed has no entry above and its id here, so the card can say so
   // without a per-card fetch that would only prove the same absence again.
   const removedQuotes = missingIdsAt(result, slots.quotedPosts);
-  if (removedQuotes.size > 0) {
+  const removedReplyQuotes = missingIdsAt(result, slots.quotedReplies);
+  if (removedQuotes.size > 0 || removedReplyQuotes.size > 0) {
     for (const post of posts) {
       if (post.quotedPostId && removedQuotes.has(post.quotedPostId)) post.quotedPostRemoved = true;
+      if (post.quotedReplyId && removedReplyQuotes.has(post.quotedReplyId)) post.quotedPostRemoved = true;
     }
   }
 

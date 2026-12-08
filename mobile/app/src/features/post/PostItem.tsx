@@ -646,7 +646,15 @@ export const PostItem = memo(function PostItem({
     return items.length > 0 ? { items, onSelect } : undefined;
   }, [post, own, followKnown, onRemoveBookmark, offerHidePrivate, onSelect]);
 
-  if ((removed && !asStub) || safety.hidden) return null;
+  // A bare repost whose target its removal lookup proved gone (a reply a moderator removed, which no feed
+  // join proves): it leaves browsing lists for everyone but its reposter, as one the join proved does.
+  const repostOfGone =
+    removal === 'hide' &&
+    post.bareRepost &&
+    !post.quoted &&
+    viewerId !== post.author.id &&
+    (quoteStub?.state === 'removed' || quoteStub?.state === 'deleted');
+  if ((removed && !asStub) || safety.hidden || repostOfGone) return null;
   const { unreadable, ...privateProps } = privateCard;
   if (hideUnreadablePrivate && unreadable) return null;
 

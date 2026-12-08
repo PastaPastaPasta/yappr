@@ -155,6 +155,8 @@ function BareRepostCard({ post, enrichment, onDelete, keepIfUnreadable }: PostCa
   const [enrichedFor, setEnrichedFor] = useState<string | null>(null)
   const [removed, setRemoved] = useState(false)
   const [removing, setRemoving] = useState(false)
+  // What the target's removal lookup proved: a reply a moderator removed is proved here, as no feed join does.
+  const [targetState, setTargetState] = useState<string | null>(null)
 
   // Keyed on the target's id, not the object: a feed replacing post objects
   // must not re-enrich. The ref hands the effect the current object. A new
@@ -205,7 +207,7 @@ function BareRepostCard({ post, enrichment, onDelete, keepIfUnreadable }: PostCa
   // v11: a target its author tombstoned is hidden like any tombstone; its
   // reposter still sees the stub, to undo the repost.
   const targetTombstoned = target !== null && isHiddenTombstone(target)
-  const targetGone = (post.quotedPostRemoved === true || targetTombstoned) && !isOwnRepost
+  const targetGone = (post.quotedPostRemoved === true || targetTombstoned || targetState === 'removed' || targetState === 'deleted') && !isOwnRepost
   if (removed || targetBlocked || targetHidden || targetGone) return null
 
   const removeRepost = async () => {
@@ -253,7 +255,7 @@ function BareRepostCard({ post, enrichment, onDelete, keepIfUnreadable }: PostCa
         ? quotedTarget && quotedTarget.where !== 'blogPost'
           ? quoteHidden
             ? <HiddenContentStub noun={quotedTarget.where === 'reply' ? 'reply' : 'post'} documentId={quotedTarget.id} variant="embed" className="ml-9" />
-            : <RemovedPostStub documentId={quotedTarget.id} kind={quotedTarget.where} proven={post.quotedPostRemoved === true} className="ml-9" />
+            : <RemovedPostStub documentId={quotedTarget.id} kind={quotedTarget.where} proven={post.quotedPostRemoved === true} onState={setTargetState} className="ml-9" />
           : <EmbeddedPostUnavailable className="ml-9" />
         : <EmbeddedPostSkeleton className="ml-9" />}
       {/* The reposted post is gone; its reposter can still delete the repost. */}
