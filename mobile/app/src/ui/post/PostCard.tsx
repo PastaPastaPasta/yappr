@@ -473,7 +473,7 @@ function postAccessibilityLabel(
     parts.push(
       parentStub.state === 'unavailable'
         ? `Replying to a ${parentStub.kind === 'reply' ? 'reply' : 'post'} that is unavailable.`
-        : spokenStub(parentStub.state, parentStub.kind, parentStub.reason),
+        : `${extras.replyingTo ? '' : 'Replying to: '}${spokenStub(parentStub.state, parentStub.kind, parentStub.reason)}`,
     );
   } else if (parent) {
     parts.push(`Replying to${extras.replyingTo ? ` ${extras.replyingTo}` : ''}: ${spokenParent(parent, extras.replyParentCovered)}`);
