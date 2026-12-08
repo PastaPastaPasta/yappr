@@ -574,6 +574,36 @@ describe('PostItem private posts the viewer cannot read', () => {
     expect(screen.getByTestId('post-card-post-private')).toBeTruthy();
   });
 
+  it("looks up no removal reason for a hidden post's missing quote", async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    fakeEngine.method('privateFeed.read').mockResolvedValue(LOCKED as never);
+    useHiddenPrivateStore.setState({ hide: true });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Feed posts={[{ ...POSTS.private, quotedPostId: 'gone-quote', quotedKind: 'post' }]} />
+      </QueryClientProvider>,
+    );
+    await act(async () => {});
+    expect(screen.queryByTestId('post-card-post-private')).toBeNull();
+    expect(missingStates).not.toHaveBeenCalled();
+  });
+
+  it("still looks up a removal reason for a readable private post's missing quote while hiding is on", async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    fakeEngine
+      .method('privateFeed.read')
+      .mockResolvedValue({ state: 'open', text: 'for my followers', feedOwnerId: AUTHORS.carol.id, own: false, followerCount: null } as never);
+    useHiddenPrivateStore.setState({ hide: true });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Feed posts={[{ ...POSTS.private, quotedPostId: 'gone-quote', quotedKind: 'post' }]} />
+      </QueryClientProvider>,
+    );
+    await act(async () => {});
+    expect(screen.getByTestId('post-card-post-private')).toBeTruthy();
+    expect(missingStates).toHaveBeenCalledWith([{ id: 'gone-quote', kind: 'post', proven: false }]);
+  });
+
   it("doesn't offer it on a post the viewer can read, nor once hiding is on", async () => {
     fakeEngine
       .method('privateFeed.read')
@@ -645,6 +675,34 @@ describe('PostItem removal', () => {
     expect(byId('post-card-quoting').props.accessibilityLabel).toContain(
       'Quote: This post was removed by community moderators. Reason: Harassment',
     );
+  });
+
+  it("looks up no removal reason on a blocked author's card: it shows only the blocked stub", async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    const base = fixturePost({ id: 'blocked-quoting', quotedPostId: 'gone-reply', quotedKind: 'reply' });
+    const blocked = { ...base, viewer: { ...base.viewer!, authorBlocked: true } };
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PostItem post={blocked} removal="stub" />
+      </QueryClientProvider>,
+    );
+    await act(async () => undefined);
+    expect(byId('stub-blocked')).toBeTruthy();
+    expect(missingStates).not.toHaveBeenCalled();
+  });
+
+  it("looks up no removal reason for a blocked reply's missing parent", async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    const base = fixturePost({ id: 'blocked-reply' });
+    const blocked = { ...base, viewer: { ...base.viewer!, authorBlocked: true } };
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PostItem post={blocked} removal="stub" replyParentMissing={{ id: 'gone', kind: 'post' }} />
+      </QueryClientProvider>,
+    );
+    await act(async () => undefined);
+    expect(byId('stub-blocked')).toBeTruthy();
+    expect(missingStates).not.toHaveBeenCalled();
   });
 
   it('looks nothing up for a quote that is there', async () => {

@@ -221,8 +221,7 @@ export function usePrivateBody(
     // Only what the viewer can't read for want of access: never their own post or reply, a failed read,
     // nor a feed they're approved for but read elsewhere (no messaging key here).
     privateMedia: state?.state === 'open' && splitImage(state.text).image !== null,
-    unreadable:
-      state?.state === 'locked' && !state.own && post.author.id !== viewerId && HIDEABLE.has(state.reason),
+    unreadable: lockedForViewer(post, state, viewerId),
     privateBody: (
       <PrivatePostBody
         post={post}
@@ -264,6 +263,11 @@ export function PendingPrivateBody({ post }: { post: Pick<PostDTO, 'content' | '
 
 /** Locked for want of access, so a list may leave it out ("Hide private posts I can't see"). */
 const HIDEABLE: ReadonlySet<PrivateLockReason> = new Set(['none', 'pending', 'revoked', 'history', 'key-changed']);
+
+/** A private post locked for the viewer for want of access (`usePrivateBody`'s `unreadable`). */
+export function lockedForViewer(post: Pick<PostDTO, 'author'>, state: PrivatePostDTO | undefined, viewerId: string | null): boolean {
+  return state?.state === 'locked' && !state.own && post.author.id !== viewerId && HIDEABLE.has(state.reason);
+}
 
 /** The locked panel's button as a screen-reader action of its card (see `LockedBody`); none when it opens. */
 function privateActionOf(state: PrivatePostDTO | undefined, failed: boolean, retry: () => void): { label: string; run: () => void } | undefined {
