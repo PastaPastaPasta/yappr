@@ -437,6 +437,19 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     expect(names).not.toContain('showLinked');
   });
 
+  it('offers no Show for a linked NSFW post that is itself private, only Open', async () => {
+    const lockedLinked = { ...linked, id: 'linked-private-nsfw', sensitive: true, encrypted: true, content: '' };
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue(lockedLinked);
+    renderIn(<PostItem post={{ ...post, id: 'private-links-private' }} />);
+    await screen.findByTestId('quote-embed');
+    const names = (screen.getByTestId('post-card-private-links-private').props.accessibilityActions as { name: string }[]).map(
+      (a) => a.name,
+    );
+    expect(names).toContain('linked');
+    expect(names).not.toContain('showLinked');
+  });
+
   it('holds the linked post’s thumbnail under the private post’s NSFW cover (Warn first) until Show', async () => {
     fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
     fakeEngine.method('posts.get').mockResolvedValue(withImage);
