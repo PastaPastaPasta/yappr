@@ -48,15 +48,13 @@ export function canReplyTo(post: Pick<PostDTO, 'encrypted' | 'deleted'>, private
 }
 
 /**
- * Owners whose next access or badge read is a pull to refresh's: it skips the
+ * Owners a pull to refresh is reading afresh: until it settles (TanStack's
+ * retries of a failed read included), their access and badge reads skip the
  * engine's short cache of their feeds, so a feed opened meanwhile shows.
  */
-const freshAccess = new Set<string>();
-const freshExists = new Set<string>();
+const refreshing = new Map<string, number>();
 
-function takeFresh(owners: Set<string>, ownerId: string): boolean {
-  return owners.delete(ownerId);
-}
+const freshFor = (ownerId: string): { fresh: true } | undefined => (refreshing.has(ownerId) ? { fresh: true } : undefined);
 
 /** Where the viewer stands with `ownerId`'s private feed; signed out or where the network has none, not read. */
 export function usePrivateAccess(ownerId: string, enabled = true) {
@@ -64,7 +62,7 @@ export function usePrivateAccess(ownerId: string, enabled = true) {
   const supported = useCapabilities()?.privateFeeds === true;
   return useEngineQuery(
     queryKeys.privateFeed.access(ownerId),
-    (api) => (takeFresh(freshAccess, ownerId) ? api.privateFeed.access(ownerId, { fresh: true }) : api.privateFeed.access(ownerId)),
+    (api) => api.privateFeed.access(ownerId, freshFor(ownerId)),
     { enabled: enabled && supported && viewerId !== null, staleTime: STALE_MS },
   );
 }
@@ -74,7 +72,7 @@ export function usePrivateFeedExists(ownerId: string, enabled: boolean) {
   const supported = useCapabilities()?.privateFeeds === true;
   return useEngineQuery(
     queryKeys.privateFeed.exists(ownerId),
-    (api) => (takeFresh(freshExists, ownerId) ? api.privateFeed.hasFeed(ownerId, { fresh: true }) : api.privateFeed.hasFeed(ownerId)),
+    (api) => api.privateFeed.hasFeed(ownerId, freshFor(ownerId)),
     { enabled: enabled && supported, staleTime: STALE_MS },
   );
 }
@@ -101,12 +99,19 @@ function refreshFeedOf(ownerId: string): void {
 }
 
 /** A profile's pull to refresh: whether the owner has a private feed (signed out), and the reader's standing and private posts. */
-export function refreshPrivateFeedState(ownerId: string): void {
-  // Marked only for a read that will run: a disabled query keeps none.
-  if (queryClient.getQueryCache().find({ queryKey: queryKeys.privateFeed.exists(ownerId), exact: true })?.isActive()) freshExists.add(ownerId);
-  if (queryClient.getQueryCache().find({ queryKey: queryKeys.privateFeed.access(ownerId), exact: true })?.isActive()) freshAccess.add(ownerId);
-  refresh(queryKeys.privateFeed.exists(ownerId));
-  refreshFeedOf(ownerId);
+export async function refreshPrivateFeedState(ownerId: string): Promise<void> {
+  refresh(queryKeys.privateFeed.posts);
+  refreshing.set(ownerId, (refreshing.get(ownerId) ?? 0) + 1);
+  try {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.privateFeed.exists(ownerId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.privateFeed.access(ownerId) }),
+    ]);
+  } finally {
+    const left = (refreshing.get(ownerId) ?? 1) - 1;
+    if (left > 0) refreshing.set(ownerId, left);
+    else refreshing.delete(ownerId);
+  }
 }
 
 /**

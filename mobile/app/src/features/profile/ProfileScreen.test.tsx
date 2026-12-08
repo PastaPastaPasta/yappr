@@ -260,7 +260,7 @@ describe('ProfileScreen', () => {
     const hasFeed = fakeEngine.method('privateFeed.hasFeed').mockResolvedValue(false);
     renderProfile();
     await flush();
-    expect(hasFeed).toHaveBeenCalledWith(OTHER);
+    expect(hasFeed).toHaveBeenCalledWith(OTHER, undefined);
     expect(screen.queryByTestId('profile-private-badge')).toBeNull();
 
     hasFeed.mockResolvedValue(true);
@@ -289,6 +289,31 @@ describe('ProfileScreen', () => {
     expect(access).toHaveBeenCalledTimes(2);
     expect(access).toHaveBeenLastCalledWith(OTHER, { fresh: true });
     expect(fakeEngine.method('privateFeed.hasFeed')).not.toHaveBeenCalled();
+  });
+
+  it('reads private feed access afresh on a pull to refresh, retry included, and only then', async () => {
+    withProductionRetry();
+    fakeEngine.setStatus({ info: { capabilities: { privateFeeds: true } as CapabilitiesDTO } });
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    const access = fakeEngine.method('privateFeed.access').mockResolvedValue({ hasFeed: true, status: 'none', messagingKey: 'ready' });
+    renderProfile();
+    await flush();
+    expect(access).toHaveBeenLastCalledWith(OTHER, undefined);
+
+    // The refresh's first read fails; TanStack's retry must read afresh too.
+    jest.useFakeTimers();
+    access.mockRejectedValueOnce(Object.assign(new Error('down'), { code: 'TIMEOUT' }));
+    const calls = access.mock.calls.length;
+    await act(async () => {
+      screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+    });
+    await waitOutRetry();
+    expect(access.mock.calls.slice(calls)).toEqual([[OTHER, { fresh: true }], [OTHER, { fresh: true }]]);
+
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: queryKeys.privateFeed.access(OTHER) });
+    });
+    expect(access).toHaveBeenLastCalledWith(OTHER, undefined);
   });
 
   it('replaces the tabs with the blocked notice, and unblocks optimistically', async () => {

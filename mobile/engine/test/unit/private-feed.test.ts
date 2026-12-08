@@ -480,3 +480,18 @@ describe('privateFeed: locked states and refusals', () => {
     }
   })
 })
+
+describe('privateFeed: a pull to refresh', () => {
+  it('reads a feed opened meanwhile with fresh, past the short cache, and keeps it for the next read', async () => {
+    await ownerFeedOn()
+    as(F)
+    expect(await api.privateFeedReads.hasFeed(G)).toBe(false)
+    expect(await api.privateFeedReads.access(G)).toEqual({ hasFeed: false, status: 'none', messagingKey: 'ready' })
+    const feed = chain.docs.find((doc) => doc.$type === 'privateFeed' && doc.$ownerId === O)
+    chain.docs.push({ ...feed, $id: ident(250), $ownerId: G })
+
+    expect(await api.privateFeedReads.hasFeed(G)).toBe(false)
+    expect(await api.privateFeedReads.access(G, { fresh: true })).toEqual({ hasFeed: true, status: 'none', messagingKey: 'ready' })
+    expect(await api.privateFeedReads.hasFeed(G)).toBe(true)
+  })
+})

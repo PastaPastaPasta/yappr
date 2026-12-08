@@ -145,11 +145,10 @@ function ProfileTabList({
   const onRefresh = () => {
     setRefreshing(true);
     refetchCardReads();
-    refreshPrivateFeedState(profileId);
     // Top reads the author's ranking afresh rather than the engine's minute-old copy.
     const refetch = () => posts.refetch();
-    Promise.all([onRefreshProfile(), tab === 'top' ? fresh.during(refetch) : refetch()])
-      .then(([, result]) => {
+    Promise.all([onRefreshProfile(), refreshPrivateFeedState(profileId), tab === 'top' ? fresh.during(refetch) : refetch()])
+      .then(([, , result]) => {
         // The posts shown stay up; the reader learns the refresh did not land.
         if (result.isError && posts.items.length > 0) toast.error(readErrorMessage(result.error));
       })
