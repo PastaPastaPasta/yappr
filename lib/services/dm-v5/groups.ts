@@ -402,7 +402,7 @@ export async function resendKeys(ctx: DmContext, conv: GroupConv, member: Identi
   })
 }
 
-/** Leave (§6.4): a `0x02` on my stream; the owner's client removes me on its next poll. */
+/** Leave (§6.4): a `0x02` on my stream; the owner's client queues my removal and attempts it on a later poll. */
 export async function leaveGroup(ctx: DmContext, conv: GroupConv): Promise<void> {
   if (isMe(ctx, conv.owner)) {
     await endGroup(ctx, conv)
