@@ -336,7 +336,7 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     expect(screen.getByText('The quoted post')).toBeTruthy();
   });
 
-  it("draws a private post's own quote, locked or open, and offers to open it", async () => {
+  it("draws a locked private post's own quote, and opens it", async () => {
     const QUOTED_ID = 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec';
     const quoting: PostDTO = {
       ...post,
@@ -345,13 +345,19 @@ describe('a link to a post in a private post (web internal post embed)', () => {
       quotedPostId: QUOTED_ID,
       quoted: fixturePost({ id: QUOTED_ID, author: AUTHORS.bob, content: 'The quoted post' }),
     };
-    fakeEngine.method('privateFeed.read').mockReturnValue(new Promise(() => undefined));
+    fakeEngine
+      .method('privateFeed.read')
+      .mockResolvedValue({ state: 'locked', reason: 'none', feedOwnerId: OWNER, own: false, messagingKey: 'ready' });
     renderIn(<PostItem post={quoting} />);
     expect(await screen.findByText('The quoted post')).toBeTruthy();
+    await screen.findByTestId('private-post-locked');
     const card = screen.getByTestId('post-card-private-quote-only');
     expect(card.props.accessibilityLabel).toContain('Quote: Bob Builder, The quoted post.');
     expect(card.props.accessibilityActions).toContainEqual({ name: 'quote', label: 'Open quoted post' });
     fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'quote' } });
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/post/[id]', params: { id: QUOTED_ID } });
+    jest.mocked(router.push).mockClear();
+    fireEvent.press(screen.getByTestId('quote-embed'));
     expect(router.push).toHaveBeenLastCalledWith({ pathname: '/post/[id]', params: { id: QUOTED_ID } });
   });
 

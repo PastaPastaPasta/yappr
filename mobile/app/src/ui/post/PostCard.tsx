@@ -768,15 +768,19 @@ export const PostCard = memo(function PostCard({
       (post.encrypted && privateLink !== undefined && embedMediaHidden(privateLink.post, privateLink.mediaGated))
     )
       a11yActions.push({ name: 'showMedia', label: 'Show media', run: onRevealMedia });
+    // In the card's order: after the text's links, or after a private post's linked post.
     // A blocked or moderator-hidden quote is a stub, which opens nothing (web `HiddenContentStub`).
-    if (!post.deleted && post.quoted && !post.quoted.viewer?.authorBlocked && !post.quoted.moderation?.withheld)
-      a11yActions.push({ name: 'quote', label: 'Open quoted post', run: actions.onQuotePress });
+    const quoteAction =
+      !post.deleted && post.quoted && !post.quoted.viewer?.authorBlocked && !post.quoted.moderation?.withheld
+        ? { name: 'quote', label: 'Open quoted post', run: actions.onQuotePress }
+        : undefined;
     const linkOpen = post.encrypted && !post.deleted ? privateLink?.open : undefined;
     // Only an embed that can take the cover offers Show: for any other, it would change nothing.
     if (linkOpen && linkCovered && privateLink && embedCanBeCovered(privateLink.post)) {
       a11yActions.push({ name: 'showLinked', label: 'Show linked post', run: revealLink });
     }
     if (linkOpen) a11yActions.push({ name: 'linked', label: 'Open linked post', run: linkOpen });
+    if (post.encrypted && quoteAction) a11yActions.push(quoteAction);
     // Everything tappable inside the card, which VoiceOver can't reach on its own.
     if (!post.deleted && !post.encrypted) {
       for (const target of inlineTargets(displayText(content, firstUrlHidden), tagMaxLength)) {
@@ -789,6 +793,7 @@ export const PostCard = memo(function PostCard({
           });
         }
       }
+      if (quoteAction) a11yActions.push(quoteAction);
       const openPreview = actions.onLinkPreviewPress;
       const previewUrl = typeof linkPreview === 'object' && !linkPreview.gated ? external(linkPreview.url) : null;
       if (openPreview && previewUrl) {
