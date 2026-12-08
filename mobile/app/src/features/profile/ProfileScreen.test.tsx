@@ -260,7 +260,7 @@ describe('ProfileScreen', () => {
     const hasFeed = fakeEngine.method('privateFeed.hasFeed').mockResolvedValue(false);
     renderProfile();
     await flush();
-    expect(hasFeed).toHaveBeenCalledWith(OTHER, undefined);
+    expect(hasFeed).toHaveBeenCalledWith(OTHER);
     expect(screen.queryByTestId('profile-private-badge')).toBeNull();
 
     hasFeed.mockResolvedValue(true);
@@ -298,7 +298,7 @@ describe('ProfileScreen', () => {
     const access = fakeEngine.method('privateFeed.access').mockResolvedValue({ hasFeed: true, status: 'none', messagingKey: 'ready' });
     renderProfile();
     await flush();
-    expect(access).toHaveBeenLastCalledWith(OTHER, undefined);
+    expect(access).toHaveBeenLastCalledWith(OTHER);
 
     // The refresh's first read fails; TanStack's retry must read afresh too.
     jest.useFakeTimers();
@@ -313,7 +313,7 @@ describe('ProfileScreen', () => {
     await act(async () => {
       await queryClient.refetchQueries({ queryKey: queryKeys.privateFeed.access(OTHER) });
     });
-    expect(access).toHaveBeenLastCalledWith(OTHER, undefined);
+    expect(access).toHaveBeenLastCalledWith(OTHER);
   });
 
   it('replaces the tabs with the blocked notice, and unblocks optimistically', async () => {

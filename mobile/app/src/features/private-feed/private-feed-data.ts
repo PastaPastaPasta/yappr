@@ -54,15 +54,13 @@ export function canReplyTo(post: Pick<PostDTO, 'encrypted' | 'deleted'>, private
  */
 const refreshing = new Map<string, number>();
 
-const freshFor = (ownerId: string): { fresh: true } | undefined => (refreshing.has(ownerId) ? { fresh: true } : undefined);
-
 /** Where the viewer stands with `ownerId`'s private feed; signed out or where the network has none, not read. */
 export function usePrivateAccess(ownerId: string, enabled = true) {
   const viewerId = useViewerId();
   const supported = useCapabilities()?.privateFeeds === true;
   return useEngineQuery(
     queryKeys.privateFeed.access(ownerId),
-    (api) => api.privateFeed.access(ownerId, freshFor(ownerId)),
+    (api) => (refreshing.has(ownerId) ? api.privateFeed.access(ownerId, { fresh: true }) : api.privateFeed.access(ownerId)),
     { enabled: enabled && supported && viewerId !== null, staleTime: STALE_MS },
   );
 }
@@ -72,7 +70,7 @@ export function usePrivateFeedExists(ownerId: string, enabled: boolean) {
   const supported = useCapabilities()?.privateFeeds === true;
   return useEngineQuery(
     queryKeys.privateFeed.exists(ownerId),
-    (api) => api.privateFeed.hasFeed(ownerId, freshFor(ownerId)),
+    (api) => (refreshing.has(ownerId) ? api.privateFeed.hasFeed(ownerId, { fresh: true }) : api.privateFeed.hasFeed(ownerId)),
     { enabled: enabled && supported, staleTime: STALE_MS },
   );
 }
