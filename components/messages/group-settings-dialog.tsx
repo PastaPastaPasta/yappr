@@ -183,7 +183,7 @@ export function GroupSettingsDialog({ open, onOpenChange, group, viewerId, detai
               setConfirm(
                 owner
                   ? { title: 'End this group?', message: 'Nobody will be able to send messages to it any more. This cannot be undone.', confirmText: 'End group', run: () => run('end', actions.end, 'Group ended') }
-                  : { title: 'Leave this group?', message: "Leaving sends a request to the owner's app. You can still read new messages until you're removed.", confirmText: 'Leave', run: () => run('leave', actions.leave, 'You left the group') }
+                  : { title: 'Leave this group?', message: group.unreadable ? "Leaving sends a request to the owner's app." : "Leaving sends a request to the owner's app. You can still read new messages until you're removed.", confirmText: 'Leave', run: () => run('leave', actions.leave, 'You left the group') }
               )
             }
           >

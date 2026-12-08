@@ -2245,6 +2245,16 @@ describe('Group info (DM-07, DM-08)', () => {
     alert.mockRestore();
   });
 
+  it("doesn't promise reading on when a member can't read the group yet", async () => {
+    await openInfo(group({ flags: { ...FLAGS, unreadable: true } }));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    fireEvent.press(screen.getByTestId('group-leave'));
+    await act(async () => {});
+    expect(alert).toHaveBeenCalledWith('Leave this group?', "Leaving sends a request to the owner's app.", expect.anything(), expect.anything());
+    expect(fakeEngine.method('dm.leaveGroup')).not.toHaveBeenCalled();
+    alert.mockRestore();
+  });
+
   it('offers the owner Re-invite, not "Resend keys", and asks before removing in plain words (#8)', async () => {
     await openInfo(group({ ownerId: VIEWER, isOwner: true }));
     const menu = () => screen.getByTestId(`group-member-menu-${BOB_ID}`);
