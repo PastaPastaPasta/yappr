@@ -746,7 +746,8 @@ export const PostCard = memo(function PostCard({
           });
         }
       }
-      if (post.quoted && !post.quoted.viewer?.authorBlocked)
+      // A blocked or moderator-hidden quote is a stub, which opens nothing (web `HiddenContentStub`).
+      if (post.quoted && !post.quoted.viewer?.authorBlocked && !post.quoted.moderation?.withheld)
         a11yActions.push({ name: 'quote', label: 'Open quoted post', run: actions.onQuotePress });
       const openPreview = actions.onLinkPreviewPress;
       const previewUrl = typeof linkPreview === 'object' && !linkPreview.gated ? external(linkPreview.url) : null;

@@ -989,10 +989,12 @@ describe('moderated posts (social v18)', () => {
 
   it('replaces a withheld quoted post with the hidden stub inside the quote frame', () => {
     const quoted = withheldPost({ id: 'post-hidden-quoted' });
-    render(<PostCard post={fixturePost({ quoted, quotedPostId: quoted.id })} />);
+    render(<PostCard post={fixturePost({ quoted, quotedPostId: quoted.id })} actions={{ onQuotePress: jest.fn() }} />);
     expect(screen.getByLabelText('This post is hidden by moderators.')).toBeTruthy();
     expect(screen.queryByTestId('quote-embed')).toBeNull();
     expect(byId('post-card-post-basic').props.accessibilityLabel).toContain('Quote: This post is hidden by moderators.');
+    const names = (byId('post-card-post-basic').props.accessibilityActions as { name: string }[]).map((a) => a.name);
+    expect(names).not.toContain('quote');
   });
 
   it.each([
