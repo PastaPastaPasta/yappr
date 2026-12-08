@@ -729,8 +729,8 @@ export const PostCard = memo(function PostCard({
     )
       a11yActions.push({ name: 'showMedia', label: 'Show media', run: onRevealMedia });
     const linkOpen = post.encrypted && !post.deleted ? privateLink?.open : undefined;
-    // A private linked post shows its placeholder, never a cover: Show would change nothing.
-    if (linkOpen && linkCovered && !privateLink?.post.encrypted) {
+    // A private or deleted linked post shows its placeholder or deleted line, never a cover: Show would change nothing.
+    if (linkOpen && linkCovered && !privateLink?.post.encrypted && !privateLink?.post.deleted) {
       a11yActions.push({ name: 'showLinked', label: 'Show linked post', run: revealLink });
     }
     if (linkOpen) a11yActions.push({ name: 'linked', label: 'Open linked post', run: linkOpen });

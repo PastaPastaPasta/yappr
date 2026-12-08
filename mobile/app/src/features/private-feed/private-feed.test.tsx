@@ -8,7 +8,7 @@ import { Alert, type AlertButton } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { queryKeys } from '~/data/keys';
-import { applyFollowing } from '~/data/optimistic';
+import { applyFollowing, useRemovedPosts } from '~/data/optimistic';
 import { useSessionStore } from '~/data/session';
 import { advance, fakeEngine, ticket } from '~/data/testing/fake-engine';
 import { getLogs } from '~/engine/logs';
@@ -448,6 +448,20 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     );
     expect(names).toContain('linked');
     expect(names).not.toContain('showLinked');
+  });
+
+  it('offers no Show for a linked NSFW post deleted on this device', async () => {
+    const flagged = { ...linked, id: 'linked-nsfw-deleted', sensitive: true };
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue(flagged);
+    renderIn(<PostItem post={{ ...post, id: 'private-links-deleted' }} />);
+    await screen.findByTestId('quote-embed');
+    const names = () =>
+      (screen.getByTestId('post-card-private-links-deleted').props.accessibilityActions as { name: string }[]).map((a) => a.name);
+    expect(names()).toContain('showLinked');
+    act(() => useRemovedPosts.setState({ ids: new Set([flagged.id]) }));
+    expect(names()).not.toContain('showLinked');
+    act(() => useRemovedPosts.setState({ ids: new Set() }));
   });
 
   it('holds the linked post’s thumbnail under the private post’s NSFW cover (Warn first) until Show', async () => {
