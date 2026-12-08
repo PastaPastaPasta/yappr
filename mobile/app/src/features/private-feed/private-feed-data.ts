@@ -87,6 +87,12 @@ function refreshFeedOf(ownerId: string): void {
   refresh(queryKeys.privateFeed.posts);
 }
 
+/** A profile's pull to refresh: whether the owner has a private feed (signed out), and the reader's standing and private posts. */
+export function refreshPrivateFeedState(ownerId: string): void {
+  refresh(queryKeys.privateFeed.exists(ownerId));
+  refreshFeedOf(ownerId);
+}
+
 /**
  * A confirmed write can still be missing from the node a read right after it
  * reaches (seen on testnet: an approval's request gone, its follower not yet
