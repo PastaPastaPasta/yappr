@@ -22,7 +22,7 @@ import {
 import { tagMaxLength } from '~/features/compose/text';
 import { useContentSettings } from '~/features/safety/content-settings';
 import { usePostSafety } from '~/features/safety/use-post-safety';
-import { describeQueryKey } from '~/state/query-client';
+import { describeQueryKey, queryClient } from '~/state/query-client';
 import { showActionSheet, type SheetAction } from '~/ui/action-sheet';
 import type { MenuItem } from '~/ui/ContextMenu';
 import { confirmAlert } from '~/ui/Dialog';
@@ -182,28 +182,31 @@ function usePrivateLinkedPostRead(link: PostLink | null) {
  * A private link's read: a failure answers no post (the plain link), so no
  * earlier answer outlives it in the cache for an optimistic patch to bring
  * back. Logged as the query log logs a `PRIVATE_READ`: its code, no message.
- * A read that fails after the phone came back online during it is tried once
- * more: the reconnect's own refetch joined the read that was stalled.
+ * A read that fails after the phone came back online during it is read once
+ * more after its plain link is shown: the reconnect's own refetch joined the
+ * read that was stalled.
  */
 async function readPrivateLinked(api: EngineRemote, id: string): Promise<PrivateLinkRead> {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let reconnected = false;
-    const unsubscribe = onlineManager.subscribe((online) => {
-      if (online) reconnected = true;
-    });
-    try {
-      return { post: await api.posts.get(id, { fresh: true, private: true }), failed: false };
-    } catch (error) {
-      const code = errorCode(error);
-      if (isCancelledError(error) || code === RpcErrorCode.Aborted) throw error;
-      const what = describeQueryKey(queryKeys.post.privateLinked(id));
-      appendLog('warn', 'host', `Read ${what} failed${code ? ` (${code})` : ''}`);
-      if (!reconnected) break;
-    } finally {
-      unsubscribe();
+  let reconnected = false;
+  const unsubscribe = onlineManager.subscribe((online) => {
+    if (online) reconnected = true;
+  });
+  try {
+    return { post: await api.posts.get(id, { fresh: true, private: true }), failed: false };
+  } catch (error) {
+    const code = errorCode(error);
+    if (isCancelledError(error) || code === RpcErrorCode.Aborted) throw error;
+    const queryKey = queryKeys.post.privateLinked(id);
+    appendLog('warn', 'host', `Read ${describeQueryKey(queryKey)} failed${code ? ` (${code})` : ''}`);
+    if (reconnected) {
+      setTimeout(() => {
+        queryClient.refetchQueries({ queryKey, exact: true, type: 'active' }, { cancelRefetch: false }).catch(() => undefined);
+      }, 0);
     }
+    return { post: null, failed: true };
+  } finally {
+    unsubscribe();
   }
-  return { post: null, failed: true };
 }
 
 /**

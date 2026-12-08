@@ -473,6 +473,35 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     expect(fakeEngine.method('posts.get')).toHaveBeenCalledTimes(2);
   });
 
+  it('shows the plain link as soon as a refresh stalled through a reconnect fails, then reads it again', async () => {
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    renderIn(<PostItem post={post} />);
+    expect(await screen.findByText('The linked post')).toBeTruthy();
+
+    let fail: (error: Error) => void = () => undefined;
+    let answer: (value: PostDTO) => void = () => undefined;
+    fakeEngine
+      .method('posts.get')
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)))
+      .mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    // A pull to refresh: the read it starts stalls, so nothing here waits for it.
+    await act(async () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.post.linkedAll }).catch(() => undefined);
+    });
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await act(async () => fail(Object.assign(new Error('stalled'), { code: 'TIMEOUT' })));
+    expect(await screen.findByText(/yap\.pr/)).toBeTruthy();
+    expect(screen.queryByText('The linked post')).toBeNull();
+
+    await waitFor(() => expect(fakeEngine.method('posts.get')).toHaveBeenCalledTimes(3));
+    await act(async () => answer(linked));
+    expect(await screen.findByText('The linked post')).toBeTruthy();
+  });
+
   it('lets a screen reader show a linked NSFW post in place, and then speaks it', async () => {
     const flagged = { ...linked, id: 'linked-nsfw', sensitive: true };
     fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
