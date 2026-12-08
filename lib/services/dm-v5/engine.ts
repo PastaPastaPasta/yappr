@@ -70,7 +70,7 @@ export interface ConversationView {
   hidden: boolean
   /** Newly found conversation that could not be saved (the self-state cap). */
   unsaved: boolean
-  /** Groups: I cannot read it (ask the owner to resend keys), I was removed, or it ended. */
+  /** Groups: the roster never opened with the keys I hold (ask the owner to resend keys). */
   unreadable: boolean
   /** I was removed, or I left and the owner has not removed me yet (§6.4): either way I can no longer send. */
   removed: boolean

@@ -313,6 +313,11 @@ export function GroupInfoScreen() {
             {group.flags.ended ? 'This group has ended.' : 'You are no longer a member of this group.'}
           </Text>
         ) : null}
+        {!inactive && !owner && group.flags.unreadable ? (
+          <Text variant="subhead" tone="secondary" className="px-4 pt-6 text-center" testID="group-info-state">
+            You can leave once you have access to this group.
+          </Text>
+        ) : null}
 
         <SectionHeader
           title={maxMembers === null ? memberCount(group.members.length) : `Members (${group.members.length}/${maxMembers})`}
@@ -406,7 +411,7 @@ export function GroupInfoScreen() {
           </View>
         ) : null}
 
-        {!inactive ? (
+        {!inactive && (owner || !group.flags.unreadable) ? (
           <View className="mb-10 mt-4">
             <ActionRow
               label={owner ? 'End group' : 'Leave group'}

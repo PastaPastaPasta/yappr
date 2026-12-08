@@ -2245,6 +2245,18 @@ describe('Group info (DM-07, DM-08)', () => {
     alert.mockRestore();
   });
 
+  it("offers no Leave while a member can't read the group: the leave could not be sent", async () => {
+    await openInfo(group({ flags: { ...FLAGS, unreadable: true } }));
+    expect(screen.getByTestId('group-info-state')).toHaveTextContent('You can leave once you have access to this group.');
+    expect(screen.queryByTestId('group-leave')).toBeNull();
+  });
+
+  it("keeps End group for an owner whose group can't be read", async () => {
+    await openInfo(group({ ownerId: VIEWER, isOwner: true, flags: { ...FLAGS, unreadable: true } }));
+    expect(screen.getByTestId('group-end')).toBeTruthy();
+    expect(screen.queryByTestId('group-info-state')).toBeNull();
+  });
+
   it('offers the owner Re-invite, not "Resend keys", and asks before removing in plain words (#8)', async () => {
     await openInfo(group({ ownerId: VIEWER, isOwner: true }));
     const menu = () => screen.getByTestId(`group-member-menu-${BOB_ID}`);

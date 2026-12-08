@@ -74,6 +74,7 @@ export function GroupSettingsDialog({ open, onOpenChange, group, viewerId, detai
       >
         {group.ended && <p className="mb-4 text-sm text-gray-500">This group has ended.</p>}
         {group.removed && <p className="mb-4 text-sm text-gray-500">You are no longer a member of this group.</p>}
+        {!inactive && !owner && group.unreadable && <p className="mb-4 text-sm text-gray-500">You can leave once you have access to this group.</p>}
 
         {owner && !inactive ? (
           <form
@@ -174,7 +175,7 @@ export function GroupSettingsDialog({ open, onOpenChange, group, viewerId, detai
           )
         )}
 
-        {!inactive && (
+        {!inactive && (owner || !group.unreadable) && (
           <Button
             variant="destructive"
             className="w-full"
@@ -183,7 +184,7 @@ export function GroupSettingsDialog({ open, onOpenChange, group, viewerId, detai
               setConfirm(
                 owner
                   ? { title: 'End this group?', message: 'Nobody will be able to send messages to it any more. This cannot be undone.', confirmText: 'End group', run: () => run('end', actions.end, 'Group ended') }
-                  : { title: 'Leave this group?', message: 'The owner removes you the next time they open the app. Until then you can still read new messages.', confirmText: 'Leave', run: () => run('leave', actions.leave, 'You left the group') }
+                  : { title: 'Leave this group?', message: "Leaving sends a request to the owner's app. You can still read new messages until you're removed.", confirmText: 'Leave', run: () => run('leave', actions.leave, 'You left the group') }
               )
             }
           >
