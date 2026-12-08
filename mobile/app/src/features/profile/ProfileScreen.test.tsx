@@ -273,6 +273,28 @@ describe('ProfileScreen', () => {
     expect(screen.getByTestId('profile-private-badge')).toBeTruthy();
   });
 
+  it('reads the badge afresh when the pull comes before the first read is back', async () => {
+    useSessionStore.setState({ status: 'signed-out', session: null });
+    fakeEngine.setStatus({ info: { capabilities: { privateFeeds: true } as CapabilitiesDTO } });
+    fakeEngine.method('profiles.get').mockResolvedValue(profile({ viewer: undefined }));
+    let answerFirst: (hasFeed: boolean) => void = () => undefined;
+    const hasFeed = fakeEngine
+      .method('privateFeed.hasFeed')
+      .mockImplementationOnce(() => new Promise<boolean>((resolve) => { answerFirst = resolve; }))
+      .mockResolvedValue(true);
+    renderProfile();
+    await flush();
+    expect(hasFeed).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+    });
+    await flush();
+    expect(hasFeed).toHaveBeenLastCalledWith(OTHER, { fresh: true });
+    await act(async () => answerFirst(false));
+    expect(screen.getByTestId('profile-private-badge')).toBeTruthy();
+  });
+
   it('reads a signed-in reader’s private feed access again on pull to refresh, never the signed-out badge read', async () => {
     fakeEngine.setStatus({ info: { capabilities: { privateFeeds: true } as CapabilitiesDTO } });
     fakeEngine.method('profiles.get').mockResolvedValue(profile());

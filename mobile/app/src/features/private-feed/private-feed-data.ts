@@ -101,10 +101,10 @@ export async function refreshPrivateFeedState(ownerId: string): Promise<void> {
   refresh(queryKeys.privateFeed.posts);
   refreshing.set(ownerId, (refreshing.get(ownerId) ?? 0) + 1);
   try {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: queryKeys.privateFeed.exists(ownerId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.privateFeed.access(ownerId) }),
-    ]);
+    const reads = [queryKeys.privateFeed.exists(ownerId), queryKeys.privateFeed.access(ownerId)];
+    // A first read still running would be joined, not run again, so it would not be fresh: stop it first.
+    await Promise.all(reads.map((queryKey) => queryClient.cancelQueries({ queryKey })));
+    await Promise.all(reads.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
   } finally {
     const left = (refreshing.get(ownerId) ?? 1) - 1;
     if (left > 0) refreshing.set(ownerId, left);
