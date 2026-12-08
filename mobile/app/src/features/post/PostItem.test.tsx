@@ -574,6 +574,20 @@ describe('PostItem private posts the viewer cannot read', () => {
     expect(screen.getByTestId('post-card-post-private')).toBeTruthy();
   });
 
+  it("looks up no removal reason for a hidden post's missing quote", async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    fakeEngine.method('privateFeed.read').mockResolvedValue(LOCKED as never);
+    useHiddenPrivateStore.setState({ hide: true });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Feed posts={[{ ...POSTS.private, quotedPostId: 'gone-quote', quotedKind: 'post' }]} />
+      </QueryClientProvider>,
+    );
+    await act(async () => {});
+    expect(screen.queryByTestId('post-card-post-private')).toBeNull();
+    expect(missingStates).not.toHaveBeenCalled();
+  });
+
   it("doesn't offer it on a post the viewer can read, nor once hiding is on", async () => {
     fakeEngine
       .method('privateFeed.read')
