@@ -46,6 +46,12 @@ export function stubText(state: StubState, kind: CardKind): string {
   }
 }
 
+/** The stub as a screen reader says it: its sentence, plus a removal's reason. */
+export function spokenStub(state: StubState, kind: CardKind, reason?: string): string {
+  const text = stubText(state, kind);
+  return state === 'removed' && reason ? `${text} Reason: ${reason}` : text;
+}
+
 export interface PostStubProps {
   state: StubState;
   kind?: CardKind;
@@ -76,7 +82,7 @@ export function PostStub({ state, kind = 'post', variant = 'card', reason, testI
 
   const frame = {
     accessible: true,
-    accessibilityLabel: detail ? `${text} ${detail}` : text,
+    accessibilityLabel: spokenStub(state, kind, reason),
     testID: testID ?? `stub-${state}`,
     className: cn('gap-1', variant === 'embed' ? cn(EMBED_FRAME, 'p-3') : cn('border-b px-4 py-3', tw.border)),
   };

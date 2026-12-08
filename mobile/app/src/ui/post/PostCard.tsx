@@ -32,7 +32,7 @@ import { MediaGrid, mediaKindLabel } from './MediaGrid';
 import { PollCard } from './PollCard';
 import { pickOption, pollBallot, pollSpokenLabel, usePollClock, usePollSelection } from './poll-ballot';
 import { PostActionBar, plural, repostSplitParts, splitPartLabel } from './PostActionBar';
-import { DeletedLine, PostStub, stubText } from './PostStub';
+import { DeletedLine, PostStub, spokenStub, stubText } from './PostStub';
 import { ModerationLabel, moderationLabelText } from './ModerationLabel';
 import { PrivatePostPlaceholder } from './PrivatePostPlaceholder';
 import { QuoteEmbed, QuoteSkeleton } from './QuoteEmbed';
@@ -83,9 +83,18 @@ export interface RepostQuoteCounts {
   truncated: boolean;
 }
 
+/**
+ * Why a post that should be there is gone, as its removal lookup answers
+ * (`moderation.missingStates`): removed by the moderators (with their reason,
+ * when given), deleted by its author, unreadable or unavailable.
+ */
+export interface MissingStub {
+  state: 'removed' | 'deleted' | 'failed' | 'unavailable';
+  reason?: string;
+}
+
 /** A reply's parent that can't be shown: deleted by its author (still listed), or proved absent. */
-export interface ReplyParentStub {
-  state: 'deleted' | 'unavailable';
+export interface ReplyParentStub extends MissingStub {
   kind: CardKind;
 }
 
@@ -103,6 +112,8 @@ export interface PostCardProps {
   poll?: Loadable<CardPoll>;
   /** The quoted post is still loading (shows the quote skeleton). */
   quoteLoading?: boolean;
+  /** Why the quoted post (`post.quotedRemoved`) is gone, once its removal lookup answers; until then, removed. */
+  quoteStub?: MissingStub;
   /**
    * The text's first link is a post on yap.pr, embedded in the quote slot
    * (web's internal post embed): `shown` as `post.quoted`, or still loading.
@@ -376,6 +387,9 @@ function pressInline(
   }
 }
 
+/** A quote proved gone, until its removal lookup says why. */
+const REMOVED_QUOTE: MissingStub = { state: 'removed' };
+
 /** The parent's stub: the one given, or a deleted line for a parent that is itself deleted; none on a deleted reply. */
 function parentStubOf(post: CardPost, stub?: ReplyParentStub, parent?: CardPost): ReplyParentStub | undefined {
   if (post.deleted) return undefined;
@@ -420,6 +434,7 @@ function postAccessibilityLabel(
     replyParent?: CardPost;
     replyParentCovered: boolean;
     quoteCovered: boolean;
+    quoteStub?: MissingStub;
     /** Detail: the counts row's reposts and quotes, which the summary repeats (D-L4a-009). */
     repostSplit?: RepostQuoteCounts | null;
     /** A private post's decrypted text. */
@@ -444,6 +459,10 @@ function postAccessibilityLabel(
   const linked = post.encrypted && !post.deleted ? extras.privateLink : undefined;
   if (linked) parts.push(spokenEmbed('Linked post', linked.post, extras.privateLinkCovered));
   if (post.quoted) parts.push(spokenEmbed('Quote', post.quoted, extras.quoteCovered));
+  else if (post.quotedPostId && post.quotedRemoved && !post.deleted && !post.encrypted) {
+    const stub = extras.quoteStub ?? REMOVED_QUOTE;
+    parts.push(`Quote: ${spokenStub(stub.state, 'post', stub.reason)}`);
+  }
   for (const media of post.media) {
     const kind = mediaKindLabel(media.type);
     parts.push(`${kind}: ${media.alt || kind.toLowerCase()}.`);
@@ -451,7 +470,11 @@ function postAccessibilityLabel(
   if (extras.poll && !post.deleted && !post.encrypted) parts.push(extras.poll);
   if (parentStub) {
     if (extras.replyingTo) parts.push(`Replying to ${extras.replyingTo}.`);
-    parts.push(parentStub.state === 'unavailable' ? `Replying to a ${parentStub.kind === 'reply' ? 'reply' : 'post'} that is unavailable.` : stubText('deleted', parentStub.kind));
+    parts.push(
+      parentStub.state === 'unavailable'
+        ? `Replying to a ${parentStub.kind === 'reply' ? 'reply' : 'post'} that is unavailable.`
+        : spokenStub(parentStub.state, parentStub.kind, parentStub.reason),
+    );
   } else if (parent) {
     parts.push(`Replying to${extras.replyingTo ? ` ${extras.replyingTo}` : ''}: ${spokenParent(parent, extras.replyParentCovered)}`);
   }
@@ -483,6 +506,7 @@ export const PostCard = memo(function PostCard({
   linkPreview,
   poll,
   quoteLoading = false,
+  quoteStub,
   linkEmbed,
   quoteNsfwGated,
   quoteMediaGated = false,
@@ -597,10 +621,11 @@ export const PostCard = memo(function PostCard({
           onPress={actions.onQuotePress}
         />
       );
+    } else if (post.quotedPostId && post.quotedRemoved) {
+      const stub = quoteStub ?? REMOVED_QUOTE;
+      quoteSlot = <PostStub state={stub.state} reason={stub.reason} variant="embed" />;
     } else if (post.quotedPostId) {
-      if (post.quotedRemoved) quoteSlot = <PostStub state="removed" variant="embed" />;
-      else if (quoteLoading) quoteSlot = <QuoteSkeleton />;
-      else quoteSlot = <PostStub state="unavailable" variant="embed" />;
+      quoteSlot = quoteLoading ? <QuoteSkeleton /> : <PostStub state="unavailable" variant="embed" />;
     } else if (linkEmbed === 'loading') {
       quoteSlot = <QuoteSkeleton />;
     }
@@ -660,7 +685,13 @@ export const PostCard = memo(function PostCard({
   let parentSlot: ReactNode = null;
   if (parentStub) {
     parentSlot = (
-      <PostStub state={parentStub.state} kind={parentStub.kind} variant="embed" testID={`stub-parent-${post.id}`} />
+      <PostStub
+        state={parentStub.state}
+        kind={parentStub.kind}
+        reason={parentStub.reason}
+        variant="embed"
+        testID={`stub-parent-${post.id}`}
+      />
     );
   } else if (parent?.viewer?.authorBlocked) {
     parentSlot = <PostStub state="blocked" kind={parent.kind} variant="embed" testID={`stub-parent-${post.id}`} />;
@@ -826,6 +857,7 @@ export const PostCard = memo(function PostCard({
               replyParent,
               replyParentCovered: parentCovered,
               quoteCovered: (quoteNsfwGated ?? post.quoted?.sensitive) === true,
+              quoteStub,
               repostSplit: detail ? repostQuoteCounts : undefined,
               privateText,
               privateLink,

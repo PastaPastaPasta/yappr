@@ -499,18 +499,34 @@ describe('ProfileScreen', () => {
       items: [
         reply('r-named', { parent: named }),
         reply('r-nameless', { parent: nameless }),
-        reply('r-gone', { parentRemoved: true }),
-        reply('r-gone-reply', { parentRemoved: true, parentRemovedKind: 'reply' }),
+        reply('r-gone', { parentId: 'p-gone', parentRemoved: true }),
+        reply('r-gone-reply', { parentId: 'p-gone-reply', parentRemoved: true, parentRemovedKind: 'reply' }),
+        reply('r-taken-down', { parentId: 'p-taken-down', parentRemoved: true, parentRemovedKind: 'reply' }),
         reply('r-deleted', { parent: { ...named, id: 'p-deleted', deleted: true } }),
       ],
       cursor: null,
       hasMore: false,
+    });
+    // Each gone parent's removal lookup: one the moderators removed, one unanswered, one not found.
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    missingStates.mockImplementation(async ([target]: { id: string }[]) => {
+      if (target.id === 'p-taken-down') return { 'p-taken-down': { state: 'removed', reason: 'Spam links' } };
+      if (target.id === 'p-gone') return new Promise(() => undefined);
+      return { [target.id]: { state: 'unavailable' } };
     });
     renderProfile();
     await flush();
     fireEvent.press(screen.getByTestId('profile-tabs-replies'));
     await flush();
 
+    expect(missingStates).toHaveBeenCalledWith([{ id: 'p-gone', proven: true }]);
+    expect(missingStates).toHaveBeenCalledWith([{ id: 'p-gone-reply', kind: 'reply', proven: true }]);
+    expect(screen.getByTestId('stub-parent-r-taken-down')).toHaveTextContent(
+      /This reply was removed by community moderators\.\s*Reason: Spam links/,
+    );
+    expect(screen.getByTestId('post-card-r-taken-down').props.accessibilityLabel).toContain(
+      'This reply was removed by community moderators. Reason: Spam links',
+    );
     expect(screen.getByTestId('post-card-r-named')).toHaveTextContent(`Replying to @${named.author.username}`, { exact: false });
     expect(screen.getByTestId('post-card-r-nameless')).toHaveTextContent('Replying to Nameless...Id1234', { exact: false });
     expect(screen.getByTestId('post-card-r-nameless')).not.toHaveTextContent('@User 1234', { exact: false });
