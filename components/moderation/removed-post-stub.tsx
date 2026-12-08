@@ -75,6 +75,7 @@ export function RemovedPostStub({ documentId, kind, className, variant = 'embed'
     setRemoval(null)
     setRecordsRead(false)
     setProvedHere(false)
+    setAnsweredFor(null)
     Promise.all(kinds.map((k) => moderationService.readRemovals(k, [documentId])))
       .then(async (pages) => {
         const found = pages.map((page) => page.get(documentId)).find(Boolean) ?? null
