@@ -2609,7 +2609,7 @@ describe('inbox row handle', () => {
     expect(screen.getByTestId('conversation-handle').props.ellipsizeMode).toBe('middle');
   });
 
-  it("shortens a long @username at its end, keeping where it starts", () => {
+  it('shortens an @username at its end', () => {
     render(<ConversationRow conversation={conversation()} onPress={jest.fn()} />);
     expect(screen.getByTestId('conversation-handle').props.ellipsizeMode).toBe('tail');
   });
