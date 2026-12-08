@@ -35,7 +35,7 @@ import { PostActionBar, plural, repostSplitParts, splitPartLabel } from './PostA
 import { DeletedLine, PostStub, stubText } from './PostStub';
 import { ModerationLabel, moderationLabelText } from './ModerationLabel';
 import { PrivatePostPlaceholder } from './PrivatePostPlaceholder';
-import { QuoteEmbed, QuoteSkeleton } from './QuoteEmbed';
+import { QuoteEmbed, QuoteSkeleton, embedCanBeCovered } from './QuoteEmbed';
 import { SensitiveGate, useSensitiveReveal } from './SensitiveGate';
 import type { CardKind, CardLinkPreview, CardPoll, CardPost, Loadable } from './types';
 
@@ -396,7 +396,7 @@ function spokenParent(parent: CardPost, covered: boolean): string {
 function spokenEmbed(label: string, embed: CardPost, covered: boolean): string {
   if (embed.viewer?.authorBlocked) return `${stubText('blocked', 'post')}.`;
   if (embed.moderation?.withheld) return `${label}: ${stubText('hidden', embed.kind)}`;
-  const hidden = covered || embed.encrypted || embed.deleted;
+  const hidden = covered || !embedCanBeCovered(embed);
   return `${label}: ${embed.author.displayName}${hidden ? '' : `, ${embed.content}`}.`;
 }
 
@@ -729,8 +729,8 @@ export const PostCard = memo(function PostCard({
     )
       a11yActions.push({ name: 'showMedia', label: 'Show media', run: onRevealMedia });
     const linkOpen = post.encrypted && !post.deleted ? privateLink?.open : undefined;
-    // A private or deleted linked post shows its placeholder or deleted line, never a cover: Show would change nothing.
-    if (linkOpen && linkCovered && !privateLink?.post.encrypted && !privateLink?.post.deleted) {
+    // Only an embed that can take the cover offers Show: for any other, it would change nothing.
+    if (linkOpen && linkCovered && privateLink && embedCanBeCovered(privateLink.post)) {
       a11yActions.push({ name: 'showLinked', label: 'Show linked post', run: revealLink });
     }
     if (linkOpen) a11yActions.push({ name: 'linked', label: 'Open linked post', run: linkOpen });
