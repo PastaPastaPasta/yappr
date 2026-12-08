@@ -435,6 +435,8 @@ function postAccessibilityLabel(
     replyParent?: CardPost;
     replyParentCovered: boolean;
     quoteCovered: boolean;
+    /** `post.quoted` is the post the text links to (web's internal post embed), not a quote. */
+    quoteLinked?: boolean;
     quoteStub?: MissingStub;
     /** Detail: the counts row's reposts and quotes, which the summary repeats (D-L4a-009). */
     repostSplit?: RepostQuoteCounts | null;
@@ -459,7 +461,7 @@ function postAccessibilityLabel(
   else if (extras.content) parts.push(`${extras.content}.`);
   const linked = post.encrypted && !post.deleted ? extras.privateLink : undefined;
   if (linked) parts.push(spokenEmbed('Linked post', linked.post, extras.privateLinkCovered));
-  if (post.quoted) parts.push(spokenEmbed('Quote', post.quoted, extras.quoteCovered));
+  if (post.quoted) parts.push(spokenEmbed(extras.quoteLinked ? 'Linked post' : 'Quote', post.quoted, extras.quoteCovered));
   else if (post.quotedPostId && !post.deleted) {
     const stub = extras.quoteStub ?? (post.quotedRemoved ? REMOVED_QUOTE : UNAVAILABLE_QUOTE);
     parts.push(`Quote: ${spokenStub(stub.state, post.quotedKind ?? 'post', stub.reason)}`);
@@ -545,6 +547,8 @@ export const PostCard = memo(function PostCard({
     !post.quoted.deleted &&
     !post.quoted.encrypted;
   const { external } = useMediaUrls();
+  // A link's post shown in the quote slot is named as what it is.
+  const quoteNoun = linkEmbed === 'shown' ? 'linked post' : 'quoted post';
   // Whether the feed text overflowed, keyed by post so a recycled cell re-measures.
   const [clampedId, setClampedId] = useState<string>();
   const clamped = clampedId === post.id;
@@ -783,8 +787,8 @@ export const PostCard = memo(function PostCard({
     const quoteActions =
       !post.deleted && post.quoted && !post.quoted.viewer?.authorBlocked && !post.quoted.moderation?.withheld
         ? [
-            ...(quoteCovered ? [{ name: 'showQuote', label: 'Show quoted post', run: revealQuote }] : []),
-            { name: 'quote', label: 'Open quoted post', run: actions.onQuotePress },
+            ...(quoteCovered ? [{ name: 'showQuote', label: `Show ${quoteNoun}`, run: revealQuote }] : []),
+            { name: 'quote', label: `Open ${quoteNoun}`, run: actions.onQuotePress },
           ]
         : [];
     const linkOpen = post.encrypted && !post.deleted ? privateLink?.open : undefined;
@@ -889,6 +893,7 @@ export const PostCard = memo(function PostCard({
               replyParent,
               replyParentCovered: parentCovered,
               quoteCovered,
+              quoteLinked: linkEmbed === 'shown',
               quoteStub,
               repostSplit: detail ? repostQuoteCounts : undefined,
               privateText,

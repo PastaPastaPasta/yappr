@@ -409,6 +409,17 @@ describe('PostItem links to Yappr posts (web internal post embed)', () => {
     expect(router.push).toHaveBeenLastCalledWith(`/post/${LINKED_ID}`);
   });
 
+  it('names a linked post as linked, not quoted, to a screen reader', async () => {
+    fakeEngine.method('posts.get').mockResolvedValue({ ...linked, id: LINKED_ID, sensitive: true });
+    renderPost(fixturePost({ id: 'links-flagged', content: `Read this ${link}` }));
+    await screen.findByTestId('quote-embed');
+    const card = screen.getByTestId('post-card-links-flagged');
+    const labels = card.props.accessibilityActions.map((a: { label: string }) => a.label);
+    expect(labels).toEqual(expect.arrayContaining(['Show linked post', 'Open linked post']));
+    expect(labels).not.toContain('Open quoted post');
+    expect(card.props.accessibilityLabel).toContain('Linked post: Carol');
+  });
+
   it('reads the embeds again on a pull to refresh: a post gone since gives its link back', async () => {
     fakeEngine.method('posts.get').mockResolvedValue(linked);
     renderPost(fixturePost({ id: 'refreshed', content: `Read this ${link}` }));
