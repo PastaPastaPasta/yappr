@@ -460,7 +460,7 @@ function postAccessibilityLabel(
   const linked = post.encrypted && !post.deleted ? extras.privateLink : undefined;
   if (linked) parts.push(spokenEmbed('Linked post', linked.post, extras.privateLinkCovered));
   if (post.quoted) parts.push(spokenEmbed('Quote', post.quoted, extras.quoteCovered));
-  else if (post.quotedPostId && !post.deleted && !post.encrypted) {
+  else if (post.quotedPostId && !post.deleted) {
     const stub = extras.quoteStub ?? (post.quotedRemoved ? REMOVED_QUOTE : UNAVAILABLE_QUOTE);
     parts.push(`Quote: ${spokenStub(stub.state, post.quotedKind ?? 'post', stub.reason)}`);
   }

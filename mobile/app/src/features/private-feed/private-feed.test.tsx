@@ -336,6 +336,21 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     expect(screen.getByText('The quoted post')).toBeTruthy();
   });
 
+  it("says why a private post's own quote is gone, as for any post", async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    missingStates.mockResolvedValue({ 'gone-quote': { state: 'removed', reason: 'Spam' } });
+    fakeEngine
+      .method('privateFeed.read')
+      .mockResolvedValue({ state: 'locked', reason: 'none', feedOwnerId: OWNER, own: false, messagingKey: 'ready' });
+    renderIn(<PostItem post={{ ...post, id: 'private-gone-quote', content: '', quotedPostId: 'gone-quote', quotedKind: 'post' }} />);
+    await screen.findByTestId('private-post-locked');
+    expect(await screen.findByText(/Reason: Spam/)).toBeTruthy();
+    expect(missingStates).toHaveBeenCalledWith([{ id: 'gone-quote', kind: 'post', proven: false }]);
+    expect(screen.getByTestId('post-card-private-gone-quote').props.accessibilityLabel).toContain(
+      'Quote: This post was removed by community moderators. Reason: Spam',
+    );
+  });
+
   it("draws a locked private post's own quote, and opens it", async () => {
     const QUOTED_ID = 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec';
     const quoting: PostDTO = {
