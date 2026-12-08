@@ -30,6 +30,14 @@ describe('grant reads', () => {
 
 describe('fresh access reads', () => {
   it.each([
+    ['newest grant', () => fetchNewestGrant(owner, viewer)],
+    ['follow request', () => fetchFollowRequest(owner, viewer)],
+  ])('shares one plain %s read between callers asking together', async (_name, read) => {
+    await Promise.all([read(), read()])
+    expect(query).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
     ['newest grant', (fresh?: boolean) => fetchNewestGrant(owner, viewer, { fresh })],
     ['follow request', (fresh?: boolean) => fetchFollowRequest(owner, viewer, { fresh })],
   ])('never joins a %s read that started before a pull to refresh', async (_name, read) => {

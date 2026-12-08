@@ -245,7 +245,7 @@ const newestGrantReads = new RequestDeduplicator<string, GrantDocument | null>(0
 
 /** `recipientId`'s grant in `ownerId`'s newest feed that has one (design §6.2), or null; `fresh` never joins a read started before it. */
 export async function fetchNewestGrant(ownerId: string, recipientId: string, options: { fresh?: boolean } = {}): Promise<GrantDocument | null> {
-  return newestGrantReads.dedupe(`${ownerId}:${recipientId}:${options.fresh ? 'fresh' : ''}`, async () => {
+  const lookup = async () => {
     const documents = await queryDocuments(await getEvoSdk(), {
       dataContractId: contract,
       documentTypeName: DOCUMENT_TYPES.PRIVATE_FEED_GRANT,
@@ -254,7 +254,8 @@ export async function fetchNewestGrant(ownerId: string, recipientId: string, opt
       limit: 1,
     })
     return documents.length > 0 ? toGrant(documents[0]) : null
-  })
+  }
+  return options.fresh ? lookup() : newestGrantReads.dedupe(`${ownerId}:${recipientId}`, lookup)
 }
 
 const grantsHeldReads = new RequestDeduplicator<string, GrantDocument[]>(0)
@@ -326,7 +327,7 @@ const requestReads = new RequestDeduplicator<string, FollowRequestDocument | nul
 
 /** `requesterId`'s follow request to `ownerId`: their standing consent while they follow privately (PF8). `fresh` as for {@link fetchNewestGrant}. */
 export async function fetchFollowRequest(ownerId: string, requesterId: string, options: { fresh?: boolean } = {}): Promise<FollowRequestDocument | null> {
-  return requestReads.dedupe(`${ownerId}:${requesterId}:${options.fresh ? 'fresh' : ''}`, async () => {
+  const lookup = async () => {
     const documents = await queryDocuments(await getEvoSdk(), {
       dataContractId: contract,
       documentTypeName: DOCUMENT_TYPES.FOLLOW_REQUEST,
@@ -334,7 +335,8 @@ export async function fetchFollowRequest(ownerId: string, requesterId: string, o
       limit: 1,
     })
     return documents.length > 0 ? toRequest(documents[0]) : null
-  })
+  }
+  return options.fresh ? lookup() : requestReads.dedupe(`${ownerId}:${requesterId}`, lookup)
 }
 
 const requestsReads = new RequestDeduplicator<string, FollowRequestDocument[]>(0)
