@@ -389,6 +389,7 @@ function pressInline(
 
 /** A quote proved gone, until its removal lookup says why. */
 const REMOVED_QUOTE: MissingStub = { state: 'removed' };
+const UNAVAILABLE_QUOTE: MissingStub = { state: 'unavailable' };
 
 /** The parent's stub: the one given, or a deleted line for a parent that is itself deleted; none on a deleted reply. */
 function parentStubOf(post: CardPost, stub?: ReplyParentStub, parent?: CardPost): ReplyParentStub | undefined {
@@ -459,8 +460,8 @@ function postAccessibilityLabel(
   const linked = post.encrypted && !post.deleted ? extras.privateLink : undefined;
   if (linked) parts.push(spokenEmbed('Linked post', linked.post, extras.privateLinkCovered));
   if (post.quoted) parts.push(spokenEmbed('Quote', post.quoted, extras.quoteCovered));
-  else if (post.quotedPostId && (post.quotedRemoved || extras.quoteStub) && !post.deleted && !post.encrypted) {
-    const stub = extras.quoteStub ?? REMOVED_QUOTE;
+  else if (post.quotedPostId && !post.deleted && !post.encrypted) {
+    const stub = extras.quoteStub ?? (post.quotedRemoved ? REMOVED_QUOTE : UNAVAILABLE_QUOTE);
     parts.push(`Quote: ${spokenStub(stub.state, post.quotedKind ?? 'post', stub.reason)}`);
   }
   for (const media of post.media) {
@@ -625,7 +626,7 @@ export const PostCard = memo(function PostCard({
       const stub = quoteStub ?? REMOVED_QUOTE;
       quoteSlot = <PostStub state={stub.state} kind={post.quotedKind} reason={stub.reason} variant="embed" />;
     } else if (post.quotedPostId) {
-      quoteSlot = quoteLoading ? <QuoteSkeleton /> : <PostStub state="unavailable" variant="embed" />;
+      quoteSlot = quoteLoading ? <QuoteSkeleton /> : <PostStub state="unavailable" kind={post.quotedKind} variant="embed" />;
     } else if (linkEmbed === 'loading') {
       quoteSlot = <QuoteSkeleton />;
     }

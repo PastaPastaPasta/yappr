@@ -625,11 +625,11 @@ describe('PostItem removal', () => {
   it("gives a removed quote's stub the moderators' reason once its removal lookup answers", async () => {
     const missingStates = fakeEngine.method('moderation.missingStates');
     missingStates.mockResolvedValue({ 'taken-down': { state: 'removed', reason: 'Harassment' } });
-    renderPost(fixturePost({ id: 'quoting', content: 'Look at this', quotedPostId: 'taken-down', quotedRemoved: true }));
+    renderPost(fixturePost({ id: 'quoting', content: 'Look at this', quotedPostId: 'taken-down', quotedKind: 'post', quotedRemoved: true }));
     expect(byId('stub-removed')).toHaveTextContent('This post was removed by community moderators.');
     await act(async () => undefined);
 
-    expect(missingStates).toHaveBeenCalledWith([{ id: 'taken-down', proven: true }]);
+    expect(missingStates).toHaveBeenCalledWith([{ id: 'taken-down', kind: 'post', proven: true }]);
     expect(byId('stub-removed')).toHaveTextContent(/removed by community moderators\.\s*Reason: Harassment/);
     expect(byId('post-card-quoting').props.accessibilityLabel).toContain(
       'Quote: This post was removed by community moderators. Reason: Harassment',
@@ -647,7 +647,8 @@ describe('PostItem removal', () => {
     const missingStates = fakeEngine.method('moderation.missingStates');
     missingStates.mockResolvedValue({ 'gone-reply': { state: 'removed', reason: 'Spam' } });
     renderPost(fixturePost({ id: 'quoting-reply', quotedPostId: 'gone-reply', quotedKind: 'reply' }));
-    expect(byId('stub-unavailable')).toBeTruthy();
+    expect(byId('stub-unavailable')).toHaveTextContent('This reply is unavailable.');
+    expect(byId('post-card-quoting-reply').props.accessibilityLabel).toContain('Quote: This reply is unavailable.');
     await act(async () => undefined);
 
     expect(missingStates).toHaveBeenCalledWith([{ id: 'gone-reply', kind: 'reply', proven: false }]);

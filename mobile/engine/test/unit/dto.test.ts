@@ -103,7 +103,7 @@ describe('toPostDTO', () => {
       embedContractId: ID('E'), embedDocType: 'poll', embedId: ID('F'),
     }), signedOut)
     expect(dto).toMatchObject({
-      kind: 'reply', parentId: ID('B'), rootPostId: ID('C'), encrypted: true, quotedPostId: ID('Q'),
+      kind: 'reply', parentId: ID('B'), rootPostId: ID('C'), encrypted: true, quotedPostId: ID('Q'), quotedKind: 'reply',
       quoted: { id: ID('Q'), content: 'quoted' },
       repostedBy: { id: ID('R'), displayName: 'Rita', others: 2 }, repostTimestamp: new Date(5),
       embed: { contractId: ID('E'), documentType: 'poll', id: ID('F') },
@@ -112,6 +112,7 @@ describe('toPostDTO', () => {
     expect(toPostDTO(post({ repostedBy: { id: ID('R'), username: 'rita.dash', displayName: '' } }), signedOut).repostedBy)
       .toEqual({ id: ID('R'), username: 'rita' })
     expect(validate(postDTO, dto)).toEqual([])
+    expect(toPostDTO(post({ quotedPostId: ID('P') }), signedOut)).toMatchObject({ quotedPostId: ID('P'), quotedKind: 'post' })
   })
 })
 
