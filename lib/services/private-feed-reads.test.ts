@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { query } = vi.hoisted(() => ({ query: vi.fn() }))
 vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => ({ documents: { query } }) }))
-import { fetchGrantsTo, readGrantsTo } from './private-feed-reads'
+import { fetchFollowRequest, fetchGrantsTo, fetchNewestGrant, readGrantsTo } from './private-feed-reads'
 
 const owner = '11111111111111111111111111111111'
 const viewer = '22222222222222222222222222222222'
@@ -22,6 +22,30 @@ describe('grant reads', () => {
     await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(1))
     // A grant is written, then a revocation check reads: a read of its own.
     await fetchGrantsTo(owner, viewer)
+    expect(query).toHaveBeenCalledTimes(2)
+    answer(new Map())
+    await before
+  })
+})
+
+describe('fresh access reads', () => {
+  it.each([
+    ['newest grant', () => fetchNewestGrant(owner, viewer)],
+    ['follow request', () => fetchFollowRequest(owner, viewer)],
+  ])('shares one plain %s read between callers asking together', async (_name, read) => {
+    await Promise.all([read(), read()])
+    expect(query).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['newest grant', (fresh?: boolean) => fetchNewestGrant(owner, viewer, { fresh })],
+    ['follow request', (fresh?: boolean) => fetchFollowRequest(owner, viewer, { fresh })],
+  ])('never joins a %s read that started before a pull to refresh', async (_name, read) => {
+    let answer: (docs: Map<string, unknown>) => void = () => undefined
+    query.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    const before = read()
+    await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(1))
+    await read(true)
     expect(query).toHaveBeenCalledTimes(2)
     answer(new Map())
     await before

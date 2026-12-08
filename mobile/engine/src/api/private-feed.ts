@@ -301,23 +301,24 @@ export const privateFeedReads = {
   /**
    * Whether `ownerId` has a private feed, for anyone, signed in or not (web's
    * profile badge). False where the network has none. Rejects when the read fails.
+   * `fresh` (a pull to refresh) skips the short cache of the owner's feeds.
    */
-  async hasFeed(ownerId: string): Promise<boolean> {
+  async hasFeed(ownerId: string, options?: { fresh?: boolean }): Promise<boolean> {
     assertId(ownerId, 'ownerId')
     if (!privateFeedClientSupported()) return false
-    return (await read(() => fetchCurrentFeed(ownerId))) !== null
+    return (await read(() => fetchCurrentFeed(ownerId, { fresh: options?.fresh === true }))) !== null
   },
 
-  /** Where the viewer stands with `ownerId`'s private feed. Rejects when the reads fail. */
-  async access(ownerId: string): Promise<PrivateAccessDTO> {
+  /** Where the viewer stands with `ownerId`'s private feed; `fresh` as for `hasFeed`. Rejects when the reads fail. */
+  async access(ownerId: string, options?: { fresh?: boolean }): Promise<PrivateAccessDTO> {
     assertId(ownerId, 'ownerId')
     const viewer = requireViewer('Private feeds')
     const messagingKey = messagingKeyStatus(viewer)
     if (!privateFeedClientSupported()) return { hasFeed: false, status: 'none', messagingKey }
-    const feed = await read(() => fetchCurrentFeed(ownerId))
+    const feed = await read(() => fetchCurrentFeed(ownerId, { fresh: options?.fresh === true }))
     if (ownerId === viewer) return { hasFeed: feed !== null, status: 'self', messagingKey }
     if (!feed) return { hasFeed: false, status: 'none', messagingKey }
-    return { hasFeed: true, status: await read(() => privateFeedFollowerService.getAccessStatus(ownerId, viewer)), messagingKey }
+    return { hasFeed: true, status: await read(() => privateFeedFollowerService.getAccessStatus(ownerId, viewer, { fresh: options?.fresh === true })), messagingKey }
   },
 
   /** The viewer's own private feed, for Settings. A move no device finished is adopted, as web's settings do. */

@@ -253,6 +253,101 @@ describe('ProfileScreen', () => {
     expect(useSignInPrompt.getState().open).toBe(true);
   });
 
+  it("shows a signed-out reader the private feed badge after a pull to refresh finds one", async () => {
+    useSessionStore.setState({ status: 'signed-out', session: null });
+    fakeEngine.setStatus({ info: { capabilities: { privateFeeds: true } as CapabilitiesDTO } });
+    fakeEngine.method('profiles.get').mockResolvedValue(profile({ viewer: undefined }));
+    const hasFeed = fakeEngine.method('privateFeed.hasFeed').mockResolvedValue(false);
+    renderProfile();
+    await flush();
+    expect(hasFeed).toHaveBeenCalledWith(OTHER);
+    expect(screen.queryByTestId('profile-private-badge')).toBeNull();
+
+    hasFeed.mockResolvedValue(true);
+    await act(async () => {
+      screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+    });
+    await flush();
+    expect(hasFeed).toHaveBeenCalledTimes(2);
+    expect(hasFeed).toHaveBeenLastCalledWith(OTHER, { fresh: true });
+    expect(screen.getByTestId('profile-private-badge')).toBeTruthy();
+  });
+
+  it('reads the badge afresh when the pull comes before the first read is back', async () => {
+    useSessionStore.setState({ status: 'signed-out', session: null });
+    fakeEngine.setStatus({ info: { capabilities: { privateFeeds: true } as CapabilitiesDTO } });
+    fakeEngine.method('profiles.get').mockResolvedValue(profile({ viewer: undefined }));
+    let answerFirst: (hasFeed: boolean) => void = () => undefined;
+    const hasFeed = fakeEngine
+      .method('privateFeed.hasFeed')
+      .mockImplementationOnce(() => new Promise<boolean>((resolve) => { answerFirst = resolve; }))
+      .mockResolvedValue(true);
+    renderProfile();
+    await flush();
+    expect(hasFeed).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+    });
+    await flush();
+    expect(hasFeed).toHaveBeenLastCalledWith(OTHER, { fresh: true });
+    await act(async () => answerFirst(false));
+    expect(screen.getByTestId('profile-private-badge')).toBeTruthy();
+  });
+
+  it('reads a signed-in reader’s private feed access again on pull to refresh, never the signed-out badge read', async () => {
+    fakeEngine.setStatus({
+      info: { capabilities: { privateFeeds: true, repostable: { post: true, reply: true }, bookmarkable: { post: true, reply: true } } as CapabilitiesDTO },
+    });
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    const access = fakeEngine.method('privateFeed.access').mockResolvedValue({ hasFeed: false, status: 'none', messagingKey: 'ready' });
+    const locked = fixturePost({ id: 'p-locked', author: { ...fixturePost().author, id: OTHER }, encrypted: true }) as PostDTO;
+    fakeEngine.method('profiles.posts').mockResolvedValue({ items: [locked], cursor: null, hasMore: false });
+    const read = fakeEngine
+      .method('privateFeed.read')
+      .mockResolvedValue({ state: 'locked', reason: 'none', feedOwnerId: OTHER, own: false, messagingKey: 'ready' } as never);
+    renderProfile();
+    await flush();
+    expect(access).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(1);
+
+    access.mockResolvedValue({ hasFeed: true, status: 'none', messagingKey: 'ready' });
+    await act(async () => {
+      screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+    });
+    await flush();
+    expect(access).toHaveBeenCalledTimes(2);
+    expect(access).toHaveBeenLastCalledWith(OTHER, { fresh: true });
+    // The locked post is read again: the pull may be what opens it.
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(fakeEngine.method('privateFeed.hasFeed')).not.toHaveBeenCalled();
+  });
+
+  it('reads private feed access afresh on a pull to refresh, retry included, and only then', async () => {
+    withProductionRetry();
+    fakeEngine.setStatus({ info: { capabilities: { privateFeeds: true } as CapabilitiesDTO } });
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    const access = fakeEngine.method('privateFeed.access').mockResolvedValue({ hasFeed: true, status: 'none', messagingKey: 'ready' });
+    renderProfile();
+    await flush();
+    expect(access).toHaveBeenLastCalledWith(OTHER);
+
+    // The refresh's first read fails; TanStack's retry must read afresh too.
+    jest.useFakeTimers();
+    access.mockRejectedValueOnce(Object.assign(new Error('down'), { code: 'TIMEOUT' }));
+    const calls = access.mock.calls.length;
+    await act(async () => {
+      screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+    });
+    await waitOutRetry();
+    expect(access.mock.calls.slice(calls)).toEqual([[OTHER, { fresh: true }], [OTHER, { fresh: true }]]);
+
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: queryKeys.privateFeed.access(OTHER) });
+    });
+    expect(access).toHaveBeenLastCalledWith(OTHER);
+  });
+
   it('replaces the tabs with the blocked notice, and unblocks optimistically', async () => {
     fakeEngine.method('profiles.get').mockResolvedValue(profile({ viewer: { follows: false, blocks: true, blockedBy: 'self', isSelf: false } }));
     fakeEngine.method('safety.unblock').mockResolvedValue(ticket({ op: 'unblock', target: { identityId: OTHER } }));

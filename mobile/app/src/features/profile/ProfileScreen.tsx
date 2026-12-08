@@ -24,6 +24,7 @@ import { copyText } from '~/features/post/post-navigation';
 import { refetchCardReads } from '~/features/post/poll-vote';
 import { PostItem, type PostItemProps } from '~/features/post/PostItem';
 import { PrivateFeedAccessButton } from '~/features/private-feed/PrivateFeedAccessButton';
+import { refreshPrivateFeedState } from '~/features/private-feed/private-feed-data';
 import { blockWrite, useAuthorBlocked, useBlockBusy } from '~/features/safety/block-state';
 import { copy as safetyCopy } from '~/features/safety/copy';
 import { cn } from '~/lib-allowlist';
@@ -148,8 +149,8 @@ function ProfileTabList({
     refetchCardReads();
     // Top reads the author's ranking afresh rather than the engine's minute-old copy.
     const refetch = () => posts.refetch();
-    Promise.all([onRefreshProfile(), tab === 'top' ? fresh.during(refetch) : refetch()])
-      .then(([, result]) => {
+    Promise.all([onRefreshProfile(), refreshPrivateFeedState(profileId), tab === 'top' ? fresh.during(refetch) : refetch()])
+      .then(([, , result]) => {
         // The posts shown stay up; the reader learns the refresh did not land.
         if (result.isError && posts.items.length > 0) toast.error(readErrorMessage(result.error));
       })
