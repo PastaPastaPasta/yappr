@@ -112,7 +112,7 @@ export interface PostCardProps {
   poll?: Loadable<CardPoll>;
   /** The quoted post is still loading (shows the quote skeleton). */
   quoteLoading?: boolean;
-  /** Why the quoted post (`post.quotedRemoved`) is gone, once its removal lookup answers; until then, removed. */
+  /** Why the quoted post is gone, once its removal lookup answers; until then, removed when `post.quotedRemoved`, else unavailable. */
   quoteStub?: MissingStub;
   /**
    * The text's first link is a post on yap.pr, embedded in the quote slot
@@ -459,9 +459,9 @@ function postAccessibilityLabel(
   const linked = post.encrypted && !post.deleted ? extras.privateLink : undefined;
   if (linked) parts.push(spokenEmbed('Linked post', linked.post, extras.privateLinkCovered));
   if (post.quoted) parts.push(spokenEmbed('Quote', post.quoted, extras.quoteCovered));
-  else if (post.quotedPostId && post.quotedRemoved && !post.deleted && !post.encrypted) {
+  else if (post.quotedPostId && (post.quotedRemoved || extras.quoteStub) && !post.deleted && !post.encrypted) {
     const stub = extras.quoteStub ?? REMOVED_QUOTE;
-    parts.push(`Quote: ${spokenStub(stub.state, 'post', stub.reason)}`);
+    parts.push(`Quote: ${spokenStub(stub.state, post.quotedKind ?? 'post', stub.reason)}`);
   }
   for (const media of post.media) {
     const kind = mediaKindLabel(media.type);
@@ -621,9 +621,9 @@ export const PostCard = memo(function PostCard({
           onPress={actions.onQuotePress}
         />
       );
-    } else if (post.quotedPostId && post.quotedRemoved) {
+    } else if (post.quotedPostId && (post.quotedRemoved || quoteStub)) {
       const stub = quoteStub ?? REMOVED_QUOTE;
-      quoteSlot = <PostStub state={stub.state} reason={stub.reason} variant="embed" />;
+      quoteSlot = <PostStub state={stub.state} kind={post.quotedKind} reason={stub.reason} variant="embed" />;
     } else if (post.quotedPostId) {
       quoteSlot = quoteLoading ? <QuoteSkeleton /> : <PostStub state="unavailable" variant="embed" />;
     } else if (linkEmbed === 'loading') {

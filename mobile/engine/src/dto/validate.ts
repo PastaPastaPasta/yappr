@@ -99,6 +99,7 @@ const postOptional = {
   parentId: id,
   rootPostId: id,
   quotedPostId: id,
+  quotedKind: literal('post', 'reply'),
   quoted: lazy(() => postDTO),
   repostedBy: object({ id }, { username: str, displayName: str, others: count }),
   repostTimestamp: date,

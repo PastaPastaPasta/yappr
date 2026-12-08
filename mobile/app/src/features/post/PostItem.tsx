@@ -421,8 +421,8 @@ export const PostItem = memo(function PostItem({
   // Removal lookups for the stubs this card shows: none for a card that is not drawn, deleted or private.
   const stubsShown = !pending && !safety.hidden && !(removed && !asStub) && !post.deleted;
   const quoteStub = useMissingStub(
-    stubsShown && !post.encrypted && post.quotedRemoved && !post.quoted && post.quotedPostId
-      ? { id: post.quotedPostId, proven: true }
+    stubsShown && !post.encrypted && !post.quoted && post.quotedPostId
+      ? { id: post.quotedPostId, kind: post.quotedKind, proven: post.quotedRemoved }
       : undefined,
   );
   const parentFound = useMissingStub(

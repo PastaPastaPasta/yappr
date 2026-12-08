@@ -643,6 +643,33 @@ describe('PostItem removal', () => {
     expect(missingStates).not.toHaveBeenCalled();
   });
 
+  it('asks why an unresolved quote of a reply is gone, and says it was a removed reply', async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    missingStates.mockResolvedValue({ 'gone-reply': { state: 'removed', reason: 'Spam' } });
+    renderPost(fixturePost({ id: 'quoting-reply', quotedPostId: 'gone-reply', quotedKind: 'reply' }));
+    expect(byId('stub-unavailable')).toBeTruthy();
+    await act(async () => undefined);
+
+    expect(missingStates).toHaveBeenCalledWith([{ id: 'gone-reply', kind: 'reply', proven: false }]);
+    expect(byId('stub-removed')).toHaveTextContent(/This reply was removed by community moderators\.\s*Reason: Spam/);
+    expect(byId('post-card-quoting-reply').props.accessibilityLabel).toContain(
+      'Quote: This reply was removed by community moderators. Reason: Spam',
+    );
+  });
+
+  it('asks again on a pull to refresh after the removal lookup failed', async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    missingStates.mockResolvedValue({ 'taken-down': { state: 'failed' } });
+    renderPost(fixturePost({ id: 'quoting-retry', quotedPostId: 'taken-down', quotedRemoved: true }));
+    await act(async () => undefined);
+    expect(byId('stub-failed')).toBeTruthy();
+
+    missingStates.mockResolvedValue({ 'taken-down': { state: 'removed', reason: 'Harassment' } });
+    await act(async () => refetchCardReads());
+    expect(missingStates).toHaveBeenCalledTimes(2);
+    expect(byId('stub-removed')).toHaveTextContent(/Reason: Harassment/);
+  });
+
   it('shows a quote of a reply deleted here as the deleted line at once (RC16-I-04)', async () => {
     const reply = fixturePost({ id: 'my-reply', kind: 'reply', author: AUTHORS.alice, content: 'The reply before its delete' });
     const quote = fixturePost({ id: 'the-quote', content: 'Quoting it', quotedPostId: 'my-reply', quoted: reply });

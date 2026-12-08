@@ -14,13 +14,15 @@ export interface PollVoteVars {
 export const pollVoteKey = (pollId: string) => `poll:${pollId}`;
 
 /**
- * A pull to refresh reads the polls, linked-post embeds and link previews on
- * screen again too: they are their own queries, not part of a post.
+ * A pull to refresh reads the polls, linked-post embeds, link previews and
+ * removal reasons on screen again too: they are their own queries, not part
+ * of a post.
  */
 export function refetchCardReads(): void {
   queryClient.invalidateQueries({ queryKey: queryKeys.post.pollAll }).catch(() => undefined);
   queryClient.invalidateQueries({ queryKey: queryKeys.post.linkedAll }).catch(() => undefined);
   queryClient.invalidateQueries({ queryKey: queryKeys.linkPreviewAll }).catch(() => undefined);
+  queryClient.invalidateQueries({ queryKey: queryKeys.missingStates([]) }).catch(() => undefined);
 }
 
 /** How long after a confirmed ballot the poll is read again: long enough for every node to have it. */
