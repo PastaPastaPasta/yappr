@@ -68,26 +68,62 @@ export async function smokeSite(expected) {
 // after CI, so the two disagree for a while around each merge. Longer than that
 // is a mirror that failed to build or to follow a rollback.
 export const MIRROR_DEPLOY_GRACE_MS = 60 * 60 * 1000;
+const SHA = /^[0-9a-f]{7,40}$/;
 
-/** Why a mirror on another commit is a deploy in flight, or undefined when it is stale. */
-export async function mirrorInFlight(expected, build, { repo = process.env.GITHUB_REPOSITORY, token = process.env.GH_TOKEN, now = Date.now() } = {}) {
-  if (!repo || !/^[0-9a-f]{7,40}$/.test(build ?? '') || !expected.commit) return undefined;
-  const response = await fetch(`https://api.github.com/repos/${repo}/compare/${expected.commit}...${build}`, {
+async function compare(repo, token, base, head) {
+  const response = await fetch(`https://api.github.com/repos/${repo}/compare/${base}...${head}`, {
     signal: AbortSignal.timeout(20000),
     headers: { accept: 'application/vnd.github+json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
   });
-  if (response.status !== 200) return undefined;
-  const { status, ahead_by: ahead, behind_by: behind, commits = [], base_commit: base } = await response.json();
-  // Ahead: the mirror built a newer master commit that Pages has not deployed
-  // yet. Behind: Pages deployed a commit the mirror has not built yet.
-  const newest = status === 'ahead' && ahead === commits.length ? commits.at(-1) : status === 'behind' ? base : undefined;
-  const date = Date.parse(newest?.commit?.committer?.date ?? '');
-  const age = now - date;
+  if (response.status !== 200) throw new Error(`GitHub compare ${base}...${head}: HTTP ${response.status}`);
+  return response.json();
+}
+
+/**
+ * When `head` first moved past `base` on its first-parent line: the committer
+ * date of the first commit after `base` there (a merge's time). Undefined
+ * unless `head` descends from `base` and every commit between them is listed.
+ */
+async function firstMovedPast(repo, token, base, head) {
+  const { status, ahead_by: ahead, commits = [] } = await compare(repo, token, base, head);
+  if (status !== 'ahead' || ahead !== commits.length) return undefined;
+  const bySha = new Map(commits.map(commit => [commit.sha, commit]));
+  let current = commits.at(-1);
+  if (!current?.sha?.startsWith(head)) return undefined;
+  for (let steps = 0; steps < commits.length; steps++) {
+    const parent = current.parents?.[0]?.sha;
+    if (!parent) return undefined;
+    if (parent.startsWith(base)) return { ahead, at: Date.parse(current.commit?.committer?.date ?? '') };
+    current = bySha.get(parent);
+    if (!current) return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Why a mirror on another commit is a deploy in flight, or undefined when it
+ * is stale. Ahead: the mirror built a master commit Pages has not deployed
+ * yet. Behind: Pages deployed a commit the mirror has not built yet. Either
+ * way the gap is timed from when the newer side first moved past the older
+ * one, so later merges do not extend it.
+ */
+export async function mirrorInFlight(expected, build, options = {}) {
+  const { repo, token, now } = { repo: process.env.GITHUB_REPOSITORY, token: process.env.GH_TOKEN, now: Date.now(), ...options };
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo ?? '') || !SHA.test(build ?? '') || !SHA.test(expected.commit ?? '')) return undefined;
+  const ahead = await firstMovedPast(repo, token, expected.commit, build);
+  let moved = ahead;
+  if (ahead) {
+    // Only a commit on master is on its way to Pages; a fork's or a branch's never deploys.
+    const { status } = await compare(repo, token, build, 'master');
+    if (status !== 'ahead' && status !== 'identical') return undefined;
+  } else {
+    moved = await firstMovedPast(repo, token, build, expected.commit);
+  }
+  if (!moved) return undefined;
+  const age = now - moved.at;
   if (!(age >= 0 && age < MIRROR_DEPLOY_GRACE_MS)) return undefined;
   const minutes = Math.round(age / 60000);
-  return status === 'ahead'
-    ? `deploy in flight: mirror buildId ${build} is ${ahead} commit(s) ahead of deployed ${expected.buildId}, committed ${minutes} min ago`
-    : `deploy in flight: mirror buildId ${build} is ${behind} commit(s) behind deployed ${expected.buildId}, committed ${minutes} min ago`;
+  return `deploy in flight: mirror buildId ${build} is ${moved.ahead} commit(s) ${ahead ? 'ahead of' : 'behind'} deployed ${expected.buildId}, ${ahead ? 'master' : 'the deployed commit'} moved ${minutes} min ago`;
 }
 
 export async function siteChecks(manifest, record) {

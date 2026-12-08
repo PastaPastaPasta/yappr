@@ -18,7 +18,7 @@ async function record(key, fn) {
   const start = Date.now();
   try {
     const detail = await fn();
-    add(typeof detail === 'object' ? { key, status: 'skip', detail: detail.skip, ms: Date.now() - start } : { key, status: 'pass', detail, ms: Date.now() - start });
+    add(typeof detail?.skip === 'string' ? { key, status: 'skip', detail: detail.skip, ms: Date.now() - start } : { key, status: 'pass', detail, ms: Date.now() - start });
   }
   catch (error) { add({ key, status: 'fail', detail: String(error.message ?? error), ms: Date.now() - start }); }
 }
