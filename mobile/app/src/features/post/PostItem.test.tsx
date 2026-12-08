@@ -647,13 +647,27 @@ describe('PostItem removal', () => {
     );
   });
 
-  it("looks nothing up for a blocked author's quote: the card shows only the blocked stub", async () => {
+  it("looks up no removal reason on a blocked author's card: it shows only the blocked stub", async () => {
     const missingStates = fakeEngine.method('moderation.missingStates');
     const base = fixturePost({ id: 'blocked-quoting', quotedPostId: 'gone-reply', quotedKind: 'reply' });
     const blocked = { ...base, viewer: { ...base.viewer!, authorBlocked: true } };
     render(
       <QueryClientProvider client={queryClient}>
         <PostItem post={blocked} removal="stub" />
+      </QueryClientProvider>,
+    );
+    await act(async () => undefined);
+    expect(byId('stub-blocked')).toBeTruthy();
+    expect(missingStates).not.toHaveBeenCalled();
+  });
+
+  it("looks up no removal reason for a blocked reply's missing parent", async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    const base = fixturePost({ id: 'blocked-reply' });
+    const blocked = { ...base, viewer: { ...base.viewer!, authorBlocked: true } };
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PostItem post={blocked} removal="stub" replyParentMissing={{ id: 'gone', kind: 'post' }} />
       </QueryClientProvider>,
     );
     await act(async () => undefined);
