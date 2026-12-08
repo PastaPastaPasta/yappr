@@ -265,9 +265,7 @@ export function GroupInfoScreen() {
         }
       : {
           title: 'Leave this group?',
-          message: group.flags.unreadable
-            ? "Leaving sends a request to the owner's app."
-            : "Leaving sends a request to the owner's app. You can still read new messages until you're removed.",
+          message: "Leaving sends a request to the owner's app. You can still read new messages until you're removed.",
           confirmText: 'Leave',
         };
     confirmAlert({ ...ask, destructive: true })
@@ -408,7 +406,7 @@ export function GroupInfoScreen() {
           </View>
         ) : null}
 
-        {!inactive ? (
+        {!inactive && (owner || !group.flags.unreadable) ? (
           <View className="mb-10 mt-4">
             <ActionRow
               label={owner ? 'End group' : 'Leave group'}
