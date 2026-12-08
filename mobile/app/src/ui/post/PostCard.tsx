@@ -544,8 +544,7 @@ export const PostCard = memo(function PostCard({
     post.quoted !== undefined &&
     (quoteNsfwGated ?? post.quoted.sensitive) &&
     !quoteRevealed &&
-    !post.quoted.deleted &&
-    !post.quoted.encrypted;
+    embedCanBeCovered(post.quoted);
   const { external } = useMediaUrls();
   // A link's post shown in the quote slot is named as what it is.
   const quoteNoun = linkEmbed === 'shown' ? 'linked post' : 'quoted post';
