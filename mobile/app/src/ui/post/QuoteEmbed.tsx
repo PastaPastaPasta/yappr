@@ -21,6 +21,11 @@ import type { CardPost } from './types';
 
 const FRAME = cn(EMBED_FRAME, 'p-3');
 
+/** Whether an embed draws its body (behind the NSFW cover when gated): a deleted or private one draws a line instead, never a cover. */
+export function embedCanBeCovered(post: CardPost): boolean {
+  return !post.deleted && !post.encrypted;
+}
+
 export interface QuoteEmbedProps {
   post: CardPost;
   /** Cover the quoted content with the embedded NSFW gate. */
