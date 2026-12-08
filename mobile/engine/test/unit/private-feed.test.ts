@@ -242,6 +242,15 @@ describe('privateFeed: owner enables, follower requests, owner approves, posts, 
     expect(await api.privateFeedReads.access(O)).toEqual({ hasFeed: true, status: 'none', messagingKey: 'ready' })
   })
 
+  it('tells anyone, signed in or not, whether someone has a private feed', async () => {
+    as(null)
+    expect(await api.privateFeedReads.hasFeed(O)).toBe(true)
+    expect(await api.privateFeedReads.hasFeed(F)).toBe(false)
+    await expect(api.privateFeedReads.access(O)).rejects.toMatchObject({ code: 'NOT_SIGNED_IN' })
+    as(F)
+    expect(await api.privateFeedReads.hasFeed(O)).toBe(true)
+  })
+
   it('sends the request, following the owner first, and shows it pending to both sides', async () => {
     as(F)
     expect((await settle(writes.request(O))).state).toBe('confirmed')
@@ -342,6 +351,7 @@ describe('privateFeed: locked states and refusals', () => {
     chain.supported = false
     expect(await api.privateFeedReads.read(id)).toMatchObject({ state: 'locked', reason: 'unsupported' })
     expect(await api.privateFeedReads.access(F)).toEqual({ hasFeed: false, status: 'none', messagingKey: 'ready' })
+    expect(await api.privateFeedReads.hasFeed(O)).toBe(false)
     await expect(api.privateFeedReads.overview()).rejects.toMatchObject({ code: 'NOT_SUPPORTED' })
     await expect(writes.enable()).rejects.toMatchObject({ code: 'NOT_SUPPORTED' })
   })

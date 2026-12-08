@@ -515,7 +515,7 @@ export function ProfileScreen({ idOrName, ownTab = false, requestedTab }: Profil
           onOpenFollowing: () => router.push({ pathname: '/user/[id]/following', params: { id: profileId } }),
         }}
         privateAccess={
-          !isSelf && viewerId ? (
+          !isSelf ? (
             <PrivateFeedAccessButton ownerId={profileId} following={following} name={profile.displayName} />
           ) : null
         }

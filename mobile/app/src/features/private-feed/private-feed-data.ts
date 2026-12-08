@@ -57,6 +57,15 @@ export function usePrivateAccess(ownerId: string, enabled = true) {
   });
 }
 
+/** Whether `ownerId` has a private feed (`privateFeed.hasFeed`), for a signed-out viewer's profile badge. */
+export function usePrivateFeedExists(ownerId: string, enabled: boolean) {
+  const supported = useCapabilities()?.privateFeeds === true;
+  return useEngineQuery(queryKeys.privateFeed.exists(ownerId), (api) => api.privateFeed.hasFeed(ownerId), {
+    enabled: enabled && supported,
+    staleTime: STALE_MS,
+  });
+}
+
 /** The viewer's own private feed for Settings. */
 export function usePrivateFeedOverview() {
   return useEngineQuery(queryKeys.privateFeed.overview, (api) => api.privateFeed.overview());

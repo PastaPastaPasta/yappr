@@ -216,6 +216,8 @@ export const queryKeys = {
     access: (ownerId: string) => [...root, 'privateFeed', 'access', ownerId] as const,
     /** Every `access` read: a prefix of the key above. */
     accessAll: [...root, 'privateFeed', 'access'] as const,
+    /** `privateFeed.hasFeed`: whether one owner has a private feed, for a signed-out viewer. */
+    exists: (ownerId: string) => [...root, 'privateFeed', 'exists', ownerId] as const,
     /** `privateFeed.replySource`: whether a reply to this private post is private (its thread is). */
     replySource: (id: string) => [...root, 'privateFeed', 'replySource', id] as const,
     /** The viewer's own feed: `overview`, `requests`, `followers` and `renewal`. */

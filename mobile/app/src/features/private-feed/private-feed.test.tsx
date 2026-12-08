@@ -19,6 +19,7 @@ import { persistOptions, queryClient } from '~/state/query-client';
 import { AUTHORS, POSTS, VIEWER_ID, fixturePost } from '~/ui/post/fixtures';
 import { useToastStore } from '~/ui/toast';
 
+import { copy } from './copy';
 import { PrivateFeedAccessButton } from './PrivateFeedAccessButton';
 import { PrivateFeedScreen } from './PrivateFeedScreen';
 import { PendingPrivateBody, splitImage, teaserOf } from './PrivatePostBody';
@@ -516,6 +517,30 @@ describe('the profile control', () => {
     renderIn(<PrivateFeedAccessButton ownerId={VIEWER_ID} following={false} name="Alice" />);
     await loaded(VIEWER_ID);
     expect(screen.queryByTestId('profile-private-access')).toBeNull();
+  });
+
+  it('shows a signed-out viewer the badge for someone with a private feed, and nothing for someone without', async () => {
+    useSessionStore.setState({ status: 'signed-out', session: null, accounts: [] });
+    const access = fakeEngine.method('privateFeed.access');
+    const hasFeed = fakeEngine.method('privateFeed.hasFeed').mockResolvedValue(true);
+    const { unmount } = renderIn(<PrivateFeedAccessButton ownerId={ASKED} following={false} name="Carol" />);
+    expect(await screen.findByTestId('profile-private-badge')).toBeTruthy();
+    expect(screen.getByLabelText(copy.access.badgeLabel('Carol'))).toBeTruthy();
+    expect(hasFeed).toHaveBeenCalledWith(ASKED);
+    expect(access).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('profile-private-request')).toBeNull();
+    unmount();
+    hasFeed.mockResolvedValue(false);
+    renderIn(<PrivateFeedAccessButton ownerId={MEMBER} following={false} name="Dan" />);
+    await waitFor(() => expect(queryClient.getQueryState(queryKeys.privateFeed.exists(MEMBER))?.status).toBe('success'));
+    expect(screen.queryByTestId('profile-private-access')).toBeNull();
+  });
+
+  it('reads no feed of its own for a signed-in viewer', async () => {
+    fakeEngine.method('privateFeed.access').mockResolvedValue({ hasFeed: true, status: 'none', messagingKey: 'ready' });
+    renderIn(<PrivateFeedAccessButton ownerId={ASKED} following={false} name="Carol" />);
+    await screen.findByTestId('profile-private-badge');
+    expect(fakeEngine.method('privateFeed.hasFeed')).not.toHaveBeenCalled();
   });
 
   it('keeps Private follower for an approved viewer who unfollowed, so they can still leave', async () => {

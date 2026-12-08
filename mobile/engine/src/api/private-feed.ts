@@ -298,6 +298,16 @@ export const privateFeedReads = {
     return { private: (await read(() => getEncryptionSource(post))) !== null }
   },
 
+  /**
+   * Whether `ownerId` has a private feed, for anyone, signed in or not (web's
+   * profile badge). False where the network has none. Rejects when the read fails.
+   */
+  async hasFeed(ownerId: string): Promise<boolean> {
+    assertId(ownerId, 'ownerId')
+    if (!privateFeedClientSupported()) return false
+    return (await read(() => fetchCurrentFeed(ownerId))) !== null
+  },
+
   /** Where the viewer stands with `ownerId`'s private feed. Rejects when the reads fail. */
   async access(ownerId: string): Promise<PrivateAccessDTO> {
     assertId(ownerId, 'ownerId')
