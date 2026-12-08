@@ -27,8 +27,8 @@ interface RemovedPostStubProps {
    * the author's delete meanwhile, so no absence is proved here.
    */
   removedByModerator?: boolean
-  /** Told what the stub says once it knows (a bare repost leaves lists when its target proved gone). */
-  onState?: (state: ReturnType<typeof missingDocumentState>) => void
+  /** Told what the stub says of `documentId` (a bare repost leaves lists when its target proved gone). */
+  onState?: (documentId: string, state: ReturnType<typeof missingDocumentState>) => void
 }
 
 /** A stub's frame: a feed item (`card`) or an inline quote box (`embed`). */
@@ -65,11 +65,14 @@ export function RemovedPostStub({ documentId, kind, className, variant = 'embed'
   // pass for references that once resolved (a thread root, a quote); a bare
   // detail-page id may never have existed, so it keeps saying "unavailable".
   const [provedHere, setProvedHere] = useState(false)
+  // The document the lookup last answered for: until it answers for this one, nothing is reported.
+  const [answeredFor, setAnsweredFor] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
     // Removal records are kept per document type; an unknown kind asks both.
     const kinds: TargetKind[] = kind ? [kind] : ['post', 'reply']
+    setRemoval(null)
     setRecordsRead(false)
     setProvedHere(false)
     Promise.all(kinds.map((k) => moderationService.readRemovals(k, [documentId])))
@@ -78,6 +81,7 @@ export function RemovedPostStub({ documentId, kind, className, variant = 'embed'
         if (cancelled) return
         setRemoval(found)
         setRecordsRead(true)
+        setAnsweredFor(documentId)
         // Only once no standing record claims it, so a takedown never reads
         // as the author's delete while its record is still loading. A
         // restored record still needs the proof: the author may have deleted
@@ -98,8 +102,8 @@ export function RemovedPostStub({ documentId, kind, className, variant = 'embed'
   const noun = kind === 'reply' ? 'reply' : 'post'
   const state = missingDocumentState(removal, proven || provedHere, { recordsRead })
   useEffect(() => {
-    onState?.(state)
-  }, [state, onState])
+    if (answeredFor === documentId) onState?.(documentId, state)
+  }, [answeredFor, documentId, state, onState])
   const Icon = state === 'loadFailed' ? ExclamationTriangleIcon : state === 'deleted' ? TrashIcon : ShieldExclamationIcon
   return (
     <div

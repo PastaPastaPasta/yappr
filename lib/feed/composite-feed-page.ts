@@ -13,6 +13,7 @@ import {
 import {
   bookmarkIndexFor,
   likeIndexFor,
+  moderatorsCannotDelete,
   ownQuoteIndexFor,
   quoteFieldFor,
   replyCountFieldFor,
@@ -264,7 +265,8 @@ function buildFeedPageQuery(options: CompositeFeedPageOptions): {
   // the same way so a reply a moderator removed is proved absent here too.
   // Ahead of the extensions, which have a fallback read; it has none.
   const quotedReplyField = kind === 'post' && !options.sourcePosts ? quoteFieldFor('reply') : null;
-  const quotedReplies = quotedReplyField && quotedReplyField !== quoteField && subQueries.length < MAX_SUB_QUERIES
+  // Where moderators only hide (v18) a join can prove nothing gone: none.
+  const quotedReplies = quotedReplyField && quotedReplyField !== quoteField && !moderatorsCannotDelete() && subQueries.length < MAX_SUB_QUERIES
     ? slot({ documentType: 'reply', bind: fromPage(quotedReplyField, '$id') })
     : -1;
 
@@ -410,16 +412,18 @@ function documentsAt(result: CompositeDocumentsResult, index: number): Record<st
 }
 
 /**
- * The derived ids a by-id join PROVED absent. Always empty off a
- * `deletableDocument` join property; on v9 these are the quoted posts the
- * contract's moderators removed since the quoting posts were written.
+ * The derived ids a by-id join PROVED gone. Off a `deletableDocument` join
+ * property (v9, v10) they are its `missingIds`; off a `moderatedDocument` one
+ * (v11 on) the documents the contract's moderators removed, each listed in
+ * `removed` with its standing removal record (`missingIds` is always empty there).
  */
 function missingIdsAt(result: CompositeDocumentsResult, index: number): Set<string> {
   const missing = new Set<string>();
   if (index < 0) return missing;
   const sub = result.subResults[index];
   if (!sub || sub.kind !== 'documents') return missing;
-  for (const id of sub.missingIds ?? []) {
+  const standing = (sub.removed ?? []).filter((removal) => removal.restoredAt === undefined || removal.restoredAt === null);
+  for (const id of [...(sub.missingIds ?? []), ...standing.map((removal) => removal.documentId)]) {
     const base58 = identifierToBase58(id);
     if (base58) missing.add(base58);
   }

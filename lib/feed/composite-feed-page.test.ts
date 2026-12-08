@@ -184,6 +184,44 @@ describe('composite feed page', { timeout: 20_000 }, () => {
     expect(posts[0].quotedPostRemoved).toBeUndefined();
   });
 
+  it('on v20 (moderatedDocument joins) reads a removal from `removed`, a restored one excepted, for posts and replies', async () => {
+    vi.stubEnv('NEXT_PUBLIC_CONTRACT_TOPOLOGY', 'v20');
+    const page = docs.map((doc, i) => ({
+      ...doc,
+      ...(i === 0 ? { content: '', quotedPostId: 'gonePost1' } : i === 1 ? { content: '', quotedReplyId: 'goneRepy1' } : i === 2 ? { content: '', quotedReplyId: 'backRepy1' } : {}),
+    }));
+    const removal = (documentId: string, restoredAt?: bigint) => ({ documentId, documentOwnerId: ownerIds[3], moderatorId: ownerIds[0], removedAt: 1n, documentHash: '', keptFields: {}, ...(restoredAt ? { restoredAt } : {}) });
+    mocks.composite.mockImplementation(async (query: { subQueries: { kind?: string; documentType: string; bind?: { sourceProperty?: string } }[] }) => ({
+      pageDocuments: page,
+      subResults: query.subQueries.map((sub) => {
+        if (sub.kind === 'counts') return { kind: 'counts', counts: new Map() };
+        const field = sub.bind?.sourceProperty;
+        if (field === 'quotedPostId') return { kind: 'documents', documents: [], missingIds: [], removed: [removal('gonePost1')] };
+        if (field === 'quotedReplyId') return { kind: 'documents', documents: [], missingIds: [], removed: [removal('goneRepy1'), removal('backRepy1', 5n)] };
+        return { kind: 'documents', documents: [], missingIds: [], removed: [] };
+      }),
+    }));
+    const { loadCompositeFeedPage } = await import('./composite-feed-page');
+    const { posts } = await loadCompositeFeedPage({ language: 'en', limit: 4 });
+    const byId = new Map(posts.map((post) => [post.id, post]));
+    expect(byId.get('post00000')?.quotedPostRemoved).toBe(true);
+    expect(byId.get('post00001')?.quotedPostRemoved).toBe(true);
+    expect(byId.get('post00002')?.quotedPostRemoved).toBeUndefined();
+    expect(byId.get('post00003')?.quotedPostRemoved).toBeUndefined();
+  });
+
+  it('joins no quoted replies where moderators only hide (v18)', async () => {
+    vi.stubEnv('NEXT_PUBLIC_CONTRACT_TOPOLOGY', 'v18');
+    mocks.composite.mockImplementation(async (query: { subQueries: { kind?: string }[] }) => ({
+      pageDocuments: [],
+      subResults: query.subQueries.map((sub) => sub.kind === 'counts' ? { kind: 'counts', counts: new Map() } : { kind: 'documents', documents: [] }),
+    }));
+    const { loadCompositeFeedPage } = await import('./composite-feed-page');
+    await loadCompositeFeedPage({ language: 'en', limit: 4 });
+    const subs = mocks.composite.mock.calls[0][0].subQueries as { documentType: string; kind?: string }[];
+    expect(subs.some((sub) => sub.documentType === 'reply' && sub.kind !== 'counts')).toBe(false);
+  });
+
   it('joins no quoted replies for posts already loaded, nor on a reply page', async () => {
     mocks.composite.mockImplementation(async (query: { subQueries: { kind?: string }[] }) => ({
       pageDocuments: [],
