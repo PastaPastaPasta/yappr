@@ -353,12 +353,39 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     await screen.findByTestId('private-post-locked');
     const card = screen.getByTestId('post-card-private-quote-only');
     expect(card.props.accessibilityLabel).toContain('Quote: Bob Builder, The quoted post.');
-    expect(card.props.accessibilityActions).toContainEqual({ name: 'quote', label: 'Open quoted post' });
+    const names = card.props.accessibilityActions.map((a: { name: string }) => a.name);
+    expect(names).toContain('quote');
+    expect(names.indexOf('private')).toBeGreaterThanOrEqual(0);
+    expect(names.indexOf('private')).toBeLessThan(names.indexOf('quote'));
     fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'quote' } });
     expect(router.push).toHaveBeenLastCalledWith({ pathname: '/post/[id]', params: { id: QUOTED_ID } });
     jest.mocked(router.push).mockClear();
     fireEvent.press(screen.getByTestId('quote-embed'));
     expect(router.push).toHaveBeenLastCalledWith({ pathname: '/post/[id]', params: { id: QUOTED_ID } });
+  });
+
+  it("lets a screen reader show a private post's NSFW quote in place, and then speaks it", async () => {
+    const QUOTED_ID = 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ed';
+    const quoting: PostDTO = {
+      ...post,
+      id: 'private-nsfw-quote',
+      content: '',
+      quotedPostId: QUOTED_ID,
+      quoted: fixturePost({ id: QUOTED_ID, author: AUTHORS.bob, content: 'The flagged quote', sensitive: true }),
+    };
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open('only for you'));
+    renderIn(<PostItem post={quoting} />);
+    await screen.findByText('only for you');
+    const card = () => screen.getByTestId('post-card-private-nsfw-quote');
+    const names = () => card().props.accessibilityActions.map((a: { name: string }) => a.name);
+    expect(names()).toEqual(expect.arrayContaining(['showQuote', 'quote']));
+    expect(names().indexOf('showQuote')).toBeLessThan(names().indexOf('quote'));
+    expect(card().props.accessibilityLabel).not.toContain('The flagged quote');
+
+    fireEvent(card(), 'accessibilityAction', { nativeEvent: { actionName: 'showQuote' } });
+    expect(names()).not.toContain('showQuote');
+    expect(card().props.accessibilityLabel).toContain('Quote: Bob Builder, The flagged quote.');
+    expect(router.push).not.toHaveBeenCalled();
   });
 
   it('reads nothing and keeps the plain link with Link previews off', async () => {

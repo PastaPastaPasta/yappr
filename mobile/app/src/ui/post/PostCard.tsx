@@ -536,6 +536,14 @@ export const PostCard = memo(function PostCard({
   // The linked post's own cover, shared with its embed (QuoteEmbed reads the same reveal).
   const [linkRevealed, revealLink] = useSensitiveReveal(privateLink?.post.id ?? '');
   const linkCovered = privateLink?.nsfwGated === true && !linkRevealed;
+  // The quote's cover, shared with its embed in the same way; a deleted or private quote has none.
+  const [quoteRevealed, revealQuote] = useSensitiveReveal(post.quoted?.id ?? '');
+  const quoteCovered =
+    post.quoted !== undefined &&
+    (quoteNsfwGated ?? post.quoted.sensitive) &&
+    !quoteRevealed &&
+    !post.quoted.deleted &&
+    !post.quoted.encrypted;
   const { external } = useMediaUrls();
   // Whether the feed text overflowed, keyed by post so a recycled cell re-measures.
   const [clampedId, setClampedId] = useState<string>();
@@ -727,6 +735,8 @@ export const PostCard = memo(function PostCard({
     ? pollBallot(pollShown, pollSelected, pollClock.closed, actions.onVotePress !== undefined)
     : null;
   const a11yActions: { name: string; label: string; run?: () => void }[] = [];
+  // A private post's quote comes after its body's own action (Request access), as on the card.
+  let afterPrivateBody: typeof a11yActions = [];
   if (covered) {
     a11yActions.push({ name: 'show', label: 'Show', run: reveal });
   } else {
@@ -770,17 +780,20 @@ export const PostCard = memo(function PostCard({
       a11yActions.push({ name: 'showMedia', label: 'Show media', run: onRevealMedia });
     // In the card's order: after the text's links, or after a private post's linked post.
     // A blocked or moderator-hidden quote is a stub, which opens nothing (web `HiddenContentStub`).
-    const quoteAction =
+    const quoteActions =
       !post.deleted && post.quoted && !post.quoted.viewer?.authorBlocked && !post.quoted.moderation?.withheld
-        ? { name: 'quote', label: 'Open quoted post', run: actions.onQuotePress }
-        : undefined;
+        ? [
+            ...(quoteCovered ? [{ name: 'showQuote', label: 'Show quoted post', run: revealQuote }] : []),
+            { name: 'quote', label: 'Open quoted post', run: actions.onQuotePress },
+          ]
+        : [];
     const linkOpen = post.encrypted && !post.deleted ? privateLink?.open : undefined;
     // Only an embed that can take the cover offers Show: for any other, it would change nothing.
     if (linkOpen && linkCovered && privateLink && embedCanBeCovered(privateLink.post)) {
       a11yActions.push({ name: 'showLinked', label: 'Show linked post', run: revealLink });
     }
     if (linkOpen) a11yActions.push({ name: 'linked', label: 'Open linked post', run: linkOpen });
-    if (post.encrypted && quoteAction) a11yActions.push(quoteAction);
+    if (post.encrypted) afterPrivateBody = quoteActions;
     // Everything tappable inside the card, which VoiceOver can't reach on its own.
     if (!post.deleted && !post.encrypted) {
       for (const target of inlineTargets(displayText(content, firstUrlHidden), tagMaxLength)) {
@@ -793,7 +806,7 @@ export const PostCard = memo(function PostCard({
           });
         }
       }
-      if (quoteAction) a11yActions.push(quoteAction);
+      a11yActions.push(...quoteActions);
       const openPreview = actions.onLinkPreviewPress;
       const previewUrl = typeof linkPreview === 'object' && !linkPreview.gated ? external(linkPreview.url) : null;
       if (openPreview && previewUrl) {
@@ -849,6 +862,7 @@ export const PostCard = memo(function PostCard({
   // Long press and the screen-reader action: the "⋯" menu's items as an action sheet.
   const openMenu = cardMenu ? () => openPostMenu(cardMenu) : undefined;
   if (post.encrypted && !post.deleted && privateAction) a11yActions.push({ name: 'private', label: privateAction.label, run: privateAction.run });
+  a11yActions.push(...afterPrivateBody);
   a11yActions.push(
     { name: 'profile', label: 'Open profile', run: actions.onAuthorPress },
     { name: 'more', label: 'More', run: openMenu ?? onMore },
@@ -874,7 +888,7 @@ export const PostCard = memo(function PostCard({
               replyParentStub,
               replyParent,
               replyParentCovered: parentCovered,
-              quoteCovered: (quoteNsfwGated ?? post.quoted?.sensitive) === true,
+              quoteCovered,
               quoteStub,
               repostSplit: detail ? repostQuoteCounts : undefined,
               privateText,
