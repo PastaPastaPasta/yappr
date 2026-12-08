@@ -718,8 +718,7 @@ export const PostCard = memo(function PostCard({
       embed !== undefined &&
       !embed.viewer?.authorBlocked &&
       !embed.moderation?.withheld &&
-      !embed.deleted &&
-      !embed.encrypted &&
+      embedCanBeCovered(embed) &&
       embed.media.length > 0;
     if (
       (mediaGated && (post.media.length > 0 || previewImage || privateMedia)) ||

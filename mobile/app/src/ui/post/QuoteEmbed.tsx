@@ -21,7 +21,7 @@ import type { CardPost } from './types';
 
 const FRAME = cn(EMBED_FRAME, 'p-3');
 
-/** An embed shows its text, behind the NSFW cover when gated; a deleted or private one shows a line instead, never a cover. */
+/** Whether an embed draws its body (behind the NSFW cover when gated): a deleted or private one draws a line instead, never a cover. */
 export function embedCanBeCovered(post: CardPost): boolean {
   return !post.deleted && !post.encrypted;
 }
@@ -94,12 +94,10 @@ export function QuoteEmbed({
         <RelativeTime date={post.createdAt} prefix="· " variant="subhead" tone="secondary" />
       </View>
       <ModerationLabel moderation={post.moderation} testID={`${idPrefix}-moderation-label`} />
-      {!embedCanBeCovered(post) ? (
-        post.deleted ? (
-          <DeletedLine kind={post.kind} />
-        ) : (
-          <PrivatePostPlaceholder compact />
-        )
+      {post.deleted ? (
+        <DeletedLine kind={post.kind} />
+      ) : post.encrypted ? (
+        <PrivatePostPlaceholder compact />
       ) : (
         <SensitiveGate active={nsfwGated} revealed={revealed} onReveal={reveal} variant="embedded">
           <View className="mt-1 flex-row gap-3">
