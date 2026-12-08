@@ -178,6 +178,30 @@ describe('cancelling a preview fetch', () => {
     expect(fetchMock).toHaveBeenCalledOnce()
   })
 
+  it('aborts a response whose body stalled after its first chunk, cancels the body, and tries no other gateway', async () => {
+    let pulls = 0
+    const bodyCancelled = vi.fn()
+    const stalledBody = new ReadableStream<Uint8Array>({
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode('<title>partial'))
+      },
+      pull() {
+        pulls++
+        return new Promise<void>(() => undefined)
+      },
+      cancel: bodyCancelled,
+    })
+    const fetchMock = vi.fn(async () => new Response(stalledBody, { headers: { 'content-type': 'text/html' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+    const result = fetchPreviewContent(ipfsLink, { signal: controller.signal })
+    await vi.waitFor(() => expect(pulls).toBeGreaterThan(0))
+    controller.abort()
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(bodyCancelled).toHaveBeenCalledOnce())
+  })
+
   it('without a signal, still falls back to the next gateway on failure', async () => {
     const fetchMock = vi.fn<(url: string, options: RequestInit) => Promise<Response>>()
       .mockRejectedValueOnce(new Error('gateway down'))
