@@ -202,7 +202,8 @@ async function ownerWriteRounds(ctx: DmContext, conv: GroupConv, change: Change,
     await (ctx.sleep ?? realSleep)(nonceBackoffMs(transportRetries++))
   }
   for (let round = 0; round < MAX_OWNER_ROUNDS; round++) {
-    const held = { roster: conv.roster, lastRoster: conv.lastRoster, unreadable: conv.unreadable }
+    // A held roster keeps the group readable, as a poll would leave it; with none, the failed open stands.
+    const held = { roster: conv.roster, lastRoster: conv.lastRoster, ...(conv.lastRoster ? { unreadable: conv.unreadable } : {}) }
     conv.lastRoster = null
     conv.roster = null
     await applyGroups(ctx, [conv])
