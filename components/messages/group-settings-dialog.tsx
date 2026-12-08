@@ -74,6 +74,7 @@ export function GroupSettingsDialog({ open, onOpenChange, group, viewerId, detai
       >
         {group.ended && <p className="mb-4 text-sm text-gray-500">This group has ended.</p>}
         {group.removed && <p className="mb-4 text-sm text-gray-500">You are no longer a member of this group.</p>}
+        {!inactive && !owner && group.unreadable && <p className="mb-4 text-sm text-gray-500">You can leave once you have access to this group.</p>}
 
         {owner && !inactive ? (
           <form
