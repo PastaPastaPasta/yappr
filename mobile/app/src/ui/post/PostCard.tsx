@@ -858,7 +858,6 @@ export const PostCard = memo(function PostCard({
         label: `Open the ${parentEmbedded.kind === 'reply' ? 'reply' : 'post'} it replies to`,
         run: actions.onReplyParentPress,
       };
-      // The parent is drawn under the body: a private reply's comes after its body's action and quote.
       if (post.encrypted) afterPrivateBody = [...afterPrivateBody, parentAction];
       else a11yActions.push(parentAction);
     }
@@ -867,7 +866,7 @@ export const PostCard = memo(function PostCard({
   const onMore = variant === 'compact' ? undefined : actions.onMore;
   // Long press and the screen-reader action: the "⋯" menu's items as an action sheet.
   const openMenu = cardMenu ? () => openPostMenu(cardMenu) : undefined;
-  if (post.encrypted && !post.deleted && privateAction) a11yActions.push({ name: 'private', label: privateAction.label, run: privateAction.run });
+  if (post.encrypted && !post.deleted && !covered && privateAction) a11yActions.push({ name: 'private', label: privateAction.label, run: privateAction.run });
   a11yActions.push(...afterPrivateBody);
   a11yActions.push(
     { name: 'profile', label: 'Open profile', run: actions.onAuthorPress },
