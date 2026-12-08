@@ -1,5 +1,5 @@
 import type { CapabilitiesDTO, PostDTO, PrivateFeedOverviewDTO, SessionDTO, SettingsDTO, UserSummaryDTO } from '@engine/api';
-import { dehydrate, notifyManager, QueryClientProvider } from '@tanstack/react-query';
+import { dehydrate, notifyManager, onlineManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
@@ -420,6 +420,35 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     expect(screen.queryByTestId('quote-embed')).toBeNull();
     expect(screen.queryByText('The linked post')).toBeNull();
     expect(getLogs().map((line) => line.message)).toContain('Read linkedPost failed (TIMEOUT)');
+  });
+
+  it('reads a link that failed offline again on reconnecting, but not one confirmed missing', async () => {
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    fakeEngine.method('posts.get').mockRejectedValue(Object.assign(new Error('offline'), { code: 'NETWORK' }));
+    renderIn(<PostItem post={post} />);
+    await waitFor(() => expect(fakeEngine.method('posts.get')).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/yap\.pr/)).toBeTruthy();
+
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    expect(await screen.findByText('The linked post')).toBeTruthy();
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledTimes(2);
+
+    screen.unmount();
+    queryClient.clear();
+    setLinkPreviews(true);
+    fakeEngine.method('posts.get').mockClear().mockResolvedValue(null);
+    renderIn(<PostItem post={post} />);
+    await waitFor(() => expect(fakeEngine.method('posts.get')).toHaveBeenCalledTimes(1));
+    await act(async () => undefined);
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledTimes(1);
   });
 
   it('lets a screen reader show a linked NSFW post in place, and then speaks it', async () => {

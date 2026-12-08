@@ -151,9 +151,22 @@ function useLinkedPostRead(link: PostLink | null, fromPrivate: boolean) {
   return useEngineQuery(
     fromPrivate ? queryKeys.post.privateLinked(id) : queryKeys.post.linked(id),
     (api) => (fromPrivate ? readPrivateLinked(api, id) : api.posts.get(id, { fresh: true })),
-    { enabled: link !== null, staleTime: 5 * 60_000, meta: fromPrivate ? PRIVATE_READ : NO_READ_RETRY },
+    {
+      enabled: link !== null,
+      staleTime: fromPrivate ? () => (failedPrivateLinks.has(id) ? 0 : LINKED_STALE_MS) : LINKED_STALE_MS,
+      meta: fromPrivate ? PRIVATE_READ : NO_READ_RETRY,
+    },
   );
 }
+
+const LINKED_STALE_MS = 5 * 60_000;
+
+/**
+ * Private links whose last read failed rather than found nothing. Their
+ * `null` stays stale, so reconnecting, coming back to the app or showing the
+ * card again reads them once more; a confirmed miss keeps its answer.
+ */
+const failedPrivateLinks = new Set<string>();
 
 /**
  * A private link's read: a failure answers `null` (the plain link), so no
@@ -162,12 +175,15 @@ function useLinkedPostRead(link: PostLink | null, fromPrivate: boolean) {
  */
 async function readPrivateLinked(api: EngineRemote, id: string): Promise<PostDTO | null> {
   try {
-    return await api.posts.get(id, { fresh: true, private: true });
+    const linked = await api.posts.get(id, { fresh: true, private: true });
+    failedPrivateLinks.delete(id);
+    return linked;
   } catch (error) {
     const code = errorCode(error);
     if (isCancelledError(error) || code === RpcErrorCode.Aborted) throw error;
     const what = describeQueryKey(queryKeys.post.privateLinked(id));
     appendLog('warn', 'host', `Read ${what} failed${code ? ` (${code})` : ''}`);
+    failedPrivateLinks.add(id);
     return null;
   }
 }
