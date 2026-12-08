@@ -738,7 +738,7 @@ export const PostCard = memo(function PostCard({
     ? pollBallot(pollShown, pollSelected, pollClock.closed, actions.onVotePress !== undefined)
     : null;
   const a11yActions: { name: string; label: string; run?: () => void }[] = [];
-  // A private post's quote comes after its body's own action (Request access), as on the card.
+  // A private post's quote and parent come after its body's own action (Request access), as on the card.
   let afterPrivateBody: typeof a11yActions = [];
   if (covered) {
     a11yActions.push({ name: 'show', label: 'Show', run: reveal });
@@ -853,18 +853,20 @@ export const PostCard = memo(function PostCard({
       }
     }
     if (parentEmbedded) {
-      a11yActions.push({
+      const parentAction = {
         name: 'parent',
         label: `Open the ${parentEmbedded.kind === 'reply' ? 'reply' : 'post'} it replies to`,
         run: actions.onReplyParentPress,
-      });
+      };
+      if (post.encrypted) afterPrivateBody = [...afterPrivateBody, parentAction];
+      else a11yActions.push(parentAction);
     }
   }
   const cardMenu = variant === 'compact' ? undefined : menu;
   const onMore = variant === 'compact' ? undefined : actions.onMore;
   // Long press and the screen-reader action: the "⋯" menu's items as an action sheet.
   const openMenu = cardMenu ? () => openPostMenu(cardMenu) : undefined;
-  if (post.encrypted && !post.deleted && privateAction) a11yActions.push({ name: 'private', label: privateAction.label, run: privateAction.run });
+  if (post.encrypted && !post.deleted && !covered && privateAction) a11yActions.push({ name: 'private', label: privateAction.label, run: privateAction.run });
   a11yActions.push(...afterPrivateBody);
   a11yActions.push(
     { name: 'profile', label: 'Open profile', run: actions.onAuthorPress },

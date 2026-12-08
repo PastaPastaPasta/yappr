@@ -481,6 +481,28 @@ describe('PostCard gates', () => {
     expect(screen.queryByText('Open on yap.pr')).toBeNull();
   });
 
+  it("offers a private reply's parent after its body's action, as on the card", () => {
+    render(
+      <PostCard
+        post={{ ...POSTS.private, kind: 'reply' }}
+        privateAction={{ label: 'Request access', run: jest.fn() }}
+        replyParent={POSTS.basic}
+        actions={{ onReplyParentPress: jest.fn() }}
+      />,
+    );
+    const names = byId(`post-card-${POSTS.private.id}`).props.accessibilityActions.map((a: { name: string }) => a.name);
+    expect(names.indexOf('private')).toBeGreaterThan(-1);
+    expect(names.indexOf('parent')).toBeGreaterThan(names.indexOf('private'));
+  });
+
+  it("offers a covered private post's body action only once it is shown", () => {
+    render(<PostCard post={{ ...POSTS.private, sensitive: true }} privateAction={{ label: 'Request access', run: jest.fn() }} />);
+    const card = byId(`post-card-${POSTS.private.id}`);
+    const names = () => card.props.accessibilityActions.map((a: { name: string }) => a.name);
+    expect(names()).toContain('show');
+    expect(names()).not.toContain('private');
+  });
+
   it('renders a private post with the body it is given, and Reply when it opened', () => {
     render(
       <PostCard
