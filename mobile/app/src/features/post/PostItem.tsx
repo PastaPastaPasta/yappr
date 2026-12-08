@@ -163,8 +163,8 @@ const LINKED_STALE_MS = 5 * 60_000;
 
 /**
  * Private links whose last read failed rather than found nothing. Their
- * `null` stays stale, so reconnecting, coming back to the app or showing the
- * card again reads them once more; a confirmed miss keeps its answer.
+ * `null` stays stale, so reconnecting or showing the card again reads them
+ * once more; a confirmed miss keeps its answer.
  */
 const failedPrivateLinks = new Set<string>();
 
