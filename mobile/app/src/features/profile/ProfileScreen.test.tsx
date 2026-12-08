@@ -269,6 +269,7 @@ describe('ProfileScreen', () => {
     });
     await flush();
     expect(hasFeed).toHaveBeenCalledTimes(2);
+    expect(hasFeed).toHaveBeenLastCalledWith(OTHER, { fresh: true });
     expect(screen.getByTestId('profile-private-badge')).toBeTruthy();
   });
 
@@ -286,6 +287,7 @@ describe('ProfileScreen', () => {
     });
     await flush();
     expect(access).toHaveBeenCalledTimes(2);
+    expect(access).toHaveBeenLastCalledWith(OTHER, { fresh: true });
     expect(fakeEngine.method('privateFeed.hasFeed')).not.toHaveBeenCalled();
   });
 
