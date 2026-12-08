@@ -253,6 +253,25 @@ describe('ProfileScreen', () => {
     expect(useSignInPrompt.getState().open).toBe(true);
   });
 
+  it("shows a signed-out reader the private feed badge after a pull to refresh finds one", async () => {
+    useSessionStore.setState({ status: 'signed-out', session: null });
+    fakeEngine.setStatus({ info: { capabilities: { privateFeeds: true } as CapabilitiesDTO } });
+    fakeEngine.method('profiles.get').mockResolvedValue(profile({ viewer: undefined }));
+    const hasFeed = fakeEngine.method('privateFeed.hasFeed').mockResolvedValue(false);
+    renderProfile();
+    await flush();
+    expect(hasFeed).toHaveBeenCalledWith(OTHER);
+    expect(screen.queryByTestId('profile-private-badge')).toBeNull();
+
+    hasFeed.mockResolvedValue(true);
+    await act(async () => {
+      screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+    });
+    await flush();
+    expect(hasFeed).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('profile-private-badge')).toBeTruthy();
+  });
+
   it('replaces the tabs with the blocked notice, and unblocks optimistically', async () => {
     fakeEngine.method('profiles.get').mockResolvedValue(profile({ viewer: { follows: false, blocks: true, blockedBy: 'self', isSelf: false } }));
     fakeEngine.method('safety.unblock').mockResolvedValue(ticket({ op: 'unblock', target: { identityId: OTHER } }));

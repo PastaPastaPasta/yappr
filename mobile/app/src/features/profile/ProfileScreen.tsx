@@ -14,6 +14,7 @@ import {
 } from 'react-native-heroicons/outline';
 
 import { queryKeys } from '~/data/keys';
+import { queryClient } from '~/state/query-client';
 import { readErrorMessage } from '~/data/read-error';
 import { useEngineInfiniteQuery, useEngineQuery, usePullToRefresh } from '~/data/queries';
 import { useRequireAuth } from '~/data/require-auth';
@@ -144,6 +145,9 @@ function ProfileTabList({
   const onRefresh = () => {
     setRefreshing(true);
     refetchCardReads();
+    // The private feed badge and access are their own reads; only the enabled one runs again.
+    queryClient.invalidateQueries({ queryKey: queryKeys.privateFeed.exists(profileId) }).catch(() => undefined);
+    queryClient.invalidateQueries({ queryKey: queryKeys.privateFeed.access(profileId) }).catch(() => undefined);
     // Top reads the author's ranking afresh rather than the engine's minute-old copy.
     const refetch = () => posts.refetch();
     Promise.all([onRefreshProfile(), tab === 'top' ? fresh.during(refetch) : refetch()])
