@@ -451,6 +451,28 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     expect(fakeEngine.method('posts.get')).toHaveBeenCalledTimes(1);
   });
 
+  it('reads a link once more when the phone came back online while its read was stalled', async () => {
+    fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));
+    let fail: (error: Error) => void = () => undefined;
+    fakeEngine.method('posts.get').mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    renderIn(<PostItem post={post} />);
+    await waitFor(() => expect(fakeEngine.method('posts.get')).toHaveBeenCalledTimes(1));
+
+    fakeEngine.method('posts.get').mockResolvedValue(linked);
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await act(async () => fail(Object.assign(new Error('stalled'), { code: 'TIMEOUT' })));
+    expect(await screen.findByText('The linked post')).toBeTruthy();
+    expect(fakeEngine.method('posts.get')).toHaveBeenCalledTimes(2);
+  });
+
   it('lets a screen reader show a linked NSFW post in place, and then speaks it', async () => {
     const flagged = { ...linked, id: 'linked-nsfw', sensitive: true };
     fakeEngine.method('privateFeed.read').mockResolvedValue(open(`only for you ${link}`));

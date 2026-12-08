@@ -1,6 +1,6 @@
 import type { CapabilitiesDTO, PostDTO, TargetRef } from '@engine/api';
 import { RpcErrorCode } from '@engine/protocol/envelope';
-import { isCancelledError } from '@tanstack/react-query';
+import { isCancelledError, onlineManager } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { memo, useMemo } from 'react';
 
@@ -141,51 +141,67 @@ function useShownPost(post: PostDTO): {
   };
 }
 
-/**
- * `posts.get` for the post a card's text links to. From a private post's
- * text (`fromPrivate`) it stays in memory, and neither the engine nor the
- * query log records the ids it names or the engine's message.
- */
-function useLinkedPostRead(link: PostLink | null, fromPrivate: boolean) {
+/** `posts.get` for the post a card's text links to. */
+function useLinkedPostRead(link: PostLink | null) {
   const id = link?.id ?? '';
-  return useEngineQuery(
-    fromPrivate ? queryKeys.post.privateLinked(id) : queryKeys.post.linked(id),
-    (api) => (fromPrivate ? readPrivateLinked(api, id) : api.posts.get(id, { fresh: true })),
-    {
-      enabled: link !== null,
-      staleTime: fromPrivate ? () => (failedPrivateLinks.has(id) ? 0 : LINKED_STALE_MS) : LINKED_STALE_MS,
-      meta: fromPrivate ? PRIVATE_READ : NO_READ_RETRY,
-    },
-  );
+  return useEngineQuery(queryKeys.post.linked(id), (api) => api.posts.get(id, { fresh: true }), {
+    enabled: link !== null,
+    staleTime: LINKED_STALE_MS,
+    meta: NO_READ_RETRY,
+  });
 }
 
 const LINKED_STALE_MS = 5 * 60_000;
 
-/**
- * Private links whose last read failed rather than found nothing. Their
- * `null` stays stale, so reconnecting or showing the card again reads them
- * once more; a confirmed miss keeps its answer.
- */
-const failedPrivateLinks = new Set<string>();
+/** A private link's answer: the post, none, or `failed` (the plain link until a read gets through). */
+interface PrivateLinkRead {
+  post: PostDTO | null;
+  failed: boolean;
+}
 
 /**
- * A private link's read: a failure answers `null` (the plain link), so no
+ * {@link useLinkedPostRead} for a link in a private post's text: it stays in
+ * memory, and neither the engine nor the query log records the ids it names
+ * or the engine's message.
+ */
+function usePrivateLinkedPostRead(link: PostLink | null) {
+  const id = link?.id ?? '';
+  return useEngineQuery(queryKeys.post.privateLinked(id), (api) => readPrivateLinked(api, id), {
+    enabled: link !== null,
+    // A failed read stays stale, so reconnecting or showing the card again reads it once more;
+    // a confirmed miss keeps its answer. The mark goes with the cached answer.
+    staleTime: (query) => (query.state.data?.failed ? 0 : LINKED_STALE_MS),
+    select: (read) => read.post,
+    meta: PRIVATE_READ,
+  });
+}
+
+/**
+ * A private link's read: a failure answers no post (the plain link), so no
  * earlier answer outlives it in the cache for an optimistic patch to bring
  * back. Logged as the query log logs a `PRIVATE_READ`: its code, no message.
+ * A read that fails after the phone came back online during it is tried once
+ * more: the reconnect's own refetch joined the read that was stalled.
  */
-async function readPrivateLinked(api: EngineRemote, id: string): Promise<PostDTO | null> {
-  try {
-    const linked = await api.posts.get(id, { fresh: true, private: true });
-    failedPrivateLinks.delete(id);
-    return linked;
-  } catch (error) {
-    const code = errorCode(error);
-    if (isCancelledError(error) || code === RpcErrorCode.Aborted) throw error;
-    const what = describeQueryKey(queryKeys.post.privateLinked(id));
-    appendLog('warn', 'host', `Read ${what} failed${code ? ` (${code})` : ''}`);
-    failedPrivateLinks.add(id);
-    return null;
+async function readPrivateLinked(api: EngineRemote, id: string): Promise<PrivateLinkRead> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let reconnected = false;
+    const unsubscribe = onlineManager.subscribe((online) => {
+      if (online) reconnected = true;
+    });
+    try {
+      return { post: await api.posts.get(id, { fresh: true, private: true }), failed: false };
+    } catch (error) {
+      const code = errorCode(error);
+      if (isCancelledError(error) || code === RpcErrorCode.Aborted) throw error;
+      const what = describeQueryKey(queryKeys.post.privateLinked(id));
+      appendLog('warn', 'host', `Read ${what} failed${code ? ` (${code})` : ''}`);
+      if (!reconnected) break;
+    } finally {
+      unsubscribe();
+    }
   }
+  return { post: null, failed: true };
 }
 
 /**
@@ -211,7 +227,7 @@ function useLinkedPost(post: PostDTO): { post: PostDTO; linkEmbed?: 'loading' | 
     () => (embeddable ? postLink(extractFirstUrl(pollLink ? stripLink(content, pollLink) : content)) : null),
     [embeddable, content, pollLink],
   );
-  const { data, isLoading } = useLinkedPostRead(link, false);
+  const { data, isLoading } = useLinkedPostRead(link);
   return useMemo(() => {
     if (link === null) return { post, link };
     if (data) return { post: { ...post, quoted: data }, linkEmbed: 'shown', link };
@@ -229,7 +245,7 @@ function usePrivateLinkedPost(post: PostDTO, text: string | null): { link: PostL
   const embeddable =
     linkPreviews && text !== null && !post.deleted && !post.moderation?.withheld && !post.viewer?.authorBlocked;
   const link = useMemo(() => (embeddable ? postLink(extractFirstUrl(text ?? '')) : null), [embeddable, text]);
-  const { data, isLoading } = useLinkedPostRead(link, true);
+  const { data, isLoading } = usePrivateLinkedPostRead(link);
   return { link, linked: link ? (data ?? undefined) : undefined, loading: link !== null && isLoading };
 }
 
