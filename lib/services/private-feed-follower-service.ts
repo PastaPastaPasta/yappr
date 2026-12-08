@@ -98,9 +98,13 @@ class PrivateFeedFollowerService {
   // Status
   // ============================================================
 
-  /** Where `myId` stands with `ownerId`'s private feed (see {@link AccessStatus}). Throws on a failed read. */
-  async getAccessStatus(ownerId: string, myId: string): Promise<AccessStatus> {
-    const [feed, grant, request] = await Promise.all([fetchCurrentFeed(ownerId), fetchNewestGrant(ownerId, myId), fetchFollowRequest(ownerId, myId)])
+  /** Where `myId` stands with `ownerId`'s private feed (see {@link AccessStatus}); `fresh` reads it all anew (a pull to refresh). Throws on a failed read. */
+  async getAccessStatus(ownerId: string, myId: string, options: { fresh?: boolean } = {}): Promise<AccessStatus> {
+    const [feed, grant, request] = await Promise.all([
+      fetchCurrentFeed(ownerId, options),
+      fetchNewestGrant(ownerId, myId, options),
+      fetchFollowRequest(ownerId, myId, options),
+    ])
     if (!feed) return 'none'
     if (!grant) return request ? 'pending' : 'none'
     const answered = await answeredThrough(grant)

@@ -318,7 +318,7 @@ export const privateFeedReads = {
     const feed = await read(() => fetchCurrentFeed(ownerId, { fresh: options?.fresh === true }))
     if (ownerId === viewer) return { hasFeed: feed !== null, status: 'self', messagingKey }
     if (!feed) return { hasFeed: false, status: 'none', messagingKey }
-    return { hasFeed: true, status: await read(() => privateFeedFollowerService.getAccessStatus(ownerId, viewer)), messagingKey }
+    return { hasFeed: true, status: await read(() => privateFeedFollowerService.getAccessStatus(ownerId, viewer, { fresh: options?.fresh === true })), messagingKey }
   },
 
   /** The viewer's own private feed, for Settings. A move no device finished is adopted, as web's settings do. */

@@ -296,12 +296,20 @@ describe('ProfileScreen', () => {
   });
 
   it('reads a signed-in reader’s private feed access again on pull to refresh, never the signed-out badge read', async () => {
-    fakeEngine.setStatus({ info: { capabilities: { privateFeeds: true } as CapabilitiesDTO } });
+    fakeEngine.setStatus({
+      info: { capabilities: { privateFeeds: true, repostable: { post: true, reply: true }, bookmarkable: { post: true, reply: true } } as CapabilitiesDTO },
+    });
     fakeEngine.method('profiles.get').mockResolvedValue(profile());
     const access = fakeEngine.method('privateFeed.access').mockResolvedValue({ hasFeed: false, status: 'none', messagingKey: 'ready' });
+    const locked = fixturePost({ id: 'p-locked', author: { ...fixturePost().author, id: OTHER }, encrypted: true }) as PostDTO;
+    fakeEngine.method('profiles.posts').mockResolvedValue({ items: [locked], cursor: null, hasMore: false });
+    const read = fakeEngine
+      .method('privateFeed.read')
+      .mockResolvedValue({ state: 'locked', reason: 'none', feedOwnerId: OTHER, own: false, messagingKey: 'ready' } as never);
     renderProfile();
     await flush();
     expect(access).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(1);
 
     access.mockResolvedValue({ hasFeed: true, status: 'none', messagingKey: 'ready' });
     await act(async () => {
@@ -310,6 +318,8 @@ describe('ProfileScreen', () => {
     await flush();
     expect(access).toHaveBeenCalledTimes(2);
     expect(access).toHaveBeenLastCalledWith(OTHER, { fresh: true });
+    // The locked post is read again: the pull may be what opens it.
+    expect(read).toHaveBeenCalledTimes(2);
     expect(fakeEngine.method('privateFeed.hasFeed')).not.toHaveBeenCalled();
   });
 
