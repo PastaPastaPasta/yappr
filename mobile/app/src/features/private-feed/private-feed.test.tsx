@@ -329,8 +329,30 @@ describe('a link to a post in a private post (web internal post embed)', () => {
     expect(fakeEngine.method('posts.get')).toHaveBeenCalledWith(LINKED_ID, { fresh: true, private: true });
     expect(within(screen.getByTestId('private-post-open')).getByTestId('quote-embed')).toBeTruthy();
     expect(screen.queryByText(/yap\.pr/)).toBeNull();
-    fireEvent.press(screen.getByTestId('quote-embed'));
+    fireEvent.press(within(screen.getByTestId('private-post-open')).getByTestId('quote-embed'));
     expect(router.push).toHaveBeenLastCalledWith({ pathname: '/post/[id]', params: { id: LINKED_ID } });
+    // Its own quote is drawn too, under the private body, as on web.
+    expect(screen.getAllByTestId('quote-embed')).toHaveLength(2);
+    expect(screen.getByText('The quoted post')).toBeTruthy();
+  });
+
+  it("draws a private post's own quote, locked or open, and offers to open it", async () => {
+    const QUOTED_ID = 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec';
+    const quoting: PostDTO = {
+      ...post,
+      id: 'private-quote-only',
+      content: '',
+      quotedPostId: QUOTED_ID,
+      quoted: fixturePost({ id: QUOTED_ID, author: AUTHORS.bob, content: 'The quoted post' }),
+    };
+    fakeEngine.method('privateFeed.read').mockReturnValue(new Promise(() => undefined));
+    renderIn(<PostItem post={quoting} />);
+    expect(await screen.findByText('The quoted post')).toBeTruthy();
+    const card = screen.getByTestId('post-card-private-quote-only');
+    expect(card.props.accessibilityLabel).toContain('Quote: Bob Builder, The quoted post.');
+    expect(card.props.accessibilityActions).toContainEqual({ name: 'quote', label: 'Open quoted post' });
+    fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'quote' } });
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/post/[id]', params: { id: QUOTED_ID } });
   });
 
   it('reads nothing and keeps the plain link with Link previews off', async () => {

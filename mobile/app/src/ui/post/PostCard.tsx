@@ -601,13 +601,9 @@ export const PostCard = memo(function PostCard({
       : post.repostedBy.displayName || post.repostedBy.username
     : undefined;
 
-  let body: ReactNode;
-  if (post.deleted) {
-    body = <DeletedLine kind={post.kind} />;
-  } else if (post.encrypted) {
-    body = privateBody ?? <PrivatePostPlaceholder />;
-  } else {
-    let quoteSlot: ReactNode = null;
+  // The post's own quote, under its text; a private post's too, as on web (its quote is not encrypted).
+  let quoteSlot: ReactNode = null;
+  if (!post.deleted) {
     if (post.quoted?.viewer?.authorBlocked) {
       quoteSlot = <PostStub state="blocked" variant="embed" />;
     } else if (post.quoted?.moderation?.withheld) {
@@ -630,6 +626,19 @@ export const PostCard = memo(function PostCard({
     } else if (linkEmbed === 'loading') {
       quoteSlot = <QuoteSkeleton />;
     }
+  }
+
+  let body: ReactNode;
+  if (post.deleted) {
+    body = <DeletedLine kind={post.kind} />;
+  } else if (post.encrypted) {
+    body = (
+      <>
+        {privateBody ?? <PrivatePostPlaceholder />}
+        {quoteSlot}
+      </>
+    );
+  } else {
     body = (
       <>
         <ModerationLabel moderation={post.moderation} />
@@ -759,6 +768,9 @@ export const PostCard = memo(function PostCard({
       (post.encrypted && privateLink !== undefined && embedMediaHidden(privateLink.post, privateLink.mediaGated))
     )
       a11yActions.push({ name: 'showMedia', label: 'Show media', run: onRevealMedia });
+    // A blocked or moderator-hidden quote is a stub, which opens nothing (web `HiddenContentStub`).
+    if (!post.deleted && post.quoted && !post.quoted.viewer?.authorBlocked && !post.quoted.moderation?.withheld)
+      a11yActions.push({ name: 'quote', label: 'Open quoted post', run: actions.onQuotePress });
     const linkOpen = post.encrypted && !post.deleted ? privateLink?.open : undefined;
     // Only an embed that can take the cover offers Show: for any other, it would change nothing.
     if (linkOpen && linkCovered && privateLink && embedCanBeCovered(privateLink.post)) {
@@ -777,9 +789,6 @@ export const PostCard = memo(function PostCard({
           });
         }
       }
-      // A blocked or moderator-hidden quote is a stub, which opens nothing (web `HiddenContentStub`).
-      if (post.quoted && !post.quoted.viewer?.authorBlocked && !post.quoted.moderation?.withheld)
-        a11yActions.push({ name: 'quote', label: 'Open quoted post', run: actions.onQuotePress });
       const openPreview = actions.onLinkPreviewPress;
       const previewUrl = typeof linkPreview === 'object' && !linkPreview.gated ? external(linkPreview.url) : null;
       if (openPreview && previewUrl) {
