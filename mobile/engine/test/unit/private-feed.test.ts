@@ -199,6 +199,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   chain.supported = true
+  chain.holds.clear()
+  chain.queried = []
 })
 
 const as = (viewer: string | null) => { chain.viewer = viewer }
@@ -543,6 +545,24 @@ describe('privateFeed: a pull to refresh', () => {
     expect((await settle(writes.approve(J))).state).toBe('confirmed')
     as(J)
     expect(await api.privateFeedReads.read(id, { fresh: true })).toMatchObject({ state: 'open', text: 'for approved followers' })
+    release()
+    await earlier
+  })
+
+  it('says a post is still locked for a reason given after a read that started before it', async () => {
+    await ownerFeedOn(J)
+    const id = await privatePost(J, 'for approved followers')
+    as(G)
+    expect((await settle(writes.request(J))).state).toBe('confirmed')
+    const request = chain.docs.find((doc) => doc.$type === 'followRequest' && doc.$ownerId === G && field(doc, 'targetId') === J)
+    as(F)
+    expect(await api.privateFeedReads.read(id)).toMatchObject({ state: 'locked', reason: 'none' })
+
+    const release = hold('followRequest')
+    const earlier = api.privateFeedReads.read(id)
+    await vi.waitFor(() => expect(chain.holds.size).toBe(0))
+    chain.docs.push({ ...request, $id: ident(251), $ownerId: F })
+    expect(await api.privateFeedReads.read(id, { fresh: true })).toMatchObject({ state: 'locked', reason: 'pending' })
     release()
     await earlier
   })

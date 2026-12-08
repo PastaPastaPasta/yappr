@@ -1,4 +1,5 @@
 import type { MessagingKeyDTO, PostDTO, PrivatePostDTO, WriteTicket } from '@engine/api';
+import type { InvalidateQueryFilters } from '@tanstack/react-query';
 
 import { queryKeys } from '~/data/keys';
 import { useEngineQuery } from '~/data/queries';
@@ -98,14 +99,26 @@ function refreshFeedOf(ownerId: string): void {
   refresh(queryKeys.privateFeed.posts);
 }
 
+/** Whether a profile pull for `ownerId` reads this private post again: one not read yet, or locked in `ownerId`'s feed. */
+function pulledFor(data: unknown, ownerId: string): boolean {
+  const post = data as PrivatePostDTO | undefined;
+  if (!post) return true;
+  return post.state === 'locked' && (!post.feedOwnerId || post.feedOwnerId === ownerId);
+}
+
 /** A profile's pull to refresh: whether the owner has a private feed (signed out), and the reader's standing and private posts. */
 export async function refreshPrivateFeedState(ownerId: string): Promise<void> {
   refreshing.set(ownerId, (refreshing.get(ownerId) ?? 0) + 1);
   try {
-    const reads = [queryKeys.privateFeed.exists(ownerId), queryKeys.privateFeed.access(ownerId), queryKeys.privateFeed.posts];
+    const filters: InvalidateQueryFilters[] = [
+      { queryKey: queryKeys.privateFeed.exists(ownerId) },
+      { queryKey: queryKeys.privateFeed.access(ownerId) },
+      // A post already open stays open; one locked in another owner's feed is not this pull's.
+      { queryKey: queryKeys.privateFeed.posts, predicate: (query) => pulledFor(query.state.data, ownerId) },
+    ];
     // A first read still running would be joined, not run again, so it would not be fresh: stop it first.
-    await Promise.all(reads.map((queryKey) => queryClient.cancelQueries({ queryKey })));
-    await Promise.all(reads.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+    await Promise.all(filters.map((filter) => queryClient.cancelQueries(filter)));
+    await Promise.all(filters.map((filter) => queryClient.invalidateQueries(filter)));
   } finally {
     const left = (refreshing.get(ownerId) ?? 1) - 1;
     if (left > 0) refreshing.set(ownerId, left);

@@ -327,6 +327,32 @@ describe('ProfileScreen', () => {
     expect(fakeEngine.method('privateFeed.hasFeed')).not.toHaveBeenCalled();
   });
 
+  it('leaves open private posts and posts locked in another feed unread on a pull', async () => {
+    fakeEngine.setStatus({
+      info: { capabilities: { privateFeeds: true, repostable: { post: true, reply: true }, bookmarkable: { post: true, reply: true } } as CapabilitiesDTO },
+    });
+    fakeEngine.method('profiles.get').mockResolvedValue(profile());
+    fakeEngine.method('privateFeed.access').mockResolvedValue({ hasFeed: true, status: 'approved', messagingKey: 'ready' });
+    const author = { ...fixturePost().author, id: OTHER };
+    const items = ['p-open', 'p-elsewhere', 'p-locked'].map((id) => fixturePost({ id, author, encrypted: true }) as PostDTO);
+    fakeEngine.method('profiles.posts').mockResolvedValue({ items, cursor: null, hasMore: false });
+    const read = fakeEngine.method('privateFeed.read').mockImplementation(async (id: string) => {
+      if (id === 'p-open') return { state: 'open', text: 'Already open', feedOwnerId: OTHER, own: false, followerCount: null } as never;
+      const feedOwnerId = id === 'p-elsewhere' ? 'someone-else' : OTHER;
+      return { state: 'locked', reason: 'pending', feedOwnerId, own: false, messagingKey: 'ready' } as never;
+    });
+    renderProfile();
+    await flush();
+    expect(read).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+    });
+    await flush();
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(read).toHaveBeenLastCalledWith('p-locked', { fresh: true });
+  });
+
   it('reads a locked post afresh when the pull comes before its first read is back', async () => {
     fakeEngine.setStatus({
       info: { capabilities: { privateFeeds: true, repostable: { post: true, reply: true }, bookmarkable: { post: true, reply: true } } as CapabilitiesDTO },

@@ -243,7 +243,7 @@ export async function fetchGrant(ownerId: string, feed: number, recipientId: str
 
 const newestGrantReads = new RequestDeduplicator<string, GrantDocument | null>(0)
 
-/** `recipientId`'s grant in `ownerId`'s newest feed that has one (design §6.2), or null; `fresh` never joins a read started before it. */
+/** `recipientId`'s grant in `ownerId`'s newest feed that has one (design §6.2), or null; `fresh` never joins a plain read started before it, only another fresh one. */
 export async function fetchNewestGrant(ownerId: string, recipientId: string, options: { fresh?: boolean } = {}): Promise<GrantDocument | null> {
   const lookup = async () => {
     const documents = await queryDocuments(await getEvoSdk(), {
@@ -255,7 +255,7 @@ export async function fetchNewestGrant(ownerId: string, recipientId: string, opt
     })
     return documents.length > 0 ? toGrant(documents[0]) : null
   }
-  return options.fresh ? lookup() : newestGrantReads.dedupe(`${ownerId}:${recipientId}`, lookup)
+  return newestGrantReads.dedupe(`${ownerId}:${recipientId}:${options.fresh ? 'fresh' : ''}`, lookup)
 }
 
 const grantsHeldReads = new RequestDeduplicator<string, GrantDocument[]>(0)
@@ -337,7 +337,7 @@ export async function fetchFollowRequest(ownerId: string, requesterId: string, o
     })
     return documents.length > 0 ? toRequest(documents[0]) : null
   }
-  return options.fresh ? lookup() : requestReads.dedupe(`${ownerId}:${requesterId}`, lookup)
+  return requestReads.dedupe(`${ownerId}:${requesterId}:${options.fresh ? 'fresh' : ''}`, lookup)
 }
 
 const requestsReads = new RequestDeduplicator<string, FollowRequestDocument[]>(0)

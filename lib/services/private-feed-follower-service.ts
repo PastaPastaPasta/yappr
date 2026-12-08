@@ -103,6 +103,7 @@ class PrivateFeedFollowerService {
    * `feed`: the owner's current feed, when the caller has just read it. Throws on a failed read.
    */
   async getAccessStatus(ownerId: string, myId: string, options: { fresh?: boolean; feed?: PrivateFeedDocument | null } = {}): Promise<AccessStatus> {
+    if (options.feed === null) return 'none'
     const fresh = { fresh: options.fresh }
     const [feed, grant, request] = await Promise.all([
       options.feed !== undefined ? options.feed : fetchCurrentFeed(ownerId, fresh),
