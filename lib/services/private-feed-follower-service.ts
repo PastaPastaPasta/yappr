@@ -15,7 +15,7 @@ import { stateTransitionService } from './state-transition-service'
 import { privateFeedKeyStore, type MemberFeedKeys } from './private-feed-key-store'
 import {
   fetchCurrentFeed, fetchFeed, fetchFollowRequest, fetchGrant, fetchGrantsHeldBy, fetchNewestGrant, fetchRekeys, answeredThrough,
-  type GrantDocument, type PrivateFeedDocument,
+  type Freshness, type GrantDocument, type PrivateFeedDocument,
 } from './private-feed-reads'
 import { identifierToBytes } from './sdk-helpers'
 import { YAPPR_CONTRACT_ID, DOCUMENT_TYPES } from '../constants'
@@ -102,7 +102,7 @@ class PrivateFeedFollowerService {
    * Where `myId` stands with `ownerId`'s private feed (see {@link AccessStatus}); `fresh` reads it all anew (a pull to refresh).
    * `feed`: the owner's current feed, when the caller has just read it. Throws on a failed read.
    */
-  async getAccessStatus(ownerId: string, myId: string, options: { fresh?: boolean; feed?: PrivateFeedDocument | null } = {}): Promise<AccessStatus> {
+  async getAccessStatus(ownerId: string, myId: string, options: { fresh?: Freshness; feed?: PrivateFeedDocument | null } = {}): Promise<AccessStatus> {
     if (options.feed === null) return 'none'
     const fresh = { fresh: options.fresh }
     const [feed, grant, request] = await Promise.all([

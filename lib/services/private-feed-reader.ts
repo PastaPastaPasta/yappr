@@ -19,7 +19,7 @@
 
 import { logger } from '@/lib/logger'
 import { privateFeedKeyStore } from './private-feed-key-store'
-import { fetchFeed, fetchFeeds, fetchGrant, mainFeeds, readGrantsTo, type GrantDocument, type PrivateFeedDocument } from './private-feed-reads'
+import { fetchFeed, fetchFeeds, fetchGrant, mainFeeds, readGrantsTo, type Freshness, type GrantDocument, type PrivateFeedDocument } from './private-feed-reads'
 import { identifierToBytes, RequestDeduplicator } from './sdk-helpers'
 import { targetKindOf } from '@/lib/contract-topology'
 import { cekAt, decryptContent, hashBack, historyKey, openCarry, type ContentKind } from '@/lib/private-feed/crypto'
@@ -178,7 +178,7 @@ async function openFeedKeys(viewerId: string, ownerId: string, doc: PrivateFeedD
  * owner's feeds and the viewer's grants anew when the keys here fall short.
  */
 export async function contentKeyFor(
-  viewerId: string, ownerId: string, feed: number, keyGeneration: number, encryptionPrivateKey?: Uint8Array, options: { fresh?: boolean } = {},
+  viewerId: string, ownerId: string, feed: number, keyGeneration: number, encryptionPrivateKey?: Uint8Array, options: { fresh?: Freshness } = {},
 ): Promise<ContentKeyResult> {
   try {
     // Keys already on this device answer without a read.
@@ -276,7 +276,7 @@ export function otherFeedOwner(post: { author: { id: string }; rootOwnerId?: str
  * content is not private.
  */
 export async function decryptPostOrReply(
-  post: ThreadedContent, viewerId: string, encryptionPrivateKey?: Uint8Array, rootOwnerHint?: string, options: { fresh?: boolean } = {},
+  post: ThreadedContent, viewerId: string, encryptionPrivateKey?: Uint8Array, rootOwnerHint?: string, options: { fresh?: Freshness } = {},
 ): Promise<{ outcome: DecryptOutcome; feedOwnerId: string } | null> {
   const content = privateContentOf(post)
   if (!content) return null
@@ -303,7 +303,7 @@ export function privateContentOf(
 }
 
 /** Decrypt `content` for `viewerId` (see {@link contentKeyFor}). */
-export async function decryptPrivateContent(content: PrivateContent, viewerId: string, encryptionPrivateKey?: Uint8Array, options: { fresh?: boolean } = {}): Promise<DecryptOutcome> {
+export async function decryptPrivateContent(content: PrivateContent, viewerId: string, encryptionPrivateKey?: Uint8Array, options: { fresh?: Freshness } = {}): Promise<DecryptOutcome> {
   const key = await contentKeyFor(viewerId, content.feedOwnerId, content.feed, content.keyGeneration, encryptionPrivateKey, options)
   if ('reason' in key) return { ok: false, reason: key.reason }
   try {

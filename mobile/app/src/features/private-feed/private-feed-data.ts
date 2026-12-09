@@ -1,5 +1,4 @@
 import type { MessagingKeyDTO, PostDTO, PrivatePostDTO, WriteTicket } from '@engine/api';
-import type { InvalidateQueryFilters } from '@tanstack/react-query';
 
 import { queryKeys } from '~/data/keys';
 import { useEngineQuery } from '~/data/queries';
@@ -29,10 +28,17 @@ export const OWNER_KEY = 'privateFeed.owner';
 /**
  * Owners a pull to refresh is reading afresh: until it settles (TanStack's
  * retries of a failed read included), their access and badge reads skip the
- * engine's short cache of their feeds, so a feed opened meanwhile shows, and
- * private posts read where the viewer stands anew.
+ * engine's short cache of their feeds, so a feed opened meanwhile shows.
  */
 const refreshing = new Map<string, number>();
+
+/**
+ * The private posts a pull to refresh shows, by the id of the newest pull
+ * reading them: until it settles they read where the viewer stands anew,
+ * sharing lookups with that pull's other posts only.
+ */
+const refreshingPosts = new Map<string, string>();
+let pulls = 0;
 
 /**
  * A private post or reply for the viewer (`privateFeed.read`); not read for
@@ -45,8 +51,11 @@ export function usePrivatePost(post: Pick<PostDTO, 'id' | 'encrypted'>, enabled 
   return useEngineQuery(
     // The viewer is in the key: an account switch never shows another account's decryption.
     [...queryKeys.privateFeed.post(id), viewerId ?? ''],
-    // During a pull, a locked post reads where the viewer stands anew (an approval just now opens it).
-    (api) => (refreshing.size > 0 ? api.privateFeed.read(id, { fresh: true }) : api.privateFeed.read(id)),
+    // During a pull, a post reads where the viewer stands anew (an approval just now opens it).
+    (api) => {
+      const pull = refreshingPosts.get(id);
+      return pull ? api.privateFeed.read(id, { fresh: pull }) : api.privateFeed.read(id);
+    },
     { enabled: enabled && post.encrypted, staleTime: STALE_MS },
   );
 }
@@ -99,30 +108,21 @@ function refreshFeedOf(ownerId: string): void {
   refresh(queryKeys.privateFeed.posts);
 }
 
-/** Whether a profile pull for `ownerId` reads this private post again: one not read yet, or locked in `ownerId`'s feed. */
-function pulledFor(data: unknown, ownerId: string): boolean {
-  const post = data as PrivatePostDTO | undefined;
-  if (!post) return true;
-  return post.state === 'locked' && (!post.feedOwnerId || post.feedOwnerId === ownerId);
-}
-
-/** A profile's pull to refresh: whether the owner has a private feed (signed out), and the reader's standing and private posts. */
-export async function refreshPrivateFeedState(ownerId: string): Promise<void> {
+/** A profile's pull to refresh: whether the owner has a private feed (signed out), the reader's standing, and the private posts `postIds` on the tab pulled. */
+export async function refreshPrivateFeedState(ownerId: string, postIds: readonly string[]): Promise<void> {
+  const pull = String(++pulls);
   refreshing.set(ownerId, (refreshing.get(ownerId) ?? 0) + 1);
+  for (const id of postIds) refreshingPosts.set(id, pull);
   try {
-    const filters: InvalidateQueryFilters[] = [
-      { queryKey: queryKeys.privateFeed.exists(ownerId) },
-      { queryKey: queryKeys.privateFeed.access(ownerId) },
-      // A post already open stays open; one locked in another owner's feed is not this pull's.
-      { queryKey: queryKeys.privateFeed.posts, predicate: (query) => pulledFor(query.state.data, ownerId) },
-    ];
+    const reads = [queryKeys.privateFeed.exists(ownerId), queryKeys.privateFeed.access(ownerId), ...postIds.map(queryKeys.privateFeed.post)];
     // A first read still running would be joined, not run again, so it would not be fresh: stop it first.
-    await Promise.all(filters.map((filter) => queryClient.cancelQueries(filter)));
-    await Promise.all(filters.map((filter) => queryClient.invalidateQueries(filter)));
+    await Promise.all(reads.map((queryKey) => queryClient.cancelQueries({ queryKey })));
+    await Promise.all(reads.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
   } finally {
     const left = (refreshing.get(ownerId) ?? 1) - 1;
     if (left > 0) refreshing.set(ownerId, left);
     else refreshing.delete(ownerId);
+    for (const id of postIds) if (refreshingPosts.get(id) === pull) refreshingPosts.delete(id);
   }
 }
 

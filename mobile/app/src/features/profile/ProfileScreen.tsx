@@ -48,6 +48,12 @@ import { UsernameCard } from './UsernameCard';
 
 type ProfileItem = PostDTO | ProfileReplyDTO;
 
+/** The private posts a tab shows: its cards, their parents and the posts they quote. */
+function privateIdsOf(items: readonly ProfileItem[]): string[] {
+  const shown = items.flatMap((item) => [item, 'parent' in item ? item.parent : undefined, item.quoted]);
+  return [...new Set(shown.flatMap((post) => (post?.encrypted ? [post.id] : [])))];
+}
+
 type Row =
   | { kind: 'header' }
   | { kind: 'tabs' }
@@ -149,7 +155,7 @@ function ProfileTabList({
     refetchCardReads();
     // Top reads the author's ranking afresh rather than the engine's minute-old copy.
     const refetch = () => posts.refetch();
-    Promise.all([onRefreshProfile(), refreshPrivateFeedState(profileId), tab === 'top' ? fresh.during(refetch) : refetch()])
+    Promise.all([onRefreshProfile(), refreshPrivateFeedState(profileId, privateIdsOf(posts.items)), tab === 'top' ? fresh.during(refetch) : refetch()])
       .then(([, , result]) => {
         // The posts shown stay up; the reader learns the refresh did not land.
         if (result.isError && posts.items.length > 0) toast.error(readErrorMessage(result.error));

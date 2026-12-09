@@ -14,7 +14,7 @@ import { canBringHistory, estimateRenewal, renewPrivateFeed, runMove, adoptUnfin
 import { loadMove, moveProgress } from '@/lib/services/private-feed-move-job'
 import { decryptPostOrReply, privateContentOf } from '@/lib/services/private-feed-reader'
 import {
-  answeredThrough, fetchCurrentFeed, fetchFeeds, fetchFollowRequest, fetchGrant, fetchGrantsTo, mainFeeds, type FollowRequestDocument,
+  answeredThrough, fetchCurrentFeed, fetchFeeds, fetchFollowRequest, fetchGrant, fetchGrantsTo, mainFeeds, type FollowRequestDocument, type Freshness,
 } from '@/lib/services/private-feed-reads'
 import { getEncryptionSource } from '@/lib/services/reply-service'
 import { MESSAGES, privateFeedService, type PrivateFeedResult } from '@/lib/services/private-feed-service'
@@ -226,7 +226,7 @@ const ACCESS_LOCK: Record<AccessStatus, PrivateLockReason> = {
 // ---------------------------------------------------------------------------
 
 /** Web `PrivatePostContent.attemptDecryption`, as a DTO. */
-async function readPrivatePost(id: string, rootOwnerHint: string | undefined, fresh: boolean): Promise<PrivatePostDTO> {
+async function readPrivatePost(id: string, rootOwnerHint: string | undefined, fresh: Freshness): Promise<PrivatePostDTO> {
   const post = await read(() => privatePost(id))
   const fallbackOwner = post?.rootOwnerId ?? rootOwnerHint ?? post?.author.id ?? ''
   const locked = (reason: PrivateLockReason, feedOwnerId: string, viewer: string | null): PrivatePostDTO => ({
@@ -275,14 +275,16 @@ export const privateFeedReads = {
    * messaging key on the way (catching up on removals, a grant, a renewal's
    * history link), as on web. Resolves `locked` `failed` for a read that
    * failed; rejects only when the post itself could not be read.
-   * `fresh` (a pull to refresh) reads where the viewer stands anew, so a
-   * post locked just before an approval says so.
+   * `fresh` (a pull to refresh, by its id; reads of one pull share their
+   * lookups) reads where the viewer stands anew, so a post locked just
+   * before an approval says so.
    */
-  async read(id: string, options?: { rootOwnerHint?: string; fresh?: boolean }): Promise<PrivatePostDTO> {
+  async read(id: string, options?: { rootOwnerHint?: string; fresh?: boolean | string }): Promise<PrivatePostDTO> {
     assertId(id, 'id')
     const rootOwnerHint = options?.rootOwnerHint
     if (rootOwnerHint !== undefined) assertId(rootOwnerHint, 'rootOwnerHint')
-    return readPrivatePost(id, rootOwnerHint, options?.fresh === true)
+    const fresh = options?.fresh
+    return readPrivatePost(id, rootOwnerHint, typeof fresh === 'string' && fresh !== '' ? fresh : fresh === true)
   },
 
   /**
