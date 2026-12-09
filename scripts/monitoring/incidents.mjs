@@ -11,8 +11,8 @@ const report = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : { res
 if (!report.results?.length) throw new Error('Empty monitoring report');
 // Re-running only this job reuses the probes of an earlier attempt, which a newer run may have overtaken.
 const attempt = process.env.GITHUB_RUN_ATTEMPT;
-const probed = process.env.MONITOR_ATTEMPT || report.runAttempt;
-if (attempt && probed && probed !== attempt) throw new Error(`These results are from probe attempt ${probed}, not attempt ${attempt}; no incident changed. Re-run all jobs or dispatch a new run.`);
+const stale = [process.env.MONITOR_ATTEMPT, report.runAttempt].find((probed) => attempt && probed && probed !== attempt);
+if (stale) throw new Error(`These results are from probe attempt ${stale}, not attempt ${attempt}; no incident changed. Re-run all jobs or dispatch a new run.`);
 // A successful execution explicitly resolves a prior setup/execution incident.
 if (existsSync(path)) report.results.push({ key: 'monitor/execution', status: 'pass', detail: 'Monitoring produced a report.' });
 function api(method, route, body) {

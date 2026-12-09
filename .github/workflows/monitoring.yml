@@ -64,7 +64,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: monitoring-results
+          # Per attempt: a re-run whose probes write no report never finds an earlier attempt's.
+          name: monitoring-results-${{ github.run_attempt }}
           path: monitoring-results.json
           if-no-files-found: warn
           retention-days: 30
@@ -89,7 +90,7 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
-          name: monitoring-results
+          name: monitoring-results-${{ github.run_attempt }}
       - name: Open, update, or resolve incident issues
         env:
           GH_TOKEN: ${{ github.token }}

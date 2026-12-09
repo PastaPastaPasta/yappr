@@ -51,7 +51,13 @@ fs.writeFileSync(path, JSON.stringify(state)); console.log(JSON.stringify(result
     writeFileSync(reportPath, JSON.stringify({ checkedAt: '2026-10-17T00:00:00Z', runAttempt: '1', results: [{ key: 'site/production', status: 'fail', detail: 'old' }] }));
     expect(() => staleRun({ MONITOR_ATTEMPT: '1' })).toThrow(/probe attempt 1, not attempt 2/);
     expect(() => staleRun({ MONITOR_ATTEMPT: '' })).toThrow(/probe attempt 1, not attempt 2/);
-    expect(JSON.parse(readFileSync(statePath, 'utf8')).issues[0].state).toBe('closed');
+    // Probes that ran this attempt but wrote no report never pass an earlier report off as theirs.
+    expect(() => staleRun({ MONITOR_ATTEMPT: '2' })).toThrow(/probe attempt 1, not attempt 2/);
+    expect(JSON.parse(readFileSync(statePath, 'utf8')).issues.map((issue) => issue.state)).toEqual(['closed']);
+    // This attempt's own report applies.
+    writeFileSync(reportPath, JSON.stringify({ checkedAt: '2026-10-17T00:00:00Z', runAttempt: '2', results: [{ key: 'site/production', status: 'fail', detail: 'now' }] }));
+    staleRun({ MONITOR_ATTEMPT: '2' });
+    expect(JSON.parse(readFileSync(statePath, 'utf8')).issues.at(-1)).toMatchObject({ title: '[monitoring] site/production', state: 'open' });
     unlinkSync(reportPath);
     execFileSync(process.execPath, [reporter, reportPath], { cwd: root, env: { GITHUB_REPOSITORY: 'fixture/repo', PATH: `${root}:${process.env.PATH}`, MONITOR_FIXTURE_STATE: statePath }, encoding: 'utf8' });
     expect(JSON.parse(readFileSync(statePath, 'utf8')).issues.at(-1)).toMatchObject({ title: '[monitoring] monitor/execution', state: 'open' });
