@@ -27,11 +27,14 @@ function targetPost(overrides: Partial<Post> = {}): Post {
 }
 
 /** A fresh copy of the module per test: its caches are module-level state. */
+let generationOf: (id: string) => number = () => 0
+
 async function freshModule() {
   vi.resetModules()
   fetchQuotedTargets.mockReset()
   fetchPostsOrReplies.mockReset()
   vi.stubEnv('NEXT_PUBLIC_CONTRACT_TOPOLOGY', 'v9')
+  generationOf = (await import('./quote-targets')).generationOf
   return import('./resolve-quoted-posts')
 }
 
@@ -87,6 +90,10 @@ describe('resolve-quoted-posts caches', () => {
     expect(proved.quotedPost).toBeUndefined()
     expect(getCachedQuotedPost('target1')).toBeNull()
     expect(fetchQuotedTargets).toHaveBeenCalledTimes(1)
+    // Forgotten once: a later load of the same proof leaves its generation alone (no churn for ranked caches).
+    const generation = generationOf('target1')
+    await attachQuotedPosts([quotingPost({ quotedPostRemoved: true })])
+    expect(generationOf('target1')).toBe(generation)
   })
 
   it('drops a resolved quote target from the shared cache (item 1/11: a delete forgets it)', async () => {

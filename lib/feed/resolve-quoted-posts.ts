@@ -128,8 +128,9 @@ export function getCachedQuotedPost(targetId: string): Post | null {
  * reused instead of refetched.
  */
 export async function attachQuotedPosts(posts: Post[]): Promise<void> {
-  // A target the feed proved removed is never shown from the session cache again.
-  forgetQuotedPosts(posts.flatMap((post) => (post.quotedPostRemoved ? quoteTargetOf(post)?.id ?? [] : [])));
+  // A target the feed proved removed is never shown from the session cache again (forgotten once, not on every load).
+  const removed = posts.flatMap((post) => (post.quotedPostRemoved ? quoteTargetOf(post)?.id ?? [] : []));
+  forgetQuotedPosts(new Set(removed.filter((id) => resolvedQuoteCache.has(id) || pendingQuoteResolutions.has(id))));
   const pending = posts.filter(needsQuoteResolution);
   if (pending.length === 0) return;
 
