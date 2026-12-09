@@ -87,7 +87,8 @@ export function useQuotedPost(post: Post): UseQuotedPostResult {
   // keeps it, labelled): the card renders the hidden stub instead.
   const fetchedHidden = isHiddenItem(fetched)
   const hidden = isQuoteHidden(post) || fetchedHidden
-  const quotedPost = attached ?? (fetchedHidden ? null : fetched)
+  // A removal the feed proved outranks a copy attached or fetched before it.
+  const quotedPost = post.quotedPostRemoved ? null : attached ?? (fetchedHidden ? null : fetched)
   // A target we don't have yet is either still resolving or known-missing.
   const unresolved = !!targetId && !quotedPost
   return {

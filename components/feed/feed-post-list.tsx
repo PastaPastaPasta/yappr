@@ -59,7 +59,7 @@ export function FeedPostList({
   // 'hide' filters at render time so pagination cursors stay untouched — a
   // short page is fine, a broken cursor is not.
   // v10: one card per reposted target (render time too, for the same reason).
-  const visiblePosts = posts && collapseReposts(filterHiddenSensitive(posts, sensitiveContentMode, user?.identityId));
+  const visiblePosts = posts && collapseReposts(filterHiddenSensitive(posts, sensitiveContentMode, user?.identityId), user?.identityId);
 
   const { sentinelRef, isSuspended, loadMore } = useInfiniteScroll({
     hasMore,

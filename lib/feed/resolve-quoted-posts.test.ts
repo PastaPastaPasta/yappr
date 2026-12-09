@@ -76,6 +76,19 @@ describe('a hidden quote target (v18)', () => {
 })
 
 describe('resolve-quoted-posts caches', () => {
+  it('never reattaches a target the feed proved removed, and forgets the copy it held', async () => {
+    const { attachQuotedPosts, getCachedQuotedPost } = await freshModule()
+    fetchQuotedTargets.mockResolvedValue([targetPost()])
+    await attachQuotedPosts([quotingPost()])
+    expect(getCachedQuotedPost('target1')).not.toBeNull()
+
+    const proved = quotingPost({ quotedPostRemoved: true })
+    await attachQuotedPosts([proved])
+    expect(proved.quotedPost).toBeUndefined()
+    expect(getCachedQuotedPost('target1')).toBeNull()
+    expect(fetchQuotedTargets).toHaveBeenCalledTimes(1)
+  })
+
   it('drops a resolved quote target from the shared cache (item 1/11: a delete forgets it)', async () => {
     const { attachQuotedPosts, forgetQuotedPosts, getCachedQuotedPost } = await freshModule()
     fetchQuotedTargets.mockResolvedValue([targetPost()])

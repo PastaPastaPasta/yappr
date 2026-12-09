@@ -68,9 +68,9 @@ export function resolveQuoteReference(quotingPost: Post | null | undefined): Quo
   };
 }
 
-/** True when this post references a quote target that has not been resolved yet. */
+/** True when this post references a quote target that has not been resolved yet, nor proved removed. */
 function needsQuoteResolution(post: Post): boolean {
-  return !post.quotedPost && !isQuoteHidden(post) && quoteTargetOf(post) !== null;
+  return !post.quotedPost && !post.quotedPostRemoved && !isQuoteHidden(post) && quoteTargetOf(post) !== null;
 }
 
 /**
@@ -96,14 +96,12 @@ function fetchQuoteTargets(pending: Post[]): Promise<Post[]> {
 /**
  * Drop resolved quote targets so the next pass reads them again. Returns the
  * ids it actually dropped (those that were cached). Web keeps them for the
- * session; the mobile engine forgets the ones in a page it loads and the one
- * a delete targets, so a quote of a deleted post stops showing the text it
- * had. Also bumps each id's generation and drops its in-flight lookup (if
+ * session, but forgets a refreshed Following page's; the mobile engine
+ * forgets the ones in a page it loads and the one a delete targets, so a
+ * quote of a deleted post stops showing the text it had. Also bumps each id's generation and drops its in-flight lookup (if
  * any), so a resolution already underway when the forget runs cannot
  * repopulate the cache with the stale text it was about to find — a caller
  * started after this point starts its own fresh lookup instead of joining it.
- *
- * @public Used only by the mobile engine, which root knip doesn't scan.
  */
 export function forgetQuotedPosts(ids: Iterable<string>): string[] {
   const list = Array.from(ids);
@@ -130,6 +128,8 @@ export function getCachedQuotedPost(targetId: string): Post | null {
  * reused instead of refetched.
  */
 export async function attachQuotedPosts(posts: Post[]): Promise<void> {
+  // A target the feed proved removed is never shown from the session cache again.
+  forgetQuotedPosts(posts.flatMap((post) => (post.quotedPostRemoved ? quoteTargetOf(post)?.id ?? [] : [])));
   const pending = posts.filter(needsQuoteResolution);
   if (pending.length === 0) return;
 
