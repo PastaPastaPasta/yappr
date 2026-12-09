@@ -101,13 +101,16 @@ export function nanoToRaw(amount: string): string {
 /**
  * The payment URI asking for `amount` coins. BIP-21 style URIs take `amount=` in
  * coins; a `nano:` URI takes it in raw, so 0.5 XNO is `amount=` 5 followed by 29 zeros.
+ * An `amount=` the stored URI already carries is dropped first (its other
+ * parameters are kept), so a wallet never reads two amounts or a stale one.
  */
 export function paymentUriWithAmount(uri: string, scheme: string, amount: number | null): string {
-  if (!amount || amount <= 0) return uri
-  const separator = uri.includes('?') ? '&' : '?'
+  if (!amount || !Number.isFinite(amount) || amount <= 0) return uri
+  const [base, query = ''] = uri.split('?', 2)
+  const params = query.split('&').filter(param => param && param.split('=')[0].toLowerCase() !== 'amount')
   const coins = amount.toFixed(8)
   const value = scheme.toLowerCase() === 'nano:' ? nanoToRaw(coins) : coins
-  return `${uri}${separator}amount=${value}`
+  return `${base}?${[...params, `amount=${value}`].join('&')}`
 }
 
 /** Validate an untrusted URI (or stored record) and rebuild all display metadata. */

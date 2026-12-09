@@ -250,4 +250,16 @@ describe('nano: payments', () => {
     expect(paymentUriWithAmount(`nano:${nanoAddress}`, 'nano:', null)).toBe(`nano:${nanoAddress}`)
     expect(paymentUriWithAmount(`nano:${nanoAddress}`, 'nano:', 0)).toBe(`nano:${nanoAddress}`)
   })
+
+  it('replaces an amount the stored URI already carries instead of adding a second one', () => {
+    // A seller may save a URI with a preset amount; a nano: wallet would read that
+    // preset (raw, or a coin figure misread as raw) instead of the order's amount.
+    expect(paymentUriWithAmount(`nano:${nanoAddress}?amount=1000&label=Shop`, 'nano:', 0.1))
+      .toBe(`nano:${nanoAddress}?label=Shop&amount=100000000000000000000000000000`)
+    expect(paymentUriWithAmount(`nano:${nanoAddress}?AMOUNT=5`, 'nano:', 1))
+      .toBe(`nano:${nanoAddress}?amount=1000000000000000000000000000000`)
+    expect(paymentUriWithAmount(`dash:${mainnetAddress}?amount=0.25&message=Thanks`, 'dash:', 0.6333))
+      .toBe(`dash:${mainnetAddress}?message=Thanks&amount=0.63330000`)
+    expect(paymentUriWithAmount(`nano:${nanoAddress}`, 'nano:', Number.POSITIVE_INFINITY)).toBe(`nano:${nanoAddress}`)
+  })
 })
