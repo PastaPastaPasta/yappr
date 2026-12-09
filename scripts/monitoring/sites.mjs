@@ -83,12 +83,14 @@ async function compare(repo, token, base, head) {
 const isBuild = (sha, build) => typeof sha === 'string' && sha.startsWith(build);
 
 /**
- * The first-parent line from `head` back to `base` (exclusive), newest first,
- * or undefined unless `head` descends from `base` along it and every commit
- * between them is listed. A branch merged in sits off this line.
+ * The first-parent line from `head` back to `base` (exclusive), newest first
+ * (empty when they are the same commit), or undefined unless `head` descends
+ * from `base` along it and every commit between them is listed. A branch
+ * merged in sits off this line.
  */
 async function firstParentLine(repo, token, base, head) {
   const { status, ahead_by: ahead, commits = [] } = await compare(repo, token, base, head);
+  if (status === 'identical') return [];
   if (status !== 'ahead' || ahead !== commits.length) return undefined;
   const bySha = new Map(commits.map(commit => [commit.sha, commit]));
   const parents = new Set(commits.flatMap(commit => (commit.parents ?? []).map(parent => parent.sha)));
@@ -106,7 +108,7 @@ async function firstParentLine(repo, token, base, head) {
  * Why a mirror on another commit is a deploy in flight, or undefined when it
  * is stale. Ahead: the mirror built a commit on master's own first-parent
  * line past the deployed one, which Pages has not deployed yet. Behind: Pages
- * deployed a commit whose first-parent line passes the mirror's. Either way
+ * deployed a master commit whose first-parent line passes the mirror's. Either way
  * the gap is timed from the first commit past the older side on that line
  * (usually a merge), so later merges do not extend it.
  */
@@ -114,14 +116,14 @@ export async function mirrorInFlight(expected, build, options = {}) {
   const { repo, token, now } = { repo: process.env.GITHUB_REPOSITORY, token: process.env.GH_TOKEN, now: Date.now(), ...options };
   if (!/^[\w-]+(?:\.[\w-]+)*\/[\w-]+(?:\.[\w-]+)*$/.test(repo ?? '') || !SHA.test(build ?? '') || !SHA.test(expected.commit ?? '')) return undefined;
   let line = await firstParentLine(repo, token, expected.commit, 'master');
-  let ahead = line?.findIndex(commit => isBuild(commit.sha, build)) ?? -1;
+  if (!line) return undefined;
+  let ahead = line.findIndex(commit => isBuild(commit.sha, build));
   let gap;
   if (ahead >= 0) {
     gap = line.length - ahead;
   } else {
-    ahead = -1;
     line = await firstParentLine(repo, token, build, expected.commit);
-    if (!line || !isBuild(line[0].sha, expected.commit)) return undefined;
+    if (!line?.length || !isBuild(line[0].sha, expected.commit)) return undefined;
     gap = line.length;
   }
   const age = now - Date.parse(line.at(-1).commit?.committer?.date ?? '');

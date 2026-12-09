@@ -262,6 +262,7 @@ describe('mirror deploy in flight', () => {
     return key in answers ? new Response(JSON.stringify(answers[key])) : new Response('Not Found', { status: 404 });
   });
   const ahead = commits => ({ status: 'ahead', ahead_by: commits.length, commits });
+  const identical = { status: 'identical', ahead_by: 0, commits: [] };
   const options = { repo: 'owner/repo', token: undefined, now };
   // Master: D, then M1 (merged 20 min ago), then M2 (5 min ago), which merged branch commit P1.
   const master = ahead([commit(M1, [D], 20), commit(P1, [D], 30), commit(M2, [M1, P1], 5)]);
@@ -280,7 +281,7 @@ describe('mirror deploy in flight', () => {
   });
 
   it('tolerates a mirror the deployed commit follows on its first-parent line, for an hour', async () => {
-    const behind = minutes => github({ [`${D}...master`]: ahead([]), [`bbbbbbb...${D}`]: ahead([commit(D, [B1], minutes)]) });
+    const behind = minutes => github({ [`${D}...master`]: identical, [`bbbbbbb...${D}`]: ahead([commit(D, [B1], minutes)]) });
     vi.stubGlobal('fetch', behind(20));
     await expect(mirrorInFlight(expected, 'bbbbbbb', options)).resolves.toContain('1 commit(s) behind deployed ddddddd, which moved past it 20 min ago');
     vi.stubGlobal('fetch', behind(60));
@@ -293,7 +294,9 @@ describe('mirror deploy in flight', () => {
       ['3333333', { [`${D}...master`]: master, [`3333333...${D}`]: { status: 'behind', commits: [] } }],
       ['eeeeeee', { [`${D}...master`]: master, [`eeeeeee...${D}`]: { status: 'diverged', commits: [] } }],
       // The mirror's line reaches the deployed commit only through a second parent.
-      ['bbbbbbb', { [`${D}...master`]: ahead([]), [`bbbbbbb...${D}`]: ahead([commit(sha('e'), [B1], 5), commit(D, [sha('f'), sha('e')], 1)]) }],
+      ['bbbbbbb', { [`${D}...master`]: identical, [`bbbbbbb...${D}`]: ahead([commit(sha('e'), [B1], 5), commit(D, [sha('f'), sha('e')], 1)]) }],
+      // A manual deploy of a ref off master, whose own line passes the mirror's.
+      ['bbbbbbb', { [`${D}...master`]: { status: 'diverged', commits: [] }, [`bbbbbbb...${D}`]: ahead([commit(D, [B1], 5)]) }],
       // Truncated: more commits than the answer lists.
       ['2222222', { [`${D}...master`]: { status: 'ahead', ahead_by: 300, commits: master.commits }, [`2222222...${D}`]: { status: 'behind', commits: [] } }],
       // A future date.

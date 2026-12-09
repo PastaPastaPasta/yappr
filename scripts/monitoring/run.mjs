@@ -59,7 +59,7 @@ try {
   if (!args.includes('--sites-only')) for (const name of network ? [network] : Object.keys(NETWORKS)) await worker(name);
   add({ key: 'monitor/runner', status: 'pass', detail: 'Monitoring orchestration completed' });
 } catch (error) { add({ key: 'monitor/runner', status: 'fail', detail: String(error.message ?? error) }); }
-const report = { version: 1, checkedAt: new Date().toISOString(), results };
+const report = { version: 1, checkedAt: new Date().toISOString(), runAttempt: process.env.GITHUB_RUN_ATTEMPT, results };
 writeFileSync(resolve(output), `${JSON.stringify(report, null, 2)}\n`);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n### Production monitoring\n\n${results.map(result => `- **${result.status.toUpperCase()}** ${result.key}: ${result.detail.replaceAll('\n', ' ')}`).join('\n')}\n`);
 if (results.some(result => result.status === 'fail')) process.exitCode = 1;
