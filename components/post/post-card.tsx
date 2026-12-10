@@ -208,9 +208,9 @@ function BareRepostCard({ post, enrichment, onDelete, keepIfUnreadable }: PostCa
   // v11: a target its author tombstoned is hidden like any tombstone; its
   // reposter still sees the stub, to undo the repost.
   const targetTombstoned = target !== null && isHiddenTombstone(target)
+  const provedGone = !target && targetState?.id === quoteTargetOf(post)?.id && (targetState?.state === 'removed' || targetState?.state === 'deleted')
   // Where the viewer opened the repost itself (detail, bookmarks), the stub stays to say why.
-  const provedGone = !keepIfUnreadable && !target && targetState?.id === quoteTargetOf(post)?.id && (targetState?.state === 'removed' || targetState?.state === 'deleted')
-  const targetGone = (post.quotedPostRemoved === true || targetTombstoned || provedGone) && !isOwnRepost
+  const targetGone = !keepIfUnreadable && (post.quotedPostRemoved === true || targetTombstoned || provedGone) && !isOwnRepost
   if (removed || targetBlocked || targetHidden || targetGone) return null
 
   const removeRepost = async () => {
