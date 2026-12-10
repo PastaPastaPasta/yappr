@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { query } = vi.hoisted(() => ({ query: vi.fn() }))
 vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => ({ documents: { query } }) }))
-import { fetchFollowRequest, fetchGrantsTo, fetchNewestGrant, readGrantsTo } from './private-feed-reads'
+import { fetchFollowRequest, fetchGrantsTo, fetchNewestGrant, readGrantsTo, type Freshness } from './private-feed-reads'
 
 const owner = '11111111111111111111111111111111'
 const viewer = '22222222222222222222222222222222'
@@ -37,17 +37,31 @@ describe('fresh access reads', () => {
     expect(query).toHaveBeenCalledTimes(1)
   })
 
-  it.each([
-    ['newest grant', (fresh?: boolean) => fetchNewestGrant(owner, viewer, { fresh })],
-    ['follow request', (fresh?: boolean) => fetchFollowRequest(owner, viewer, { fresh })],
-  ])('never joins a %s read that started before a pull to refresh', async (_name, read) => {
-    let answer: (docs: Map<string, unknown>) => void = () => undefined
-    query.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
-    const before = read()
-    await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(1))
-    await read(true)
-    expect(query).toHaveBeenCalledTimes(2)
-    answer(new Map())
-    await before
+  const reads = [
+    ['newest grant', (fresh?: Freshness) => fetchNewestGrant(owner, viewer, { fresh })],
+    ['follow request', (fresh?: Freshness) => fetchFollowRequest(owner, viewer, { fresh })],
+    ['decrypting grants', (fresh?: Freshness) => readGrantsTo(owner, viewer, { fresh })],
+  ] as const
+
+  it.each(reads)('shares one %s read between private posts of one pull, and none between bare fresh reads', async (_name, read) => {
+    await Promise.all([read('1'), read('1')])
+    expect(query).toHaveBeenCalledTimes(1)
+    await Promise.all([read(true), read(true)])
+    expect(query).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(reads)('never joins a %s read that a plain read or an earlier pull started', async (_name, read) => {
+    for (const earlier of [undefined, '1']) {
+      query.mockReset().mockResolvedValue(new Map())
+      let answer: (docs: Map<string, unknown>) => void = () => undefined
+      query.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+      const before = read(earlier)
+      await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(1))
+      await read('2')
+      await read(true)
+      expect(query).toHaveBeenCalledTimes(3)
+      answer(new Map())
+      await before
+    }
   })
 })

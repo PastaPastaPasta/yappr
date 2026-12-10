@@ -147,14 +147,23 @@ async function fetchAll<T>(
 
 const feedsReads = new RequestDeduplicator<string, PrivateFeedDocument[]>(0)
 /** Feeds are write-once, so an owner's list only ever grows; a short cache spares the private post cards a read each. */
+/**
+ * How anew a read is. Absent or false: a plain read, shared with plain reads
+ * asking together. True: a read of its own. A pull to refresh's id: shared
+ * only with the reads of that pull, never with one an earlier pull started.
+ */
+export type Freshness = boolean | string
+
+const freshKey = (fresh: Freshness | undefined): string => (fresh === true ? 'fresh' : fresh ? `pull:${fresh}` : '')
+
 const feedsCache = new Map<string, { at: number; feeds: PrivateFeedDocument[] }>()
 const FEEDS_TTL_MS = 30_000
 
 /** `ownerId`'s newest feeds (any audience), newest first. */
-export async function fetchFeeds(ownerId: string, options: { fresh?: boolean } = {}): Promise<PrivateFeedDocument[]> {
+export async function fetchFeeds(ownerId: string, options: { fresh?: Freshness } = {}): Promise<PrivateFeedDocument[]> {
   const cached = feedsCache.get(ownerId)
   if (!options.fresh && cached && Date.now() - cached.at < FEEDS_TTL_MS) return cached.feeds
-  return feedsReads.dedupe(`${ownerId}:${options.fresh ? 'fresh' : ''}`, async () => {
+  return feedsReads.dedupe(`${ownerId}:${freshKey(options.fresh)}`, async () => {
     const documents = await queryDocuments(await getEvoSdk(), {
       dataContractId: contract,
       documentTypeName: DOCUMENT_TYPES.PRIVATE_FEED,
@@ -179,7 +188,7 @@ export function mainFeeds(feeds: readonly PrivateFeedDocument[]): PrivateFeedDoc
 }
 
 /** The current feed of the main audience: its highest-numbered feed (design §3). */
-export async function fetchCurrentFeed(ownerId: string, options: { fresh?: boolean } = {}): Promise<PrivateFeedDocument | null> {
+export async function fetchCurrentFeed(ownerId: string, options: { fresh?: Freshness } = {}): Promise<PrivateFeedDocument | null> {
   return mainFeeds(await fetchFeeds(ownerId, options))[0] ?? null
 }
 
@@ -243,8 +252,8 @@ export async function fetchGrant(ownerId: string, feed: number, recipientId: str
 
 const newestGrantReads = new RequestDeduplicator<string, GrantDocument | null>(0)
 
-/** `recipientId`'s grant in `ownerId`'s newest feed that has one (design §6.2), or null; `fresh` never joins a read started before it. */
-export async function fetchNewestGrant(ownerId: string, recipientId: string, options: { fresh?: boolean } = {}): Promise<GrantDocument | null> {
+/** `recipientId`'s grant in `ownerId`'s newest feed that has one (design §6.2), or null; `fresh` as for {@link Freshness}. */
+export async function fetchNewestGrant(ownerId: string, recipientId: string, options: { fresh?: Freshness } = {}): Promise<GrantDocument | null> {
   const lookup = async () => {
     const documents = await queryDocuments(await getEvoSdk(), {
       dataContractId: contract,
@@ -255,7 +264,7 @@ export async function fetchNewestGrant(ownerId: string, recipientId: string, opt
     })
     return documents.length > 0 ? toGrant(documents[0]) : null
   }
-  return options.fresh ? lookup() : newestGrantReads.dedupe(`${ownerId}:${recipientId}`, lookup)
+  return options.fresh === true ? lookup() : newestGrantReads.dedupe(`${ownerId}:${recipientId}:${freshKey(options.fresh)}`, lookup)
 }
 
 const grantsHeldReads = new RequestDeduplicator<string, GrantDocument[]>(0)
@@ -291,9 +300,11 @@ const grantsToReads = new RequestDeduplicator<string, GrantDocument[]>(0)
  * {@link fetchGrantsTo} for the viewer's decrypting reads only: one owner's
  * private posts mounting together share one read in flight. Never for a
  * decision made after a write, which could join a read that predates it.
+ * `fresh` as for {@link Freshness}.
  */
-export async function readGrantsTo(ownerId: string, viewerId: string): Promise<GrantDocument[]> {
-  return grantsToReads.dedupe(`${ownerId}:${viewerId}`, () => fetchGrantsTo(ownerId, viewerId))
+export async function readGrantsTo(ownerId: string, viewerId: string, options: { fresh?: Freshness } = {}): Promise<GrantDocument[]> {
+  const lookup = () => fetchGrantsTo(ownerId, viewerId)
+  return options.fresh === true ? lookup() : grantsToReads.dedupe(`${ownerId}:${viewerId}:${freshKey(options.fresh)}`, lookup)
 }
 
 /**
@@ -325,8 +336,8 @@ export async function answeredThrough(grant: GrantDocument, rekeys?: readonly Re
 
 const requestReads = new RequestDeduplicator<string, FollowRequestDocument | null>(0)
 
-/** `requesterId`'s follow request to `ownerId`: their standing consent while they follow privately (PF8). `fresh` as for {@link fetchNewestGrant}. */
-export async function fetchFollowRequest(ownerId: string, requesterId: string, options: { fresh?: boolean } = {}): Promise<FollowRequestDocument | null> {
+/** `requesterId`'s follow request to `ownerId`: their standing consent while they follow privately (PF8). `fresh` as for {@link Freshness}. */
+export async function fetchFollowRequest(ownerId: string, requesterId: string, options: { fresh?: Freshness } = {}): Promise<FollowRequestDocument | null> {
   const lookup = async () => {
     const documents = await queryDocuments(await getEvoSdk(), {
       dataContractId: contract,
@@ -336,7 +347,7 @@ export async function fetchFollowRequest(ownerId: string, requesterId: string, o
     })
     return documents.length > 0 ? toRequest(documents[0]) : null
   }
-  return options.fresh ? lookup() : requestReads.dedupe(`${ownerId}:${requesterId}`, lookup)
+  return options.fresh === true ? lookup() : requestReads.dedupe(`${ownerId}:${requesterId}:${freshKey(options.fresh)}`, lookup)
 }
 
 const requestsReads = new RequestDeduplicator<string, FollowRequestDocument[]>(0)

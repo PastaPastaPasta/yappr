@@ -23,6 +23,7 @@ import { copy } from './copy';
 import { PrivateFeedAccessButton } from './PrivateFeedAccessButton';
 import { PrivateFeedScreen } from './PrivateFeedScreen';
 import { PendingPrivateBody, splitImage, teaserOf } from './PrivatePostBody';
+import { refreshPrivateFeedState } from './private-feed-data';
 
 jest.mock('~/engine', () => jest.requireActual('~/data/testing/fake-engine').engineModule);
 jest.mock('expo-router', () => ({ router: { push: jest.fn() }, Stack: { Screen: () => null } }));
@@ -101,6 +102,31 @@ describe('a private post in a feed', () => {
     expect(screen.queryByText('Only approved followers can see this.')).toBeNull();
     expect(screen.getByTestId(`reply-btn-${post.id}`)).toBeTruthy();
     expect(fakeEngine.method('privateFeed.read')).toHaveBeenCalledWith(post.id);
+  });
+
+  it('keeps reading a post afresh until every overlapping pull that shows it has settled', async () => {
+    const read = fakeEngine
+      .method('privateFeed.read')
+      .mockResolvedValue({ state: 'locked', reason: 'pending', feedOwnerId: OWNER, own: false, messagingKey: 'ready' });
+    renderIn(<PostItem post={post} />);
+    await waitFor(() => expect(read).toHaveBeenCalledWith(post.id));
+
+    // The older pull also shows a card whose running read is slow to stop.
+    let stopSlow: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => { stopSlow = resolve; });
+    const cancel = queryClient.cancelQueries.bind(queryClient);
+    jest.spyOn(queryClient, 'cancelQueries').mockImplementation((filters) =>
+      filters?.queryKey?.includes('slow-card') ? slow : cancel(filters),
+    );
+    const older = refreshPrivateFeedState(OWNER, [post.id, 'slow-card']);
+    await act(() => refreshPrivateFeedState(OWNER, [post.id]));
+    read.mockClear();
+    await act(async () => {
+      stopSlow();
+      await older;
+    });
+    expect(read).toHaveBeenCalledWith(post.id, { fresh: expect.any(String) });
+    expect(read).not.toHaveBeenCalledWith(post.id);
   });
 
   it('holds a decrypted image under the post’s NSFW cover until Show (PRD FEED-12)', async () => {
