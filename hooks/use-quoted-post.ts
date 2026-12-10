@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Post } from '@/lib/types'
 import { logger } from '@/lib/logger'
 import { getCachedQuotedPost, resolveQuotedPost } from '@/lib/feed/resolve-quoted-posts'
-import { quoteTargetOf } from '@/lib/feed/quote-targets'
+import { generationOf, quoteTargetOf } from '@/lib/feed/quote-targets'
 import { isQuoteHidden } from '@/lib/feed/post-moderation'
 import { isHiddenItem } from '@/lib/moderation-view'
 
@@ -37,6 +37,8 @@ export function useQuotedPost(post: Post): UseQuotedPostResult {
   // A join already proved the target absent (a moderator removed it): there
   // is nothing to fetch, so the card goes straight to the removed stub.
   const targetId = post.quotedPostRemoved ? null : quoteTargetOf(post)?.id ?? null
+  // A forget since (a Following refresh reading its targets again) makes a copy fetched before it stale.
+  const generation = targetId ? generationOf(targetId) : 0
 
   const [fetched, setFetched] = useState<Post | null>(null)
   const [settled, setSettled] = useState(false)
@@ -81,7 +83,7 @@ export function useQuotedPost(post: Post): UseQuotedPostResult {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [attached, targetId])
+  }, [attached, targetId, generation])
 
   // v18: a target the moderators hid is never shown here (an archival build
   // keeps it, labelled): the card renders the hidden stub instead.

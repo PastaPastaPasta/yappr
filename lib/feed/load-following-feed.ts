@@ -156,6 +156,8 @@ export async function loadFollowingFeed(options: {
 
 function rereadQuoteTargets(posts: Post[]): void {
   const ids = Array.from(new Set(posts.flatMap((post) => quoteTargetOf(post)?.id ?? [])));
+  // A target attached before (a reposted post's copy from the service cache) is read again too.
+  for (const post of posts) if (quoteTargetOf(post) && !post.quotedPostRemoved) delete post.quotedPost;
   forgetQuotedPosts(ids);
   for (const id of ids) {
     postService.clearCache(id);

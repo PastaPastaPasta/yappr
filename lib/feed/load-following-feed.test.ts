@@ -109,4 +109,18 @@ describe('loadFollowingFeed', () => {
     expect(m.clearPost).toHaveBeenCalledWith('replyR')
     expect(m.clearReply).toHaveBeenCalledWith('replyR')
   })
+
+  it('reads again a target a refreshed page arrived with already attached', async () => {
+    const { loadFollowingFeed } = await freshModules()
+    m.fetchQuotedTargets.mockResolvedValue([])
+    m.getFollowing.mockResolvedValue([{ followingId: 'author1' }])
+    m.getUserRepostsBatch.mockResolvedValue([])
+    m.loadIdentityBatch.mockResolvedValue({ profiles: [], usernames: new Map() })
+    const stale = post('replyR', { targetKind: 'reply', content: 'text from before the removal' })
+    m.getFollowingFeed.mockResolvedValue({ documents: [post('quote', { quotedReplyId: 'replyR', quotedPost: stale })], nextCursor: undefined, prevCursor: undefined })
+    let page: Post[] = []
+    await loadFollowingFeed({ userId: 'viewer', forceRefresh: true, onBatchReady: (posts) => { page = posts }, enrichProgressively: () => undefined })
+    expect(page[0]?.quotedPost).toBeUndefined()
+    expect(m.fetchQuotedTargets).toHaveBeenCalled()
+  })
 })
