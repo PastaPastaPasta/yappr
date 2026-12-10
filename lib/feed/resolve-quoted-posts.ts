@@ -87,6 +87,7 @@ function attachTarget(post: Post, target: Post): void {
 // lookup in flight — batch or single — is joinable by target id.
 const resolvedQuoteCache = new Map<string, Post>();
 const pendingQuoteResolutions = new Map<string, Promise<Post | null>>();
+const provedRemoved = new Set<string>();
 
 /** One network pass over the given posts' targets, per topology. */
 function fetchQuoteTargets(pending: Post[]): Promise<Post[]> {
@@ -128,9 +129,11 @@ export function getCachedQuotedPost(targetId: string): Post | null {
  * reused instead of refetched.
  */
 export async function attachQuotedPosts(posts: Post[]): Promise<void> {
-  // A target the feed proved removed is never shown from the session cache again (forgotten once, not on every load).
+  // A target the feed proved removed is forgotten once, which also invalidates caches that hydrated it elsewhere (Top).
   const removed = posts.flatMap((post) => (post.quotedPostRemoved ? quoteTargetOf(post)?.id ?? [] : []));
-  forgetQuotedPosts(new Set(removed.filter((id) => resolvedQuoteCache.has(id) || pendingQuoteResolutions.has(id))));
+  const newlyRemoved = new Set(removed.filter((id) => !provedRemoved.has(id)));
+  for (const id of newlyRemoved) provedRemoved.add(id);
+  forgetQuotedPosts(newlyRemoved);
   const pending = posts.filter(needsQuoteResolution);
   if (pending.length === 0) return;
 

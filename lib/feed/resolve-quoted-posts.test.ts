@@ -96,6 +96,14 @@ describe('resolve-quoted-posts caches', () => {
     expect(generationOf('target1')).toBe(generation)
   })
 
+  it('bumps the generation of a removed target it never cached, so a Top page hydrated from a composite join goes stale', async () => {
+    const { attachQuotedPosts } = await freshModule()
+    const before = generationOf('target1')
+    await attachQuotedPosts([quotingPost({ quotedPostRemoved: true })])
+    expect(generationOf('target1')).toBeGreaterThan(before)
+    expect(fetchQuotedTargets).not.toHaveBeenCalled()
+  })
+
   it('drops a resolved quote target from the shared cache (item 1/11: a delete forgets it)', async () => {
     const { attachQuotedPosts, forgetQuotedPosts, getCachedQuotedPost } = await freshModule()
     fetchQuotedTargets.mockResolvedValue([targetPost()])
