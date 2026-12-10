@@ -33,11 +33,11 @@ export const OWNER_KEY = 'privateFeed.owner';
 const refreshing = new Map<string, number>();
 
 /**
- * The private posts a pull to refresh shows, by the id of the newest pull
- * reading them: until it settles they read where the viewer stands anew,
- * sharing lookups with that pull's other posts only.
+ * The private posts a pull to refresh shows, with the id of the newest pull
+ * reading them and how many pulls are: until the last settles they read where
+ * the viewer stands anew, sharing lookups with that newest pull's posts only.
  */
-const refreshingPosts = new Map<string, string>();
+const refreshingPosts = new Map<string, { pull: string; pulls: number }>();
 let pulls = 0;
 
 /**
@@ -53,7 +53,7 @@ export function usePrivatePost(post: Pick<PostDTO, 'id' | 'encrypted'>, enabled 
     [...queryKeys.privateFeed.post(id), viewerId ?? ''],
     // During a pull, a post reads where the viewer stands anew (an approval just now opens it).
     (api) => {
-      const pull = refreshingPosts.get(id);
+      const pull = refreshingPosts.get(id)?.pull;
       return pull ? api.privateFeed.read(id, { fresh: pull }) : api.privateFeed.read(id);
     },
     { enabled: enabled && post.encrypted, staleTime: STALE_MS },
@@ -112,7 +112,7 @@ function refreshFeedOf(ownerId: string): void {
 export async function refreshPrivateFeedState(ownerId: string, postIds: readonly string[]): Promise<void> {
   const pull = String(++pulls);
   refreshing.set(ownerId, (refreshing.get(ownerId) ?? 0) + 1);
-  for (const id of postIds) refreshingPosts.set(id, pull);
+  for (const id of postIds) refreshingPosts.set(id, { pull, pulls: (refreshingPosts.get(id)?.pulls ?? 0) + 1 });
   try {
     const reads = [queryKeys.privateFeed.exists(ownerId), queryKeys.privateFeed.access(ownerId), ...postIds.map(queryKeys.privateFeed.post)];
     // A first read still running would be joined, not run again, so it would not be fresh: stop it first.
@@ -122,7 +122,11 @@ export async function refreshPrivateFeedState(ownerId: string, postIds: readonly
     const left = (refreshing.get(ownerId) ?? 1) - 1;
     if (left > 0) refreshing.set(ownerId, left);
     else refreshing.delete(ownerId);
-    for (const id of postIds) if (refreshingPosts.get(id) === pull) refreshingPosts.delete(id);
+    for (const id of postIds) {
+      const entry = refreshingPosts.get(id);
+      if (entry && entry.pulls > 1) entry.pulls -= 1;
+      else refreshingPosts.delete(id);
+    }
   }
 }
 
