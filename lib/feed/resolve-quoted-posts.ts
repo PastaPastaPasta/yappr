@@ -16,6 +16,7 @@
 import { logger } from '@/lib/logger';
 import type { Post } from '@/lib/types';
 import { postService } from '@/lib/services/post-service';
+import { replyService } from '@/lib/services/reply-service';
 import { quoteFieldsAreSplit, quoteFieldFor, targetKindOf } from '@/lib/contract-topology';
 import { YAPPR_BLOG_CONTRACT_ID } from '@/lib/constants';
 import type { PostEmbed } from '@/lib/poll-embed';
@@ -115,6 +116,38 @@ export function forgetQuotedPosts(ids: Iterable<string>): string[] {
   return dropped;
 }
 
+/** Caches a live target, which a later proof may show removed again. */
+function cacheLive(target: Post): void {
+  resolvedQuoteCache.set(target.id, target);
+  provedRemoved.delete(target.id);
+}
+
+/**
+ * Takes in what a page proved about its quote targets. A target proved
+ * removed is forgotten, with the document caches it could come back from,
+ * the first time (which also invalidates a ranked page that hydrated it) and
+ * again whenever a cache holds it live; a target shown live can be proved
+ * removed anew.
+ */
+export function noteQuoteTargets(posts: readonly Post[]): void {
+  const forget = new Set<string>();
+  for (const post of posts) {
+    const id = quoteTargetOf(post)?.id;
+    if (!id) continue;
+    if (!post.quotedPostRemoved) {
+      if (post.quotedPost) provedRemoved.delete(id);
+      continue;
+    }
+    if (!provedRemoved.has(id) || resolvedQuoteCache.has(id) || pendingQuoteResolutions.has(id)) forget.add(id);
+    provedRemoved.add(id);
+  }
+  forgetQuotedPosts(forget);
+  for (const id of forget) {
+    postService.clearCache(id);
+    replyService.clearCache(id);
+  }
+}
+
 /** Cache peek for the per-card fallback's synchronous fast path. */
 export function getCachedQuotedPost(targetId: string): Post | null {
   return resolvedQuoteCache.get(targetId) ?? null;
@@ -129,11 +162,7 @@ export function getCachedQuotedPost(targetId: string): Post | null {
  * reused instead of refetched.
  */
 export async function attachQuotedPosts(posts: Post[]): Promise<void> {
-  // A target the feed proved removed is forgotten once, which also invalidates caches that hydrated it elsewhere (Top).
-  const removed = posts.flatMap((post) => (post.quotedPostRemoved ? quoteTargetOf(post)?.id ?? [] : []));
-  const newlyRemoved = new Set(removed.filter((id) => !provedRemoved.has(id)));
-  for (const id of newlyRemoved) provedRemoved.add(id);
-  forgetQuotedPosts(newlyRemoved);
+  noteQuoteTargets(posts);
   const pending = posts.filter(needsQuoteResolution);
   if (pending.length === 0) return;
 
@@ -191,7 +220,7 @@ export async function attachQuotedPosts(posts: Post[]): Promise<void> {
           if (found) {
             attachTarget(post, found);
             // A hidden target is never cached: the per-card fallback would show it.
-            if (!isHiddenItem(found) && generationOf(targetId) === startGenerations.get(targetId)) resolvedQuoteCache.set(found.id, found);
+            if (!isHiddenItem(found) && generationOf(targetId) === startGenerations.get(targetId)) cacheLive(found);
           }
         }
       } finally {
@@ -254,7 +283,7 @@ export async function resolveQuotedPost(post: Post): Promise<Post | null> {
 
       // A hidden target (v18) reads as unavailable and is not cached.
       if (found && isHiddenItem(found)) return null;
-      if (found && generationOf(target.id) === startGeneration) resolvedQuoteCache.set(target.id, found);
+      if (found && generationOf(target.id) === startGeneration) cacheLive(found);
       return found;
     } finally {
       pendingQuoteResolutions.delete(target.id);

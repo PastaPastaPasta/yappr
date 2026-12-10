@@ -353,7 +353,8 @@ function quoteGenerationSnapshot(posts: readonly Post[]): Map<string, number> {
   const snapshot = new Map<string, number>();
   for (const post of posts) {
     const target = quoteTargetOf(post);
-    if (target) snapshot.set(target.id, generationOf(target.id));
+    // A target this page proved removed shows nothing a later forget could make stale.
+    if (target && !post.quotedPostRemoved) snapshot.set(target.id, generationOf(target.id));
   }
   return snapshot;
 }
@@ -484,6 +485,11 @@ async function hydrateRankedCached(
   try {
     const ranked = await rank();
     const posts = await hydrateRankedPosts(ranked, currentUserId, limit);
+    if (posts.some((post) => quoteTargetOf(post))) {
+      // Dynamic for the same cycle as composite-feed-page: a removal this page proved reaches every other cache.
+      const { noteQuoteTargets } = await import('@/lib/feed/resolve-quoted-posts');
+      noteQuoteTargets(posts);
+    }
     const quoteGenerations = quoteGenerationSnapshot(posts);
     // The page still answers this caller; it is cached only if no later read
     // of it started and none of its quote targets was forgotten meanwhile.

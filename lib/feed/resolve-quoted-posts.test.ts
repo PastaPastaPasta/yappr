@@ -3,9 +3,12 @@ import type { Post } from '@/lib/types'
 
 const fetchQuotedTargets = vi.hoisted(() => vi.fn())
 const fetchPostsOrReplies = vi.hoisted(() => vi.fn())
+const clearPost = vi.hoisted(() => vi.fn())
+const clearReply = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/services/post-service', () => ({
-  postService: { fetchQuotedTargets, fetchPostsOrReplies },
+  postService: { fetchQuotedTargets, fetchPostsOrReplies, clearCache: clearPost },
 }))
+vi.mock('@/lib/services/reply-service', () => ({ replyService: { clearCache: clearReply } }))
 
 function quotingPost(overrides: Partial<Post> = {}): Post {
   return {
@@ -33,6 +36,8 @@ async function freshModule() {
   vi.resetModules()
   fetchQuotedTargets.mockReset()
   fetchPostsOrReplies.mockReset()
+  clearPost.mockReset()
+  clearReply.mockReset()
   vi.stubEnv('NEXT_PUBLIC_CONTRACT_TOPOLOGY', 'v9')
   generationOf = (await import('./quote-targets')).generationOf
   return import('./resolve-quoted-posts')
@@ -102,6 +107,30 @@ describe('resolve-quoted-posts caches', () => {
     await attachQuotedPosts([quotingPost({ quotedPostRemoved: true })])
     expect(generationOf('target1')).toBeGreaterThan(before)
     expect(fetchQuotedTargets).not.toHaveBeenCalled()
+  })
+
+  it('forgets a removed target again whenever a stale read cached it since, with the document caches it came from', async () => {
+    const { attachQuotedPosts, getCachedQuotedPost } = await freshModule()
+    await attachQuotedPosts([quotingPost({ quotedPostRemoved: true })])
+    expect(clearPost).toHaveBeenCalledWith('target1')
+    expect(clearReply).toHaveBeenCalledWith('target1')
+
+    // A lagging node still serves the target to a surface with no removal join.
+    fetchQuotedTargets.mockResolvedValue([targetPost()])
+    await attachQuotedPosts([quotingPost()])
+    expect(getCachedQuotedPost('target1')).not.toBeNull()
+
+    await attachQuotedPosts([quotingPost({ quotedPostRemoved: true })])
+    expect(getCachedQuotedPost('target1')).toBeNull()
+  })
+
+  it('forgets a target removed again after a page showed it live (a moderator restored it in between)', async () => {
+    const { attachQuotedPosts } = await freshModule()
+    await attachQuotedPosts([quotingPost({ quotedPostRemoved: true })])
+    await attachQuotedPosts([quotingPost({ quotedPost: targetPost() })])
+    const generation = generationOf('target1')
+    await attachQuotedPosts([quotingPost({ quotedPostRemoved: true })])
+    expect(generationOf('target1')).toBeGreaterThan(generation)
   })
 
   it('drops a resolved quote target from the shared cache (item 1/11: a delete forgets it)', async () => {
