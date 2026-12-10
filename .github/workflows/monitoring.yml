@@ -7,9 +7,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
-  deployments: read
-  issues: write
 
 concurrency:
   group: production-monitoring
@@ -19,10 +16,19 @@ jobs:
   monitor:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # Read-only: the checks hold this token (the mirror's GitHub compare), never one that writes.
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    outputs:
+      attempt: ${{ steps.attempt.outputs.attempt }}
     env:
       MONITOR_THRESHOLDS: ${{ vars.MONITOR_THRESHOLDS }}
       MONITOR_CHARTER_LEADERS: ${{ vars.MONITOR_CHARTER_LEADERS }}
     steps:
+      - id: attempt
+        run: echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -51,17 +57,42 @@ jobs:
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name monitoring-expectations --dir monitoring-deployment
       - name: Check sites and chains (read-only)
         if: always()
-        run: node scripts/monitoring/run.mjs --manifest monitoring-deployment/monitoring-expectations.json
-      - name: Open, update, or resolve incident issues
         env:
           GH_TOKEN: ${{ github.token }}
-        if: always()
-        run: node scripts/monitoring/incidents.mjs monitoring-results.json
+        run: node scripts/monitoring/run.mjs --manifest monitoring-deployment/monitoring-expectations.json
       - name: Save monitoring results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: monitoring-results
+          # Per attempt: a re-run whose probes write no report never finds an earlier attempt's.
+          name: monitoring-results-${{ github.run_attempt }}
           path: monitoring-results.json
           if-no-files-found: warn
           retention-days: 30
+
+  incidents:
+    needs: monitor
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # Missing results (the monitor job failed first) open the execution incident.
+      - name: Download monitoring results
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: monitoring-results-${{ github.run_attempt }}
+      - name: Open, update, or resolve incident issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MONITOR_ATTEMPT: ${{ needs.monitor.outputs.attempt }}
+        run: node scripts/monitoring/incidents.mjs monitoring-results.json

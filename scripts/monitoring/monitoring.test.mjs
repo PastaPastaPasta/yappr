@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { contractPins, contractRoles, readNetwork, schemaHash, siteTopologies, thresholds } from './config.mjs';
+import { SITES, contractPins, contractRoles, readNetwork, schemaHash, siteTopologies, thresholds } from './config.mjs';
 import { incidentPlan } from './incident-plan.mjs';
 import { activityFilters, checkFresh, checkAppConnectGroup, countActivity } from './chain.mjs';
-import { lazyChunks, smokeSite } from './sites.mjs';
+import { lazyChunks, mirrorInFlight, siteChecks, smokeSite } from './sites.mjs';
 
 const metadata = roles => `<meta name="yappr-contract-config" content="${JSON.stringify({ $network: { network: 'testnet' }, $topologies: siteTopologies(), ...roles }).replaceAll('"', '&quot;')}"/>`;
 const id = '9hZwi4W3qqNtHFygjkgDvgud4EmE3dUxQUk5NjTYsdqN';
@@ -248,4 +248,89 @@ it('counts each report once when moderation moves it between status partitions',
   });
   await expect(countActivity({ documents: { query } }, id, 'report', schema, 1000, 100)).resolves.toContain('100 retained');
   expect(query.mock.calls.map(([q]) => q.where[0][2])).toEqual([null, null, 1, 2, 3]);
+});
+
+describe('mirror deploy in flight', () => {
+  const now = Date.parse('2026-12-08T10:00:00Z');
+  const sha = c => c.repeat(40);
+  const [D, M1, M2, B1, P1] = [sha('d'), sha('1'), sha('2'), sha('b'), sha('3')];
+  const expected = { name: 'mirror', url: 'https://yappr.pages.dev/', buildId: 'ddddddd', commit: D };
+  const commit = (id, parents, minutes) => ({ sha: id, parents: parents.map(parent => ({ sha: parent })), commit: { committer: { date: new Date(now - minutes * 60000).toISOString() } } });
+  /** GitHub's compare API over a fixed set of answers, keyed `base...head`. */
+  const github = answers => vi.fn(async url => {
+    const key = String(url).split('/compare/')[1];
+    return key in answers ? new Response(JSON.stringify(answers[key])) : new Response('Not Found', { status: 404 });
+  });
+  const ahead = commits => ({ status: 'ahead', ahead_by: commits.length, commits });
+  const identical = { status: 'identical', ahead_by: 0, commits: [] };
+  const options = { repo: 'owner/repo', token: undefined, now };
+  // Master: D, then M1 (merged 20 min ago), then M2 (5 min ago), which merged branch commit P1.
+  const master = ahead([commit(M1, [D], 20), commit(P1, [D], 30), commit(M2, [M1, P1], 5)]);
+
+  it('tolerates a commit on master past the deployed one, timed from when master first moved past it', async () => {
+    const fetchMock = github({ [`${D}...master`]: master });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(mirrorInFlight(expected, '2222222', options)).resolves.toBe('deploy in flight: mirror buildId 2222222 is 2 commit(s) ahead of deployed ddddddd on master, which moved 20 min ago');
+    await expect(mirrorInFlight(expected, '1111111', options)).resolves.toContain('1 commit(s) ahead');
+    expect(fetchMock.mock.calls[0][1].headers.authorization).toBeUndefined();
+    await mirrorInFlight(expected, '2222222', { ...options, token: 't' });
+    expect(fetchMock.mock.calls.at(-1)[1].headers.authorization).toBe('Bearer t');
+
+    vi.stubGlobal('fetch', github({ [`${D}...master`]: ahead([commit(M1, [D], 61), commit(M2, [M1], 5)]) }));
+    await expect(mirrorInFlight(expected, '2222222', options)).resolves.toBeUndefined();
+  });
+
+  it('tolerates a mirror the deployed commit follows on its first-parent line, for an hour', async () => {
+    const behind = minutes => github({ [`${D}...master`]: identical, [`bbbbbbb...${D}`]: ahead([commit(D, [B1], minutes)]) });
+    vi.stubGlobal('fetch', behind(20));
+    await expect(mirrorInFlight(expected, 'bbbbbbb', options)).resolves.toContain('1 commit(s) behind deployed ddddddd, which moved past it 20 min ago');
+    vi.stubGlobal('fetch', behind(60));
+    await expect(mirrorInFlight(expected, 'bbbbbbb', options)).resolves.toBeUndefined();
+  });
+
+  it('keeps alerting on a commit off master or off its first-parent line, diverged, truncated or unresolvable', async () => {
+    for (const [build, answers] of [
+      // A branch commit merged in (a second parent), a fork's or an unmerged branch's commit: not on master's line.
+      ['3333333', { [`${D}...master`]: master, [`3333333...${D}`]: { status: 'behind', commits: [] } }],
+      ['eeeeeee', { [`${D}...master`]: master, [`eeeeeee...${D}`]: { status: 'diverged', commits: [] } }],
+      // The mirror's line reaches the deployed commit only through a second parent.
+      ['bbbbbbb', { [`${D}...master`]: identical, [`bbbbbbb...${D}`]: ahead([commit(sha('e'), [B1], 5), commit(D, [sha('f'), sha('e')], 1)]) }],
+      // A manual deploy of a ref off master, whose own line passes the mirror's.
+      ['bbbbbbb', { [`${D}...master`]: { status: 'diverged', commits: [] }, [`bbbbbbb...${D}`]: ahead([commit(D, [B1], 5)]) }],
+      // Truncated: more commits than the answer lists.
+      ['2222222', { [`${D}...master`]: { status: 'ahead', ahead_by: 300, commits: master.commits }, [`2222222...${D}`]: { status: 'behind', commits: [] } }],
+      // A future date.
+      ['1111111', { [`${D}...master`]: ahead([commit(M1, [D], -5)]) }],
+    ]) {
+      vi.stubGlobal('fetch', github(answers));
+      await expect(mirrorInFlight(expected, build, options)).resolves.toBeUndefined();
+    }
+    vi.stubGlobal('fetch', github({}));
+    await expect(mirrorInFlight(expected, '1111111', options)).rejects.toThrow('HTTP 404');
+
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    for (const [build, opts] of [[undefined, options], ['unknown', options], ['../master', options], ['1111111', { ...options, repo: undefined }], ['1111111', { ...options, repo: 'owner/..' }]]) {
+      await expect(mirrorInFlight(expected, build, opts)).resolves.toBeUndefined();
+    }
+    await expect(mirrorInFlight({ ...expected, commit: undefined }, '1111111', options)).resolves.toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('skips only the mirror check during a deploy in flight', async () => {
+    vi.stubEnv('GITHUB_REPOSITORY', 'owner/repo');
+    try {
+      const page = '<script>"buildId":"1111111"</script>';
+      const api = github({ [`${D}...master`]: ahead([commit(M1, [D], (now - Date.now()) / 60000 + 5)]) });
+      vi.stubGlobal('fetch', vi.fn(async (url, init) => String(url).startsWith('https://api.github.com/') ? api(url, init) : new Response(page)));
+      const manifest = { sites: SITES.map(site => ({ ...expected, name: site.name, url: site.url })) };
+      const results = [];
+      await siteChecks(manifest, async (key, fn) => {
+        try { results.push([key, await fn()]); } catch (error) { results.push([key, error.message]); }
+      });
+      expect(results.filter(([, detail]) => typeof detail === 'object').map(([key]) => key)).toEqual(['site/mirror']);
+      expect(results.find(([key]) => key === 'site/mirror')[1].skip).toMatch(/^deploy in flight: .*; buildId 1111111; expected ddddddd/);
+      expect(results.find(([key]) => key === 'site/production')[1]).toContain('buildId 1111111; expected ddddddd');
+    } finally { vi.unstubAllEnvs(); }
+  });
 });
