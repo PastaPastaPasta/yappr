@@ -27,7 +27,6 @@ export default defineConfig({
       { find: /^@\/components\/ui\/profile-image-upload$/, replacement: fromHere('./blog-management-mocks.tsx') },
       { find: /^@\/components\/moderation\/barred-writer-notice$/, replacement: fromHere('./blog-management-mocks.tsx') },
       { find: /^@\/lib\/auth\/passkey-vault$/, replacement: passkeyMocks },
-      { find: /^@\/lib\/feed\/resolve-quoted-posts$/, replacement: fromHere('./quoted-post-mocks.ts') },
       { find: /^@\/lib\/services\/messaging-key-service$/, replacement: fromHere('./set-up-messaging-mocks.ts') },
       { find: /^@\/lib\/services\/(token-service|token-purchase-builder|token-transfer-builder|tip-service|tip-history-service|identity-nonce|wallet-payment-outcome|wallet-receipts|unified-profile-service)$/, replacement: paymentMocks },
       { find: '@', replacement: fromHere('../../') },
