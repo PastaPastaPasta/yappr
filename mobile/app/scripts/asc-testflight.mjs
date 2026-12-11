@@ -328,31 +328,31 @@ async function listAll(path) {
 const BLOCKED_INTERNAL_STATES = ['PROCESSING', 'PROCESSING_EXCEPTION', 'MISSING_EXPORT_COMPLIANCE', 'IN_EXPORT_COMPLIANCE_REVIEW', 'EXPIRED'];
 
 const INTERNAL_TESTER_ROLES = ['ACCOUNT_HOLDER', 'ADMIN', 'APP_MANAGER', 'DEVELOPER', 'MARKETING'];
+const USER_FIELDS = 'username,firstName,lastName,roles,allAppsVisible';
 const GRANT_APP_ACCESS =
   'An Account Holder or Admin opens App Store Connect → Users and Access → People → this user → Apps, ' +
   'adds this app to the user\'s list, saves, and reruns this workflow';
 
-// Internal testers must be App Store Connect users on the team who can see the app; anyone else is reported, not invited.
-async function inviteTeamUser(app, group, email) {
+const findInGroup = async (group, email) =>
+  (await listAll(`/v1/betaGroups/${group.id}/betaTesters?limit=200`)).find((t) => String(t.attributes.email).toLowerCase() === email);
+
+// Internal testers must be App Store Connect users on the team who can see the app; anyone else is reported, not added.
+// Returns the user's tester record in the group, or null once the reason it can't be added is recorded.
+async function addTeamUser(app, group, user) {
+  const email = String(user.attributes.username).toLowerCase();
   const label = `Tester ${maskEmail(email)}`;
-  const users = await listAll(`/v1/users?filter[username]=${encodeURIComponent(email)}&fields[users]=username,firstName,lastName,roles,allAppsVisible&limit=200`);
-  const user = users.find((u) => String(u.attributes.username).toLowerCase() === email);
-  if (!user) {
-    fail(`${label}: not a user on this App Store Connect team, so Apple can't add it as an internal tester (users lookup returned ${users.length} matches)`);
-    return;
-  }
   const roles = user.attributes.roles ?? [];
   field(`${label} team roles`, roles.join(', ') || 'none');
   if (!roles.some((r) => INTERNAL_TESTER_ROLES.includes(r))) {
     fail(`${label}: no role that internal testing accepts (${INTERNAL_TESTER_ROLES.join(', ')})`);
-    return;
+    return null;
   }
-  const inGroup = async () =>
-    (await listAll(`/v1/betaGroups/${group.id}/betaTesters?limit=200`)).find((t) => String(t.attributes.email).toLowerCase() === email);
-  let tester = await inGroup();
+  let tester = await findInGroup(group, email);
   if (tester) {
     field(label, 'already in the group');
-  } else if (user.attributes.allAppsVisible) {
+    return tester;
+  }
+  if (user.attributes.allAppsVisible) {
     field(`${label} app access`, 'all apps');
   } else {
     let visible;
@@ -361,44 +361,55 @@ async function inviteTeamUser(app, group, email) {
     } catch (error) {
       if (error.status !== 403) throw error;
       fail(`${label} has access to specific apps only, and this key can't read which (403). In App Store Connect → Users and Access → People → this user → Apps, confirm ${app.attributes.name} is listed (add it if not), then add the tester under TestFlight → ${group.attributes.name} → Testers or rerun with a key that can read user access`);
-      return;
+      return null;
     }
     const sees = visible.some((a) => a.id === app.id);
     field(`${label} app access`, `${visible.length} specific apps, ${sees ? 'including' : 'not including'} ${app.attributes.name}`);
     if (!sees) {
       fail(`${label} can't see ${app.attributes.name}, so Apple refuses it as an internal tester (409 "Tester(s) cannot be assigned"). ${GRANT_APP_ACCESS}`);
-      return;
+      return null;
     }
   }
-  if (!tester) {
-    // Reuse a tester record associated with this app, otherwise create it in the group.
-    const own = (await listAll(`/v1/betaTesters?filter[email]=${encodeURIComponent(email)}&filter[apps]=${encodeURIComponent(app.id)}&limit=200`))
-      .find((t) => String(t.attributes.email).toLowerCase() === email);
-    try {
-      if (own) {
-        await api('POST', `/v1/betaGroups/${group.id}/relationships/betaTesters`, { data: [{ type: 'betaTesters', id: own.id }] });
-      } else {
-        const u = user.attributes;
-        await api('POST', '/v1/betaTesters', {
-          data: {
-            type: 'betaTesters',
-            attributes: { email: u.username, firstName: u.firstName, lastName: u.lastName },
-            relationships: { betaGroups: { data: [{ type: 'betaGroups', id: group.id }] } },
-          },
-        });
-      }
-    } catch (error) {
-      if (error.status !== 409 && error.status !== 422) throw error;
-      tester = await inGroup();
-      if (!tester) {
-        fail(`${label}: ${redactEmails(error.message)} (${own ? `linking existing tester record ${own.id}` : 'creating a tester record'}; the user has an eligible role and can see the app, so check App Store Connect → TestFlight → ${group.attributes.name} → Testers)`);
-        return;
-      }
+  // Reuse a tester record associated with this app, otherwise create it in the group.
+  const own = (await listAll(`/v1/betaTesters?filter[email]=${encodeURIComponent(email)}&filter[apps]=${encodeURIComponent(app.id)}&limit=200`))
+    .find((t) => String(t.attributes.email).toLowerCase() === email);
+  try {
+    if (own) {
+      await api('POST', `/v1/betaGroups/${group.id}/relationships/betaTesters`, { data: [{ type: 'betaTesters', id: own.id }] });
+    } else {
+      const u = user.attributes;
+      await api('POST', '/v1/betaTesters', {
+        data: {
+          type: 'betaTesters',
+          attributes: { email: u.username, firstName: u.firstName, lastName: u.lastName },
+          relationships: { betaGroups: { data: [{ type: 'betaGroups', id: group.id }] } },
+        },
+      });
     }
-    tester = tester ?? (await inGroup());
-    if (!tester) throw new Error(`${label} was added but is not listed in the group`);
-    field(label, own ? 'added to the group (existing tester record)' : 'added to the group');
+  } catch (error) {
+    if (error.status !== 409 && error.status !== 422) throw error;
+    tester = await findInGroup(group, email);
+    if (!tester) {
+      fail(`${label}: ${redactEmails(error.message)} (${own ? `linking existing tester record ${own.id}` : 'creating a tester record'}; the user has an eligible role and can see the app, so check App Store Connect → TestFlight → ${group.attributes.name} → Testers)`);
+      return null;
+    }
   }
+  tester = tester ?? (await findInGroup(group, email));
+  if (!tester) throw new Error(`${label} was added but is not listed in the group`);
+  field(label, own ? 'added to the group (existing tester record)' : 'added to the group');
+  return tester;
+}
+
+async function inviteTeamUser(app, group, email) {
+  const users = await listAll(`/v1/users?filter[username]=${encodeURIComponent(email)}&fields[users]=${USER_FIELDS}&limit=200`);
+  const user = users.find((u) => String(u.attributes.username).toLowerCase() === email);
+  const label = `Tester ${maskEmail(email)}`;
+  if (!user) {
+    fail(`${label}: not a user on this App Store Connect team, so Apple can't add it as an internal tester (users lookup returned ${users.length} matches)`);
+    return;
+  }
+  const tester = await addTeamUser(app, group, user);
+  if (!tester) return;
   await api('POST', '/v1/betaTesterInvitations', {
     data: {
       type: 'betaTesterInvitations',
@@ -408,7 +419,7 @@ async function inviteTeamUser(app, group, email) {
       },
     },
   });
-  const t = (await inGroup())?.attributes ?? tester.attributes;
+  const t = (await findInGroup(group, email))?.attributes ?? tester.attributes;
   field(`${label} invite`, `sent; inviteType ${t.inviteType ?? 'n/a'}, state ${t.state ?? 'n/a'}`);
 }
 
@@ -463,17 +474,9 @@ async function distribute() {
   }
   let testers = await listAll(`/v1/betaGroups/${group.id}/betaTesters?limit=200`);
   if (testers.length === 0) {
-    // An empty internal group gets the team's account holder, who is always an App Store Connect user.
-    for (const user of await listAll('/v1/users?filter[roles]=ACCOUNT_HOLDER&limit=200')) {
-      const u = user.attributes;
-      await api('POST', '/v1/betaTesters', {
-        data: {
-          type: 'betaTesters',
-          attributes: { email: u.username, firstName: u.firstName, lastName: u.lastName },
-          relationships: { betaGroups: { data: [{ type: 'betaGroups', id: group.id }] } },
-        },
-      });
-      field('Added account holder', maskEmail(u.username));
+    // An empty internal group gets the team's account holders, checked and added like a named tester.
+    for (const user of await listAll(`/v1/users?filter[roles]=ACCOUNT_HOLDER&fields[users]=${USER_FIELDS}&limit=200`)) {
+      await addTeamUser(app, group, user);
     }
     testers = await listAll(`/v1/betaGroups/${group.id}/betaTesters?limit=200`);
   }

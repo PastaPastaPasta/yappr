@@ -322,3 +322,230 @@ describe('post: denylist', () => {
     assert.match(r.out, /App: `Yappr Beta`/);
   });
 });
+
+const USER = {
+  id: 'u1',
+  attributes: { username: 'dev@example.com', firstName: 'Dev', lastName: 'One', roles: ['DEVELOPER'], allAppsVisible: false },
+};
+const HOLDER = {
+  id: 'u2',
+  attributes: { username: 'owner@example.com', firstName: 'Own', lastName: 'Er', roles: ['ACCOUNT_HOLDER'], allAppsVisible: false },
+};
+const tester = (id, email) => ({ id, attributes: { email, inviteType: 'EMAIL', state: 'INVITED' } });
+const user = (base, attributes) => ({ ...base, attributes: { ...base.attributes, ...attributes } });
+const GROUP_TESTERS = '^/v1/betaGroups/g1/betaTesters';
+const CREATE_TESTER = /^\/v1\/betaTesters$/;
+const LINK_TESTER = /^\/v1\/betaGroups\/g1\/relationships\/betaTesters$/;
+const INVITE = /^\/v1\/betaTesterInvitations$/;
+const VISIBLE_APPS = /^\/v1\/users\/u\d\/visibleApps/;
+
+// An installable build already in the internal group; the users, group testers, visible apps and
+// tester records come from the routes passed in.
+function distribute(overrides = [], env = {}) {
+  return run('distribute', [
+    ...overrides,
+    route('GET', '^/v1/apps\\?filter', ok({ data: [APP] })),
+    route('GET', BUILD_LOOKUP, ok({ data: [build('VALID', { expired: false })] })),
+    route('GET', '^/v1/builds/b1/preReleaseVersion$', ok({ data: { attributes: { version: '1.0.0' } } })),
+    route('GET', '^/v1/builds/b1/buildBetaDetail$', ok({ data: { attributes: { internalBuildState: 'IN_BETA_TESTING' } } })),
+    route('GET', '^/v1/apps/app1/betaGroups', ok({ data: [group()] })),
+    route('GET', '^/v1/betaGroups/g1/builds', ok({ data: [{ id: 'b1' }] })),
+    route('GET', '^/v1/users/u\\d/visibleApps', ok({ data: [{ id: 'other-app' }, { id: 'app1' }] })),
+    route('GET', '^/v1/betaTesters\\?filter', ok({ data: [] })),
+    route('POST', LINK_TESTER.source, { status: 204 }),
+    route('POST', CREATE_TESTER.source, ok({ data: tester('t1', 'x') })),
+    route('POST', INVITE.source, ok({})),
+  ], { BUILD_NUMBER: '7', ...env });
+}
+
+const writes = (r) => r.calls.filter((c) => c.method === 'POST');
+
+describe('distribute: a named tester', () => {
+  const env = { TESTER_EMAIL: ' Dev@Example.com ' };
+  const lookup = (...users) => route('GET', '^/v1/users\\?filter\\[username\\]=dev@example\\.com', ok({ data: users }));
+  const inGroup = tester('t1', 'Dev@example.com');
+
+  it('invites a tester who is already in the group without checking app access', () => {
+    const r = distribute([lookup(USER), route('GET', GROUP_TESTERS, ok({ data: [inGroup] }))], env);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /Tester de\*\*\*@example\.com: `already in the group`/);
+    assert.equal(r.matching('GET', VISIBLE_APPS).length, 0);
+    assert.deepEqual(writes(r).map((c) => c.path), ['/v1/betaTesterInvitations']);
+    assert.equal(r.matching('POST', INVITE)[0].body.data.relationships.betaTester.data.id, 't1');
+  });
+
+  it('links the tester record this app already has', () => {
+    const r = distribute([
+      lookup(USER),
+      route('GET', GROUP_TESTERS, ok({ data: [] }), ok({ data: [inGroup] })),
+      route('GET', '^/v1/betaTesters\\?filter\\[email\\]=dev@example\\.com&filter\\[apps\\]=app1', ok({ data: [tester('t1', 'dev@example.com')] })),
+    ], env);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /2 specific apps, including Yappr Beta/);
+    assert.deepEqual(r.matching('POST', LINK_TESTER)[0].body, { data: [{ type: 'betaTesters', id: 't1' }] });
+    assert.equal(r.matching('POST', CREATE_TESTER).length, 0);
+    assert.match(r.out, /added to the group \(existing tester record\)/);
+    assert.equal(r.matching('POST', INVITE).length, 1);
+  });
+
+  it('creates a tester record in the group when the app has none', () => {
+    const r = distribute([lookup(user(USER, { allAppsVisible: true })), route('GET', GROUP_TESTERS, ok({ data: [] }), ok({ data: [inGroup] }))], env);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /app access: `all apps`/);
+    assert.equal(r.matching('GET', VISIBLE_APPS).length, 0);
+    const [create] = r.matching('POST', CREATE_TESTER);
+    assert.deepEqual(create.body.data.attributes, { email: 'dev@example.com', firstName: 'Dev', lastName: 'One' });
+    assert.deepEqual(create.body.data.relationships.betaGroups.data, [{ type: 'betaGroups', id: 'g1' }]);
+    assert.match(r.out, /Tester de\*\*\*@example\.com: `added to the group`/);
+  });
+
+  it('refuses a user who cannot see the app', () => {
+    const r = distribute([
+      lookup(USER),
+      route('GET', GROUP_TESTERS, ok({ data: [] })),
+      route('GET', '^/v1/users/u1/visibleApps', ok({ data: [{ id: 'other-app' }] })),
+    ], env);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /1 specific apps, not including Yappr Beta/);
+    assert.match(r.out, /can't see Yappr Beta, so Apple refuses it/);
+    assert.equal(writes(r).length, 0);
+  });
+
+  it('asks for a manual check when the key cannot read the user\'s apps (403)', () => {
+    const r = distribute([lookup(USER), route('GET', GROUP_TESTERS, ok({ data: [] })), route('GET', '^/v1/users/u1/visibleApps', status(403))], env);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /has access to specific apps only, and this key can't read which \(403\)/);
+    assert.equal(writes(r).length, 0);
+  });
+
+  it('accepts a 409 when the group lists the tester afterwards', () => {
+    const r = distribute([
+      lookup(USER),
+      route('GET', GROUP_TESTERS, ok({ data: [] }), ok({ data: [inGroup] })),
+      route('POST', CREATE_TESTER.source, status(409, 'Tester(s) cannot be assigned')),
+    ], env);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /`added to the group`/);
+    assert.equal(r.matching('POST', INVITE).length, 1);
+  });
+
+  it('fails a 422 when the group still lacks the tester, with the email redacted', () => {
+    const r = distribute([
+      lookup(USER),
+      route('GET', GROUP_TESTERS, ok({ data: [] })),
+      route('POST', CREATE_TESTER.source, status(422, 'dev@example.com is not eligible')),
+    ], env);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /→ 422 Error: de\*\*\*@example\.com is not eligible \(creating a tester record;/);
+    assert.doesNotMatch(r.out, /dev@example\.com/);
+    assert.equal(r.matching('POST', INVITE).length, 0);
+  });
+
+  it('refuses an email that is not a team user', () => {
+    const r = distribute([lookup()], env);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /not a user on this App Store Connect team/);
+    assert.equal(writes(r).length, 0);
+  });
+
+  it('refuses a team user without an internal-testing role', () => {
+    const r = distribute([lookup(user(USER, { roles: ['SALES'] }))], env);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /no role that internal testing accepts/);
+    assert.equal(writes(r).length, 0);
+  });
+});
+
+describe('distribute: an empty group gets the account holders', () => {
+  const holders = (...users) => route('GET', '^/v1/users\\?filter\\[roles\\]=ACCOUNT_HOLDER', ok({ data: users }));
+  const added = tester('t2', 'owner@example.com');
+  // The run's first listing, the membership check, then the re-read after adding.
+  const emptyThenAdded = route('GET', GROUP_TESTERS, ok({ data: [] }), ok({ data: [] }), ok({ data: [added] }));
+
+  it('creates a tester record for an account holder who can see the app, then invites it', () => {
+    const r = distribute([holders(HOLDER), emptyThenAdded]);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /2 specific apps, including Yappr Beta/);
+    assert.deepEqual(r.matching('POST', CREATE_TESTER)[0].body.data.attributes, { email: 'owner@example.com', firstName: 'Own', lastName: 'Er' });
+    assert.match(r.out, /Testers in group: `1`/);
+    assert.equal(r.matching('POST', INVITE)[0].body.data.relationships.betaTester.data.id, 't2');
+  });
+
+  it('links the account holder\'s existing tester record for this app', () => {
+    const r = distribute([
+      holders(HOLDER),
+      emptyThenAdded,
+      route('GET', '^/v1/betaTesters\\?filter\\[email\\]=owner@example\\.com&filter\\[apps\\]=app1', ok({ data: [added] })),
+    ]);
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(r.matching('POST', LINK_TESTER)[0].body, { data: [{ type: 'betaTesters', id: 't2' }] });
+    assert.equal(r.matching('POST', CREATE_TESTER).length, 0);
+  });
+
+  it('accepts a 409 when the group lists the account holder afterwards', () => {
+    const r = distribute([holders(HOLDER), emptyThenAdded, route('POST', CREATE_TESTER.source, status(409, 'Tester(s) cannot be assigned'))]);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /Testers in group: `1`/);
+    assert.equal(r.matching('POST', INVITE).length, 1);
+  });
+
+  it('fails a 409 when the group still lacks the account holder', () => {
+    const r = distribute([
+      holders(HOLDER),
+      route('GET', GROUP_TESTERS, ok({ data: [] })),
+      route('POST', CREATE_TESTER.source, status(409, 'Tester(s) cannot be assigned')),
+    ]);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /→ 409 Error: Tester\(s\) cannot be assigned \(creating a tester record;/);
+    assert.match(r.out, /Yappr Internal has no testers/);
+    assert.equal(r.matching('POST', INVITE).length, 0);
+  });
+
+  it('does not add an account holder who cannot see the app', () => {
+    const r = distribute([holders(HOLDER), route('GET', GROUP_TESTERS, ok({ data: [] })), route('GET', '^/v1/users/u2/visibleApps', ok({ data: [] }))]);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /can't see Yappr Beta/);
+    assert.equal(writes(r).length, 0);
+  });
+
+  it('does not add an account holder whose apps the key cannot read (403)', () => {
+    const r = distribute([holders(HOLDER), route('GET', GROUP_TESTERS, ok({ data: [] })), route('GET', '^/v1/users/u2/visibleApps', status(403))]);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /can't read which \(403\)/);
+    assert.equal(writes(r).length, 0);
+  });
+
+  it('still adds the account holders who qualify when another one does not', () => {
+    const blocked = { ...user(HOLDER, { username: 'other@example.com' }), id: 'u3' };
+    const r = distribute([
+      holders(blocked, HOLDER),
+      route('GET', GROUP_TESTERS, ok({ data: [] }), ok({ data: [] }), ok({ data: [] }), ok({ data: [added] })),
+      route('GET', '^/v1/users/u3/visibleApps', ok({ data: [] })),
+    ]);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /Tester ot\*\*\*@example\.com can't see Yappr Beta/);
+    assert.equal(r.matching('POST', CREATE_TESTER).length, 1);
+    assert.equal(r.matching('POST', INVITE).length, 1);
+  });
+
+  it('adds every qualifying account holder, without reading app access when they see all apps', () => {
+    const second = { ...user(HOLDER, { username: 'boss@example.com', allAppsVisible: true }), id: 'u3' };
+    const both = [added, tester('t3', 'boss@example.com')];
+    const r = distribute([
+      holders(user(HOLDER, { allAppsVisible: true }), second),
+      route('GET', GROUP_TESTERS, ok({ data: [] }), ok({ data: [] }), ok({ data: [added] }), ok({ data: [added] }), ok({ data: both })),
+    ]);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(r.matching('GET', VISIBLE_APPS).length, 0);
+    assert.deepEqual(r.matching('POST', CREATE_TESTER).map((c) => c.body.data.attributes.email), ['owner@example.com', 'boss@example.com']);
+    assert.match(r.out, /Testers in group: `2`/);
+    assert.deepEqual(r.matching('POST', INVITE).map((c) => c.body.data.relationships.betaTester.data.id), ['t2', 't3']);
+  });
+
+  it('only invites when the group already has testers', () => {
+    const r = distribute([route('GET', GROUP_TESTERS, ok({ data: [added] }))]);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(r.matching('GET', /ACCOUNT_HOLDER/).length, 0);
+    assert.deepEqual(writes(r).map((c) => c.path), ['/v1/betaTesterInvitations']);
+  });
+});
