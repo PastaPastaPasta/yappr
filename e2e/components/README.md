@@ -33,3 +33,10 @@ listing is archived; digital-only inventory produces no download. Geometry
 assertions verify mobile network-label clearance and dismissal without taking
 screenshots. The wallet case in the original fixture checks wallet-specific
 private-feed setup copy. No fixture submits an order or other network write.
+
+The passkey fixtures render the real passkey dialogs and Settings → Passkeys
+over a scripted stand-in for `lib/auth/passkey-vault` (`passkey-mocks.ts`): a
+test sets `window.passkeyMock.steps` to choose what each vault step answers,
+and holds a step on `wait(name)` until it calls `release(name)`, so orderings
+such as a sign-out while the after-sign-in check reads happen on demand. The
+vault's own rules run unmocked in `lib/auth/passkey-vault.test.ts`.
