@@ -39,9 +39,13 @@ export function useQuotedPost(post: Post): UseQuotedPostResult {
   const targetId = post.quotedPostRemoved ? null : quoteTargetOf(post)?.id ?? null
   // A forget since (a Following refresh reading its targets again) makes a copy fetched before it stale.
   const generation = targetId ? generationOf(targetId) : 0
+  const key = targetId ? `${targetId}#${generation}` : null
 
-  const [fetched, setFetched] = useState<Post | null>(null)
-  const [settled, setSettled] = useState(false)
+  // Keyed by target and generation: a copy fetched before a forget is never shown, not even for one render.
+  const [result, setResult] = useState<{ key: string; post: Post | null } | null>(null)
+  const current = key && result?.key === key ? result : null
+  const fetched = current?.post ?? null
+  const settled = current !== null
 
   // The fetch effect keys on targetId, not post identity: a like/repost pass
   // replacing the post object must not restart resolution. The ref keeps the
@@ -52,16 +56,14 @@ export function useQuotedPost(post: Post): UseQuotedPostResult {
   })
 
   useEffect(() => {
-    if (attached || !targetId) return
+    if (attached || !targetId || !key) return
 
     let cancelled = false
-    setFetched(null)
-    setSettled(false)
+    setResult(null)
 
     const cached = getCachedQuotedPost(targetId)
     if (cached) {
-      setFetched(cached)
-      setSettled(true)
+      setResult({ key, post: cached })
       return
     }
 
@@ -69,13 +71,12 @@ export function useQuotedPost(post: Post): UseQuotedPostResult {
       resolveQuotedPost(postRef.current)
         .then((resolved) => {
           if (cancelled) return
-          setFetched(resolved)
-          setSettled(true)
+          setResult({ key, post: resolved })
         })
         .catch((error) => {
           if (cancelled) return
           logger.error('useQuotedPost: failed to resolve quote target:', error)
-          setSettled(true)
+          setResult({ key, post: null })
         })
     }, BATCH_GRACE_MS)
 
@@ -83,7 +84,7 @@ export function useQuotedPost(post: Post): UseQuotedPostResult {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [attached, targetId, generation])
+  }, [attached, targetId, key])
 
   // v18: a target the moderators hid is never shown here (an archival build
   // keeps it, labelled): the card renders the hidden stub instead.
