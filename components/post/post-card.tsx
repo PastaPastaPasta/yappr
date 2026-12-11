@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ArrowPathIcon, ChatBubbleOvalLeftIcon, EllipsisHorizontalIcon, ExclamationTriangleIcon, EyeIcon, EyeSlashIcon, FlagIcon, LockOpenIcon, NoSymbolIcon, QueueListIcon, ShieldExclamationIcon, TrashIcon } from '@heroicons/react/24/outline'
@@ -155,6 +155,9 @@ function BareRepostCard({ post, enrichment, onDelete, keepIfUnreadable }: PostCa
   const [enrichedFor, setEnrichedFor] = useState<string | null>(null)
   const [removed, setRemoved] = useState(false)
   const [removing, setRemoving] = useState(false)
+  // What the target's removal lookup proved, by target id: a reply a moderator removed is proved here where no feed join ran.
+  const [targetState, setTargetState] = useState<{ id: string; state: string } | null>(null)
+  const onTargetState = useCallback((id: string, state: string) => setTargetState({ id, state }), [])
 
   // Keyed on the target's id, not the object: a feed replacing post objects
   // must not re-enrich. The ref hands the effect the current object. A new
@@ -205,7 +208,9 @@ function BareRepostCard({ post, enrichment, onDelete, keepIfUnreadable }: PostCa
   // v11: a target its author tombstoned is hidden like any tombstone; its
   // reposter still sees the stub, to undo the repost.
   const targetTombstoned = target !== null && isHiddenTombstone(target)
-  const targetGone = (post.quotedPostRemoved === true || targetTombstoned) && !isOwnRepost
+  const provedGone = !target && targetState?.id === quoteTargetOf(post)?.id && (targetState?.state === 'removed' || targetState?.state === 'deleted')
+  // Where the viewer opened the repost itself (detail, bookmarks), the stub stays to say why.
+  const targetGone = !keepIfUnreadable && (post.quotedPostRemoved === true || targetTombstoned || provedGone) && !isOwnRepost
   if (removed || targetBlocked || targetHidden || targetGone) return null
 
   const removeRepost = async () => {
@@ -253,7 +258,7 @@ function BareRepostCard({ post, enrichment, onDelete, keepIfUnreadable }: PostCa
         ? quotedTarget && quotedTarget.where !== 'blogPost'
           ? quoteHidden
             ? <HiddenContentStub noun={quotedTarget.where === 'reply' ? 'reply' : 'post'} documentId={quotedTarget.id} variant="embed" className="ml-9" />
-            : <RemovedPostStub documentId={quotedTarget.id} kind={quotedTarget.where} proven={post.quotedPostRemoved === true} className="ml-9" />
+            : <RemovedPostStub documentId={quotedTarget.id} kind={quotedTarget.where} proven={post.quotedPostRemoved === true} onState={onTargetState} className="ml-9" />
           : <EmbeddedPostUnavailable className="ml-9" />
         : <EmbeddedPostSkeleton className="ml-9" />}
       {/* The reposted post is gone; its reposter can still delete the repost. */}

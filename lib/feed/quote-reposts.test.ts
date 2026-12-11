@@ -69,6 +69,18 @@ describe('reposts as quotes', () => {
     expect(collapseReposts([repostBy('r1')])[0].repostedByOthers).toBeUndefined()
   })
 
+  it('keeps the viewer’s own repost as its group’s card, in the newest one’s place', async () => {
+    const { collapseReposts } = await quoteReposts('v10')
+    const repost = (id: string, author: string) => ({ ...bare, id, author: { id: author } })
+    const feed = [repost('theirs', 'other'), { ...plain, id: 'x', author: { id: 'other' } }, repost('mine', 'me'), repost('older', 'third')]
+    const collapsed = collapseReposts(feed, 'me')
+    expect(collapsed.map((post) => post.id)).toEqual(['mine', 'x'])
+    expect(collapsed[0].repostedByOthers).toBe(2)
+    // Signed out, or with no repost of the viewer's, the newest stays.
+    expect(collapseReposts(feed).map((post) => post.id)).toEqual(['theirs', 'x'])
+    expect(collapseReposts(feed, 'nobody').map((post) => post.id)).toEqual(['theirs', 'x'])
+  })
+
   it('leaves v9 feeds alone: an empty quote there is not a repost', async () => {
     const { collapseReposts } = await quoteReposts('v9')
     const feed = [{ ...bare, id: 'a' }, { ...bare, id: 'b' }]

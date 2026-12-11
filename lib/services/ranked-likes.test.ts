@@ -113,6 +113,26 @@ it('does not cache a page whose quote target was forgotten while it hydrated (RC
   expect(mocks.ranked).toHaveBeenCalledTimes(2);
 });
 
+it('re-hydrates a cached page once another Top page proves its quote target removed', async () => {
+  mocks.viewer = '';
+  const { topLikedPostsHydrated } = await import('./ranked-likes');
+  mocks.ranked.mockResolvedValue({ entries: [{ groupValue: 'post1234', value: BigInt(1) }] });
+  mocks.hydrate.mockResolvedValueOnce(quotingPage('text before the removal'));
+  await topLikedPostsHydrated({ postAuthor: 'authorQ' });
+
+  const removed = quotingPage('unused');
+  const { quotedPost: _, ...card } = removed.posts[0];
+  mocks.hydrate.mockResolvedValue({ ...removed, posts: [{ ...card, quotedPostRemoved: true }] });
+  await topLikedPostsHydrated({ postAuthor: 'authorR' });
+
+  const again = await topLikedPostsHydrated({ postAuthor: 'authorQ' });
+  expect(again[0].quotedPost).toBeUndefined();
+  expect(mocks.ranked).toHaveBeenCalledTimes(3);
+  // A page that proved the removal itself stays cached.
+  await topLikedPostsHydrated({ postAuthor: 'authorR' });
+  expect(mocks.ranked).toHaveBeenCalledTimes(3);
+});
+
 it('lets no read that started before a forced read overwrite its page', async () => {
   mocks.viewer = '';
   const { topLikedPostsHydrated } = await import('./ranked-likes');

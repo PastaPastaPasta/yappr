@@ -40,6 +40,8 @@ function result(dpns = names, page = docs) {
       { kind: 'documents', documents: [] },
       { kind: 'documents', documents: dpns },
       { kind: 'documents', documents: [] },
+      // The quoted replies.
+      { kind: 'documents', documents: [] },
     ],
   };
 }
@@ -100,7 +102,7 @@ describe('composite feed page', { timeout: 20_000 }, () => {
     expect(page?.preloaded.usernames?.get(ownerIds[3])).toBe('name3.dash');
     expect(page?.posts[0].tags).toEqual([]);
     const query = mocks.composite.mock.calls[0][0];
-    expect(query.subQueries).toHaveLength(8);
+    expect(query.subQueries).toHaveLength(9);
     expect(query.subQueries[6].limit).toBe(100);
   });
 
@@ -159,6 +161,80 @@ describe('composite feed page', { timeout: 20_000 }, () => {
     expect(posts[0].quotedPostRemoved).toBeUndefined();
   });
 
+  it('marks a bare repost of a reply the join proved absent (a reply moderators removed), matched by id', async () => {
+    const page = docs.map((doc, i) => ({
+      ...doc,
+      ...(i === 1 ? { content: '', quotedReplyId: 'removedRR' } : i === 2 ? { content: '', quotedReplyId: 'replyLive' } : {}),
+    }));
+    const response: { pageDocuments: unknown[]; subResults: unknown[] } = result(names, page);
+    response.subResults[8] = {
+      kind: 'documents',
+      documents: [{ $id: 'replyLive', $ownerId: ownerIds[3], $createdAt: 900, content: 'a reply' }],
+      missingIds: ['removedRR'],
+    };
+    mocks.composite.mockResolvedValue(response);
+    const { loadCompositeFeedPage } = await import('./composite-feed-page');
+    const { posts } = await loadCompositeFeedPage({ language: 'en', limit: 4 });
+    expect(mocks.composite.mock.calls[0][0].subQueries[8]).toMatchObject({
+      documentType: 'reply', bind: { source: 'page', sourceProperty: 'quotedReplyId', field: '$id' },
+    });
+    expect(posts[1].quotedReplyId).toBe('removedRR');
+    expect(posts[1].quotedPostRemoved).toBe(true);
+    expect(posts[2].quotedPostRemoved).toBeUndefined();
+    expect(posts[0].quotedPostRemoved).toBeUndefined();
+  });
+
+  it('on v20 (moderatedDocument joins) reads a removal from `removed`, a restored one excepted, for posts and replies', async () => {
+    vi.stubEnv('NEXT_PUBLIC_CONTRACT_TOPOLOGY', 'v20');
+    const page = docs.map((doc, i) => ({
+      ...doc,
+      ...(i === 0 ? { content: '', quotedPostId: 'gonePost1' } : i === 1 ? { content: '', quotedReplyId: 'goneRepy1' } : i === 2 ? { content: '', quotedReplyId: 'backRepy1' } : {}),
+    }));
+    const removal = (documentId: string, restoredAt?: bigint) => ({ documentId, documentOwnerId: ownerIds[3], moderatorId: ownerIds[0], removedAt: 1n, documentHash: '', keptFields: {}, ...(restoredAt ? { restoredAt } : {}) });
+    mocks.composite.mockImplementation(async (query: { subQueries: { kind?: string; documentType: string; bind?: { sourceProperty?: string } }[] }) => ({
+      pageDocuments: page,
+      subResults: query.subQueries.map((sub) => {
+        if (sub.kind === 'counts') return { kind: 'counts', counts: new Map() };
+        const field = sub.bind?.sourceProperty;
+        if (field === 'quotedPostId') return { kind: 'documents', documents: [], missingIds: [], removed: [removal('gonePost1')] };
+        if (field === 'quotedReplyId') return { kind: 'documents', documents: [], missingIds: [], removed: [removal('goneRepy1'), removal('backRepy1', 5n)] };
+        return { kind: 'documents', documents: [], missingIds: [], removed: [] };
+      }),
+    }));
+    const { loadCompositeFeedPage } = await import('./composite-feed-page');
+    const { posts } = await loadCompositeFeedPage({ language: 'en', limit: 4 });
+    const byId = new Map(posts.map((post) => [post.id, post]));
+    expect(byId.get('post00000')?.quotedPostRemoved).toBe(true);
+    expect(byId.get('post00001')?.quotedPostRemoved).toBe(true);
+    expect(byId.get('post00002')?.quotedPostRemoved).toBeUndefined();
+    expect(byId.get('post00003')?.quotedPostRemoved).toBeUndefined();
+  });
+
+  it('joins no quoted replies where moderators only hide (v18)', async () => {
+    vi.stubEnv('NEXT_PUBLIC_CONTRACT_TOPOLOGY', 'v18');
+    mocks.composite.mockImplementation(async (query: { subQueries: { kind?: string }[] }) => ({
+      pageDocuments: [],
+      subResults: query.subQueries.map((sub) => sub.kind === 'counts' ? { kind: 'counts', counts: new Map() } : { kind: 'documents', documents: [] }),
+    }));
+    const { loadCompositeFeedPage } = await import('./composite-feed-page');
+    await loadCompositeFeedPage({ language: 'en', limit: 4 });
+    const subs = mocks.composite.mock.calls[0][0].subQueries as { documentType: string; kind?: string }[];
+    expect(subs.some((sub) => sub.documentType === 'reply' && sub.kind !== 'counts')).toBe(false);
+  });
+
+  it('joins no quoted replies for posts already loaded, nor on a reply page', async () => {
+    mocks.composite.mockImplementation(async (query: { subQueries: { kind?: string }[] }) => ({
+      pageDocuments: [],
+      subResults: query.subQueries.map((sub) => sub.kind === 'counts' ? { kind: 'counts', counts: new Map() } : { kind: 'documents', documents: [] }),
+    }));
+    const { loadCompositeFeedPage } = await import('./composite-feed-page');
+    await loadCompositeFeedPage({ language: 'en', limit: 1, documentIds: ['post00000'], sourcePosts: [] });
+    await loadCompositeFeedPage({ language: 'en', limit: 1, documentIds: ['reply0000'], kind: 'reply', sourcePosts: [] });
+    for (const [query] of mocks.composite.mock.calls) {
+      expect(query.subQueries.some((sub: { documentType: string; kind?: string }) => sub.documentType === 'reply' && sub.kind !== 'counts')).toBe(false);
+    }
+  });
+
   it('drops hidden posts from a page read by id, but keeps them in the raw page and on an archival build', async () => {
     mocks.composite.mockResolvedValue(result(names, docs.map((doc, i) => ({ ...doc, ...(i === 1 ? { mod: 1, modLabel: 5 } : i === 2 ? { live: 2 } : {}) }))));
     const ids = docs.map(doc => doc.$id);
@@ -206,7 +282,8 @@ describe('composite feed page', { timeout: 20_000 }, () => {
 
   it('should fit viewer interactions within ten subqueries', async () => {
     const response = result();
-    response.subResults.push({ kind: 'documents', documents: [] }, { kind: 'documents', documents: [] });
+    // The viewer's marks take the last slots; the quoted-reply join gives way.
+    response.subResults.splice(8, 1, { kind: 'documents', documents: [] }, { kind: 'documents', documents: [] });
     mocks.composite.mockResolvedValue(response);
     const { loadCompositeFeedPage } = await import('./composite-feed-page');
     const page = await loadCompositeFeedPage({ language: 'en', limit: 20, currentUserId: ownerIds[0] });
@@ -393,7 +470,8 @@ describe('composite feed page on v10 to v15: no count shares an index path with 
 describe('composite feed page on v9', () => {
   it('leaves the viewer-likes slot without a limit: byLiker is value-bounded and refuses one', async () => {
     const response = result();
-    response.subResults.push({ kind: 'documents', documents: [] }, { kind: 'documents', documents: [] });
+    // The viewer's marks take the last slots; the quoted-reply join gives way.
+    response.subResults.splice(8, 1, { kind: 'documents', documents: [] }, { kind: 'documents', documents: [] });
     mocks.composite.mockResolvedValue(response);
     const { loadCompositeFeedPage } = await import('./composite-feed-page');
     await loadCompositeFeedPage({ language: 'en', limit: 20, currentUserId: ownerIds[0] });

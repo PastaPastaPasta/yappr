@@ -8,12 +8,15 @@ const m = vi.hoisted(() => ({
   fetchQuotedTargets: vi.fn(),
   getUserRepostsBatch: vi.fn(),
   loadIdentityBatch: vi.fn(),
+  clearPost: vi.fn(),
+  clearReply: vi.fn(),
 }))
-const postService = { getFollowingFeed: m.getFollowingFeed, fetchPostsOrReplies: m.fetchPostsOrReplies, fetchQuotedTargets: m.fetchQuotedTargets }
+const postService = { getFollowingFeed: m.getFollowingFeed, fetchPostsOrReplies: m.fetchPostsOrReplies, fetchQuotedTargets: m.fetchQuotedTargets, clearCache: m.clearPost }
 vi.mock('@/lib/services', () => ({ followService: { getFollowing: m.getFollowing }, postService }))
 vi.mock('@/lib/services/post-service', () => ({ postService }))
 vi.mock('@/lib/services/repost-service', () => ({ repostService: { getUserRepostsBatch: m.getUserRepostsBatch } }))
 vi.mock('@/lib/services/identity-batch', () => ({ loadIdentityBatch: m.loadIdentityBatch }))
+vi.mock('@/lib/services/reply-service', () => ({ replyService: { clearCache: m.clearReply } }))
 
 const author = { id: 'author1', username: '', displayName: '', avatar: '', followers: 0, following: 0, joinedAt: new Date(0) }
 
@@ -78,5 +81,46 @@ describe('loadFollowingFeed', () => {
     expect(page[0].quotedPost).toBeUndefined()
     expect(getCachedQuotedPost('replyR')).toBeNull()
     expect(m.fetchQuotedTargets).toHaveBeenLastCalledWith({ postIds: [], replyIds: ['replyR'], blogPostIds: [] })
+  })
+
+  it('reads a refreshed page’s quote targets again, so a reply removed since is not shown from the cache', async () => {
+    const { loadFollowingFeed, attachQuotedPosts, getCachedQuotedPost } = await freshModules()
+    const replyR = post('replyR', { targetKind: 'reply', content: 'text from before the removal' })
+    m.fetchQuotedTargets.mockResolvedValueOnce([replyR])
+    await attachQuotedPosts([post('earlier', { quotedReplyId: 'replyR' })])
+    m.fetchQuotedTargets.mockResolvedValue([])
+    m.getFollowing.mockResolvedValue([{ followingId: 'author1' }])
+    m.getFollowingFeed.mockResolvedValue({ documents: [], nextCursor: undefined, prevCursor: undefined })
+    m.getUserRepostsBatch.mockResolvedValue([])
+    m.loadIdentityBatch.mockResolvedValue({ profiles: [], usernames: new Map() })
+
+    const load = async (forceRefresh: boolean) => {
+      let page: Post[] = []
+      m.getFollowingFeed.mockResolvedValue({ documents: [post('repost', { content: '', quotedReplyId: 'replyR' })], nextCursor: undefined, prevCursor: undefined })
+      await loadFollowingFeed({ userId: 'viewer', forceRefresh, onBatchReady: (posts) => { page = posts }, enrichProgressively: () => undefined })
+      return page
+    }
+    // A plain load reuses the session's copy.
+    expect((await load(false))[0]?.quotedPost?.content).toBe('text from before the removal')
+    // A refresh reads it again, past the document caches too.
+    const refreshed = await load(true)
+    expect(refreshed[0]?.quotedPost).toBeUndefined()
+    expect(getCachedQuotedPost('replyR')).toBeNull()
+    expect(m.clearPost).toHaveBeenCalledWith('replyR')
+    expect(m.clearReply).toHaveBeenCalledWith('replyR')
+  })
+
+  it('reads again a target a refreshed page arrived with already attached', async () => {
+    const { loadFollowingFeed } = await freshModules()
+    m.fetchQuotedTargets.mockResolvedValue([])
+    m.getFollowing.mockResolvedValue([{ followingId: 'author1' }])
+    m.getUserRepostsBatch.mockResolvedValue([])
+    m.loadIdentityBatch.mockResolvedValue({ profiles: [], usernames: new Map() })
+    const stale = post('replyR', { targetKind: 'reply', content: 'text from before the removal' })
+    m.getFollowingFeed.mockResolvedValue({ documents: [post('quote', { quotedReplyId: 'replyR', quotedPost: stale })], nextCursor: undefined, prevCursor: undefined })
+    let page: Post[] = []
+    await loadFollowingFeed({ userId: 'viewer', forceRefresh: true, onBatchReady: (posts) => { page = posts }, enrichProgressively: () => undefined })
+    expect(page[0]?.quotedPost).toBeUndefined()
+    expect(m.fetchQuotedTargets).toHaveBeenCalled()
   })
 })

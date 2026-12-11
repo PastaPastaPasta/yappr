@@ -3,9 +3,12 @@ import type { Post } from '@/lib/types'
 
 const fetchQuotedTargets = vi.hoisted(() => vi.fn())
 const fetchPostsOrReplies = vi.hoisted(() => vi.fn())
+const clearPost = vi.hoisted(() => vi.fn())
+const clearReply = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/services/post-service', () => ({
-  postService: { fetchQuotedTargets, fetchPostsOrReplies },
+  postService: { fetchQuotedTargets, fetchPostsOrReplies, clearCache: clearPost },
 }))
+vi.mock('@/lib/services/reply-service', () => ({ replyService: { clearCache: clearReply } }))
 
 function quotingPost(overrides: Partial<Post> = {}): Post {
   return {
@@ -27,11 +30,16 @@ function targetPost(overrides: Partial<Post> = {}): Post {
 }
 
 /** A fresh copy of the module per test: its caches are module-level state. */
+let generationOf: (id: string) => number = () => 0
+
 async function freshModule() {
   vi.resetModules()
   fetchQuotedTargets.mockReset()
   fetchPostsOrReplies.mockReset()
+  clearPost.mockReset()
+  clearReply.mockReset()
   vi.stubEnv('NEXT_PUBLIC_CONTRACT_TOPOLOGY', 'v9')
+  generationOf = (await import('./quote-targets')).generationOf
   return import('./resolve-quoted-posts')
 }
 
@@ -76,6 +84,55 @@ describe('a hidden quote target (v18)', () => {
 })
 
 describe('resolve-quoted-posts caches', () => {
+  it('never reattaches a target the feed proved removed, and forgets the copy it held', async () => {
+    const { attachQuotedPosts, getCachedQuotedPost } = await freshModule()
+    fetchQuotedTargets.mockResolvedValue([targetPost()])
+    await attachQuotedPosts([quotingPost()])
+    expect(getCachedQuotedPost('target1')).not.toBeNull()
+
+    const proved = quotingPost({ quotedPostRemoved: true })
+    await attachQuotedPosts([proved])
+    expect(proved.quotedPost).toBeUndefined()
+    expect(getCachedQuotedPost('target1')).toBeNull()
+    expect(fetchQuotedTargets).toHaveBeenCalledTimes(1)
+    // Forgotten once: a later load of the same proof leaves its generation alone (no churn for ranked caches).
+    const generation = generationOf('target1')
+    await attachQuotedPosts([quotingPost({ quotedPostRemoved: true })])
+    expect(generationOf('target1')).toBe(generation)
+  })
+
+  it('bumps the generation of a removed target it never cached, so a Top page hydrated from a composite join goes stale', async () => {
+    const { attachQuotedPosts } = await freshModule()
+    const before = generationOf('target1')
+    await attachQuotedPosts([quotingPost({ quotedPostRemoved: true })])
+    expect(generationOf('target1')).toBeGreaterThan(before)
+    expect(fetchQuotedTargets).not.toHaveBeenCalled()
+  })
+
+  it('forgets a removed target again whenever a stale read cached it since, with the document caches it came from', async () => {
+    const { attachQuotedPosts, getCachedQuotedPost } = await freshModule()
+    await attachQuotedPosts([quotingPost({ quotedPostRemoved: true })])
+    expect(clearPost).toHaveBeenCalledWith('target1')
+    expect(clearReply).toHaveBeenCalledWith('target1')
+
+    // A lagging node still serves the target to a surface with no removal join.
+    fetchQuotedTargets.mockResolvedValue([targetPost()])
+    await attachQuotedPosts([quotingPost()])
+    expect(getCachedQuotedPost('target1')).not.toBeNull()
+
+    await attachQuotedPosts([quotingPost({ quotedPostRemoved: true })])
+    expect(getCachedQuotedPost('target1')).toBeNull()
+  })
+
+  it('forgets a target removed again after a page showed it live (a moderator restored it in between)', async () => {
+    const { attachQuotedPosts } = await freshModule()
+    await attachQuotedPosts([quotingPost({ quotedPostRemoved: true })])
+    await attachQuotedPosts([quotingPost({ quotedPost: targetPost() })])
+    const generation = generationOf('target1')
+    await attachQuotedPosts([quotingPost({ quotedPostRemoved: true })])
+    expect(generationOf('target1')).toBeGreaterThan(generation)
+  })
+
   it('drops a resolved quote target from the shared cache (item 1/11: a delete forgets it)', async () => {
     const { attachQuotedPosts, forgetQuotedPosts, getCachedQuotedPost } = await freshModule()
     fetchQuotedTargets.mockResolvedValue([targetPost()])

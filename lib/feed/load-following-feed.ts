@@ -4,7 +4,9 @@ import { followService, postService } from '@/lib/services';
 import { loadIdentityBatch } from '@/lib/services/identity-batch';
 import { repostService } from '@/lib/services/repost-service';
 import { repostsAreQuotes } from '@/lib/contract-topology';
-import { attachQuotedPosts } from './resolve-quoted-posts';
+import { replyService } from '@/lib/services/reply-service';
+import { attachQuotedPosts, forgetQuotedPosts } from './resolve-quoted-posts';
+import { quoteTargetOf } from './quote-targets';
 import { sortFeedByTimestamp } from './transform-raw-post';
 
 export interface FollowingFeedWindow {
@@ -138,6 +140,8 @@ export async function loadFollowingFeed(options: {
     // Quotes are resolved once the reposted posts are in, so a quote that
     // reaches the page only through a followed user's repost gets the same
     // treatment as one from the timeline itself.
+    // Following has no removal join: a refresh reads its quote targets again, so one removed since is not shown from a cache.
+    if (options.forceRefresh) rereadQuoteTargets(posts);
     options.beforeAttachQuotes?.(posts);
     await attachQuotedPosts(posts);
 
@@ -147,5 +151,16 @@ export async function loadFollowingFeed(options: {
   } catch (error) {
     logger.error('Feed: Failed to load Following feed:', error);
     options.onBatchReady([], null, false);
+  }
+}
+
+function rereadQuoteTargets(posts: Post[]): void {
+  const ids = Array.from(new Set(posts.flatMap((post) => quoteTargetOf(post)?.id ?? [])));
+  // A target attached before (a reposted post's copy from the service cache) is read again too.
+  for (const post of posts) if (quoteTargetOf(post) && !post.quotedPostRemoved) delete post.quotedPost;
+  forgetQuotedPosts(ids);
+  for (const id of ids) {
+    postService.clearCache(id);
+    replyService.clearCache(id);
   }
 }

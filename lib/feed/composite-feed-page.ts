@@ -13,6 +13,7 @@ import {
 import {
   bookmarkIndexFor,
   likeIndexFor,
+  moderatorsCannotDelete,
   ownQuoteIndexFor,
   quoteFieldFor,
   replyCountFieldFor,
@@ -146,6 +147,8 @@ interface SubQuerySlots {
   replyCounts: number;
   quoteCounts: number;
   quotedPosts: number;
+  /** While the budget allows: the replies this page quotes, joined only to prove a removed one absent. */
+  quotedReplies: number;
   profiles: number;
   usernames: number;
   /** Anonymous only: the quoted posts' authors' profiles (bound to the join). */
@@ -258,6 +261,15 @@ function buildFeedPageQuery(options: CompositeFeedPageOptions): {
     });
   }
 
+  // The replies this page quotes (a bare repost of a reply included), joined
+  // the same way so a reply a moderator removed is proved absent here too.
+  // Ahead of the extensions, which have a fallback read; it has none.
+  const quotedReplyField = kind === 'post' && !options.sourcePosts ? quoteFieldFor('reply') : null;
+  // Where moderators only hide (v18) a join can prove nothing gone: none.
+  const quotedReplies = quotedReplyField && quotedReplyField !== quoteField && !moderatorsCannotDelete() && subQueries.length < MAX_SUB_QUERIES
+    ? slot({ documentType: 'reply', bind: fromPage(quotedReplyField, '$id') })
+    : -1;
+
   // v10 splits a profile in two: the slots above bind the DashPay profile,
   // and the `yapprProfile` extensions join only while the budget allows (a
   // logged-in page has none left); otherwise the profile loader fetches them.
@@ -298,6 +310,7 @@ function buildFeedPageQuery(options: CompositeFeedPageOptions): {
       replyCounts,
       quoteCounts,
       quotedPosts,
+      quotedReplies,
       profiles,
       usernames,
       quotedAuthorProfiles,
@@ -399,16 +412,18 @@ function documentsAt(result: CompositeDocumentsResult, index: number): Record<st
 }
 
 /**
- * The derived ids a by-id join PROVED absent. Always empty off a
- * `deletableDocument` join property; on v9 these are the quoted posts the
- * contract's moderators removed since the quoting posts were written.
+ * The derived ids a by-id join PROVED gone. Off a `deletableDocument` join
+ * property (v9, v10) they are its `missingIds`; off a `moderatedDocument` one
+ * (v11 on) the documents the contract's moderators removed, each listed in
+ * `removed` with its standing removal record (`missingIds` is always empty there).
  */
 function missingIdsAt(result: CompositeDocumentsResult, index: number): Set<string> {
   const missing = new Set<string>();
   if (index < 0) return missing;
   const sub = result.subResults[index];
   if (!sub || sub.kind !== 'documents') return missing;
-  for (const id of sub.missingIds ?? []) {
+  const standing = (sub.removed ?? []).filter((removal) => removal.restoredAt === undefined || removal.restoredAt === null);
+  for (const id of [...(sub.missingIds ?? []), ...standing.map((removal) => removal.documentId)]) {
     const base58 = identifierToBase58(id);
     if (base58) missing.add(base58);
   }
@@ -599,9 +614,11 @@ async function decodeFeedPage(
   // removed has no entry above and its id here, so the card can say so
   // without a per-card fetch that would only prove the same absence again.
   const removedQuotes = missingIdsAt(result, slots.quotedPosts);
-  if (removedQuotes.size > 0) {
+  const removedReplyQuotes = missingIdsAt(result, slots.quotedReplies);
+  if (removedQuotes.size > 0 || removedReplyQuotes.size > 0) {
     for (const post of posts) {
       if (post.quotedPostId && removedQuotes.has(post.quotedPostId)) post.quotedPostRemoved = true;
+      if (post.quotedReplyId && removedReplyQuotes.has(post.quotedReplyId)) post.quotedPostRemoved = true;
     }
   }
 

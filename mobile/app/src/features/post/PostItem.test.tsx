@@ -727,6 +727,39 @@ describe('PostItem removal', () => {
     );
   });
 
+  it("takes a bare repost of a reply moderators removed out of the list, once its lookup proves it, except for its reposter", async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    missingStates.mockResolvedValue({ 'removed-reply': { state: 'removed', reason: 'Spam' } });
+    const repost = (id: string, authorId: string) =>
+      fixturePost({ id, content: '', bareRepost: true, quotedPostId: 'removed-reply', quotedKind: 'reply', author: { ...fixturePost().author, id: authorId } });
+    renderPost(repost('their-repost', 'someone-else'));
+    expect(byId('post-card-their-repost')).toBeTruthy();
+    await act(async () => undefined);
+    expect(missingStates).toHaveBeenCalledWith([{ id: 'removed-reply', kind: 'reply', proven: false }]);
+    expect(screen.queryByTestId('post-card-their-repost')).toBeNull();
+
+    renderPost(repost('my-repost', VIEWER_ID));
+    await act(async () => undefined);
+    expect(byId('post-card-my-repost')).toBeTruthy();
+  });
+
+  it('keeps a bare repost whose target is only unavailable, and one in a thread, which shows the stub', async () => {
+    const missingStates = fakeEngine.method('moderation.missingStates');
+    missingStates.mockResolvedValue({ 'lost-reply': { state: 'unavailable' }, 'removed-reply': { state: 'removed' } });
+    const base = fixturePost({ id: 'unknown-repost', content: '', bareRepost: true, quotedPostId: 'lost-reply', quotedKind: 'reply', author: { ...fixturePost().author, id: 'someone-else' } });
+    renderPost(base);
+    await act(async () => undefined);
+    expect(byId('post-card-unknown-repost')).toBeTruthy();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PostItem post={{ ...base, id: 'thread-repost', quotedPostId: 'removed-reply' }} removal="stub" />
+      </QueryClientProvider>,
+    );
+    await act(async () => undefined);
+    expect(byId('post-card-thread-repost')).toBeTruthy();
+  });
+
   it('asks again on a pull to refresh after the removal lookup failed', async () => {
     const missingStates = fakeEngine.method('moderation.missingStates');
     missingStates.mockResolvedValue({ 'taken-down': { state: 'failed' } });

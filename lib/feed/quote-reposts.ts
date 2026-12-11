@@ -69,9 +69,14 @@ export function quotedTargetIdOf(post: Pick<Post, 'quotedPostId' | 'quotedReplyI
  * card for a target stays where it is (the newest activity on it); later
  * bare reposts of the same target and the target itself are dropped, and a
  * kept repost card counts the other reposters in `repostedByOthers`.
- * Quotes with text are posts in their own right and always stay.
+ * Quotes with text are posts in their own right and always stay. The
+ * viewer's own repost stands for its group, in the newest one's place, so
+ * its undo stays in reach when moderators remove the target (which hides
+ * everyone else's).
  */
-export function collapseReposts<T extends QuoteBody & { id: string; deleted?: boolean }>(posts: readonly T[]): Array<T & { repostedByOthers?: number }> {
+export function collapseReposts<T extends QuoteBody & { id: string; deleted?: boolean; author?: { id: string } }>(
+  posts: readonly T[], viewerId?: string,
+): Array<T & { repostedByOthers?: number }> {
   const keptAt = new Map<string, number>()
   const others = new Map<number, number>()
   const kept: T[] = []
@@ -84,7 +89,9 @@ export function collapseReposts<T extends QuoteBody & { id: string; deleted?: bo
       kept.push(post)
       continue
     }
-    if (bare && isBareRepost(kept[at])) others.set(at, (others.get(at) ?? 0) + 1)
+    if (!bare || !isBareRepost(kept[at])) continue
+    others.set(at, (others.get(at) ?? 0) + 1)
+    if (viewerId && post.author?.id === viewerId) kept[at] = post
   }
   return kept.map((post, at) => (others.has(at) ? { ...post, repostedByOthers: others.get(at) } : post))
 }

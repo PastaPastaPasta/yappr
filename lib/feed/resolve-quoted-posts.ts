@@ -16,6 +16,7 @@
 import { logger } from '@/lib/logger';
 import type { Post } from '@/lib/types';
 import { postService } from '@/lib/services/post-service';
+import { replyService } from '@/lib/services/reply-service';
 import { quoteFieldsAreSplit, quoteFieldFor, targetKindOf } from '@/lib/contract-topology';
 import { YAPPR_BLOG_CONTRACT_ID } from '@/lib/constants';
 import type { PostEmbed } from '@/lib/poll-embed';
@@ -68,9 +69,9 @@ export function resolveQuoteReference(quotingPost: Post | null | undefined): Quo
   };
 }
 
-/** True when this post references a quote target that has not been resolved yet. */
+/** True when this post references a quote target that has not been resolved yet, nor proved removed. */
 function needsQuoteResolution(post: Post): boolean {
-  return !post.quotedPost && !isQuoteHidden(post) && quoteTargetOf(post) !== null;
+  return !post.quotedPost && !post.quotedPostRemoved && !isQuoteHidden(post) && quoteTargetOf(post) !== null;
 }
 
 /**
@@ -87,6 +88,7 @@ function attachTarget(post: Post, target: Post): void {
 // lookup in flight — batch or single — is joinable by target id.
 const resolvedQuoteCache = new Map<string, Post>();
 const pendingQuoteResolutions = new Map<string, Promise<Post | null>>();
+const provedRemoved = new Set<string>();
 
 /** One network pass over the given posts' targets, per topology. */
 function fetchQuoteTargets(pending: Post[]): Promise<Post[]> {
@@ -96,14 +98,12 @@ function fetchQuoteTargets(pending: Post[]): Promise<Post[]> {
 /**
  * Drop resolved quote targets so the next pass reads them again. Returns the
  * ids it actually dropped (those that were cached). Web keeps them for the
- * session; the mobile engine forgets the ones in a page it loads and the one
- * a delete targets, so a quote of a deleted post stops showing the text it
- * had. Also bumps each id's generation and drops its in-flight lookup (if
+ * session, but forgets a refreshed Following page's; the mobile engine
+ * forgets the ones in a page it loads and the one a delete targets, so a
+ * quote of a deleted post stops showing the text it had. Also bumps each id's generation and drops its in-flight lookup (if
  * any), so a resolution already underway when the forget runs cannot
  * repopulate the cache with the stale text it was about to find — a caller
  * started after this point starts its own fresh lookup instead of joining it.
- *
- * @public Used only by the mobile engine, which root knip doesn't scan.
  */
 export function forgetQuotedPosts(ids: Iterable<string>): string[] {
   const list = Array.from(ids);
@@ -114,6 +114,38 @@ export function forgetQuotedPosts(ids: Iterable<string>): string[] {
     bumpGeneration(id);
   }
   return dropped;
+}
+
+/** Caches a live target, which a later proof may show removed again. */
+function cacheLive(target: Post): void {
+  resolvedQuoteCache.set(target.id, target);
+  provedRemoved.delete(target.id);
+}
+
+/**
+ * Takes in what a page proved about its quote targets. A target proved
+ * removed is forgotten, with the document caches it could come back from,
+ * the first time (which also invalidates a ranked page that hydrated it) and
+ * again whenever a cache holds it live; a target shown live can be proved
+ * removed anew.
+ */
+export function noteQuoteTargets(posts: readonly Post[]): void {
+  const forget = new Set<string>();
+  for (const post of posts) {
+    const id = quoteTargetOf(post)?.id;
+    if (!id) continue;
+    if (!post.quotedPostRemoved) {
+      if (post.quotedPost) provedRemoved.delete(id);
+      continue;
+    }
+    if (!provedRemoved.has(id) || resolvedQuoteCache.has(id) || pendingQuoteResolutions.has(id)) forget.add(id);
+    provedRemoved.add(id);
+  }
+  forgetQuotedPosts(forget);
+  for (const id of forget) {
+    postService.clearCache(id);
+    replyService.clearCache(id);
+  }
 }
 
 /** Cache peek for the per-card fallback's synchronous fast path. */
@@ -130,6 +162,7 @@ export function getCachedQuotedPost(targetId: string): Post | null {
  * reused instead of refetched.
  */
 export async function attachQuotedPosts(posts: Post[]): Promise<void> {
+  noteQuoteTargets(posts);
   const pending = posts.filter(needsQuoteResolution);
   if (pending.length === 0) return;
 
@@ -187,7 +220,7 @@ export async function attachQuotedPosts(posts: Post[]): Promise<void> {
           if (found) {
             attachTarget(post, found);
             // A hidden target is never cached: the per-card fallback would show it.
-            if (!isHiddenItem(found) && generationOf(targetId) === startGenerations.get(targetId)) resolvedQuoteCache.set(found.id, found);
+            if (!isHiddenItem(found) && generationOf(targetId) === startGenerations.get(targetId)) cacheLive(found);
           }
         }
       } finally {
@@ -250,7 +283,7 @@ export async function resolveQuotedPost(post: Post): Promise<Post | null> {
 
       // A hidden target (v18) reads as unavailable and is not cached.
       if (found && isHiddenItem(found)) return null;
-      if (found && generationOf(target.id) === startGeneration) resolvedQuoteCache.set(target.id, found);
+      if (found && generationOf(target.id) === startGeneration) cacheLive(found);
       return found;
     } finally {
       pendingQuoteResolutions.delete(target.id);
