@@ -115,16 +115,20 @@ describe('a private post in a feed', () => {
     let stopSlow: () => void = () => undefined;
     const slow = new Promise<void>((resolve) => { stopSlow = resolve; });
     const cancel = queryClient.cancelQueries.bind(queryClient);
-    jest.spyOn(queryClient, 'cancelQueries').mockImplementation((filters) =>
+    const cancelSpy = jest.spyOn(queryClient, 'cancelQueries').mockImplementation((filters) =>
       filters?.queryKey?.includes('slow-card') ? slow : cancel(filters),
     );
-    const older = refreshPrivateFeedState(OWNER, [post.id, 'slow-card']);
-    await act(() => refreshPrivateFeedState(OWNER, [post.id]));
-    read.mockClear();
-    await act(async () => {
-      stopSlow();
-      await older;
-    });
+    try {
+      const older = refreshPrivateFeedState(OWNER, [post.id, 'slow-card']);
+      await act(() => refreshPrivateFeedState(OWNER, [post.id]));
+      read.mockClear();
+      await act(async () => {
+        stopSlow();
+        await older;
+      });
+    } finally {
+      cancelSpy.mockRestore();
+    }
     expect(read).toHaveBeenCalledWith(post.id, { fresh: expect.any(String) });
     expect(read).not.toHaveBeenCalledWith(post.id);
   });
