@@ -109,7 +109,11 @@ dark surface (`#171717`) in dark mode.
     writes `ITSAppUsesNonExemptEncryption = NO` (standard algorithms, France
     excluded on Yappr Beta: no documentation needed), so App Store Connect
     asks nothing. Other variants write neither key and answer per build
-    until their record's answers are confirmed.
+    until their record's answers are confirmed. When interactive EAS asks
+    whether such a build only uses standard/exempt encryption and no code is
+    configured, answer **No** and leave both keys unset: never add
+    `ios.config.usesNonExemptEncryption: false` (which writes
+    `ITSAppUsesNonExemptEncryption = NO`) to the config.
     With the app record's approved documentation code
     (`YAPPR_IOS_EXPORT_COMPLIANCE_CODE`) it writes YES and the code; App
     Store Connect refuses YES without it (ITMS-90592), and so does the
@@ -183,6 +187,15 @@ APP_VARIANT=devnet npm run release:ios -- simulator   # Release .app for the sim
 xcrun simctl install <udid> build/release/yappr-devnet-1.0.0-1-simulator.app
 
 APP_VARIANT=devnet npm run release:ios -- archive     # unsigned device archive + unsigned .ipa
+```
+
+An archive for App Store Connect needs the Xcode CI uses: Xcode 27.2, release
+build 27B52, with the iOS 27 SDK. App Store Connect refuses beta toolchains
+and, from April 2027, SDKs older than iOS 27 (ITMS-90725). Check the selected
+Xcode before archiving:
+
+```bash
+scripts/check-xcode.sh 27 27B52
 ```
 
 The unsigned `.ipa` shows the upload size; it can't be installed. With

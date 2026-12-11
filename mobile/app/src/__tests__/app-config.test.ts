@@ -15,6 +15,7 @@ const APP_DIR = path.resolve(__dirname, '../..');
 
 function configFor(variant: Variant, env: Record<string, string> = {}) {
   const saved = { ...process.env };
+  delete process.env.YAPPR_IOS_EXPORT_COMPLIANCE_CODE;
   Object.assign(process.env, { APP_VARIANT: variant, YAPPR_ALLOW_PRODUCTION: '1' }, env);
   try {
     return appConfig({ config: {}, projectRoot: APP_DIR, staticConfigPath: null, packageJsonPath: null });
