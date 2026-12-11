@@ -237,9 +237,9 @@ export function createEngineStorage(
       if (named !== sessionIdentity() && isAuthKeyOf(key, named)) await purgeBucket(named);
       return;
     }
-    // A signed-out sign-in request lives in the shared bucket; an older build may have left one in an account's too.
+    // A signed-out sign-in request lives in the shared bucket; an older build may have left one in any account's too.
     if (isSharedKey(key)) {
-      for (const bucket of new Set([SHARED_BUCKET, owner, lastActive])) if (bucket !== null) await removeFromBucket(bucket, key);
+      for (const bucket of new Set([SHARED_BUCKET, ...Object.keys(readIndex())])) await removeFromBucket(bucket, key);
       return;
     }
     const index = readIndex();
