@@ -7,6 +7,7 @@ import { LiveThreadStatusFixture, ThreadStatusFixture } from './thread-status-fi
 import { BlogManagementFixture } from './blog-management-fixture'
 import { BlogEditorFixture } from './blog-editor-fixture'
 import { PasskeyEnrolFixture } from './passkey-enrol-fixture'
+import { PasskeyOrchestrationFixture } from './passkey-orchestration-fixture'
 import { EncryptionKeyModalFixture, signInWithLoginKey } from './encryption-key-modal-fixture'
 import { SetUpMessagingFixture } from './set-up-messaging-fixture'
 import { PaymentModalFixture } from './payment-modal-fixture'
@@ -30,6 +31,8 @@ createRoot(root).render(
     <PaymentModalFixture modal={fixture === 'tip' ? 'tip' : 'buy'} signing={params.get('signing') === 'local' ? 'local' : 'wallet'} />
   ) : fixture === 'passkey-enrol' ? (
     <PasskeyEnrolFixture />
+  ) : fixture === 'passkey-orchestration' ? (
+    <PasskeyOrchestrationFixture />
   ) : fixture === 'encryption-key-modal' ? (
     <EncryptionKeyModalFixture />
   ) : fixture === 'set-up-messaging' ? (
