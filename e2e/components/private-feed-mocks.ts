@@ -56,7 +56,10 @@ export function snapshot() {
 }
 
 // The payment-modal fixture switches accounts through this; every other fixture keeps the one user.
-let signedIn = user
+let signedIn: { identityId: string } | null = user
+/** The auth controller's session epoch: a sign-in or sign-out moves it on at once, before React sees the user change. */
+let epoch = 0
+const controller = { sessionEpoch: () => epoch }
 const authListeners = new Set<() => void>()
 const subscribeAuth = (listener: () => void) => {
   authListeners.add(listener)
@@ -66,15 +69,27 @@ const refreshBalance = async () => {}
 declare global {
   interface Window {
     switchAuthUser?: (identityId: string) => void
+    /** A sign-out starting: the controller's epoch moves; React still shows the user until `signOutAuthUser`. */
+    moveAuthEpoch?: () => number
+    signOutAuthUser?: () => void
   }
 }
 window.switchAuthUser = (identityId) => {
   signedIn = { identityId }
   authListeners.forEach((listener) => listener())
 }
+window.moveAuthEpoch = () => {
+  epoch += 1
+  return epoch
+}
+window.signOutAuthUser = () => {
+  epoch += 1
+  signedIn = null
+  authListeners.forEach((listener) => listener())
+}
 
 export function useAuth() {
-  return { user: useSyncExternalStore(subscribeAuth, () => signedIn), refreshBalance }
+  return { user: useSyncExternalStore(subscribeAuth, () => signedIn), refreshBalance, controller }
 }
 
 // Stored per feed on chain; the settings card reads them off the feed, never constants.

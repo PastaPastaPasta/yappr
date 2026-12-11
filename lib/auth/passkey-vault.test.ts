@@ -27,13 +27,14 @@ const auth = vi.hoisted(() => ({
   signalUnknownPasskey: vi.fn(async () => undefined),
   createPasskeyWithPrf: vi.fn(),
 }))
-const port = vi.hoisted(() => ({ getIdentityFresh: vi.fn() }))
+const port = vi.hoisted(() => ({ getIdentityFresh: vi.fn(), remainingBudgets: vi.fn() }))
 const vault = vi.hoisted(() => ({
   find: vi.fn(async (): Promise<unknown> => null),
   add: vi.fn(),
   settleAdd: vi.fn(),
   list: vi.fn(async (): Promise<VaultEntryDocument[]> => []),
   remove: vi.fn(),
+  reseal: vi.fn(),
 }))
 const stores = vi.hoisted(() => ({
   expectPasskeyCriticalKey: vi.fn(),
@@ -67,7 +68,15 @@ vi.mock('@/lib/app-connect/anchor-key-mark', () => ({ rememberAnchorKey: vi.fn()
 vi.mock('@/lib/crypto/encryption-key-lookup', () => ({ resolveEncryptionPublicKey: () => null }))
 
 import { PasskeyCancelledError } from 'platform-auth'
-import { forgetUnsettledPasskey, rememberUnsettledPasskey, unsettledPasskey } from './passkey-device'
+import {
+  forgetUnsettledPasskey,
+  passkeyMarker,
+  passkeysHere,
+  rememberPasskeyHere,
+  rememberUnsettledPasskey,
+  setPasskeyName,
+  unsettledPasskey,
+} from './passkey-device'
 import {
   PasskeyVaultError,
   abandonPasskeyEnrolment,
@@ -75,9 +84,12 @@ import {
   confirmPendingEnrolment,
   finishPasskeyEnrolment,
   forgetPendingEnrolments,
+  listPasskeys,
   pendingEnrolmentFor,
   rawKeyStoreHooks,
   removePasskeys,
+  startPasskeyEnrolment,
+  updatePasskeys,
   type PendingPasskey,
 } from './passkey-vault'
 import { lockOutCopy } from '@/components/auth/passkey-copy'
@@ -87,11 +99,13 @@ function plant(recipient: Uint8Array): void {
   rememberUnsettledPasskey(IDENTITY, { vault: VAULT, credentialId: bytesToBase64Url(CREDENTIAL), recipientKey: bytesToHex(recipient), receipts: [] })
 }
 
-/** A key session that can keep a passkey: its HIGH sign-in key, on chain. */
-function keySession(): void {
+/** A key session that can keep a passkey: its HIGH sign-in key, on chain (`budget`: a wallet key's lifetime budget). */
+function keySession(budget?: bigint): void {
   const signIn = new Uint8Array(32).fill(11)
   stores.getPrivateKey.mockReturnValue(privateKeyToWif(signIn, keyNetwork(), true))
-  port.getIdentityFresh.mockResolvedValue({ publicKeys: [{ id: 2, type: 0, purpose: 0, securityLevel: 2, data: getPublicKey(signIn) }] })
+  port.getIdentityFresh.mockResolvedValue({
+    publicKeys: [{ id: 2, type: 0, purpose: 0, securityLevel: 2, data: getPublicKey(signIn), ...(budget !== undefined ? { totalBudget: budget } : {}) }],
+  })
 }
 
 const receipt = (documentId: string) => ({ contractId: VAULT, documentType: 'vaultEntry', ownerId: IDENTITY, documentId, nonce: BigInt(5), transition: new Uint8Array([1]) })
@@ -475,5 +489,225 @@ describe('confirmed passkey removal', () => {
     vault.list.mockResolvedValueOnce([entry])
     vault.remove.mockRejectedValueOnce(new Error('Delete refused'))
     await expect(removePasskeys(IDENTITY, [entry.$id, 'not-read'])).resolves.toEqual({ removed: 0, failed: 2 })
+  })
+})
+
+/** A vault entry as read from chain, for the passkey `credentialId` sealed to `recipientKey`. */
+function vaultEntry(id: string, credentialId: Uint8Array, recipientKey: Uint8Array, createdAt = 1): VaultEntryDocument {
+  return {
+    $id: id, $ownerId: IDENTITY, $revision: 1, $createdAt: createdAt, $updatedAt: createdAt,
+    version: 1, authKeyId: 2, credentialId, recipientKey,
+    enc: new Uint8Array(32), sealed: new Uint8Array(32),
+  }
+}
+const markerFor = (credentialId: Uint8Array, recipientKey: Uint8Array) => passkeyMarker(bytesToBase64Url(credentialId), bytesToHex(recipientKey))
+
+describe('a passkey update against a lagging read', () => {
+  it('counts a selected passkey its re-read missed as failed, once however often it was asked for', async () => {
+    keySession()
+    const seen = vaultEntry('seen', CREDENTIAL, recipientFromPrf(prfOf(7)).publicKey)
+    // A node behind: the second selected entry is not in the list the update reads.
+    vault.list.mockResolvedValueOnce([seen])
+    vault.reseal.mockResolvedValue(undefined)
+
+    await expect(updatePasskeys(IDENTITY, ['seen', 'missed', 'missed'])).resolves.toEqual({ updated: 1, failed: 1 })
+    expect(vault.reseal).toHaveBeenCalledExactlyOnceWith(seen, expect.anything())
+  })
+
+  it('counts a refused reseal as failed without stopping the rest', async () => {
+    keySession()
+    const first = vaultEntry('first', CREDENTIAL, recipientFromPrf(prfOf(7)).publicKey)
+    const second = vaultEntry('second', new Uint8Array(16).fill(2), recipientFromPrf(prfOf(8)).publicKey)
+    vault.list.mockResolvedValueOnce([first, second])
+    vault.reseal.mockRejectedValueOnce(new Error('refused')).mockResolvedValueOnce(undefined)
+
+    await expect(updatePasskeys(IDENTITY, ['first', 'second'])).resolves.toEqual({ updated: 1, failed: 1 })
+    expect(vault.reseal).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('a planted copy of a passkey', () => {
+  const real = recipientFromPrf(prfOf(7)).publicKey
+  const planted = recipientFromPrf(prfOf(66)).publicKey
+
+  beforeEach(() => {
+    keySession()
+    // This browser made (or opened) the real passkey and named it.
+    rememberPasskeyHere(IDENTITY, markerFor(CREDENTIAL, real))
+    setPasskeyName(markerFor(CREDENTIAL, real), 'My phone')
+  })
+
+  it('is listed as another device\'s, with no name, though it carries this device\'s credential id', async () => {
+    // Someone holding a key deleted the entry and wrote another under the same public credential id.
+    vault.list.mockResolvedValueOnce([vaultEntry('copy', CREDENTIAL, planted)])
+    const [view] = await listPasskeys(IDENTITY)
+    expect(view).toMatchObject({ entryId: 'copy', thisDevice: false, name: null })
+
+    // The real entry, read the same way, is this device's and keeps its name.
+    vault.list.mockResolvedValueOnce([vaultEntry('real', CREDENTIAL, real)])
+    expect((await listPasskeys(IDENTITY))[0]).toMatchObject({ entryId: 'real', thisDevice: true, name: 'My phone' })
+  })
+
+  it('is removed without telling the provider to drop the passkey its credential id names', async () => {
+    const copy = vaultEntry('copy', CREDENTIAL, planted)
+    vault.list.mockResolvedValueOnce([copy])
+    vault.remove.mockResolvedValueOnce(undefined)
+
+    await expect(removePasskeys(IDENTITY, ['copy'])).resolves.toEqual({ removed: 1, failed: 0 })
+    expect(vault.remove).toHaveBeenCalledExactlyOnceWith(copy)
+    expect(auth.signalUnknownPasskey).not.toHaveBeenCalled()
+  })
+
+  it('leaves the provider signal for this device\'s own passkey', async () => {
+    vault.list.mockResolvedValueOnce([vaultEntry('real', CREDENTIAL, real)])
+    vault.remove.mockResolvedValueOnce(undefined)
+    await expect(removePasskeys(IDENTITY, ['real'])).resolves.toEqual({ removed: 1, failed: 0 })
+    expect(auth.signalUnknownPasskey).toHaveBeenCalledExactlyOnceWith('localhost', CREDENTIAL)
+  })
+})
+
+describe('listing passkeys held by a budgeted wallet key', () => {
+  const entries = () => [vaultEntry('wallet', CREDENTIAL, recipientFromPrf(prfOf(7)).publicKey)]
+
+  beforeEach(() => {
+    keySession(1_000n)
+    vault.list.mockImplementation(async () => entries())
+  })
+
+  afterEach(() => {
+    vault.list.mockReset().mockResolvedValue([])
+    keySession()
+  })
+
+  it('fails when the budget read fails, rather than showing the passkey as healthy', async () => {
+    port.remainingBudgets.mockRejectedValueOnce(new Error('DAPI timeout'))
+    await expect(listPasskeys(IDENTITY)).rejects.toThrow('DAPI timeout')
+  })
+
+  it('fails when the budget read leaves the key out', async () => {
+    port.remainingBudgets.mockResolvedValueOnce(new Map())
+    await expect(listPasskeys(IDENTITY)).rejects.toMatchObject({ code: 'failed' })
+    expect(port.remainingBudgets).toHaveBeenCalledWith(IDENTITY, [2])
+  })
+
+  it.each([[0n, true], [5n, false]])('with %s credits left reads needsUpdate %s', async (left, needsUpdate) => {
+    port.remainingBudgets.mockResolvedValueOnce(new Map([[2, left]]))
+    expect((await listPasskeys(IDENTITY))[0].needsUpdate).toBe(needsUpdate)
+  })
+})
+
+describe('an enrolment whose create went out unconfirmed', () => {
+  const made = (): PendingPasskey => ({ identityId: IDENTITY, credentialId: CREDENTIAL, createPrf: prfOf(5) })
+
+  beforeEach(() => {
+    keySession()
+    vault.add.mockImplementation(async (_owner: string, _entry: unknown, options: { beforeBroadcast?: (sent: unknown) => void }) => {
+      options.beforeBroadcast?.(receipt('doc-1'))
+      return { confirmed: false }
+    })
+    // Not visible on any read while it settles.
+    vault.find.mockResolvedValue(null)
+    auth.getPasskeyPrf.mockImplementation(async () => ({ credentialId: CREDENTIAL, userHandle: HANDLE, prfOutput: prfOf(5) }))
+  })
+
+  it('stays pending, is kept, and no second passkey can be made over it, before or after a reload', async () => {
+    const pending = made()
+    await expect(settled(finishPasskeyEnrolment(pending))).rejects.toMatchObject({ code: 'pending' })
+    expect(pendingEnrolmentFor(IDENTITY)).toBe(pending)
+    expect(unsettledPasskey(IDENTITY)?.receipts.map((sent) => sent.documentId)).toEqual(['doc-1'])
+    expect(auth.signalUnknownPasskey).not.toHaveBeenCalled()
+
+    await expect(startPasskeyEnrolment({ identityId: IDENTITY })).rejects.toMatchObject({ code: 'pending' })
+    // A sign-out or reload lets go of this tab's copy; the stored record still holds the enrolment.
+    forgetPendingEnrolments()
+    expect(pendingEnrolmentFor(IDENTITY)?.credentialId).toEqual(CREDENTIAL)
+    await expect(startPasskeyEnrolment({ identityId: IDENTITY })).rejects.toMatchObject({ code: 'pending' })
+
+    expect(auth.createPasskeyWithPrf).not.toHaveBeenCalled()
+    expect(vault.add).toHaveBeenCalledTimes(1)
+  })
+
+  it('resumes confirmation-only, and saves, while this device\'s marker cannot be stored', async () => {
+    // The best-effort "This device" markers cannot be written; the enrolment record can.
+    let markerWrites = 0
+    const setItem = localStorage.setItem.bind(localStorage)
+    localStorage.setItem = (name: string, value: string) => {
+      if (name.includes('yappr_passkey_here:')) {
+        markerWrites += 1
+        throw new Error('QuotaExceededError')
+      }
+      setItem(name, value)
+    }
+    await expect(settled(finishPasskeyEnrolment(made()))).rejects.toMatchObject({ code: 'pending' })
+
+    forgetPendingEnrolments()
+    const restored = pendingEnrolmentFor(IDENTITY)
+    if (!restored) throw new Error('not restored')
+    // Its write is refused for now: saving it again first needs the passkey to vouch, and nothing new is made.
+    vault.settleAdd.mockResolvedValue('stalled')
+    expect(await settled(checkPendingEnrolment(restored))).toBe('confirm')
+    await expect(startPasskeyEnrolment({ identityId: IDENTITY })).rejects.toMatchObject({ code: 'pending' })
+    expect(auth.createPasskeyWithPrf).not.toHaveBeenCalled()
+    expect(vault.add).toHaveBeenCalledTimes(1)
+
+    // The passkey vouches; the re-save at the stalled write's nonce is confirmed, and its marker write fails.
+    vault.add.mockImplementation(async (_owner: string, _entry: unknown, options: { beforeBroadcast?: (sent: unknown) => void }) => {
+      options.beforeBroadcast?.(receipt('doc-2'))
+      return { confirmed: true }
+    })
+    expect(await settled(confirmPendingEnrolment(restored))).toBe('saved')
+    expect(vault.add).toHaveBeenCalledTimes(2)
+    expect(vault.add).toHaveBeenLastCalledWith(IDENTITY, expect.anything(), expect.objectContaining({ replacesNonce: BigInt(5) }))
+    expect(markerWrites).toBeGreaterThan(0)
+    expect(passkeysHere(IDENTITY)).toEqual([])
+    // Settled all the same: nothing is left pending, and the next passkey starts fresh.
+    expect(pendingEnrolmentFor(IDENTITY)).toBeNull()
+    expect(unsettledPasskey(IDENTITY)).toBeNull()
+  })
+})
+
+describe('a pending enrolment that lands and is then removed', () => {
+  const recipient = recipientFromPrf(prfOf(7)).publicKey
+  const NEW_CREDENTIAL = new Uint8Array(16).fill(9)
+
+  beforeEach(() => {
+    keySession()
+    auth.createPasskeyWithPrf.mockResolvedValue({ credentialId: NEW_CREDENTIAL, prfOutput: prfOf(9), prfEnabled: true })
+    vault.remove.mockResolvedValue(undefined)
+  })
+
+  /** Removes the landed entry, then starts adding a passkey again. */
+  async function removeThenAdd(): Promise<PendingPasskey> {
+    const landed = vaultEntry('landed', CREDENTIAL, recipient)
+    vault.list.mockResolvedValueOnce([landed])
+    await expect(removePasskeys(IDENTITY, ['landed'])).resolves.toEqual({ removed: 1, failed: 0 })
+    expect(pendingEnrolmentFor(IDENTITY)).toBeNull()
+    expect(unsettledPasskey(IDENTITY)).toBeNull()
+    vault.list.mockResolvedValueOnce([])
+    return startPasskeyEnrolment({ identityId: IDENTITY })
+  }
+
+  it('starts fresh once it was seen landed and then removed', async () => {
+    const pending = restored(7)
+    pending.receipts = [receipt('doc-1')]
+    vault.find.mockResolvedValueOnce(vaultEntry('landed', CREDENTIAL, recipient))
+    expect(await settled(checkPendingEnrolment(pending))).toBe('saved')
+    expect(passkeysHere(IDENTITY)).toEqual([markerFor(CREDENTIAL, recipient)])
+    expect(pendingEnrolmentFor(IDENTITY)).toBeNull()
+
+    const fresh = await removeThenAdd()
+    expect(fresh.credentialId).toEqual(NEW_CREDENTIAL)
+    expect(auth.createPasskeyWithPrf).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ excludeCredentialIds: [] }))
+    // This device's own passkey was removed: the provider is told.
+    expect(auth.signalUnknownPasskey).toHaveBeenCalledExactlyOnceWith('localhost', CREDENTIAL)
+  })
+
+  it('starts fresh when its entry is removed before this tab saw it land', async () => {
+    restored(7)
+    const fresh = await removeThenAdd()
+    expect(fresh.credentialId).toEqual(NEW_CREDENTIAL)
+    expect(auth.createPasskeyWithPrf).toHaveBeenCalledTimes(1)
+    // Never vouched for here (no marker): a credential id from storage alone is not dropped from the provider.
+    expect(auth.signalUnknownPasskey).not.toHaveBeenCalled()
   })
 })
