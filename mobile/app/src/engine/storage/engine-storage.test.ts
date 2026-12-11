@@ -155,6 +155,28 @@ describe('engine storage', () => {
     expect(secretItems()).toEqual([]);
   });
 
+  it('deletes a parked account’s renewal from its bucket when a boot that did not load it signs the account out', async () => {
+    const renewal = `yappr_secure_ac_secret_testnet_pending_request_${ALICE}`;
+    storage.apply({ area: 'local', seq: 1, ops: [['set', 'yappr_session', session(ALICE)]] });
+    await storage.apply({
+      area: 'secure',
+      seq: 2,
+      ops: [['set', `yappr_secure_pk_${ALICE}`, 'alice-key'], ['set', renewal, 'renewal']],
+    });
+    // Alice is parked by "Add account", and Bob's engine boots with only his and the shared bucket.
+    storage.apply({ area: 'local', seq: 3, ops: [['set', 'yappr_session', session(BOB)]] });
+    expect((await storage.snapshot(BOB)).secure).toEqual({});
+    const renewalItem = `${SERVICE}:${secureItemName(ALICE, renewal, 'a', 0)}`;
+    expect(keychain.get(renewalItem)).toBe('renewal');
+
+    await storage.apply({ area: 'secure', seq: 4, ops: [['del', renewal]] });
+    expect(keychain.has(renewalItem)).toBe(false);
+    expect(secretItems()).toEqual([`${SERVICE}:${secureItemName(ALICE, `yappr_secure_pk_${ALICE}`, 'a', 0)}`]);
+
+    await storage.apply({ area: 'secure', seq: 5, ops: [['del', `yappr_secure_pk_${ALICE}`]] });
+    expect(secretItems()).toEqual([]);
+  });
+
   it('deletes a pending sign-in an older build left with an account that is neither the boot’s nor the last active', async () => {
     const login = 'yappr_secure_ac_secret_testnet_pending_request_login';
     const mmkvKey = keychain.get('pr.yap.app.engine-keys:yappr.mmkv-key.testnet');
