@@ -251,6 +251,23 @@ describe('PlatformAuthController key-ring login', () => {
     expect(controller.getState().user?.identityId).toBe('raw-identity')
   })
 
+  it('stores no key and no session for a key sign-in abandoned while it read the identity', async () => {
+    let abandoned = false
+    const { controller, storedUser, storePrivateKey } = setup(async () => {
+      abandoned = true
+      return 'raw.dash'
+    })
+    const before = storedUser()
+    const afterStore = vi.fn()
+
+    await expect(controller.loginWithAuthKey('raw-identity', 'private-key', { stillCurrent: () => !abandoned, afterStore }))
+      .rejects.toBeInstanceOf(SupersededSignInError)
+    expect(storePrivateKey).not.toHaveBeenCalled()
+    expect(afterStore).not.toHaveBeenCalled()
+    expect(storedUser()).toBe(before)
+    expect(controller.getState().user).toBeNull()
+  })
+
   it('stores nothing when another sign-in completed before it even started reading (its keys were still being stored)', async () => {
     const { controller, storedUser } = setup(async () => 'some.dash')
     const since = controller.sessionEpoch()

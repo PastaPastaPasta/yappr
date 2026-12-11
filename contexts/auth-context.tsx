@@ -76,7 +76,7 @@ interface AuthContextType {
    * the session is the one its sign-in key would make typed in, and its messaging key is
    * kept once that session is stored. `since`: the session epoch the phrase was entered on.
    */
-  loginWithRecoveryPhrase: (session: PhraseSession, since: number) => Promise<void>
+  loginWithRecoveryPhrase: (session: PhraseSession, since: number, stillCurrent: () => boolean) => Promise<void>
   /** Replaces the signed-in identity's App Connect keys with a renewed grant from the same identity. */
   renewWithAppConnect: (grant: AppConnectGrant) => Promise<void>
   logout: () => Promise<void>
@@ -247,14 +247,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signInWithKey = useCallback(async (
     identityId: string,
     privateKey: string,
-    options: { skipUsernameCheck?: boolean; since?: number; beforeStore?: () => void; afterStore?: () => void } = {},
+    options: { skipUsernameCheck?: boolean; since?: number; stillCurrent?: () => boolean; beforeStore?: () => void; afterStore?: () => void } = {},
   ): Promise<PlatformAuthIntent> => {
     // Taken before the key check: a sign-in or sign-out while it runs supersedes this one.
     const since = options.since ?? controller.sessionEpoch()
+    if (options.stillCurrent && !options.stillCurrent()) throw new SupersededSignInError()
     // The same rule restore and signing apply, on keys read fresh: a disabled or wrong-level key never starts a session.
     const check = await keyValidationService.validatePrivateKey(privateKey, identityId, keyNetwork(), { fresh: true })
     if (!check.isValid) throw new Error(check.error ?? 'This key cannot sign in to this account')
-    const result = await controller.loginWithAuthKey(identityId, privateKey, { skipUsernameCheck: options.skipUsernameCheck, since, beforeStore: options.beforeStore, afterStore: options.afterStore })
+    const result = await controller.loginWithAuthKey(identityId, privateKey, { skipUsernameCheck: options.skipUsernameCheck, since, stillCurrent: options.stillCurrent, beforeStore: options.beforeStore, afterStore: options.afterStore })
     await applyIntent(result.intent)
     return result.intent
   }, [applyIntent, controller])
@@ -302,11 +303,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [controller, signInWithGrant, signInWithKey])
 
-  const loginWithRecoveryPhrase = useCallback(async (session: PhraseSession, since: number) => {
+  const loginWithRecoveryPhrase = useCallback(async (session: PhraseSession, since: number, stillCurrent: () => boolean) => {
     const { messagingKey, criticalWif } = session
     try {
       const intent = await signInWithKey(session.identityId, session.signInWif, {
         since,
+        stillCurrent,
         // Stored only inside the commit that stores the sign-in key: a sign-out or another sign-in
         // meanwhile leaves nothing of this one behind.
         afterStore: () => {

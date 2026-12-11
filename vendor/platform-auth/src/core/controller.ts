@@ -67,13 +67,14 @@ export class SupersededSignInError extends Error {
   }
 }
 
-/** Options for a key-ring sign-in. */
+/** Options for a key-ring or key sign-in. */
 export interface KeyRingLoginOptions {
   skipUsernameCheck?: boolean
   /**
    * Asked once the identity has been read, right before the session is
    * stored: false means the keys this sign-in was started for are no longer
-   * the tab's, and it rejects with {@link SupersededSignInError} instead.
+   * the tab's, or the attempt was abandoned, and it rejects with
+   * {@link SupersededSignInError} instead.
    */
   stillCurrent?: () => boolean
   /**
@@ -297,7 +298,7 @@ export class PlatformAuthController {
   public async loginWithAuthKey(
     identityId: string,
     privateKey: string,
-    options: Pick<KeyRingLoginOptions, 'skipUsernameCheck' | 'since' | 'beforeStore' | 'afterStore'> = {},
+    options: Pick<KeyRingLoginOptions, 'skipUsernameCheck' | 'since' | 'stillCurrent' | 'beforeStore' | 'afterStore'> = {},
   ): Promise<PlatformAuthResult> {
     if (!identityId || !privateKey) {
       this.patchState({ error: 'Identity ID and private key are required' })
