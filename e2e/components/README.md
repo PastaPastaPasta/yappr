@@ -33,3 +33,15 @@ listing is archived; digital-only inventory produces no download. Geometry
 assertions verify mobile network-label clearance and dismissal without taking
 screenshots. The wallet case in the original fixture checks wallet-specific
 private-feed setup copy. No fixture submits an order or other network write.
+
+The auth suite (`e2e/components-auth`) runs last, on its own Vite server, because
+it mounts the real `AuthProvider`, App Connect session manager, wallet sign-in
+queue and renew dialog instead of aliasing `auth-context` to mocks. The key ring
+is the session manager's own store on an in-memory backend whose grant writes the
+test can hold, let through or fail. Only the SDK, chain reads and the wallet's QR
+panel are replaced (`boundaries.tsx`), and post-login sync is off. It covers
+overlapping renewals (#773): the renew dialog closed and reopened with two grants
+still being stored when the wallet's revoke of the old keys is found. The revoke
+stays held until the last renewal settles, including when the first one fails,
+and then stands down without signing the user out; when every renewal fails,
+the held revoke signs out.
