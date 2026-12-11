@@ -7,7 +7,7 @@
  * profile's own crypto (`sealAppConnectPayload`); the first sign-in answers
  * the request of the test vectors (vendor/platform-auth/src/app-connect/vectors.json).
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import bs58 from 'bs58'
@@ -57,7 +57,7 @@ const { evoSdkService } = await import('@/lib/services/evo-sdk-service')
 const { bytesToHex, hexToBytes } = await import('@/lib/bytes')
 const { privateKeyToWif } = await import('@/lib/crypto/wif')
 const { YAPPR_CONTRACT_ID, DASHPAY_CONTRACT_ID, keyNetwork } = await import('@/lib/constants')
-const { SESSION_STORAGE_KEY } = await import('@/lib/storage-scope')
+const { SESSION_STORAGE_KEY, scopedKey } = await import('@/lib/storage-scope')
 
 type Session = ReturnType<typeof createSessionModule>
 type ChainKey = import('platform-auth').AppConnectIdentityKey
@@ -752,6 +752,33 @@ describe('App Connect requests across kills and engine restarts', () => {
     await answered(next, [64, 65])
     expect(await next.appConnectAccept({ identityId: OWNER })).toMatchObject({ status: 'signed-in', reload: false })
     await next.signOut()
+  })
+
+  it('drops the private-feed keys of an account whose restore failed when it is removed, so signing it in again finds none', async () => {
+    await signedOut()
+    const memberKey = scopedKey(`yappr:pf:f:${OWNER}:${MAKER}:1`)
+    const ownSeed = scopedKey(`yappr:pf:o:${OWNER}:1`)
+    const othersKey = scopedKey(`yappr:pf:f:${MAKER}:${OWNER}:1`)
+    const ring = scopedKey(`yappr_secure_ac_ring_${appConnectSessions.network()}_${OWNER}`)
+    for (const key of [memberKey, ownSeed, othersKey, ring]) localStorage.setItem(key, '{}')
+    onTestFinished(() => localStorage.removeItem(othersKey))
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ user: { identityId: OWNER } }))
+    const controller = createMobileAuthController()
+    vi.spyOn(controller, 'restoreSession').mockResolvedValueOnce(null)
+    const engine = boot(controller)
+    session = engine
+    expect(await engine.restore()).toBeNull()
+    secureDeletes.length = 0
+
+    await engine.signOut({ identityId: OWNER })
+    expect([memberKey, ownSeed, ring].map(key => localStorage.getItem(key))).toEqual([null, null, null])
+    expect(secureDeletes).toEqual(expect.arrayContaining([memberKey, ownSeed, ring]))
+    expect(localStorage.getItem(othersKey)).toBe('{}')
+
+    await answered(engine, [72, 73])
+    expect(await engine.appConnectAccept({ identityId: OWNER })).toMatchObject({ status: 'signed-in', reload: false })
+    expect(localStorage.getItem(memberKey)).toBeNull()
+    await engine.signOut()
   })
 
   it('keeps "Sign in again" where a signed-out launch finds it, and a cancel of the resumed request forgets it', async () => {

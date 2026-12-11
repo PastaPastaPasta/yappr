@@ -12,6 +12,7 @@ import {
   hasEncryptionKey,
 } from '@/lib/secure-storage'
 import { stopDmEngine } from '@/lib/services/dm-v5'
+import { privateFeedKeyStore } from '@/lib/services/private-feed-key-store'
 import { dpnsService } from '@/lib/services/dpns-service'
 import { identityService } from '@/lib/services/identity-service'
 import { logger } from '@/lib/logger'
@@ -621,6 +622,11 @@ export function createSessionModule(options: SessionModuleOptions) {
     } else {
       for (const clear of [clearPrivateKey, clearEncryptionKey, clearEncryptionKeyType, clearTransferKey, clearLoginKey]) {
         clear(identityId)
+      }
+      // This boot loaded its secrets (its restore failed), and only a restart would drop the rest of them.
+      if (identityId === hydratedIdentity) {
+        privateFeedKeyStore.signOut(identityId)
+        if (isAppConnectBuild()) forgetEngineRing(localStorage, appConnectSessions.network(), identityId)
       }
     }
     options.tickets?.forgetIdentity(identityId)
