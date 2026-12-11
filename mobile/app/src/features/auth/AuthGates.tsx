@@ -6,7 +6,7 @@ import { useEngineEvent } from '~/data/events';
 import { getCapabilities, lastIdentity, useSession, useSessionStore } from '~/data/session';
 import { setReauthHandler } from '~/data/session-expiry';
 import { errorCode } from '~/data/writes';
-import { engine, engineNetworkKey } from '~/engine';
+import { engine, engineNetworkKey, engineSupervisor } from '~/engine';
 import { useEngineStatus } from '~/engine/hooks';
 import { appendLog, errorMessage } from '~/engine/logs';
 import { cn } from '~/lib-allowlist';
@@ -176,7 +176,10 @@ function useResumeWalletSignIn(ready: boolean, pathname: string): void {
         : engine.api.session.pendingKeyExchange().then((request) => (request !== null ? { reauth: null } : null));
     const mine = { epoch, atLaunch };
     lookingUp.current = mine;
-    const current = () => lookingUp.current === mine;
+    const current = () => {
+      const live = engineSupervisor.getStatus();
+      return lookingUp.current === mine && live.epoch === mine.epoch && (live.state === 'ready' || live.state === 'degraded');
+    };
     lookupWithRetries(lookup, current)
       .then((pending) => {
         if (!current()) return;
