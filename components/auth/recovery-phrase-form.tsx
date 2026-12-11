@@ -121,18 +121,18 @@ export function RecoveryPhraseForm({ onComplete, onBusyChange, beginAttempt }: {
     const stopped = () => signal.aborted || superseded()
     setPhase({ kind: 'signing-in' })
     try {
-      // Superseded, preparePhraseSession stops before adding the messaging key; `fail` ignores that once the dialog closed.
+      // Superseded, preparePhraseSession stops before adding the messaging key; nothing is shown once the dialog closed.
       const session = await preparePhraseSession(wallet, account, stopped)
       if (stopped()) {
         session.messagingKey?.privateKey.fill(0)
         throw new SupersededSignInError()
       }
-      await loginWithRecoveryPhrase(session, since.current)
+      await loginWithRecoveryPhrase(session, since.current, () => !stopped())
       const notice = MESSAGING_NOTICE[session.messaging]
       if (notice) toast(notice, { duration: 8_000 })
       onComplete()
     } catch (failure) {
-      fail(failure)
+      if (!signal.aborted) fail(failure)
     }
   }
 
