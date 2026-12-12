@@ -18,6 +18,7 @@ import ErrorBoundary from '@/components/error-boundary'
 import { followService, dpnsService, unifiedProfileService } from '@/lib/services'
 import type { UnifiedProfileDocument } from '@/lib/services/unified-profile-service'
 import { sortUsernames } from '@/lib/utils/username'
+import { cacheManager } from '@/lib/cache-manager'
 import { cn } from '@/lib/utils'
 import { UserAvatar } from '@/components/ui/avatar-image'
 import { Button } from '@/components/ui/button'
@@ -43,10 +44,15 @@ const PAGE_SIZE = 50
  */
 const FOLLOWERS_CAP = 5000
 
-/** What the connection list caches: the hydrated pages and whether the id list is complete. */
+/**
+ * What the connection list caches: the hydrated pages, whether the id list is
+ * complete, and the follow service's connection list version its read began at
+ * (any follow write since makes it stale).
+ */
 interface CachedConnections {
   pages: HydratedPages<string, ConnectionUser>
   complete: boolean
+  version: number
 }
 
 interface ConnectionUser {
@@ -221,9 +227,10 @@ export function ConnectionListPage({ kind }: { kind: ConnectionKind }) {
         return
       }
 
+      const cacheKey = `${kind}_${userIdToLoad}`
       if (!forceRefresh) {
-        const cached = followService.getCachedConnectionList<CachedConnections>(kind, userIdToLoad)
-        if (cached) {
+        const cached = cacheManager.get<CachedConnections>(kind, cacheKey)
+        if (cached && cached.version === followService.connectionListCacheVersion()) {
           setPages(cached.pages)
           setComplete(cached.complete)
           return
@@ -241,7 +248,7 @@ export function ConnectionListPage({ kind }: { kind: ConnectionKind }) {
       const pages = await resetList(ids)
       if (pages && generation === loadGeneration.current) {
         setComplete(readAll)
-        followService.cacheConnectionList<CachedConnections>(kind, userIdToLoad, { pages, complete: readAll }, cacheVersion)
+        cacheManager.set<CachedConnections>(kind, cacheKey, { pages, complete: readAll, version: cacheVersion })
       }
     } catch (error) {
       logger.error(`${kind}: failed to load list:`, error)

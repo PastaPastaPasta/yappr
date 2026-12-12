@@ -118,51 +118,34 @@ describe('follow status read failures', () => {
   })
 })
 
-describe('the cached followers and following list pages', () => {
+describe('the connection list version (cached followers/following pages)', () => {
   const VIEWER = '511111111'
   const TARGET = '611111111'
-  const OTHER = '711111111'
 
-  it('drop when a follow or unfollow is written from anywhere', async () => {
-    const { cacheManager } = await import('@/lib/cache-manager')
-    const seed = () => {
-      cacheManager.set('following', `following_${VIEWER}`, { pages: [], complete: true })
-      cacheManager.set('followers', `followers_${TARGET}`, { pages: [], complete: true })
-      // A followers list shows the viewer's follow-back state on each row.
-      cacheManager.set('followers', `followers_${OTHER}`, { pages: [], complete: true })
-    }
-
-    seed()
+  it('moves on every follow and unfollow, so a list cached before one is stale', async () => {
+    const beforeFollow = followService.connectionListCacheVersion()
     query.mockResolvedValueOnce([])
     createDocument.mockResolvedValue({ success: true })
     await followService.followUser(VIEWER, TARGET)
-    expect(cacheManager.get('following', `following_${VIEWER}`)).toBeNull()
-    expect(cacheManager.get('followers', `followers_${TARGET}`)).toBeNull()
-    expect(cacheManager.get('followers', `followers_${OTHER}`)).toBeNull()
+    const afterFollow = followService.connectionListCacheVersion()
+    expect(afterFollow).not.toBe(beforeFollow)
 
-    seed()
     query.mockResolvedValueOnce([])
     await followService.unfollowUser(VIEWER, TARGET)
-    expect(cacheManager.get('following', `following_${VIEWER}`)).toBeNull()
-    expect(cacheManager.get('followers', `followers_${TARGET}`)).toBeNull()
+    expect(followService.connectionListCacheVersion()).not.toBe(afterFollow)
   })
-})
 
-describe('a connection list read that overlaps a follow write', () => {
-  it('is not cached, so the list is read again after the write', async () => {
-    const viewer = '811111111'
-    const target = '911111111'
-    const readAt = followService.connectionListCacheVersion()
-
+  it('moves again when the write settles, so a read that began during it is stale too', async () => {
+    let settle!: (result: { success: boolean }) => void
+    createDocument.mockClear()
     query.mockResolvedValueOnce([])
-    createDocument.mockResolvedValue({ success: true })
-    await followService.followUser(viewer, target)
+    createDocument.mockReturnValueOnce(new Promise(resolve => { settle = resolve }))
+    const writing = followService.followUser('811111111', '911111111')
+    await vi.waitFor(() => expect(createDocument).toHaveBeenCalled())
 
-    followService.cacheConnectionList('following', viewer, { stale: true }, readAt)
-    expect(followService.getCachedConnectionList('following', viewer)).toBeNull()
-
-    const fresh = followService.connectionListCacheVersion()
-    followService.cacheConnectionList('following', viewer, { stale: false }, fresh)
-    expect(followService.getCachedConnectionList('following', viewer)).toEqual({ stale: false })
+    const readDuringWrite = followService.connectionListCacheVersion()
+    settle({ success: true })
+    await writing
+    expect(followService.connectionListCacheVersion()).not.toBe(readDuringWrite)
   })
 })
