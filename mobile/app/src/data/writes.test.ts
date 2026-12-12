@@ -1051,6 +1051,20 @@ describe("a follow moves the viewer's own Following", () => {
     expect(ownFollowing()).toBe(3);
   });
 
+  it('takes back only its own follow when two follows of different accounts fail in turn', async () => {
+    const first = ticket({ op: 'follow', target: { identityId: 'first-id' }, identityId: me });
+    const second = ticket({ op: 'follow', target: { identityId: 'second-id' }, identityId: me });
+    fakeEngine.method('graph.follow').mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    await runWrite(followWrite, { authorId: 'first-id', follow: true });
+    await runWrite(followWrite, { authorId: 'second-id', follow: true });
+    expect(ownFollowing()).toBe(5);
+
+    act(() => fakeEngine.emit('write.status', advance(first, { state: 'failed', error: null })));
+    expect(ownFollowing()).toBe(4);
+    act(() => fakeEngine.emit('write.status', advance(second, { state: 'failed', error: null })));
+    expect(ownFollowing()).toBe(3);
+  });
+
   it('leaves a profile read during the write alone when it fails, and reads it again', async () => {
     const follow = ticket({ op: 'follow', target: { identityId: author }, identityId: me });
     fakeEngine.method('graph.follow').mockResolvedValueOnce(follow);
