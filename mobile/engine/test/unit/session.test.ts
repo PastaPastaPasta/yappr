@@ -428,6 +428,54 @@ describe('accounts: sign in, add, switch, restore, sign out', () => {
     }
   })
 
+  it('keeps the guard for a key kept for this engine only while the boot is bound to another account, on App Connect builds', async () => {
+    const appId = randomId()
+    stubAppConnectBuild(appId, randomId())
+    try {
+      const withCriticalKey = (key: Uint8Array) => {
+        const id = randomId()
+        identities.set(id, {
+          id,
+          balance: 1,
+          publicKeys: [
+            { id: 1, type: SECP256K1, purpose: AUTH, securityLevel: CRITICAL, data: secp256k1.getPublicKey(key, true), readOnly: false },
+            { id: 9, type: SECP256K1, purpose: ENCRYPTION, securityLevel: MEDIUM, data: secp256k1.getPublicKey(deriveEncryptionKey(key, id), true), readOnly: false, contractBounds: { $type: 'singleContract', id: appId } },
+          ],
+        } as unknown as IdentityInfo)
+        return id
+      }
+      const keyA = secp256k1.utils.randomSecretKey()
+      const keyB = secp256k1.utils.randomSecretKey()
+      const a = withCriticalKey(keyA)
+      const b = withCriticalKey(keyB)
+      // B signs in, is parked by "Add account", and A signs in.
+      session = boot()
+      await session.restore()
+      await session.signInWithKey({ key: bytesToHex(keyB) })
+      await settle()
+      await session.prepareAddAccount()
+      session = bootWithout(b)
+      await session.restore()
+      await session.signInWithKey({ key: bytesToHex(keyA) })
+      await settle()
+      // A relaunch loses both keys: the boot loads A's bucket, fails to restore A and frees the slot.
+      clearTabSecrets(a)
+      clearTabSecrets(b)
+      session = bootWithout(b)
+      expect(await session.restore()).toBeNull()
+      changes.length = 0
+
+      // The host is still bound to A's bucket: what B's derived key would recover would be filed there.
+      await session.signInWithKey({ key: bytesToHex(keyB) })
+      await settle()
+      expect(secureChangesOf(b).map(c => c.key)).not.toContain(`yappr_secure_ek_${b}`)
+      await session.signOut()
+      await session.signOut({ identityId: a })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('turns lib\'s login-modal prompt into session.keyRequired', () => {
     useLoginModal.getState().open()
     expect(emitted).toContainEqual({ event: 'session.keyRequired', payload: { identityId: null, purpose: 'auth' } })

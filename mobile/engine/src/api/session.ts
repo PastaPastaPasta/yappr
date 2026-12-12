@@ -680,9 +680,12 @@ export function createSessionModule(options: SessionModuleOptions) {
      * restore failed on an earlier boot) signed in this way (PRD AUTH-14: the
      * host signs it in again) keeps its stored encryption key (`unhydrated`);
      * the host restarts the engine next to load its other secrets. Not a key
-     * kept for this engine only (App Connect builds, not HIGH): no restart
-     * follows it, and there a stored key counts only as the anchor key, the
-     * one the derive must match, so deriving it here replaces nothing usable.
+     * kept for this engine only (App Connect builds, not HIGH) on a boot bound
+     * to no account's bucket: no restart follows it, and there a stored key
+     * counts only as the anchor key, the one the derive must match, so
+     * deriving it here replaces nothing usable. On a boot still bound to
+     * another account (its restore failed), what the derived key recovers
+     * would be filed in that account's bucket, so the guard stays.
      */
     async signInWithKey(input: { key: string }): Promise<SessionDTO> {
       assertUsable()
@@ -690,7 +693,7 @@ export function createSessionModule(options: SessionModuleOptions) {
       const { identityId, wif, securityLevel } = await verifySignInKey(input.key)
       const sessionOnly = isAppConnectBuild() && securityLevel !== SecurityLevel.HIGH
       return exclusiveSignIn(identityId, async () => {
-        const unloaded = storedUnloaded(identityId) && !sessionOnly
+        const unloaded = storedUnloaded(identityId) && !(sessionOnly && hydratedIdentity === null)
         if (unloaded) unhydrated.add(identityId)
         try {
           await controller.loginWithAuthKey(identityId, wif, { skipUsernameCheck: true })
