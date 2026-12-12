@@ -1019,7 +1019,8 @@ describe("a follow moves the viewer's own Following", () => {
   beforeEach(() => {
     queryClient.clear();
     useSessionStore.setState({ status: 'signed-in', session: { identityId: me } as SessionDTO });
-    queryClient.setQueryData(ownKey, ownProfile(3));
+    // Read a minute ago: a read in the test lands at a later time, never in the same millisecond.
+    queryClient.setQueryData(ownKey, ownProfile(3), { updatedAt: Date.now() - 60_000 });
     queryClient.setQueryData(followingList, { pages: [], pageParams: [] });
   });
   afterAll(() => {
@@ -1055,12 +1056,12 @@ describe("a follow moves the viewer's own Following", () => {
     fakeEngine.method('graph.follow').mockResolvedValueOnce(follow);
     await runWrite(followWrite, { authorId: author, follow: true });
     await act(async () => {
-      await queryClient.fetchQuery({ queryKey: ownKey, queryFn: async () => ownProfile(3), staleTime: 0 });
+      await queryClient.fetchQuery({ queryKey: ownKey, queryFn: async () => ownProfile(5), staleTime: 0 });
     });
-    expect(ownFollowing()).toBe(3);
+    expect(ownFollowing()).toBe(5);
 
     act(() => fakeEngine.emit('write.status', advance(follow, { state: 'failed', error: null })));
-    expect(ownFollowing()).toBe(3);
+    expect(ownFollowing()).toBe(5);
     expect(queryClient.getQueryState(ownKey)?.isInvalidated).toBe(true);
   });
 });
