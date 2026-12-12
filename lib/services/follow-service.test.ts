@@ -117,3 +117,33 @@ describe('follow status read failures', () => {
     expect((await followService.getFollowStatusBatch(['222222222'], '111111111')).size).toBe(0)
   })
 })
+
+describe('the cached followers and following list pages', () => {
+  const VIEWER = '511111111'
+  const TARGET = '611111111'
+  const OTHER = '711111111'
+
+  it('drop when a follow or unfollow is written from anywhere', async () => {
+    const { cacheManager } = await import('@/lib/cache-manager')
+    const seed = () => {
+      cacheManager.set('following', `following_${VIEWER}`, { pages: [], complete: true })
+      cacheManager.set('followers', `followers_${TARGET}`, { pages: [], complete: true })
+      // A followers list shows the viewer's follow-back state on each row.
+      cacheManager.set('followers', `followers_${OTHER}`, { pages: [], complete: true })
+    }
+
+    seed()
+    query.mockResolvedValueOnce([])
+    createDocument.mockResolvedValue({ success: true })
+    await followService.followUser(VIEWER, TARGET)
+    expect(cacheManager.get('following', `following_${VIEWER}`)).toBeNull()
+    expect(cacheManager.get('followers', `followers_${TARGET}`)).toBeNull()
+    expect(cacheManager.get('followers', `followers_${OTHER}`)).toBeNull()
+
+    seed()
+    query.mockResolvedValueOnce([])
+    await followService.unfollowUser(VIEWER, TARGET)
+    expect(cacheManager.get('following', `following_${VIEWER}`)).toBeNull()
+    expect(cacheManager.get('followers', `followers_${TARGET}`)).toBeNull()
+  })
+})

@@ -292,7 +292,6 @@ export function ConnectionListPage({ kind }: { kind: ConnectionKind }) {
         const result = await followService.followUser(authedUser.identityId, userId)
         if (!result.success) throw new Error(result.error || 'Follow failed')
         applyFollowChange(userId, true)
-        cacheManager.delete('following', `following_${authedUser.identityId}`)
         toast.success('Following')
         // A new follow belongs on your own following list; refetch to place it.
         if (kind === 'following') await load(true)
@@ -311,7 +310,6 @@ export function ConnectionListPage({ kind }: { kind: ConnectionKind }) {
         const result = await followService.unfollowUser(authedUser.identityId, userId)
         if (!result.success) throw new Error(result.error || 'Unfollow failed')
         applyFollowChange(userId, false)
-        cacheManager.delete('following', `following_${authedUser.identityId}`)
         toast.success('Unfollowed')
       } catch (error) {
         logger.error('Error unfollowing user:', error)
