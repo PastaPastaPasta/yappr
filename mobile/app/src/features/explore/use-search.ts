@@ -126,7 +126,8 @@ export function useSearch(query: string, only?: SearchKind) {
     hashtags: wanted('hashtags') && tagNeedle(q).replace(/^#/, '').length > 0,
     posts: wanted('posts') && q.length > 0,
   };
-  const people = useEngineQuery(queryKeys.explore.search('users', name), (api) => searchPeople(api, name), {
+  // Its own key: the DM picker caches the same search without follow status.
+  const people = useEngineQuery([...queryKeys.explore.search('users', name), 'withFollowStatus'], (api) => searchPeople(api, name), {
     enabled: enabled.people,
   });
   const hashtags = useEngineQuery(queryKeys.explore.search('hashtags', q), (api) => searchTags(api, q), {
