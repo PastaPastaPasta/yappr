@@ -8,7 +8,7 @@ import { UserGroupIcon, UsersIcon } from 'react-native-heroicons/outline';
 import { queryKeys } from '~/data/keys';
 import { useEngineInfiniteQuery, useEngineQuery } from '~/data/queries';
 import { requireAuth } from '~/data/require-auth';
-import { useSession } from '~/data/session';
+import { useSession, useSessionStore } from '~/data/session';
 import { openUser } from '~/features/post/post-navigation';
 import { Button } from '~/ui/Button';
 import { EmptyState, RetryingNote } from '~/ui/EmptyState';
@@ -60,8 +60,9 @@ function HeaderTitle({ name, subtitle }: { name: string; subtitle: string }) {
 function ConnectionRow({ user, viewerId, followsYou }: { user: UserSummaryDTO; viewerId: string | null; followsYou: boolean }) {
   const isSelf = user.id === viewerId;
   const following = user.viewerFollows === true;
-  // Signed out: "Follow" opens the sign-in sheet; signed in, only once the follow state is known.
-  const showFollow = !isSelf && (viewerId === null || typeof user.viewerFollows === 'boolean');
+  // Signed out: "Follow" opens the sign-in sheet; otherwise (restoring too), only once the follow state is known.
+  const signedOut = useSessionStore((s) => s.status === 'signed-out');
+  const showFollow = !isSelf && (signedOut || typeof user.viewerFollows === 'boolean');
   const userId = user.id;
   const handle = handleOf(user);
   return (

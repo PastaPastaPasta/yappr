@@ -105,6 +105,17 @@ describe('ConnectionsScreen', () => {
     expect(screen.getByTestId(`user-row-${asha.id}-follow`)).toHaveAccessibleName('Following Asha Rao');
   });
 
+  it('shows no Follow on a row with unknown follow state while the session restores', async () => {
+    const asha = { ...user('Asha111111111111111111111111111111111111111', 'asha', 'Asha Rao'), viewerFollows: undefined };
+    useSessionStore.setState({ status: 'unknown', session: null, accounts: [] });
+    fakeEngine.method('graph.following').mockResolvedValue({ items: [asha], cursor: null, hasMore: false });
+    renderConnections('following');
+    await flush();
+
+    expect(screen.getByText('Asha Rao')).toBeTruthy();
+    expect(screen.queryByTestId(`user-row-${asha.id}-follow`)).toBeNull();
+  });
+
   it('pages on while a search has no match yet, then says when nobody matches', async () => {
     // A long first page, so only the search (not the end of the list) asks for the next.
     const first = [user('A1', 'asha', 'Asha Rao'), ...Array.from({ length: 59 }, (_, i) => user(`F${i}`, `fan${i}`, `Fan ${i}`))];
