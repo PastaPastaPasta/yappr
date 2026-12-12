@@ -16,15 +16,22 @@ interface SdkContextType {
 
 const SdkContext = createContext<SdkContextType>({ isReady: false, error: null })
 
+const FIRST_RETRY_MS = 2_000
+const MAX_RETRY_MS = 30_000
+
 export function SdkProvider({ children }: { children: React.ReactNode }) {
   const [isReady, setIsReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    let retryDelay = FIRST_RETRY_MS
+    let bootstrapped = false
     const settle = (task: Promise<void>, what: string) => {
       task.then(() => {
         if (cancelled) return
+        bootstrapped = true
         setError(null)
         setIsReady(true)
         logger.debug(`SdkProvider: ${what} succeeded, isReady = true`)
@@ -32,6 +39,14 @@ export function SdkProvider({ children }: { children: React.ReactNode }) {
         logger.error(`SdkProvider: ${what} failed:`, err)
         if (cancelled) return
         setError(err instanceof Error ? err.message : 'Failed to initialize SDK')
+        // Until the bootstrap succeeds once, try again. Services re-initialize
+        // on demand and recover by themselves, but the pages keyed on isReady
+        // would wait on their skeletons until the browser fires `online`,
+        // which a flaky gateway never causes.
+        if (bootstrapped) return
+        clearTimeout(retryTimer)
+        retryTimer = setTimeout(restore, retryDelay)
+        retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS)
       })
     }
 
@@ -50,6 +65,7 @@ export function SdkProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('online', restore)
     return () => {
       cancelled = true
+      clearTimeout(retryTimer)
       window.removeEventListener('online', restore)
     }
   }, [])
