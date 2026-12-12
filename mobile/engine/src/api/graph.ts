@@ -2,7 +2,7 @@ import { TtlMap } from '@/lib/caches/ttl-map'
 import { YAPPR_CONTRACT_ID } from '@/lib/constants'
 import { dpnsService } from '@/lib/services/dpns-service'
 import { followService } from '@/lib/services/follow-service'
-import { assertAtMost, loadUserSummaries, requireViewer } from '../dto/hydrate'
+import { assertAtMost, loadUserSummaries, readFailure, requireViewer } from '../dto/hydrate'
 import { pageOfList } from '../dto/paging'
 import { assertId, badRequest, relationProbe, signer, ticketIdentity } from '../writes/handler-kit'
 import { createdDocument, fromTransitionResult } from '../writes/lib-results'
@@ -50,10 +50,14 @@ export const graph = {
     return connections('following', id, cursor)
   },
 
-  /** Whether the signed-in viewer follows each of up to 100 identities (`getFollowStatusBatch`). */
+  /**
+   * Whether the signed-in viewer follows each of up to 100 identities (`getFollowStatusBatch`).
+   * lib answers a failed read with no entries; that rejects, never "not following".
+   */
   async status(ids: string[]): Promise<Record<string, boolean>> {
     assertAtMost(ids, 100, 'ids')
     const status = await followService.getFollowStatusBatch(ids, requireViewer('Follow status'))
+    if (ids.some(id => !status.has(id))) throw readFailure(new Error('Follow status could not be read'))
     return Object.fromEntries(ids.map(id => [id, status.get(id) === true]))
   },
 }

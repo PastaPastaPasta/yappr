@@ -100,6 +100,28 @@ describe('EngagementsScreen', () => {
     expect(router.push).toHaveBeenCalledWith({ pathname: '/user/[id]', params: { id: AUTHORS.bob.id } });
   });
 
+  it('shows no follow button while the viewer’s follow of a row is unknown (its read failed)', async () => {
+    const unknown = { ...user('bob'), viewerFollows: undefined };
+    fakeEngine.method('posts.engagements').mockResolvedValue(page([{ user: unknown }, { user: user('carol', true) }]));
+    renderScreen();
+    await act(async () => {});
+
+    expect(screen.getByText('Bob Builder')).toBeTruthy();
+    expect(screen.queryByLabelText('Follow Bob Builder')).toBeNull();
+    expect(screen.getByLabelText('Following Carol')).toBeTruthy();
+  });
+
+  it('shows no follow button on a row with unknown follow state while the session restores', async () => {
+    const unknown = { ...user('bob'), viewerFollows: undefined };
+    useSessionStore.setState({ status: 'unknown', session: null });
+    fakeEngine.method('posts.engagements').mockResolvedValue(page([{ user: unknown }]));
+    renderScreen();
+    await act(async () => {});
+
+    expect(screen.getByText('Bob Builder')).toBeTruthy();
+    expect(screen.queryByLabelText('Follow Bob Builder')).toBeNull();
+  });
+
   it('hides the follow button on the viewer’s own row and asks a signed-out reader to sign in', async () => {
     fakeEngine.method('posts.engagements').mockResolvedValue(page([{ user: user('alice') }, { user: user('bob') }]));
     useSessionStore.setState({ status: 'signed-out', session: null });

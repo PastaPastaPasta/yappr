@@ -15,7 +15,7 @@ import { queryKeys } from '~/data/keys';
 import { useEngineInfiniteQuery, useEngineQuery } from '~/data/queries';
 import { readErrorMessage } from '~/data/read-error';
 import { requireAuth } from '~/data/require-auth';
-import { useCapabilities, useViewerId } from '~/data/session';
+import { useCapabilities, useSessionStore, useViewerId } from '~/data/session';
 import { sendWrite } from '~/data/writes';
 import { refetchCardReads } from '~/features/post/poll-vote';
 import { PostItem } from '~/features/post/PostItem';
@@ -63,12 +63,15 @@ const EngagementUser = memo(function EngagementUser({
 }) {
   const { user } = entry;
   const following = user.viewerFollows === true;
+  // Signed out: "Follow" opens the sign-in sheet; otherwise (restoring too), only once the follow state is known.
+  const signedOut = useSessionStore((s) => s.status === 'signed-out');
+  const showFollow = signedOut || typeof user.viewerFollows === 'boolean';
   return (
     <UserRow
       user={user}
       isSelf={user.id === viewerId}
       following={following}
-      onFollowPress={() => follow(user.id, following)}
+      onFollowPress={showFollow ? () => follow(user.id, following) : undefined}
       onPress={() => openUser(user.id)}
       testID={`engagement-user-${user.id}`}
     />
