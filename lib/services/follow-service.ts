@@ -46,7 +46,9 @@ class FollowService extends BaseDocumentService<FollowDocument> {
    * Run a follow or unfollow of `followerUserId`'s, dropping their cached
    * following ids when it starts and again when it settles, and moving their
    * generation both times, so no read that overlaps the write can cache the
-   * set from before it.
+   * set from before it. The connection list version moves both times too:
+   * the write changes the follower's list, the target's, and the follow-back
+   * state any followers list showed the follower.
    */
   private async changingFollowing<T>(followerUserId: string, write: () => Promise<T>): Promise<T> {
     this.invalidateFollowingIds(followerUserId);
@@ -60,6 +62,17 @@ class FollowService extends BaseDocumentService<FollowDocument> {
   private invalidateFollowingIds(userId: string): void {
     this.followingIdsGeneration.set(userId, (this.followingIdsGeneration.get(userId) ?? 0) + 1);
     this.followingIdsCache.delete(userId);
+    this.connectionListVersion++;
+  }
+
+  private connectionListVersion = 0;
+
+  /**
+   * Moves whenever a follow write starts or settles. A cached followers or
+   * following list is good only while this is the version its read began at.
+   */
+  connectionListCacheVersion(): number {
+    return this.connectionListVersion;
   }
 
   private async writeFollow(followerUserId: string, targetUserId: string): Promise<{ success: boolean; error?: string }> {

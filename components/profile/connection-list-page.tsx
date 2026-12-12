@@ -44,10 +44,15 @@ const PAGE_SIZE = 50
  */
 const FOLLOWERS_CAP = 5000
 
-/** What the connection list caches: the hydrated pages and whether the id list is complete. */
+/**
+ * What the connection list caches: the hydrated pages, whether the id list is
+ * complete, and the follow service's connection list version its read began at
+ * (any follow write since makes it stale).
+ */
 interface CachedConnections {
   pages: HydratedPages<string, ConnectionUser>
   complete: boolean
+  version: number
 }
 
 interface ConnectionUser {
@@ -225,7 +230,7 @@ export function ConnectionListPage({ kind }: { kind: ConnectionKind }) {
       const cacheKey = `${kind}_${userIdToLoad}`
       if (!forceRefresh) {
         const cached = cacheManager.get<CachedConnections>(kind, cacheKey)
-        if (cached) {
+        if (cached && cached.version === followService.connectionListCacheVersion()) {
           setPages(cached.pages)
           setComplete(cached.complete)
           return
@@ -234,6 +239,7 @@ export function ConnectionListPage({ kind }: { kind: ConnectionKind }) {
 
       // The list of ids (following whole, followers up to the cap); only the
       // first page is enriched now.
+      const cacheVersion = followService.connectionListCacheVersion()
       const { follows, complete: readAll } = kind === 'following'
         ? { follows: await followService.getFollowing(userIdToLoad, { throwOnError: true }), complete: true }
         : await followService.listFollowers(userIdToLoad, FOLLOWERS_CAP)
@@ -242,7 +248,7 @@ export function ConnectionListPage({ kind }: { kind: ConnectionKind }) {
       const pages = await resetList(ids)
       if (pages && generation === loadGeneration.current) {
         setComplete(readAll)
-        cacheManager.set<CachedConnections>(kind, cacheKey, { pages, complete: readAll })
+        cacheManager.set<CachedConnections>(kind, cacheKey, { pages, complete: readAll, version: cacheVersion })
       }
     } catch (error) {
       logger.error(`${kind}: failed to load list:`, error)
@@ -292,7 +298,6 @@ export function ConnectionListPage({ kind }: { kind: ConnectionKind }) {
         const result = await followService.followUser(authedUser.identityId, userId)
         if (!result.success) throw new Error(result.error || 'Follow failed')
         applyFollowChange(userId, true)
-        cacheManager.delete('following', `following_${authedUser.identityId}`)
         toast.success('Following')
         // A new follow belongs on your own following list; refetch to place it.
         if (kind === 'following') await load(true)
@@ -311,7 +316,6 @@ export function ConnectionListPage({ kind }: { kind: ConnectionKind }) {
         const result = await followService.unfollowUser(authedUser.identityId, userId)
         if (!result.success) throw new Error(result.error || 'Unfollow failed')
         applyFollowChange(userId, false)
-        cacheManager.delete('following', `following_${authedUser.identityId}`)
         toast.success('Unfollowed')
       } catch (error) {
         logger.error('Error unfollowing user:', error)
