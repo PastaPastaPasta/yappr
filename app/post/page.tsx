@@ -1,6 +1,6 @@
 'use client'
 
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ArrowLeftIcon } from '@heroicons/react/24/outline'
 import { PageShell, PageHeader } from '@/components/layout/page-shell'
@@ -123,14 +123,19 @@ function PostDetailContent() {
   // `?reply=`, because a reply is only ever rendered inside its root's thread —
   // which on a flat topology can be fifty cards long. Scroll to it once the
   // thread has rendered. A reply on a not-yet-loaded page simply does not move
-  // the viewport.
+  // the viewport. Once only: the thread changes again on every page of
+  // replies and every reply posted here, and must not pull the reader back.
   const highlightReplyId = searchParams.get('reply')
+  const scrolledToReplyRef = useRef<string | null>(null)
   useEffect(() => {
     if (!highlightReplyId || replyThreads.length === 0) return
-    document
-      .querySelector(`[data-testid="post-card-${highlightReplyId}"]`)
-      ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  }, [highlightReplyId, replyThreads])
+    const target = `${postId}|${highlightReplyId}`
+    if (scrolledToReplyRef.current === target) return
+    const card = document.querySelector(`[data-testid="post-card-${highlightReplyId}"]`)
+    if (!card) return
+    scrolledToReplyRef.current = target
+    card.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [postId, highlightReplyId, replyThreads])
 
   useEffect(() => {
     if (replyThreads.length === 0) return
