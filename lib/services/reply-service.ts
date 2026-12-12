@@ -740,17 +740,18 @@ class ReplyService extends BaseDocumentService<Reply> {
   /**
    * Get multiple replies by IDs
    */
-  async getRepliesByIds(replyIds: string[]): Promise<Reply[]> {
+  async getRepliesByIds(replyIds: string[], { throwOnError = false } = {}): Promise<Reply[]> {
     if (replyIds.length === 0) return [];
 
     try {
       // One `$id in` query per 100 ids plus one batched author pass, instead
       // of a fetch + author resolution round trip per reply.
-      const replies = await this.getMany(replyIds);
+      const replies = await this.getMany(replyIds, { throwOnError });
       await this.resolveAuthors(replies);
       return replies;
     } catch (error) {
       logger.error('Error getting replies by IDs:', error);
+      if (throwOnError) throw error;
       return [];
     }
   }

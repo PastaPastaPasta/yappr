@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { query, createDocument } = vi.hoisted(() => ({ query: vi.fn(), createDocument: vi.fn() }))
-vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => ({ documents: { query } }) }))
+// Per-id reads (getMany's fallback) fail the same way as the batched ones.
+vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => ({ documents: { query, get: query } }) }))
 vi.mock('./state-transition-service', () => ({ stateTransitionService: { createDocument } }))
 vi.mock('./dpns-service', () => ({ dpnsService: {} }))
 vi.mock('./unified-profile-service', () => ({ unifiedProfileService: {} }))
@@ -61,9 +62,21 @@ describe('v10 mentions (post and reply mentionedUserId)', () => {
       // A record whose document belongs to someone else is dropped.
       { $id: 'x', $ownerId: 'alice', $createdAt: 40, postId: 'forged', mentionedUserId: 'me' },
     ])
-    expect(byIds).toHaveBeenCalledWith(['post-a', 'forged'])
-    expect(replies).toHaveBeenCalledWith(['reply-c'])
+    expect(byIds).toHaveBeenCalledWith(['post-a', 'forged'], { throwOnError: false })
+    expect(replies).toHaveBeenCalledWith(['reply-c'], { throwOnError: false })
     expect(posts.map((p) => [p.id, p.targetKind])).toEqual([['reply-c', 'reply'], ['post-a', undefined]])
+  })
+
+  it('rejects with throwOnError when the mentioned posts or replies cannot be read, instead of finding none', async () => {
+    query.mockRejectedValue(new Error('offline'))
+    const { mentionService } = await import('./mention-service')
+    const onPost = [{ $id: 'post-a', $ownerId: 'alice', $createdAt: 10, postId: 'post-a', mentionedUserId: 'me' }]
+    const onReply = [{ $id: 'reply-c', $ownerId: 'carol', $createdAt: 20, postId: 'reply-c', mentionedUserId: 'me', targetKind: 'reply' as const }]
+
+    await expect(mentionService.loadMentioningPosts(onPost, { throwOnError: true })).rejects.toThrow('offline')
+    await expect(mentionService.loadMentioningPosts(onReply, { throwOnError: true })).rejects.toThrow('offline')
+    // Callers that do not opt in keep the lenient read.
+    expect((await mentionService.loadMentioningPosts([...onPost, ...onReply])).posts).toEqual([])
   })
 
   it('writes no postMention document: the doctype is gone', async () => {

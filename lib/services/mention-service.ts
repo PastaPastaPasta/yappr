@@ -310,18 +310,19 @@ class MentionService extends BaseDocumentService<PostMentionDocument> {
    * `mentions`, newest first, for display: one `$id in` batch per kind. A
    * mention only counts when its document's author is the one who made it
    * (on v10 that holds by construction; on v2/v9 it drops forged
-   * `postMention` records).
+   * `postMention` records). With `throwOnError`, a failed read rejects instead
+   * of dropping the documents it could not read.
    */
-  async loadMentioningPosts(mentions: PostMentionDocument[]): Promise<{ posts: Post[]; preloaded: PreloadedEnrichment }> {
+  async loadMentioningPosts(mentions: PostMentionDocument[], { throwOnError = false } = {}): Promise<{ posts: Post[]; preloaded: PreloadedEnrichment }> {
     const { postService, replyToPost } = await import('./post-service');
     const idsOf = (kind: TargetKind) => Array.from(new Set(
       mentions.filter((mention) => (mention.targetKind ?? 'post') === kind).map((mention) => mention.postId)
     ));
     const replyIds = idsOf('reply');
     const [{ posts, preloaded }, replies] = await Promise.all([
-      postService.getPostsByIdsForDisplay(idsOf('post')),
+      postService.getPostsByIdsForDisplay(idsOf('post'), { throwOnError }),
       replyIds.length > 0
-        ? import('./reply-service').then(({ replyService }) => replyService.getRepliesByIds(replyIds))
+        ? import('./reply-service').then(({ replyService }) => replyService.getRepliesByIds(replyIds, { throwOnError }))
         : [],
     ]);
     const authentic = new Set(mentions.map((mention) => `${mention.postId}:${mention.$ownerId}`));

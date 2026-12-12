@@ -53,7 +53,7 @@ function MentionsPageContent() {
   // only, newest first, enriched, without authors the viewer blocks.
   const hydrateMentions = useCallback(async (mentionDocs: PostMentionDocument[]): Promise<Post[]> => {
     const { postService } = await import('@/lib/services/post-service')
-    const { posts: fetchedPosts, preloaded } = await mentionService.loadMentioningPosts(mentionDocs)
+    const { posts: fetchedPosts, preloaded } = await mentionService.loadMentioningPosts(mentionDocs, { throwOnError: true })
     const enrichedPosts = await postService.enrichPostsBatch(fetchedPosts, preloaded)
     if (!viewerId || enrichedPosts.length === 0) return enrichedPosts
     const authorIds = Array.from(new Set(enrichedPosts.map(p => p.author.id)))
