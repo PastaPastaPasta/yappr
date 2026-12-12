@@ -1,6 +1,6 @@
 'use client'
 
-import { parsePaymentUri, paymentUriWithAmount } from '@/lib/utils/payment-uri'
+import { checkoutPaymentUri, parsePaymentUri } from '@/lib/utils/payment-uri'
 import { getDashPaymentNetwork, isDashScheme } from '@/lib/services/insight-api-service'
 import { useState, useMemo, type ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
@@ -93,10 +93,13 @@ function ValidPaymentQRCode({
     refetch: refetchPrice
   } = useCryptoPrice(displayTotal, orderCurrency, paymentUri.scheme)
 
-  // Build the payment URI with amount (if available)
+  // At checkout the URI asks only for the quoted order total, or for no amount
+  // while there is no quote; a tip (no order total) keeps the stored URI as saved.
   const uriWithAmount = useMemo(() => {
-    return paymentUriWithAmount(paymentUri.uri, paymentUri.scheme, cryptoAmount)
-  }, [paymentUri.uri, paymentUri.scheme, cryptoAmount])
+    return displayTotal !== null
+      ? checkoutPaymentUri(paymentUri.uri, paymentUri.scheme, cryptoAmount)
+      : paymentUri.uri
+  }, [displayTotal, paymentUri.uri, paymentUri.scheme, cryptoAmount])
 
   // Test coins: tdash:, or dash: with a testnet address (the wallets' scheme on every network).
   const isTestCurrency = isDashScheme(paymentUri.scheme) && getDashPaymentNetwork(paymentUri.scheme, address) !== 'mainnet'

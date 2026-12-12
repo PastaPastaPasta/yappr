@@ -223,6 +223,13 @@ function ShippingSummary({ q, fetching }: { q: CheckoutQuoteDTO; fetching: boole
   );
 }
 
+/** `uri` with every `amount=` parameter removed (web `paymentUriWithoutAmount`); its other parameters are kept. */
+function withoutAmount(uri: string): string {
+  const [base, query = ''] = uri.split('?', 2);
+  const params = query.split('&').filter((param) => param && param.split('=')[0].toLowerCase() !== 'amount');
+  return params.length ? `${base}?${params.join('&')}` : base;
+}
+
 interface PaymentProps {
   q: CheckoutQuoteDTO;
   currency: string;
@@ -248,7 +255,8 @@ function Payment(props: PaymentProps) {
     (api) => api.store.paymentAmount({ paymentUri, total: q.total, currency }),
     { enabled: Boolean(paymentUri), staleTime: 60_000 },
   );
-  const payUri = coin.data?.uri ?? paymentUri;
+  // No quote (loading, or no price): ask for no amount, never a preset the seller saved in the URI.
+  const payUri = coin.data?.uri ?? withoutAmount(paymentUri);
   const options = useMemo(() => q.store.paymentUris.map((payment) => ({ value: payment.uri, title: payment.label || payment.scheme.replace(/:$/, '').toUpperCase(), description: payment.uri })), [q.store.paymentUris]);
   const open = () => {
     Linking.openURL(payUri).catch(() => toast.error('No wallet on this device opens this payment link. Copy it instead.'));

@@ -1,7 +1,7 @@
 import bs58check from 'bs58check'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getCryptoSymbol } from './format'
-import { isValidDashAddress, isValidPaymentAddress, parsePaymentUri, filterPaymentUris, keepOtherNetworkPaymentEntries, keepStoredOtherNetworkUris, otherNetworkPaymentEntries, nanoToRaw, paymentUriWithAmount } from './payment-uri'
+import { isValidDashAddress, isValidPaymentAddress, parsePaymentUri, filterPaymentUris, keepOtherNetworkPaymentEntries, keepStoredOtherNetworkUris, otherNetworkPaymentEntries, nanoToRaw, paymentUriWithAmount, checkoutPaymentUri } from './payment-uri'
 
 const mainnetAddress = 'XdZgS6gbprXuu2SpRgv2ygVL9FNqBrWAHJ'
 const testnetAddress = 'yWUs17ht6ZcAw2EgZkEetnaLW9uX3aWfsw'
@@ -261,5 +261,40 @@ describe('nano: payments', () => {
     expect(paymentUriWithAmount(`dash:${mainnetAddress}?amount=0.25&message=Thanks`, 'dash:', 0.6333))
       .toBe(`dash:${mainnetAddress}?message=Thanks&amount=0.63330000`)
     expect(paymentUriWithAmount(`nano:${nanoAddress}`, 'nano:', Number.POSITIVE_INFINITY)).toBe(`nano:${nanoAddress}`)
+  })
+})
+
+describe('checkout never asks for an amount the order total did not set', () => {
+  it('asks for exactly the quoted amount, replacing a preset the seller saved', () => {
+    expect(checkoutPaymentUri(`nano:${nanoAddress}?amount=1000&label=Shop`, 'nano:', 0.1))
+      .toBe(`nano:${nanoAddress}?label=Shop&amount=100000000000000000000000000000`)
+  })
+
+  it.each([null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY])('asks for no amount at all without a quote (%s)', (amount) => {
+    expect(checkoutPaymentUri(`nano:${nanoAddress}?amount=1000&label=Shop&Amount=7`, 'nano:', amount))
+      .toBe(`nano:${nanoAddress}?label=Shop`)
+    expect(checkoutPaymentUri(`nano:${nanoAddress}?amount=1000`, 'nano:', amount)).toBe(`nano:${nanoAddress}`)
+    expect(checkoutPaymentUri(`dash:${mainnetAddress}?amount=0.25&message=Thanks`, 'dash:', amount))
+      .toBe(`dash:${mainnetAddress}?message=Thanks`)
+  })
+})
+
+describe('nano:// deep links and the legacy xrb: scheme', () => {
+  it('accepts nano:// and stores it as the colon-only nano: URI, parameters kept', () => {
+    expect(parsePaymentUri(`nano://${nanoAddress}?amount=1000&label=Shop`))
+      .toEqual({ scheme: 'nano:', uri: `nano:${nanoAddress}?amount=1000&label=Shop`, label: 'Nano' })
+    expect(isValidPaymentAddress('nano:', `//${nanoAddress}`)).toBe(true)
+  })
+
+  it('accepts xrb: as nano:', () => {
+    expect(parsePaymentUri(`xrb:${nanoAddress}?label=Shop`))
+      .toEqual({ scheme: 'nano:', uri: `nano:${nanoAddress}?label=Shop`, label: 'Nano' })
+    expect(parsePaymentUri(`XRB://${nanoAddress}`)?.uri).toBe(`nano:${nanoAddress}`)
+  })
+
+  it('still refuses a bad address behind either form, and // on other schemes', () => {
+    expect(parsePaymentUri('nano://nano_notanaddress')).toBeNull()
+    expect(parsePaymentUri('xrb:nano_notanaddress')).toBeNull()
+    expect(parsePaymentUri(`dash://${mainnetAddress}`)).toBeNull()
   })
 })
