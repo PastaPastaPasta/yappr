@@ -63,12 +63,14 @@ const EngagementUser = memo(function EngagementUser({
 }) {
   const { user } = entry;
   const following = user.viewerFollows === true;
+  // Signed out: "Follow" opens the sign-in sheet; signed in, only once the follow state is known.
+  const showFollow = viewerId === null || typeof user.viewerFollows === 'boolean';
   return (
     <UserRow
       user={user}
       isSelf={user.id === viewerId}
       following={following}
-      onFollowPress={() => follow(user.id, following)}
+      onFollowPress={showFollow ? () => follow(user.id, following) : undefined}
       onPress={() => openUser(user.id)}
       testID={`engagement-user-${user.id}`}
     />

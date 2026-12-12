@@ -220,7 +220,8 @@ export async function listToDTOs(posts: Post[], preloaded?: PreloadedEnrichment,
 /**
  * User rows from lib's batch identity reads (`loadIdentityBatch`: names,
  * profiles), as the engagements and followers pages build them. `counts` adds
- * follower/following counts; signed in, `viewerFollows` is set. lib answers a
+ * follower/following counts; signed in, `viewerFollows` is set where the
+ * follow read answered (unknown, so no follow button, when it failed). lib answers a
  * failed profile or name read as "none", so a row is `resolved` only when
  * both reads answered (lib cached the document or its proven absence):
  * otherwise its name is a fallback, such as the handle standing in for a
@@ -254,7 +255,7 @@ export async function loadUserSummaries(
     profile: profileOf.get(id),
     followers: followerCounts?.get(id) ?? (options.counts ? 0 : undefined),
     following: followingCounts?.get(id) ?? (options.counts ? 0 : undefined),
-    viewerFollows: follows ? follows.get(id) === true : undefined,
+    viewerFollows: follows?.get(id),
   })]))
 }
 

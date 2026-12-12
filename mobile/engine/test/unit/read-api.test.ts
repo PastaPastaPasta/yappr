@@ -116,6 +116,36 @@ describe('graph', () => {
   })
 })
 
+describe('follow status when its read fails', () => {
+  const VIEWER = id('Viewer')
+  const IDOL = id('Idol')
+  beforeEach(() => {
+    m.viewer = VIEWER
+    m.followService.getFollowing.mockResolvedValue([{ followingId: IDOL }])
+    m.followService.countFollowersBatch.mockResolvedValue(new Map())
+    m.followService.countFollowingBatch.mockResolvedValue(new Map())
+    // lib answers a failed read with an empty map: unknown, not "not following".
+    m.followService.getFollowStatusBatch.mockResolvedValue(new Map())
+  })
+
+  it('leaves a list row with no follow state rather than "not following"', async () => {
+    const [row] = (await graph.following(VIEWER)).items
+    expect(row?.id).toBe(IDOL)
+    expect(row?.viewerFollows).toBeUndefined()
+  })
+
+  it('rejects graph.status rather than answering "not following"', async () => {
+    await expect(graph.status([IDOL])).rejects.toMatchObject({ code: 'NETWORK' })
+  })
+
+  it('answers each follow once the read succeeds', async () => {
+    const STRANGER = id('Stranger')
+    m.followService.getFollowStatusBatch.mockResolvedValue(new Map([[IDOL, true], [STRANGER, false]]))
+    expect(await graph.status([IDOL, STRANGER])).toEqual({ [IDOL]: true, [STRANGER]: false })
+    expect((await graph.following(VIEWER)).items[0]?.viewerFollows).toBe(true)
+  })
+})
+
 describe('posts.thread on flat threads (v9/v10)', () => {
   beforeEach(() => {
     m.topology = { hasFlatThreads: true, repliesOutliveTheirParent: true }
