@@ -1006,6 +1006,55 @@ describe('a read that lands while a write is on its way', () => {
   });
 });
 
+describe("a follow refreshes the viewer's own Following", () => {
+  const me = 'viewer-id';
+  const author = 'followed-id';
+  const ownKey = queryKeys.profile.detail(me);
+  const byName = queryKeys.profile.detail('alice');
+  const ownPosts = queryKeys.profile.posts(me, 'posts');
+  const followingList = queryKeys.profile.following(me);
+  const ownProfile = (following: number) =>
+    ({ id: me, usernames: ['alice'], hasProfile: true, stats: { posts: 1, followers: 0, following } }) as Partial<ProfileDTO>;
+  const invalidated = (key: readonly unknown[]) => queryClient.getQueryState(key)?.isInvalidated;
+
+  beforeAll(() => notifyManager.setScheduler((cb) => cb()));
+  beforeEach(() => {
+    queryClient.clear();
+    useSessionStore.setState({ status: 'signed-in', session: { identityId: me } as SessionDTO });
+    queryClient.setQueryData(ownKey, ownProfile(3));
+    queryClient.setQueryData(byName, ownProfile(3));
+    queryClient.setQueryData(ownPosts, { pages: [], pageParams: [] });
+    queryClient.setQueryData(followingList, { pages: [], pageParams: [] });
+  });
+  afterAll(() => {
+    queryClient.clear();
+    useSessionStore.setState({ status: 'unknown', session: null });
+    notifyManager.setScheduler(defaultScheduler);
+  });
+
+  it('reads the profile, by id and by name, and the Following list again once the follow confirms', async () => {
+    const follow = ticket({ op: 'follow', target: { identityId: author }, identityId: me });
+    fakeEngine.method('graph.follow').mockResolvedValueOnce(follow);
+    await runWrite(followWrite, { authorId: author, follow: true });
+    expect(invalidated(ownKey)).toBe(false);
+
+    act(() => fakeEngine.emit('write.status', advance(follow, { state: 'confirmed' })));
+    expect(invalidated(ownKey)).toBe(true);
+    expect(invalidated(byName)).toBe(true);
+    expect(invalidated(followingList)).toBe(true);
+    // Not the profile's post tabs.
+    expect(invalidated(ownPosts)).toBe(false);
+  });
+
+  it('leaves the own profile as read when the follow fails', async () => {
+    const follow = ticket({ op: 'follow', target: { identityId: author }, identityId: me });
+    fakeEngine.method('graph.follow').mockResolvedValueOnce(follow);
+    await runWrite(followWrite, { authorId: author, follow: true });
+    act(() => fakeEngine.emit('write.status', advance(follow, { state: 'failed', error: null })));
+    expect(queryClient.getQueryData<Partial<ProfileDTO>>(ownKey)?.stats?.following).toBe(3);
+  });
+});
+
 describe('useWrite', () => {
   it('follows its ticket from idle to confirmed', async () => {
     const { result } = renderHook(() => useWrite(spec));

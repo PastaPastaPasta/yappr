@@ -1,7 +1,10 @@
 import type { PostDTO, TargetRef, WriteTicket } from '@engine/api';
 
+import { queryKeys } from '~/data/keys';
 import { applyFollowing, dropFromLists, hidePost, markPostDeleted, setFollowing, setViewerState, showPost } from '~/data/optimistic';
+import { useSessionStore } from '~/data/session';
 import { errorCode, type WriteSpec } from '~/data/writes';
+import { queryClient } from '~/state/query-client';
 
 /**
  * The engagement writes a post's controls make (PRD ENG-01 – ENG-08), as
@@ -74,6 +77,20 @@ export const bookmarkWrite: WriteSpec<{ post: PostDTO; bookmark: boolean }> = {
     bookmark ? "Couldn't bookmark this post. Try again." : "Couldn't remove your bookmark. Try again.",
 };
 
+/** Every cached copy of the viewer's profile, by id or by name (not its post tabs), and their Following list. */
+function refetchOwnFollowing(viewer: string): void {
+  const detail = queryKeys.profile.detail(viewer);
+  queryClient
+    .invalidateQueries({
+      predicate: ({ queryKey, state }) =>
+        queryKey.length === detail.length &&
+        queryKey.slice(0, -1).every((part, i) => part === detail[i]) &&
+        (queryKey.at(-1) === viewer || (state.data as { id?: unknown } | null | undefined)?.id === viewer),
+    })
+    .catch(() => undefined);
+  queryClient.invalidateQueries({ queryKey: queryKeys.profile.following(viewer), exact: true }).catch(() => undefined);
+}
+
 export const followWrite: WriteSpec<{ authorId: string; follow: boolean }> = {
   key: ({ authorId }) => `follow:${authorId}`,
   submit: (api, { authorId, follow }) => (follow ? api.graph.follow(authorId) : api.graph.unfollow(authorId)),
@@ -83,6 +100,11 @@ export const followWrite: WriteSpec<{ authorId: string; follow: boolean }> = {
   // A profile reopened while the write is on its way reads the chain before it lands.
   reapply: ({ authorId, follow }, queries) => {
     applyFollowing(authorId, follow, queries);
+  },
+  // The viewer's own profile (under their id or a name) and Following list, read again now the chain has it.
+  onConfirmed: (ticket) => {
+    const viewer = ticket.identityId ?? useSessionStore.getState().session?.identityId;
+    if (viewer) refetchOwnFollowing(viewer);
   },
   intent: ({ follow }) => follow,
   matches: (ticket, { authorId, follow }) =>
