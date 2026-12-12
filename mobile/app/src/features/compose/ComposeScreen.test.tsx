@@ -2,12 +2,13 @@ import type { CapabilitiesDTO, ProfileDTO, SessionDTO, UserSummaryDTO } from '@e
 import { useNetInfo } from '@react-native-community/netinfo';
 import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { ActionSheetIOS, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { queryKeys } from '~/data/keys';
 import { useSessionStore } from '~/data/session';
+import { useLockState } from '~/features/auth/app-lock';
 import { fakeEngine, ticket } from '~/data/testing/fake-engine';
 import { queryClient } from '~/state/query-client';
 import { AUTHORS, VIEWER_ID, fixturePost } from '~/ui/post/fixtures';
@@ -20,6 +21,7 @@ jest.mock('~/engine', () => jest.requireActual('~/data/testing/fake-engine').eng
 const mockNavigation = { addListener: jest.fn(() => () => undefined), dispatch: jest.fn() };
 jest.mock('expo-router', () => ({
   router: { back: jest.fn(), push: jest.fn(), replace: jest.fn() },
+  useIsFocused: jest.fn(() => true),
   useLocalSearchParams: jest.fn(() => ({})),
   useNavigation: () => mockNavigation,
 }));
@@ -30,6 +32,15 @@ jest.mock('expo-router/react-navigation', () => ({
     mockPreventRemove = prevent ? callback : null;
   },
 }));
+// Ctrl/Cmd+Enter from a hardware keyboard: `pressShortcut` fires it as the native module does.
+const mockShortcut = new Set<() => void>();
+jest.mock('../../../modules/post-shortcut', () => ({
+  onPostShortcut: (listener: () => void) => {
+    mockShortcut.add(listener);
+    return () => mockShortcut.delete(listener);
+  },
+}));
+const pressShortcut = () => act(async () => mockShortcut.forEach((listener) => listener()));
 jest.mock('@react-native-community/netinfo', () => ({
   ...jest.requireActual('@react-native-community/netinfo/jest/netinfo-mock.js'),
   useNetInfo: jest.fn(() => ({ isConnected: true })),
@@ -52,15 +63,17 @@ const byId = (id: string) => screen.getByTestId(id);
 const postButton = () => byId('compose-post');
 const type = (text: string, index = 0) => fireEvent.changeText(byId(`compose-input-${index}`), text);
 
+const composeTree = () => (
+  <SafeAreaProvider initialMetrics={METRICS}>
+    <QueryClientProvider client={queryClient}>
+      <ComposeScreen />
+    </QueryClientProvider>
+  </SafeAreaProvider>
+);
+
 /** Renders compose and lets its reads (the viewer's profile, the target) settle. */
 async function renderCompose() {
-  render(
-    <SafeAreaProvider initialMetrics={METRICS}>
-      <QueryClientProvider client={queryClient}>
-        <ComposeScreen />
-      </QueryClientProvider>
-    </SafeAreaProvider>,
-  );
+  render(composeTree());
   await act(async () => {});
 }
 
@@ -80,6 +93,7 @@ beforeEach(() => {
   useSessionStore.setState({ status: 'signed-in', session: viewer, accounts: [] });
   fakeEngine.method('profiles.get').mockResolvedValue(null);
   jest.mocked(useLocalSearchParams).mockReturnValue({});
+  jest.mocked(useIsFocused).mockReturnValue(true);
   jest.mocked(useNetInfo).mockReturnValue({ isConnected: true } as ReturnType<typeof useNetInfo>);
   sheet = null;
   jest.spyOn(ActionSheetIOS, 'showActionSheetWithOptions').mockImplementation((options, callback) => {
@@ -115,6 +129,69 @@ it('enables Post once there is visible text, and posts: the sheet closes', async
   );
   expect(router.back).toHaveBeenCalled();
   expect(Object.keys(usePendingPosts.getState().entries)).toHaveLength(1);
+});
+
+it('posts on Ctrl/Cmd+Enter from a hardware keyboard, behind the Post button guards (#710)', async () => {
+  fakeEngine.method('posts.publish').mockResolvedValue(ticket({ op: 'post.publish' }));
+  await renderCompose();
+  expect(mockShortcut.size).toBe(1);
+
+  // Nothing to post yet: the shortcut does what a tap on the disabled button does.
+  await pressShortcut();
+  expect(fakeEngine.method('posts.publish')).not.toHaveBeenCalled();
+  type('x'.repeat(23));
+  await pressShortcut();
+  expect(fakeEngine.method('posts.publish')).not.toHaveBeenCalled();
+
+  type('Hello');
+  // Never from behind the app lock: the composer stays mounted under it.
+  useLockState.setState({ locked: true });
+  await pressShortcut();
+  expect(fakeEngine.method('posts.publish')).not.toHaveBeenCalled();
+  useLockState.setState({ locked: false });
+
+  await pressShortcut();
+  await pressShortcut();
+  expect(fakeEngine.method('posts.publish')).toHaveBeenCalledTimes(1);
+  expect(fakeEngine.method('posts.publish')).toHaveBeenCalledWith(expect.objectContaining({ parts: [{ text: 'Hello' }] }));
+  expect(router.back).toHaveBeenCalledTimes(1);
+
+  screen.unmount();
+  expect(mockShortcut.size).toBe(0);
+});
+
+it('leaves Ctrl/Cmd+Enter to a composer pushed on top: a covered draft never posts (#710)', async () => {
+  fakeEngine.method('posts.publish').mockResolvedValue(ticket({ op: 'post.publish' }));
+  await renderCompose();
+  type('Hidden draft');
+
+  // A failed post's Edit pushes a second composer; this one stays mounted but loses focus.
+  jest.mocked(useIsFocused).mockReturnValue(false);
+  screen.rerender(composeTree());
+  expect(mockShortcut.size).toBe(0);
+  await pressShortcut();
+  expect(fakeEngine.method('posts.publish')).not.toHaveBeenCalled();
+
+  jest.mocked(useIsFocused).mockReturnValue(true);
+  screen.rerender(composeTree());
+  await pressShortcut();
+  expect(fakeEngine.method('posts.publish')).toHaveBeenCalledWith(expect.objectContaining({ parts: [{ text: 'Hidden draft' }] }));
+});
+
+it('ignores Ctrl/Cmd+Enter while an action sheet is up, and posts again once it is gone (#710)', async () => {
+  fakeEngine.method('posts.publish').mockResolvedValue(ticket({ op: 'post.publish' }));
+  await renderCompose();
+  type('Hello');
+
+  // The Save draft / Delete draft sheet: the Post button can't be reached under it.
+  fireEvent.press(byId('compose-close'));
+  expect(sheet?.options).toContain('Delete draft');
+  await pressShortcut();
+  expect(fakeEngine.method('posts.publish')).not.toHaveBeenCalled();
+
+  act(() => sheet?.choose('Cancel'));
+  await pressShortcut();
+  expect(fakeEngine.method('posts.publish')).toHaveBeenCalledTimes(1);
 });
 
 it('disables Post over the limit: the counter goes below 0 and the post says it is too long (#19)', async () => {
