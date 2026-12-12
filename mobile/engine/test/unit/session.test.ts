@@ -65,6 +65,7 @@ const { hash160 } = await import('@/lib/crypto/hash')
 const { bytesToHex } = await import('@/lib/bytes')
 const { deriveEncryptionKey } = await import('@/lib/crypto/derive-encryption-key')
 const { stubAppConnectBuild } = await import('@/lib/test-storage')
+const { clearTabSecrets } = await import('@/lib/secure-storage')
 const { useLoginModal } = await import('@/hooks/use-login-modal')
 const { YAPPR_CONTRACT_ID } = await import('@/lib/constants')
 const { getCurrentUserId } = await import('@/lib/services/sdk-helpers')
@@ -72,7 +73,7 @@ const { getCurrentUserId } = await import('@/lib/services/sdk-helpers')
 type Session = ReturnType<typeof createSessionModule>
 type IdentityInfo = NonNullable<Awaited<ReturnType<typeof identityService.getIdentity>>>
 
-const AUTH = 0, ENCRYPTION = 1, MASTER = 0, HIGH = 2, MEDIUM = 3, SECP256K1 = 0
+const AUTH = 0, ENCRYPTION = 1, MASTER = 0, CRITICAL = 1, HIGH = 2, MEDIUM = 3, SECP256K1 = 0
 
 function randomId(): string {
   return bs58.encode(crypto.getRandomValues(new Uint8Array(32)))
@@ -354,6 +355,127 @@ describe('accounts: sign in, add, switch, restore, sign out', () => {
     await session.signOut()
   })
 
+  it('signing an account in again by key after its restore failed keeps its stored encryption key on a signed-out boot', async () => {
+    const oldKey = secp256k1.utils.randomSecretKey()
+    const newKey = secp256k1.utils.randomSecretKey()
+    const id = randomId()
+    const encryption = deriveEncryptionKey(newKey, id)
+    identities.set(id, {
+      id,
+      balance: 1,
+      publicKeys: [
+        ...[oldKey, newKey].map((key, i) => ({ id: 2 + i, type: SECP256K1, purpose: AUTH, securityLevel: HIGH, data: secp256k1.getPublicKey(key, true), readOnly: false })),
+        { id: 9, type: SECP256K1, purpose: ENCRYPTION, securityLevel: MEDIUM, data: secp256k1.getPublicKey(encryption, true), readOnly: false },
+      ],
+    } as unknown as IdentityInfo)
+    session = boot()
+    await session.restore()
+    await session.signInWithKey({ key: bytesToHex(oldKey) })
+    localStorage.setItem(`yappr_secure_ek_${id}`, JSON.stringify(privateKeyToWif(secp256k1.utils.randomSecretKey(), 'testnet')))
+    localStorage.setItem(`yappr_secure_ekt_${id}`, '"imported"')
+    await settle()
+    // Its stored key is gone: this boot loads its bucket, fails to restore it and frees the slot.
+    localStorage.removeItem(`yappr_secure_pk_${id}`)
+    session = boot()
+    expect(await session.restore()).toBeNull()
+    // The next boot is signed out, so the host loads only the shared bucket.
+    session = bootWithout(id)
+    expect(await session.restore()).toBeNull()
+    changes.length = 0
+
+    await session.signInWithKey({ key: bytesToHex(newKey) })
+    await settle()
+    expect(secureChangesOf(id).map(c => c.key)).toEqual([`yappr_secure_pk_${id}`])
+    await session.signOut()
+  })
+
+  it('derives the messaging key for a key kept for this engine only after a failed restore, on App Connect builds (D-973)', async () => {
+    const appId = randomId()
+    stubAppConnectBuild(appId, randomId())
+    try {
+      const criticalKey = secp256k1.utils.randomSecretKey()
+      const id = randomId()
+      const messaging = deriveEncryptionKey(criticalKey, id)
+      identities.set(id, {
+        id,
+        balance: 1,
+        publicKeys: [
+          { id: 1, type: SECP256K1, purpose: AUTH, securityLevel: CRITICAL, data: secp256k1.getPublicKey(criticalKey, true), readOnly: false },
+          { id: 9, type: SECP256K1, purpose: ENCRYPTION, securityLevel: MEDIUM, data: secp256k1.getPublicKey(messaging, true), readOnly: false, contractBounds: { $type: 'singleContract', id: appId } },
+        ],
+      } as unknown as IdentityInfo)
+      session = boot()
+      await session.restore()
+      await session.signInWithKey({ key: bytesToHex(criticalKey) })
+      await settle()
+      expect(secureKeys()).toContain(`yappr_secure_ek_${id}`)
+      // A relaunch loses the key this engine kept: the boot loads the account's bucket but cannot restore it.
+      clearTabSecrets(id)
+      session = boot()
+      expect(await session.restore()).toBeNull()
+      session = bootWithout(id)
+      expect(await session.restore()).toBeNull()
+      changes.length = 0
+
+      // No restart follows a CRITICAL key here (it would lose the key), so Messages must unlock in this engine.
+      await session.signInWithKey({ key: bytesToHex(criticalKey) })
+      await settle()
+      expect(secureChangesOf(id).map(c => c.key)).toContain(`yappr_secure_ek_${id}`)
+      expect(JSON.parse(localStorage.getItem(`yappr_secure_ek_${id}`) ?? '""')).toBe(privateKeyToWif(messaging, 'testnet', true))
+      await session.signOut()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('keeps the guard for a key kept for this engine only while the boot is bound to another account, on App Connect builds', async () => {
+    const appId = randomId()
+    stubAppConnectBuild(appId, randomId())
+    try {
+      const withCriticalKey = (key: Uint8Array) => {
+        const id = randomId()
+        identities.set(id, {
+          id,
+          balance: 1,
+          publicKeys: [
+            { id: 1, type: SECP256K1, purpose: AUTH, securityLevel: CRITICAL, data: secp256k1.getPublicKey(key, true), readOnly: false },
+            { id: 9, type: SECP256K1, purpose: ENCRYPTION, securityLevel: MEDIUM, data: secp256k1.getPublicKey(deriveEncryptionKey(key, id), true), readOnly: false, contractBounds: { $type: 'singleContract', id: appId } },
+          ],
+        } as unknown as IdentityInfo)
+        return id
+      }
+      const keyA = secp256k1.utils.randomSecretKey()
+      const keyB = secp256k1.utils.randomSecretKey()
+      const a = withCriticalKey(keyA)
+      const b = withCriticalKey(keyB)
+      // B signs in, is parked by "Add account", and A signs in.
+      session = boot()
+      await session.restore()
+      await session.signInWithKey({ key: bytesToHex(keyB) })
+      await settle()
+      await session.prepareAddAccount()
+      session = bootWithout(b)
+      await session.restore()
+      await session.signInWithKey({ key: bytesToHex(keyA) })
+      await settle()
+      // A relaunch loses both keys: the boot loads A's bucket, fails to restore A and frees the slot.
+      clearTabSecrets(a)
+      clearTabSecrets(b)
+      session = bootWithout(b)
+      expect(await session.restore()).toBeNull()
+      changes.length = 0
+
+      // The host is still bound to A's bucket: what B's derived key would recover would be filed there.
+      await session.signInWithKey({ key: bytesToHex(keyB) })
+      await settle()
+      expect(secureChangesOf(b).map(c => c.key)).not.toContain(`yappr_secure_ek_${b}`)
+      await session.signOut()
+      await session.signOut({ identityId: a })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('turns lib\'s login-modal prompt into session.keyRequired', () => {
     useLoginModal.getState().open()
     expect(emitted).toContainEqual({ event: 'session.keyRequired', payload: { identityId: null, purpose: 'auth' } })
@@ -628,6 +750,32 @@ describe('key exchange (dash-key:) with a stubbed chain', () => {
     // lib cleared the identity's keys by name, but the host heard nothing: its stored secrets stay.
     expect(changes.filter(c => c.area === 'secure' && c.key.endsWith(identityId))).toEqual([])
     expect(secureKeys().filter(key => key.endsWith(identityId))).toEqual([])
+  })
+
+  it('keeps the stored secrets of an account whose restore failed when signing it in again fails on a signed-out boot (AUTH-14)', async () => {
+    const loginKey = crypto.getRandomValues(new Uint8Array(32))
+    const identityId = walletIdentity(loginKey, true)
+    const first = await session.startKeyExchange()
+    await walletApproves(first.uri, identityId, loginKey)
+    expect(await session.awaitKeyExchange(first.requestId, { waitMs: 1 })).toMatchObject({ status: 'signed-in' })
+    localStorage.setItem(`yappr_secure_ek_${identityId}`, 'imported-ek')
+    localStorage.setItem(`yappr_secure_ekt_${identityId}`, '"imported"')
+    // Its stored key no longer signs: this boot loads its bucket, fails to restore it and frees the slot.
+    localStorage.setItem(`yappr_secure_pk_${identityId}`, 'broken')
+    await engineStorage.secureDurable()
+    session = boot()
+    expect(await session.restore()).toBeNull()
+    // The next boot is signed out, so the host loads only the shared bucket.
+    session = bootWithout(identityId)
+    expect(await session.restore()).toBeNull()
+    changes.length = 0
+    const login = vi.spyOn(auth.PlatformAuthController.prototype, 'loginWithAuthKey').mockRejectedValueOnce(new Error('Network error'))
+    const request = await session.startKeyExchange({ reauth: [identityId] })
+    await walletApproves(request.uri, identityId, loginKey)
+    await expect(session.awaitKeyExchange(request.requestId, { waitMs: 1 })).rejects.toThrow()
+    login.mockRestore()
+    await engineStorage.secureDurable()
+    expect(changes.filter(c => c.area === 'secure' && c.key.endsWith(identityId))).toEqual([])
   })
 
   /** An account signed in by wallet, then parked by "Add account", with the engine restarted signed out. */
