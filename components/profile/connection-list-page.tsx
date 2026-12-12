@@ -18,7 +18,6 @@ import ErrorBoundary from '@/components/error-boundary'
 import { followService, dpnsService, unifiedProfileService } from '@/lib/services'
 import type { UnifiedProfileDocument } from '@/lib/services/unified-profile-service'
 import { sortUsernames } from '@/lib/utils/username'
-import { cacheManager } from '@/lib/cache-manager'
 import { cn } from '@/lib/utils'
 import { UserAvatar } from '@/components/ui/avatar-image'
 import { Button } from '@/components/ui/button'
@@ -222,9 +221,8 @@ export function ConnectionListPage({ kind }: { kind: ConnectionKind }) {
         return
       }
 
-      const cacheKey = `${kind}_${userIdToLoad}`
       if (!forceRefresh) {
-        const cached = cacheManager.get<CachedConnections>(kind, cacheKey)
+        const cached = followService.getCachedConnectionList<CachedConnections>(kind, userIdToLoad)
         if (cached) {
           setPages(cached.pages)
           setComplete(cached.complete)
@@ -234,6 +232,7 @@ export function ConnectionListPage({ kind }: { kind: ConnectionKind }) {
 
       // The list of ids (following whole, followers up to the cap); only the
       // first page is enriched now.
+      const cacheVersion = followService.connectionListCacheVersion()
       const { follows, complete: readAll } = kind === 'following'
         ? { follows: await followService.getFollowing(userIdToLoad, { throwOnError: true }), complete: true }
         : await followService.listFollowers(userIdToLoad, FOLLOWERS_CAP)
@@ -242,7 +241,7 @@ export function ConnectionListPage({ kind }: { kind: ConnectionKind }) {
       const pages = await resetList(ids)
       if (pages && generation === loadGeneration.current) {
         setComplete(readAll)
-        cacheManager.set<CachedConnections>(kind, cacheKey, { pages, complete: readAll })
+        followService.cacheConnectionList<CachedConnections>(kind, userIdToLoad, { pages, complete: readAll }, cacheVersion)
       }
     } catch (error) {
       logger.error(`${kind}: failed to load list:`, error)

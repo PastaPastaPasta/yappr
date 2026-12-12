@@ -47,10 +47,9 @@ class FollowService extends BaseDocumentService<FollowDocument> {
    * Run a follow or unfollow of `followerUserId`'s, dropping their cached
    * following ids when it starts and again when it settles, and moving their
    * generation both times, so no read that overlaps the write can cache the
-   * set from before it. The cached followers/following list pages go too
-   * (cache names `following` and `followers`, kept by the connection list
-   * page): the write changes the follower's list, the target's, and the
-   * follow-back state any followers list showed the follower.
+   * set from before it. The cached followers/following list pages go too,
+   * and their version moves: the write changes the follower's list, the
+   * target's, and the follow-back state any followers list showed the follower.
    */
   private async changingFollowing<T>(followerUserId: string, write: () => Promise<T>): Promise<T> {
     this.invalidateFollowingIds(followerUserId);
@@ -64,8 +63,26 @@ class FollowService extends BaseDocumentService<FollowDocument> {
   private invalidateFollowingIds(userId: string): void {
     this.followingIdsGeneration.set(userId, (this.followingIdsGeneration.get(userId) ?? 0) + 1);
     this.followingIdsCache.delete(userId);
+    this.connectionListVersion++;
     cacheManager.clear('following');
     cacheManager.clear('followers');
+  }
+
+  private connectionListVersion = 0;
+
+  /** Taken before a followers/following list read, and handed back to {@link cacheConnectionList}. */
+  connectionListCacheVersion(): number {
+    return this.connectionListVersion;
+  }
+
+  getCachedConnectionList<T>(kind: 'following' | 'followers', userId: string): T | null {
+    return cacheManager.get<T>(kind, `${kind}_${userId}`);
+  }
+
+  /** Caches a list read, unless a follow write started or settled since the read began. */
+  cacheConnectionList<T>(kind: 'following' | 'followers', userId: string, value: T, readAtVersion: number): void {
+    if (readAtVersion !== this.connectionListVersion) return;
+    cacheManager.set<T>(kind, `${kind}_${userId}`, value);
   }
 
   private async writeFollow(followerUserId: string, targetUserId: string): Promise<{ success: boolean; error?: string }> {

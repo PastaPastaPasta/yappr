@@ -147,3 +147,22 @@ describe('the cached followers and following list pages', () => {
     expect(cacheManager.get('followers', `followers_${TARGET}`)).toBeNull()
   })
 })
+
+describe('a connection list read that overlaps a follow write', () => {
+  it('is not cached, so the list is read again after the write', async () => {
+    const viewer = '811111111'
+    const target = '911111111'
+    const readAt = followService.connectionListCacheVersion()
+
+    query.mockResolvedValueOnce([])
+    createDocument.mockResolvedValue({ success: true })
+    await followService.followUser(viewer, target)
+
+    followService.cacheConnectionList('following', viewer, { stale: true }, readAt)
+    expect(followService.getCachedConnectionList('following', viewer)).toBeNull()
+
+    const fresh = followService.connectionListCacheVersion()
+    followService.cacheConnectionList('following', viewer, { stale: false }, fresh)
+    expect(followService.getCachedConnectionList('following', viewer)).toEqual({ stale: false })
+  })
+})
