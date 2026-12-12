@@ -247,7 +247,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signInWithKey = useCallback(async (
     identityId: string,
     privateKey: string,
-    options: { skipUsernameCheck?: boolean; since?: number; stillCurrent?: () => boolean; beforeStore?: () => void; afterStore?: () => void } = {},
+    options: { skipUsernameCheck?: boolean; since?: number; stillCurrent?: () => boolean; beforeStore?: () => void; afterStore?: () => void; storeFailed?: () => void } = {},
   ): Promise<PlatformAuthIntent> => {
     // Taken before the key check: a sign-in or sign-out while it runs supersedes this one.
     const since = options.since ?? controller.sessionEpoch()
@@ -255,7 +255,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // The same rule restore and signing apply, on keys read fresh: a disabled or wrong-level key never starts a session.
     const check = await keyValidationService.validatePrivateKey(privateKey, identityId, keyNetwork(), { fresh: true })
     if (!check.isValid) throw new Error(check.error ?? 'This key cannot sign in to this account')
-    const result = await controller.loginWithAuthKey(identityId, privateKey, { skipUsernameCheck: options.skipUsernameCheck, since, stillCurrent: options.stillCurrent, beforeStore: options.beforeStore, afterStore: options.afterStore })
+    const result = await controller.loginWithAuthKey(identityId, privateKey, { skipUsernameCheck: options.skipUsernameCheck, since, stillCurrent: options.stillCurrent, beforeStore: options.beforeStore, afterStore: options.afterStore, storeFailed: options.storeFailed })
     await applyIntent(result.intent)
     return result.intent
   }, [applyIntent, controller])
