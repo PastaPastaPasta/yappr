@@ -1,7 +1,7 @@
 import type { PostDTO, UserSummaryDTO } from '@engine/api';
 import { useNetInfo } from '@react-native-community/netinfo';
 import { Image } from 'expo-image';
-import { router, useLocalSearchParams, useNavigation } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { usePreventRemove } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -232,6 +232,7 @@ interface ComposerProps {
 function Composer({ identityId, username, context }: ComposerProps) {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
+  const focused = useIsFocused();
   const keyboardShown = useKeyboardShown();
   const net = useNetInfo();
   const offline = net.isConnected === false;
@@ -498,7 +499,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
     successFeedback();
     router.back();
   };
-  usePostShortcut(post);
+  usePostShortcut(post, focused);
 
   // Editing.
   const setPartText = (index: number, text: string) => {
