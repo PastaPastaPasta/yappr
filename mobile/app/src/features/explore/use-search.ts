@@ -118,13 +118,15 @@ async function searchTrendingTags(needle: string): Promise<TagDTO[]> {
  */
 export function useSearch(query: string, only?: SearchKind) {
   const q = query.trim();
+  // People are found by name: `@alice` searches `alice`, as on web.
+  const name = q.replace(/^@/, '');
   const wanted = (kind: SearchKind) => only === undefined || only === kind;
   const enabled = {
-    people: wanted('people') && q.length >= SEARCH_MIN_LENGTH,
+    people: wanted('people') && name.length >= SEARCH_MIN_LENGTH,
     hashtags: wanted('hashtags') && tagNeedle(q).replace(/^#/, '').length > 0,
     posts: wanted('posts') && q.length > 0,
   };
-  const people = useEngineQuery(queryKeys.explore.search('users', q), (api) => searchPeople(api, q), {
+  const people = useEngineQuery(queryKeys.explore.search('users', name), (api) => searchPeople(api, name), {
     enabled: enabled.people,
   });
   const hashtags = useEngineQuery(queryKeys.explore.search('hashtags', q), (api) => searchTags(api, q), {

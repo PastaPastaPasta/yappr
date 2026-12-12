@@ -68,6 +68,18 @@ describe('explore.searchUsers', () => {
     await expect(explore.searchUsers('ali')).rejects.toMatchObject({ code, message: error.message })
   })
 
+  it('drops a leading @, as web does (`app/search/page.tsx`)', async () => {
+    m.findUsernamesByPrefix.mockResolvedValue([{ username: 'alice.dash', ownerId: ALICE }])
+    const users = await explore.searchUsers('@alice')
+    expect(users.map(user => user.id)).toEqual([ALICE])
+    expect(m.findUsernamesByPrefix).toHaveBeenCalledWith('alice', 10)
+  })
+
+  it('does not count the @ toward the 3 characters', async () => {
+    expect(await explore.searchUsers('@al')).toEqual([])
+    expect(m.findUsernamesByPrefix).not.toHaveBeenCalled()
+  })
+
   it('rejects when the exact-name fallback fails', async () => {
     m.findIdentityByName.mockRejectedValue(new Error('deadline exceeded'))
     await expect(explore.searchUsers('alice')).rejects.toMatchObject({ code: 'TIMEOUT' })

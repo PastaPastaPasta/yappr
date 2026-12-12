@@ -73,9 +73,12 @@ export const explore = {
     return [...rows(byLikes, 'likes'), ...rows(byFollowers, 'followers')]
   },
 
-  /** Users by DPNS name prefix (exact resolution when the prefix finds nothing), one row per identity. */
+  /**
+   * Users by DPNS name prefix (exact resolution when the prefix finds nothing), one row per identity.
+   * A leading `@` is dropped, as on web (`app/search/page.tsx`).
+   */
   async searchUsers(query: string, limit = 10): Promise<UserSummaryDTO[]> {
-    const text = query.trim()
+    const text = query.trim().replace(/^@/, '')
     return text.length < SEARCH_MIN_LENGTH ? [] : searchUserSummaries(text, limit, true)
   },
 

@@ -408,6 +408,23 @@ describe('Search', () => {
     expect(screen.getByText('about dash')).toBeTruthy();
   });
 
+  it('searches people by the name after a leading @, as web does', async () => {
+    fakeEngine.method('explore.searchUsers').mockResolvedValue([user('carol')]);
+    fakeEngine.method('explore.searchHashtags').mockResolvedValue([]);
+    fakeEngine.method('explore.searchPosts').mockResolvedValue([]);
+    fakeEngine.method('explore.trending').mockResolvedValue([]);
+    await renderAt('/explore/search');
+
+    fireEvent.changeText(screen.getByTestId('search-input'), '@ca');
+    await settle();
+    expect(fakeEngine.method('explore.searchUsers')).not.toHaveBeenCalled();
+
+    fireEvent.changeText(screen.getByTestId('search-input'), '@carol');
+    await settle();
+    expect(fakeEngine.method('explore.searchUsers')).toHaveBeenCalledWith('carol');
+    expect(screen.getByText(AUTHORS.carol.displayName)).toBeTruthy();
+  });
+
   it('resolves a pasted identity id, skipping an id nothing is known about', async () => {
     useSessionStore.setState({ status: 'signed-in', session: viewer, accounts: [] });
     const bob = user('bob', { username: null });
