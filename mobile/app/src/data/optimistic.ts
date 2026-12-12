@@ -286,6 +286,38 @@ export function setFollowing(authorId: string, follows: boolean): () => void {
   };
 }
 
+/**
+ * The viewer's own Following count, on every cached copy of their profile,
+ * moved by a follow (+1) or unfollow (-1) they made. Returns the undo, which
+ * restores each copy not read since, and reads the others again.
+ */
+export function moveOwnFollowingCount(viewerId: string, delta: number): () => void {
+  const isOwn = (object: Json) => object.id === viewerId && isCachedProfile(object) && isPlainObject(object.stats);
+  const withFollowing = (object: Json, following: number) => ({ ...object, stats: { ...(object.stats as Json), following } });
+  const before = snapshots<number>();
+  updateCache((object, queryHash) => {
+    if (!isOwn(object)) return object;
+    const following = (object.stats as { following: number }).following;
+    before.keep(queryHash, following);
+    return withFollowing(object, Math.max(0, following + delta));
+  });
+  return () => {
+    const unknown = new Set<string>();
+    updateCache((object, queryHash) => {
+      if (!isOwn(object)) return object;
+      const own = before.own(queryHash);
+      if (own) return withFollowing(object, own.value);
+      unknown.add(queryHash);
+      return object;
+    });
+    const cache = queryClient.getQueryCache();
+    for (const hash of unknown) {
+      const query = cache.get(hash);
+      if (query) queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }).catch(() => undefined);
+    }
+  };
+}
+
 /** The fields of a `ProfileDTO` an edit changes. `undefined` clears an optional one. */
 export type ProfileChange = Partial<
   Pick<

@@ -1,7 +1,19 @@
 import type { PostDTO, TargetRef, WriteTicket } from '@engine/api';
 
-import { applyFollowing, dropFromLists, hidePost, markPostDeleted, setFollowing, setViewerState, showPost } from '~/data/optimistic';
+import { queryKeys } from '~/data/keys';
+import {
+  applyFollowing,
+  dropFromLists,
+  hidePost,
+  markPostDeleted,
+  moveOwnFollowingCount,
+  setFollowing,
+  setViewerState,
+  showPost,
+} from '~/data/optimistic';
+import { useSessionStore } from '~/data/session';
 import { errorCode, type WriteSpec } from '~/data/writes';
+import { queryClient } from '~/state/query-client';
 
 /**
  * The engagement writes a post's controls make (PRD ENG-01 – ENG-08), as
@@ -79,10 +91,27 @@ export const followWrite: WriteSpec<{ authorId: string; follow: boolean }> = {
   submit: (api, { authorId, follow }) => (follow ? api.graph.follow(authorId) : api.graph.unfollow(authorId)),
   // Its change is the query cache's alone, which the chain read repairs (`WriteSpec.reconcile`).
   reconcile: null,
-  optimistic: ({ authorId, follow }) => setFollowing(authorId, follow),
+  // The followed account's state and follower count, and the viewer's own Following count.
+  optimistic: ({ authorId, follow }) => {
+    const unfollow = setFollowing(authorId, follow);
+    const viewer = useSessionStore.getState().session?.identityId;
+    const uncount = viewer ? moveOwnFollowingCount(viewer, follow ? 1 : -1) : undefined;
+    return () => {
+      unfollow();
+      uncount?.();
+    };
+  },
   // A profile reopened while the write is on its way reads the chain before it lands.
   reapply: ({ authorId, follow }, queries) => {
     applyFollowing(authorId, follow, queries);
+  },
+  // The viewer's profile and Following list, read again now the chain has the change.
+  onConfirmed: (ticket) => {
+    const viewer = ticket.identityId ?? useSessionStore.getState().session?.identityId;
+    if (!viewer) return;
+    for (const queryKey of [queryKeys.profile.detail(viewer), queryKeys.profile.following(viewer)]) {
+      queryClient.invalidateQueries({ queryKey, exact: true }).catch(() => undefined);
+    }
   },
   intent: ({ follow }) => follow,
   matches: (ticket, { authorId, follow }) =>
