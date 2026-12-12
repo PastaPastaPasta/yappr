@@ -286,41 +286,6 @@ export function setFollowing(authorId: string, follows: boolean): () => void {
   };
 }
 
-/**
- * The viewer's own Following count, on every cached copy of their profile,
- * moved by a follow (+1) or unfollow (-1) they made. Returns the undo, which
- * takes this change back out of each copy not read since (other follows'
- * changes stay), and reads the others again.
- */
-export function moveOwnFollowingCount(viewerId: string, delta: number): () => void {
-  const isOwn = (object: Json) => object.id === viewerId && isCachedProfile(object) && isPlainObject(object.stats);
-  const following = (object: Json) => (object.stats as { following: number }).following;
-  const withFollowing = (object: Json, count: number) => ({ ...object, stats: { ...(object.stats as Json), following: count } });
-  // Per copy, what this change added (0 where the count was already at 0).
-  const applied = snapshots<number>();
-  updateCache((object, queryHash) => {
-    if (!isOwn(object)) return object;
-    const moved = Math.max(0, following(object) + delta);
-    applied.keep(queryHash, moved - following(object));
-    return withFollowing(object, moved);
-  });
-  return () => {
-    const unknown = new Set<string>();
-    updateCache((object, queryHash) => {
-      if (!isOwn(object)) return object;
-      const own = applied.own(queryHash);
-      if (own) return withFollowing(object, Math.max(0, following(object) - own.value));
-      unknown.add(queryHash);
-      return object;
-    });
-    const cache = queryClient.getQueryCache();
-    for (const hash of unknown) {
-      const query = cache.get(hash);
-      if (query) queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }).catch(() => undefined);
-    }
-  };
-}
-
 /** The fields of a `ProfileDTO` an edit changes. `undefined` clears an optional one. */
 export type ProfileChange = Partial<
   Pick<

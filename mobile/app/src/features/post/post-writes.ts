@@ -1,16 +1,7 @@
 import type { PostDTO, TargetRef, WriteTicket } from '@engine/api';
 
 import { queryKeys } from '~/data/keys';
-import {
-  applyFollowing,
-  dropFromLists,
-  hidePost,
-  markPostDeleted,
-  moveOwnFollowingCount,
-  setFollowing,
-  setViewerState,
-  showPost,
-} from '~/data/optimistic';
+import { applyFollowing, dropFromLists, hidePost, markPostDeleted, setFollowing, setViewerState, showPost } from '~/data/optimistic';
 import { useSessionStore } from '~/data/session';
 import { errorCode, type WriteSpec } from '~/data/writes';
 import { queryClient } from '~/state/query-client';
@@ -86,32 +77,34 @@ export const bookmarkWrite: WriteSpec<{ post: PostDTO; bookmark: boolean }> = {
     bookmark ? "Couldn't bookmark this post. Try again." : "Couldn't remove your bookmark. Try again.",
 };
 
+/** Every cached copy of the viewer's profile, by id or by name (not its post tabs), and their Following list. */
+function refetchOwnFollowing(viewer: string): void {
+  const detail = queryKeys.profile.detail(viewer);
+  queryClient
+    .invalidateQueries({
+      predicate: ({ queryKey, state }) =>
+        queryKey.length === detail.length &&
+        queryKey.slice(0, -1).every((part, i) => part === detail[i]) &&
+        (queryKey.at(-1) === viewer || (state.data as { id?: unknown } | null | undefined)?.id === viewer),
+    })
+    .catch(() => undefined);
+  queryClient.invalidateQueries({ queryKey: queryKeys.profile.following(viewer), exact: true }).catch(() => undefined);
+}
+
 export const followWrite: WriteSpec<{ authorId: string; follow: boolean }> = {
   key: ({ authorId }) => `follow:${authorId}`,
   submit: (api, { authorId, follow }) => (follow ? api.graph.follow(authorId) : api.graph.unfollow(authorId)),
   // Its change is the query cache's alone, which the chain read repairs (`WriteSpec.reconcile`).
   reconcile: null,
-  // The followed account's state and follower count, and the viewer's own Following count.
-  optimistic: ({ authorId, follow }) => {
-    const unfollow = setFollowing(authorId, follow);
-    const viewer = useSessionStore.getState().session?.identityId;
-    const uncount = viewer ? moveOwnFollowingCount(viewer, follow ? 1 : -1) : undefined;
-    return () => {
-      unfollow();
-      uncount?.();
-    };
-  },
+  optimistic: ({ authorId, follow }) => setFollowing(authorId, follow),
   // A profile reopened while the write is on its way reads the chain before it lands.
   reapply: ({ authorId, follow }, queries) => {
     applyFollowing(authorId, follow, queries);
   },
-  // The viewer's profile and Following list, read again now the chain has the change.
+  // The viewer's own profile (under their id or a name) and Following list, read again now the chain has it.
   onConfirmed: (ticket) => {
     const viewer = ticket.identityId ?? useSessionStore.getState().session?.identityId;
-    if (!viewer) return;
-    for (const queryKey of [queryKeys.profile.detail(viewer), queryKeys.profile.following(viewer)]) {
-      queryClient.invalidateQueries({ queryKey, exact: true }).catch(() => undefined);
-    }
+    if (viewer) refetchOwnFollowing(viewer);
   },
   intent: ({ follow }) => follow,
   matches: (ticket, { authorId, follow }) =>
