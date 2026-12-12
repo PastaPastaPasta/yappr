@@ -1,11 +1,14 @@
 import bs58check from 'bs58check'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isValidDashAddress, isValidPaymentAddress, parsePaymentUri, filterPaymentUris, keepOtherNetworkPaymentEntries, keepStoredOtherNetworkUris, otherNetworkPaymentEntries } from './payment-uri'
+import { getCryptoSymbol } from './format'
+import { isValidDashAddress, isValidPaymentAddress, parsePaymentUri, filterPaymentUris, keepOtherNetworkPaymentEntries, keepStoredOtherNetworkUris, otherNetworkPaymentEntries, nanoToRaw, paymentUriWithAmount, checkoutPaymentUri } from './payment-uri'
 
 const mainnetAddress = 'XdZgS6gbprXuu2SpRgv2ygVL9FNqBrWAHJ'
 const testnetAddress = 'yWUs17ht6ZcAw2EgZkEetnaLW9uX3aWfsw'
 const mainnetScriptAddress = '7SVxdgcMR1HAUQrMbKTE7MrY4m3NmuyV5U'
 const testnetScriptAddress = '8eWmb1WDYYfnviGcfaTBZjftxGpCwriip5'
+// Nano's genesis account.
+const nanoAddress = 'nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3'
 
 describe('isValidDashAddress', () => {
   it.each([
@@ -146,6 +149,9 @@ describe('isValidPaymentAddress', () => {
     ['stellar:', 'alice*example.com'],
     ['cardano:', `addr1${'q'.repeat(98)}`],
     ['lightning:', 'lnbc2500u1pvjluezpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypq'],
+    ['nano:', nanoAddress],
+    ['nano:', nanoAddress.replace('nano_', 'xrb_')],
+    ['nano:', 'nano_1111111111111111111111111111111111111111111111111111hifc8npp'],
   ])('accepts a plausible %s destination %s', (scheme, address) => {
     expect(isValidPaymentAddress(scheme, address)).toBe(true)
   })
@@ -164,6 +170,12 @@ describe('isValidPaymentAddress', () => {
     ['stellar:', 'gabc'],
     ['cardano:', 'addr1short'],
     ['lightning:', 'hello'],
+    ['nano:', nanoAddress.slice(0, -1)],
+    ['nano:', `${nanoAddress}3`],
+    ['nano:', nanoAddress.toUpperCase()],
+    ['nano:', nanoAddress.replace('nano_3', 'nano_2')],
+    ['nano:', nanoAddress.replace('nano_', 'xno_')],
+    ['nano:', nanoAddress.replace('cuohr3', 'cuohr0')],
   ])('rejects an obviously invalid %s destination %s', (scheme, address) => {
     expect(isValidPaymentAddress(scheme, address)).toBe(false)
   })
@@ -203,5 +215,86 @@ describe('untrusted payment URIs (SEC-02)', () => {
       { scheme: 'dash:', uri, label: 'Dash' },
     ])
     expect(isValidPaymentAddress('unknown:', 'recipient')).toBe(false)
+  })
+})
+
+describe('nano: payments', () => {
+  it('parses a nano: URI and labels it Nano', () => {
+    expect(parsePaymentUri(`nano:${nanoAddress}`)).toEqual({ scheme: 'nano:', uri: `nano:${nanoAddress}`, label: 'Nano' })
+    expect(parsePaymentUri(`NANO:${nanoAddress}?amount=1000`)).toEqual({ scheme: 'nano:', uri: `nano:${nanoAddress}?amount=1000`, label: 'Nano' })
+    expect(getCryptoSymbol('nano:')).toBe('XNO')
+  })
+
+  it.each([
+    ['1', '1000000000000000000000000000000'],
+    ['0.5', '500000000000000000000000000000'],
+    ['0.00000001', '10000000000000000000000'],
+    ['0.000000000000000000000000000001', '1'],
+    ['123456789.12345678', '123456789123456780000000000000000000000'],
+    ['0', '0'],
+    ['0.00000000', '0'],
+  ])('converts %s XNO to %s raw exactly', (coins, raw) => {
+    expect(nanoToRaw(coins)).toBe(raw)
+  })
+
+  it.each(['', '-1', '1e-7', '0.0000000000000000000000000000001', 'abc', '1.2.3'])('refuses %j', (coins) => {
+    expect(() => nanoToRaw(coins)).toThrow()
+  })
+
+  it('asks a Nano wallet for the amount in raw, other wallets in coins', () => {
+    expect(paymentUriWithAmount(`nano:${nanoAddress}`, 'nano:', 0.1))
+      .toBe(`nano:${nanoAddress}?amount=100000000000000000000000000000`)
+    expect(paymentUriWithAmount(`nano:${nanoAddress}?label=Shop`, 'nano:', 2.5))
+      .toBe(`nano:${nanoAddress}?label=Shop&amount=2500000000000000000000000000000`)
+    expect(paymentUriWithAmount(`dash:${mainnetAddress}`, 'dash:', 0.1)).toBe(`dash:${mainnetAddress}?amount=0.10000000`)
+    expect(paymentUriWithAmount(`nano:${nanoAddress}`, 'nano:', null)).toBe(`nano:${nanoAddress}`)
+    expect(paymentUriWithAmount(`nano:${nanoAddress}`, 'nano:', 0)).toBe(`nano:${nanoAddress}`)
+  })
+
+  it('replaces an amount the stored URI already carries instead of adding a second one', () => {
+    // A seller may save a URI with a preset amount; a nano: wallet would read that
+    // preset (raw, or a coin figure misread as raw) instead of the order's amount.
+    expect(paymentUriWithAmount(`nano:${nanoAddress}?amount=1000&label=Shop`, 'nano:', 0.1))
+      .toBe(`nano:${nanoAddress}?label=Shop&amount=100000000000000000000000000000`)
+    expect(paymentUriWithAmount(`nano:${nanoAddress}?AMOUNT=5`, 'nano:', 1))
+      .toBe(`nano:${nanoAddress}?amount=1000000000000000000000000000000`)
+    expect(paymentUriWithAmount(`dash:${mainnetAddress}?amount=0.25&message=Thanks`, 'dash:', 0.6333))
+      .toBe(`dash:${mainnetAddress}?message=Thanks&amount=0.63330000`)
+    expect(paymentUriWithAmount(`nano:${nanoAddress}`, 'nano:', Number.POSITIVE_INFINITY)).toBe(`nano:${nanoAddress}`)
+  })
+})
+
+describe('checkout never asks for an amount the order total did not set', () => {
+  it('asks for exactly the quoted amount, replacing a preset the seller saved', () => {
+    expect(checkoutPaymentUri(`nano:${nanoAddress}?amount=1000&label=Shop`, 'nano:', 0.1))
+      .toBe(`nano:${nanoAddress}?label=Shop&amount=100000000000000000000000000000`)
+  })
+
+  it.each([null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY])('asks for no amount at all without a quote (%s)', (amount) => {
+    expect(checkoutPaymentUri(`nano:${nanoAddress}?amount=1000&label=Shop&Amount=7`, 'nano:', amount))
+      .toBe(`nano:${nanoAddress}?label=Shop`)
+    expect(checkoutPaymentUri(`nano:${nanoAddress}?amount=1000`, 'nano:', amount)).toBe(`nano:${nanoAddress}`)
+    expect(checkoutPaymentUri(`dash:${mainnetAddress}?amount=0.25&message=Thanks`, 'dash:', amount))
+      .toBe(`dash:${mainnetAddress}?message=Thanks`)
+  })
+})
+
+describe('nano:// deep links and the legacy xrb: scheme', () => {
+  it('accepts nano:// and stores it as the colon-only nano: URI, parameters kept', () => {
+    expect(parsePaymentUri(`nano://${nanoAddress}?amount=1000&label=Shop`))
+      .toEqual({ scheme: 'nano:', uri: `nano:${nanoAddress}?amount=1000&label=Shop`, label: 'Nano' })
+    expect(isValidPaymentAddress('nano:', `//${nanoAddress}`)).toBe(true)
+  })
+
+  it('accepts xrb: as nano:', () => {
+    expect(parsePaymentUri(`xrb:${nanoAddress}?label=Shop`))
+      .toEqual({ scheme: 'nano:', uri: `nano:${nanoAddress}?label=Shop`, label: 'Nano' })
+    expect(parsePaymentUri(`XRB://${nanoAddress}`)?.uri).toBe(`nano:${nanoAddress}`)
+  })
+
+  it('still refuses a bad address behind either form, and // on other schemes', () => {
+    expect(parsePaymentUri('nano://nano_notanaddress')).toBeNull()
+    expect(parsePaymentUri('xrb:nano_notanaddress')).toBeNull()
+    expect(parsePaymentUri(`dash://${mainnetAddress}`)).toBeNull()
   })
 })

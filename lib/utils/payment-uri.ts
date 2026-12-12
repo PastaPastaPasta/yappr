@@ -49,6 +49,9 @@ const DESTINATION_SHAPES: Record<string, RegExp> = {
   'cardano:': new RegExp(`^(${bech32(['addr', 'addr_test'], 50)}|${BASE58}{50,130})$`),
   // A BOLT11 invoice or LNURL, or a Lightning address (user@domain).
   'lightning:': /^((ln|LN)[a-zA-Z0-9]{10,}|[^\s@]+@[^\s@]+\.[^\s@]+)$/,
+  // nano_ (or the legacy xrb_) prefix, then 60 characters of Nano's base32: a
+  // 52-character public key that starts with 1 or 3 and an 8-character checksum.
+  'nano:': /^(nano|xrb)_[13][13456789abcdefghijkmnopqrstuwxyz]{59}$/,
 }
 
 /**
@@ -61,7 +64,9 @@ export function isValidPaymentAddress(scheme: string, address: string, network: 
   const normalizedScheme = scheme.toLowerCase()
   // A custom payment URI may include optional amount, label, or message fields.
   // Validate its destination without changing or discarding the query parameters.
-  const destination = address.split('?', 1)[0].trim()
+  let destination = address.split('?', 1)[0].trim()
+  // Nano's integration guide asks for `nano://` deep links; the address follows the `//`.
+  if (normalizedScheme === 'nano:') destination = destination.replace(/^\/\//, '')
   if (normalizedScheme === 'dash:') return isValidDashAddress(destination, network)
   if (normalizedScheme === 'tdash:') return isValidDashAddress(destination, 'testnet')
   const shape = DESTINATION_SHAPES[normalizedScheme]
@@ -73,7 +78,7 @@ export function isValidPaymentAddress(scheme: string, address: string, network: 
 export const APPROVED_PAYMENT_SCHEMES = [
   'dash:', 'tdash:', 'bitcoin:', 'litecoin:', 'ethereum:', 'monero:',
   'dogecoin:', 'bitcoincash:', 'zcash:', 'stellar:', 'ripple:', 'solana:',
-  'cardano:', 'polkadot:', 'tron:', 'lightning:',
+  'cardano:', 'polkadot:', 'tron:', 'lightning:', 'nano:',
 ] as const
 
 const PAYMENT_LABELS: Record<typeof APPROVED_PAYMENT_SCHEMES[number], string> = {
@@ -82,6 +87,56 @@ const PAYMENT_LABELS: Record<typeof APPROVED_PAYMENT_SCHEMES[number], string> = 
   'bitcoincash:': 'Bitcoin Cash', 'zcash:': 'Zcash', 'stellar:': 'Stellar',
   'ripple:': 'XRP', 'solana:': 'Solana', 'cardano:': 'Cardano',
   'polkadot:': 'Polkadot', 'tron:': 'Tron', 'lightning:': 'Lightning',
+  'nano:': 'Nano',
+}
+
+/**
+ * A decimal coin amount in raw, Nano's smallest unit (1 XNO = 10^30 raw), as an
+ * integer string. Works on the decimal text so no digit is lost to floating point.
+ */
+export function nanoToRaw(amount: string): string {
+  const match = /^(\d+)(?:\.(\d{0,30}))?$/.exec(amount.trim())
+  if (!match) throw new Error(`Not a Nano amount: ${amount}`)
+  return (match[1] + (match[2] ?? '').padEnd(30, '0')).replace(/^0+(?=\d)/, '')
+}
+
+/**
+ * The payment URI asking for `amount` coins. BIP-21 style URIs take `amount=` in
+ * coins; a `nano:` URI takes it in raw, so 0.5 XNO is `amount=` 5 followed by 29 zeros.
+ * An `amount=` the stored URI already carries is dropped first (its other
+ * parameters are kept), so a wallet never reads two amounts or a stale one.
+ */
+export function paymentUriWithAmount(uri: string, scheme: string, amount: number | null): string {
+  if (!amount || !Number.isFinite(amount) || amount <= 0) return uri
+  const [base, query = ''] = uri.split('?', 2)
+  const params = query.split('&').filter(param => param && param.split('=')[0].toLowerCase() !== 'amount')
+  const coins = amount.toFixed(8)
+  const value = scheme.toLowerCase() === 'nano:' ? nanoToRaw(coins) : coins
+  return `${base}?${[...params, `amount=${value}`].join('&')}`
+}
+
+/** `uri` with every `amount=` parameter removed; its other parameters are kept. */
+export function paymentUriWithoutAmount(uri: string): string {
+  const [base, query = ''] = uri.split('?', 2)
+  const params = query.split('&').filter(param => param && param.split('=')[0].toLowerCase() !== 'amount')
+  return params.length ? `${base}?${params.join('&')}` : base
+}
+
+/**
+ * The URI checkout asks the buyer's wallet to pay: exactly one `amount=`, derived
+ * from the order total's quote (`amount`). While no quote for the current order
+ * exists (still loading, or the price lookup failed) it carries no amount at all,
+ * so a preset amount the seller saved in the URI is never requested instead.
+ */
+export function checkoutPaymentUri(uri: string, scheme: string, amount: number | null): string {
+  if (amount && Number.isFinite(amount) && amount > 0) {
+    try {
+      return paymentUriWithAmount(uri, scheme, amount)
+    } catch {
+      // An amount that cannot be written exactly is no quote.
+    }
+  }
+  return paymentUriWithoutAmount(uri)
 }
 
 /** Validate an untrusted URI (or stored record) and rebuild all display metadata. */
@@ -95,10 +150,13 @@ export function parsePaymentUri(value: unknown, network: KeyNetwork = keyNetwork
   if (!uri || /[\s\u0000-\u001f\u007f#]/u.test(uri) || /%(?![0-9a-f]{2})/i.test(uri)) return null
   const match = /^([a-z][a-z0-9+.-]*:)(.+)$/i.exec(uri)
   if (!match) return null
-  const scheme = match[1].toLowerCase()
+  // `xrb:` is Nano's legacy scheme and `nano://` its deep-link form: both are
+  // stored and shown as the colon-only `nano:` URI, query parameters kept.
+  const scheme = match[1].toLowerCase() === 'xrb:' ? 'nano:' : match[1].toLowerCase()
+  const rest = scheme === 'nano:' ? match[2].replace(/^\/\//, '') : match[2]
   const supported = APPROVED_PAYMENT_SCHEMES.find(candidate => candidate === scheme)
-  if (!supported || !isValidPaymentAddress(supported, match[2], network)) return null
-  return { scheme: supported, uri: supported + match[2], label: PAYMENT_LABELS[supported] }
+  if (!supported || !isValidPaymentAddress(supported, rest, network)) return null
+  return { scheme: supported, uri: supported + rest, label: PAYMENT_LABELS[supported] }
 }
 
 /** Store JSON, profile lists and cached parsed records all cross the same read boundary. */

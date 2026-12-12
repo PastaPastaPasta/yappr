@@ -1,6 +1,6 @@
 'use client'
 
-import { parsePaymentUri } from '@/lib/utils/payment-uri'
+import { checkoutPaymentUri, parsePaymentUri } from '@/lib/utils/payment-uri'
 import { getDashPaymentNetwork, isDashScheme } from '@/lib/services/insight-api-service'
 import { useState, useMemo, type ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
@@ -29,6 +29,7 @@ const PAYMENT_COLORS: Record<string, string> = {
   'polkadot:': '#E6007A',
   'tron:': '#FF0013',
   'lightning:': '#F7931A',
+  'nano:': '#209CE9',
 }
 
 interface PaymentQRCodeProps {
@@ -43,15 +44,6 @@ interface PaymentQRCodeProps {
   detectedAction?: ReactNode
   orderTotal?: number
   orderCurrency?: string
-}
-
-/**
- * Build a payment URI with amount parameter (BIP-21 format)
- */
-function buildUriWithAmount(uri: string, amount: number | null): string {
-  if (!amount || amount <= 0) return uri
-  const separator = uri.includes('?') ? '&' : '?'
-  return `${uri}${separator}amount=${amount.toFixed(8)}`
 }
 
 /** Revalidate at the QR/navigation boundary, including records restored from caches. */
@@ -101,10 +93,13 @@ function ValidPaymentQRCode({
     refetch: refetchPrice
   } = useCryptoPrice(displayTotal, orderCurrency, paymentUri.scheme)
 
-  // Build the payment URI with amount (if available)
+  // At checkout the URI asks only for the quoted order total, or for no amount
+  // while there is no quote; a tip (no order total) keeps the stored URI as saved.
   const uriWithAmount = useMemo(() => {
-    return buildUriWithAmount(paymentUri.uri, cryptoAmount)
-  }, [paymentUri.uri, cryptoAmount])
+    return displayTotal !== null
+      ? checkoutPaymentUri(paymentUri.uri, paymentUri.scheme, cryptoAmount)
+      : paymentUri.uri
+  }, [displayTotal, paymentUri.uri, paymentUri.scheme, cryptoAmount])
 
   // Test coins: tdash:, or dash: with a testnet address (the wallets' scheme on every network).
   const isTestCurrency = isDashScheme(paymentUri.scheme) && getDashPaymentNetwork(paymentUri.scheme, address) !== 'mainnet'

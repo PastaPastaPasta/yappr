@@ -23,6 +23,7 @@ export const PAYMENT_SCHEME_LABELS: Record<string, string> = {
   'polkadot:': 'Polkadot',
   'tron:': 'Tron',
   'lightning:': 'Lightning',
+  'nano:': 'Nano',
 }
 
 // Simple colored circle icons for each payment scheme
@@ -43,6 +44,7 @@ const PAYMENT_COLORS: Record<string, string> = {
   'polkadot:': '#E6007A',  // Polkadot pink
   'tron:': '#FF0013',      // Tron red
   'lightning:': '#F7931A', // Lightning (Bitcoin) orange
+  'nano:': '#209CE9',      // Nano blue
 }
 
 interface PaymentSchemeIconProps {
@@ -104,6 +106,7 @@ function getSchemeAbbreviation(scheme: string): string {
     case 'polkadot:': return 'P'
     case 'tron:': return 'T'
     case 'lightning:': return 'LN'
+    case 'nano:': return 'N'
     default: return '?'
   }
 }
