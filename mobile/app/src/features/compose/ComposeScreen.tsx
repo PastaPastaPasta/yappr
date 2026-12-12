@@ -64,6 +64,7 @@ import { useEditorReveal } from './editor-reveal';
 import { FALLBACK_LIMITS, utf8ByteCount, hasVisibleContent, isOverContentLimit } from './limits';
 import { MentionSuggestions, useDebounced } from './MentionSuggestions';
 import { discardPending, pendingDraft, publishPost, viewerAuthor } from './pending-posts';
+import { usePostShortcut } from './post-shortcut';
 import { insertMention, mentionAt, mentionLimitNote, tagLimitProblem, tagMaxLength } from './text';
 
 /** `compose-modal.tsx` `canAddThread`: a thread holds at most 10 posts. */
@@ -497,6 +498,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
     successFeedback();
     router.back();
   };
+  usePostShortcut(post);
 
   // Editing.
   const setPartText = (index: number, text: string) => {

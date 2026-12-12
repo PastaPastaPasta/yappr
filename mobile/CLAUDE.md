@@ -248,7 +248,8 @@ long-press and dropdown menus; zeego 3 cannot build on RN 0.86),
 `react-native-nitro-modules`), `react-native-reanimated` (+
 `react-native-worklets`), `react-native-safe-area-context`,
 `react-native-screens`, `react-native-svg`, `react-native-webview`, and the
-local `modules/background-flush` and `modules/secure-window`. JS-only packages (for example
+local `modules/background-flush`, `modules/secure-window` and
+`modules/post-shortcut` (the hardware-keyboard Post shortcut). JS-only packages (for example
 `react-native-qrcode-svg`) need no rebuild.
 
 ## Run
