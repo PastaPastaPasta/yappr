@@ -171,12 +171,12 @@ describe('PlatformAuthController username sync', () => {
     await controller.loginWithAuthKey(IDENTITY_ID, 'private-key', { beforeStore: () => order.push('before'), afterStore: () => order.push('after') })
     expect(order).toEqual(['before', 'store', 'after'])
 
-    // A store that fails runs beforeStore but never afterStore.
+    // A store that fails runs beforeStore and storeFailed, never afterStore.
     order.length = 0
     storePrivateKey.mockImplementation(async () => { throw new Error('storage full') })
-    await expect(controller.loginWithAuthKey(IDENTITY_ID, 'private-key', { beforeStore: () => order.push('before'), afterStore: () => order.push('after') }))
+    await expect(controller.loginWithAuthKey(IDENTITY_ID, 'private-key', { beforeStore: () => order.push('before'), afterStore: () => order.push('after'), storeFailed: () => order.push('failed') }))
       .rejects.toThrow('storage full')
-    expect(order).toEqual(['before'])
+    expect(order).toEqual(['before', 'failed'])
     storePrivateKey.mockImplementation(async () => undefined)
 
     let superseded = 0

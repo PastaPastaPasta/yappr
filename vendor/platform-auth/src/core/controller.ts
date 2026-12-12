@@ -95,6 +95,11 @@ export interface KeyRingLoginOptions {
    * stored, so a failed store leaves the previous key's metadata as it was.
    */
   afterStore?: () => void
+  /**
+   * Key sign-ins only. Runs inside the commit when the key store fails, in
+   * place of {@link afterStore}: undoes what {@link beforeStore} set up.
+   */
+  storeFailed?: () => void
 }
 
 function buildIntent(kind: PlatformAuthIntent['kind'], identityId: string, username?: string): PlatformAuthIntent {
@@ -298,7 +303,7 @@ export class PlatformAuthController {
   public async loginWithAuthKey(
     identityId: string,
     privateKey: string,
-    options: Pick<KeyRingLoginOptions, 'skipUsernameCheck' | 'since' | 'stillCurrent' | 'beforeStore' | 'afterStore'> = {},
+    options: Pick<KeyRingLoginOptions, 'skipUsernameCheck' | 'since' | 'stillCurrent' | 'beforeStore' | 'afterStore' | 'storeFailed'> = {},
   ): Promise<PlatformAuthResult> {
     if (!identityId || !privateKey) {
       this.patchState({ error: 'Identity ID and private key are required' })
@@ -372,6 +377,7 @@ export class PlatformAuthController {
           try {
             await this.deps.secretStore.storePrivateKey(identity.id, privateKey)
           } catch (error) {
+            options.storeFailed?.()
             // The key was not kept: no session is left standing on it, or on a key an earlier sign-in left.
             const previous = await previousSession
             if (previous) await this.deps.sessionStore.setSession(previous)

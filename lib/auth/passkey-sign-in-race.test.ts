@@ -28,13 +28,16 @@ const SECOND = wifOf('second passkey CRITICAL key')
 type Storage = typeof import('@/lib/secure-storage')
 
 /** A controller whose key store is this tab's session-only record (a CRITICAL key on an App Connect build). */
-function controllerOver(storage: Storage, identityRead: () => Promise<void>) {
+function controllerOver(storage: Storage, identityRead: () => Promise<void>, storeFails = false) {
   return new PlatformAuthController({
     network: 'testnet',
     sessionStore: { getSession: () => null, setSession: () => undefined, clearSession: () => undefined },
     secretStore: {
       hasPrivateKey: async () => true,
-      storePrivateKey: async (identityId: string, wif: string) => storage.storeSessionOnlyPrivateKey(identityId, wif),
+      storePrivateKey: async (identityId: string, wif: string) => {
+        if (storeFails) throw new Error('could not yield to the raw key')
+        storage.storeSessionOnlyPrivateKey(identityId, wif)
+      },
     } as unknown as SecretStore,
     identity: {
       getIdentity: async (identityId: string) => {
@@ -131,5 +134,22 @@ describe('a superseded passkey CRITICAL sign-in', () => {
     reads.release(0)
     await winner
     expect(storage.getPrivateKeyRecord(IDENTITY)).toEqual({ wif: FIRST, fromPasskey: true })
+  })
+})
+
+describe('a passkey CRITICAL sign-in whose key store fails', () => {
+  it('leaves nothing expected to tag the same key typed in next', async () => {
+    const reads = heldReads()
+    const failing = controllerOver(storage, reads.read, true).loginWithAuthKey(IDENTITY, FIRST, { since: 0, ...await passkeyHooks(FIRST) })
+    await flush()
+    reads.release(0)
+    await expect(failing).rejects.toThrow('could not yield to the raw key')
+
+    const again = heldReads()
+    const typed = controllerOver(storage, again.read).loginWithAuthKey(IDENTITY, FIRST)
+    await flush()
+    again.release(0)
+    await typed
+    expect(storage.getPrivateKeyRecord(IDENTITY)).toEqual({ wif: FIRST, fromPasskey: false })
   })
 })
