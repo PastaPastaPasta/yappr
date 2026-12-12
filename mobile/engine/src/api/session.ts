@@ -23,6 +23,7 @@ import { appConnectPlatformPort } from '@/lib/app-connect/platform-port'
 import { appConnectSessions, useAppConnectStatus, type RenewReason } from '@/lib/app-connect/session-manager'
 import type { AppConnectHealth } from '@/lib/app-connect/session-health'
 import { walletKeyRows, type WalletKeyRow } from '@/lib/app-connect/wallet-keys'
+import { SecurityLevel } from '@/lib/crypto/identity-keys'
 import { RpcError } from '../protocol/envelope'
 import { createAccountRegistry, type SignInMethod } from '../session/accounts'
 import { createAppConnectFlow, type AppConnectFlowDTO, type AppConnectRequestKind, type AppConnectReturn } from '../session/app-connect'
@@ -678,14 +679,18 @@ export function createSessionModule(options: SessionModuleOptions) {
      * An account whose stored secrets this boot did not load (parked, or its
      * restore failed on an earlier boot) signed in this way (PRD AUTH-14: the
      * host signs it in again) keeps its stored encryption key (`unhydrated`);
-     * the host restarts the engine next to load its other secrets.
+     * the host restarts the engine next to load its other secrets. Not a key
+     * kept for this engine only (App Connect builds, not HIGH): no restart
+     * follows it, and there a stored key counts only as the anchor key, the
+     * one the derive must match, so deriving it here replaces nothing usable.
      */
     async signInWithKey(input: { key: string }): Promise<SessionDTO> {
       assertUsable()
       await restored()
-      const { identityId, wif } = await verifySignInKey(input.key)
+      const { identityId, wif, securityLevel } = await verifySignInKey(input.key)
+      const sessionOnly = isAppConnectBuild() && securityLevel !== SecurityLevel.HIGH
       return exclusiveSignIn(identityId, async () => {
-        const unloaded = storedUnloaded(identityId)
+        const unloaded = storedUnloaded(identityId) && !sessionOnly
         if (unloaded) unhydrated.add(identityId)
         try {
           await controller.loginWithAuthKey(identityId, wif, { skipUsernameCheck: true })
