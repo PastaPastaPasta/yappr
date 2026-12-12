@@ -32,6 +32,8 @@ function MentionsPageContent() {
   const sensitiveContentMode = useSettingsStore((s) => s.sensitiveContentMode)
 
   const [isLoading, setIsLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [reload, setReload] = useState(0)
   const [displayUsername, setDisplayUsername] = useState<string | null>(null)
   const viewerId = currentUser?.identityId
 
@@ -81,13 +83,17 @@ function MentionsPageContent() {
       }
 
       setIsLoading(true)
+      setLoadFailed(false)
       try {
         // Every mention of this user (no cap), newest first; posts load a page at a time.
-        const mentionDocs = await mentionService.getPostsMentioningUser(targetUserId)
+        const mentionDocs = await mentionService.getPostsMentioningUser(targetUserId, { throwOnError: true })
         if (!cancelled) await resetMentions(mentionDocs)
       } catch (error) {
         logger.error('Failed to load mentioned posts:', error)
-        if (!cancelled) await resetMentions([])
+        if (!cancelled) {
+          await resetMentions([])
+          setLoadFailed(true)
+        }
       } finally {
         if (!cancelled) setIsLoading(false)
       }
@@ -95,7 +101,7 @@ function MentionsPageContent() {
 
     loadMentionedPosts().catch(err => logger.error('Failed to load mentioned posts:', err))
     return () => { cancelled = true }
-  }, [targetUserId, hydrateMentions, resetMentions])
+  }, [targetUserId, hydrateMentions, resetMentions, reload])
 
   // If not logged in and no user specified
   if (!targetUserId) {
@@ -136,9 +142,9 @@ function MentionsPageContent() {
                   <AtSymbolIcon className="h-5 w-5 text-yappr-500" />
                   {headerTitle}
                 </h1>
-                <p className="text-sm text-gray-500">
+                {!loadFailed && <p className="text-sm text-gray-500">
                   {formatNumber(mentionCount)}{mentions.hasMore ? '+' : ''} {mentionCount === 1 && !mentions.hasMore ? 'post' : 'posts'}
-                </p>
+                </p>}
               </div>
             </div>
           </PageHeader>
@@ -149,6 +155,11 @@ function MentionsPageContent() {
               <div className="p-8 text-center">
                 <Spinner size="md" className="mx-auto mb-4" />
                 <p className="text-gray-500">Loading mentions...</p>
+              </div>
+            ) : loadFailed ? (
+              <div role="alert" className="p-8 text-center">
+                <p>Mentions could not be loaded. Please try again.</p>
+                <button type="button" className="mt-3 text-yappr-600 hover:underline" onClick={() => setReload(value => value + 1)}>Retry</button>
               </div>
             ) : posts.length === 0 && !mentions.hasMore ? (
               <div className="p-12 text-center">
