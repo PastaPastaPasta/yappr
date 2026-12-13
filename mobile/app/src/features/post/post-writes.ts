@@ -43,7 +43,6 @@ export const likeWrite: WriteSpec<{ post: PostDTO; like: boolean }> = {
   // Its change is the query cache's alone, which the chain read repairs (`WriteSpec.reconcile`).
   reconcile: null,
   optimistic: ({ post, like }) => setViewerState(post.id, { liked: like }),
-  // A feed or thread read while the write is on its way reads the chain before it lands.
   reapply: ({ post, like }, queries) => applyViewerState(post.id, { liked: like }, queries),
   intent: ({ like }) => like,
   matches: ticketOnPost('like', 'unlike', ({ like }: { post: PostDTO; like: boolean }) => like),

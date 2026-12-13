@@ -1051,6 +1051,25 @@ describe('a post read that lands while an engagement write is on its way', () =>
     expect(shown()).toMatchObject({ viewer: { liked: false }, stats: { likes: 5 } });
   });
 
+  it('takes a failed like back from a list read while it was on its way', async () => {
+    const feedKey = queryKeys.feed.home({ tab: 'forYou' });
+    const feedOf = (posts: PostDTO[]) => ({ pages: [{ items: posts, cursor: null, hasMore: false }], pageParams: [null] });
+    queryClient.setQueryData(detailKey, unmarked());
+    // The feed is cached without the post, then read with it (from before the like landed).
+    queryClient.setQueryData(feedKey, feedOf([]), { updatedAt: Date.now() - 1000 });
+    const like = ticket({ op: 'like', target: onPost });
+    fakeEngine.method('engage.like').mockResolvedValueOnce(like);
+    await runWrite(likeWrite, { post: unmarked(), like: true });
+    await act(async () => {
+      await queryClient.fetchQuery({ queryKey: feedKey, queryFn: async () => feedOf([unmarked()]), staleTime: 0 });
+    });
+    const inFeed = () => queryClient.getQueryData<ReturnType<typeof feedOf>>(feedKey)?.pages[0]?.items[0];
+    expect(inFeed()).toMatchObject({ viewer: { liked: true }, stats: { likes: 6 } });
+
+    act(() => fakeEngine.emit('write.status', advance(like, { state: 'failed', error: null })));
+    expect(inFeed()).toMatchObject({ viewer: { liked: false }, stats: { likes: 5 } });
+  });
+
   it('keeps a pending repost and a pending bookmark over a read from before they landed', async () => {
     queryClient.setQueryData(detailKey, unmarked());
     fakeEngine.method('engage.repost').mockResolvedValueOnce(ticket({ op: 'repost', target: onPost }));
