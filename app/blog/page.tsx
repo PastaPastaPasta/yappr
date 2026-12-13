@@ -26,7 +26,7 @@ import { deleteOwnerPostAndReload } from '@/lib/blog/owner-post-delete'
 import { Button } from '@/components/ui/button'
 import { BetaPill } from '@/components/ui/beta-pill'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { blogIsV7 } from '@/lib/constants'
+import { blogIsV7, blogIsV9 } from '@/lib/constants'
 import { logger } from '@/lib/logger'
 import { cn } from '@/lib/utils'
 import { blogPostDate, formatLabels, getBlogPostUrl, isBlogPostTombstone, isPublishedBlogPost } from '@/lib/blog/content-utils'
@@ -202,6 +202,7 @@ function BlogPageContent() {
         postId,
         () => blogPostService.deletePost(postId, user.identityId),
         () => blogPostService.getPostsByBlog(blogId, { limit: 100 }),
+        !blogIsV9(),
       )
       toast.success('Post deleted')
       setDeletingPost(null)
