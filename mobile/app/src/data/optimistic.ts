@@ -185,7 +185,7 @@ const cachedQueries = () =>
  * Sets the viewer's marks on every cached copy of a post, moving the like and
  * repost counts with the flags (a copy already in that state is left alone).
  * The undo sets the opposite marks on the copies it changed and on copies
- * cached since (a detail screen seeded from a patched card), never on a copy
+ * cached or read since (a detail screen seeded from a patched card), never on a copy
  * that already read that way (a stale card would gain a repost), even one in
  * a query it changed. It puts back the slot (`ownQuoteId`, `ownQuoteBare`)
  * each query's changed copy had itself (copies of a post can be at different
@@ -195,6 +195,8 @@ const cachedQueries = () =>
  */
 export function setViewerState(postId: string, patch: ViewerPatch): () => void {
   const before = cachedQueries();
+  const readAt = (hash: string) => queryClient.getQueryCache().get(hash)?.state.dataUpdatedAt;
+  const readBefore = new Map([...before].map((hash) => [hash, readAt(hash)]));
   // By identity: a copy left alone keeps its object through the patch (and the query's
   // structural sharing), while a patched copy's object is replaced.
   const leftAlone = new WeakSet<CachedPost>();
@@ -220,7 +222,10 @@ export function setViewerState(postId: string, patch: ViewerPatch): () => void {
     return undo;
   };
   return () => {
-    const touched = new Set([...cachedQueries()].filter((hash) => changed.has(hash) || !before.has(hash)));
+    // Queries read since may hold copies a `reapply` marked.
+    const touched = new Set(
+      [...cachedQueries()].filter((hash) => changed.has(hash) || !before.has(hash) || readAt(hash) !== readBefore.get(hash)),
+    );
     updateCachedPosts(
       postId,
       (post, queryHash) => (leftAlone.has(post) ? post : applyViewerPatch(post, undoFrom((slots.own(queryHash) ?? { value: previous }).value))),
@@ -228,6 +233,14 @@ export function setViewerState(postId: string, patch: ViewerPatch): () => void {
     );
     queryClient.invalidateQueries({ queryKey: queryKeys.post.detail(postId) }).catch(() => undefined);
   };
+}
+
+/**
+ * {@link setViewerState}'s patch on the post's copies in the queries named
+ * only, with no undo: a write's `reapply` over a read that predates it.
+ */
+export function applyViewerState(postId: string, patch: ViewerPatch, only: ReadonlySet<string>): void {
+  updateCachedPosts(postId, (post) => applyViewerPatch(post, patch), only);
 }
 
 /**
