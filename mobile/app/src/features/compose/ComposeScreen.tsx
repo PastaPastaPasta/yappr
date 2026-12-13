@@ -1,7 +1,7 @@
 import type { PostDTO, UserSummaryDTO } from '@engine/api';
 import { useNetInfo } from '@react-native-community/netinfo';
 import { Image } from 'expo-image';
-import { router, useLocalSearchParams, useNavigation } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { usePreventRemove } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -64,6 +64,7 @@ import { useEditorReveal } from './editor-reveal';
 import { FALLBACK_LIMITS, utf8ByteCount, hasVisibleContent, isOverContentLimit } from './limits';
 import { MentionSuggestions, useDebounced } from './MentionSuggestions';
 import { discardPending, pendingDraft, publishPost, viewerAuthor } from './pending-posts';
+import { usePostShortcut } from './post-shortcut';
 import { insertMention, mentionAt, mentionLimitNote, tagLimitProblem, tagMaxLength } from './text';
 
 /** `compose-modal.tsx` `canAddThread`: a thread holds at most 10 posts. */
@@ -231,6 +232,7 @@ interface ComposerProps {
 function Composer({ identityId, username, context }: ComposerProps) {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
+  const focused = useIsFocused();
   const keyboardShown = useKeyboardShown();
   const net = useNetInfo();
   const offline = net.isConnected === false;
@@ -497,6 +499,7 @@ function Composer({ identityId, username, context }: ComposerProps) {
     successFeedback();
     router.back();
   };
+  usePostShortcut(post, focused);
 
   // Editing.
   const setPartText = (index: number, text: string) => {

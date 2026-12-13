@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["PostShortcutModule"]
+  },
+  "android": {
+    "modules": ["pr.yap.postshortcut.PostShortcutModule"]
+  }
+}
