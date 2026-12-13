@@ -22,7 +22,7 @@ import { BlogPostView } from '@/components/blog/blog-post-view'
 import { BlogHomeSkeleton, BlogPostSkeleton } from '@/components/blog/blog-view-skeleton'
 import { ThemeEditor } from '@/components/blog/theme-editor'
 import { DeletedBlogPost } from '@/components/blog/deleted-blog-post'
-import { deleteOwnerPostAndReload } from '@/lib/blog/owner-post-delete'
+import { ownerPostsAfterDelete } from '@/lib/blog/owner-post-delete'
 import { Button } from '@/components/ui/button'
 import { BetaPill } from '@/components/ui/beta-pill'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -194,25 +194,22 @@ function BlogPageContent() {
   /** The author's delete (blog v7): the post becomes a tombstone, which cannot be undone. */
   const confirmDeletePost = async () => {
     if (!deletingPost || !selectedBlog || !user?.identityId) return
+    const { id: postId } = deletingPost
+    const { id: blogId } = selectedBlog
     setIsDeletingPost(true)
     try {
-      const { id: postId } = deletingPost
-      const { id: blogId } = selectedBlog
-      const updatePosts = await deleteOwnerPostAndReload(
-        postId,
-        () => blogPostService.deletePost(postId, user.identityId),
-        () => blogPostService.getPostsByBlog(blogId, { limit: 100 }),
-        !blogIsV9(),
-      )
-      toast.success('Post deleted')
-      setDeletingPost(null)
-      setOwnerPosts(updatePosts)
+      const deleted = await blogPostService.deletePost(postId, user.identityId)
+      if (!deleted) throw new Error('The delete was not accepted')
     } catch (error) {
       logger.error('Failed to delete blog post:', error)
       if (!reportModerationRefusal(error, user.identityId, 'blog')) toast.error('Failed to delete the post. Please try again.')
+      return
     } finally {
       setIsDeletingPost(false)
     }
+    toast.success('Post deleted')
+    setDeletingPost(null)
+    setOwnerPosts(await ownerPostsAfterDelete(postId, () => blogPostService.getPostsByBlog(blogId, { limit: 100 }), !blogIsV9()))
   }
 
   const handleThemeSave = async (themeConfig: BlogThemeConfig) => {
