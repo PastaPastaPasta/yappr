@@ -17,12 +17,10 @@ import { requireAuth } from '~/data/require-auth';
 import { lastIdentity, useCapabilities, useSession, type SessionStatus } from '~/data/session';
 import { EngineBanner } from '~/engine/EngineBanner';
 import { useEngineStatus } from '~/engine/hooks';
-import { engineSupervisor } from '~/engine';
 import { SignedOutPlaceholder } from '~/features/auth/SignedOutPlaceholder';
 import { PostingOpensBanner } from '~/features/moderation/PostingOpensBanner';
 import { queryClient } from '~/state/query-client';
 import { ComposeFab } from '~/ui/ComposeFab';
-import { ErrorState } from '~/ui/EmptyState';
 import { Screen } from '~/ui/Screen';
 
 import { FeedControls, OfflineBanner } from './FeedControls';
@@ -211,13 +209,6 @@ export function HomeScreen() {
           >
             {!visited.has(page) || pageWidth === 0 ? null : page === 'following' && !viewer ? (
               <SignedOutPlaceholder kind="following" />
-            ) : page === 'following' && restoreStalled ? (
-              // Following needs the session, which did not come back: a restart runs the restore again.
-              <ErrorState
-                message="Your account didn't finish loading."
-                onRetry={() => engineSupervisor.restart('Try again (Following)')}
-                testID="following-restore-stalled"
-              />
             ) : (
               <FeedPage
                 // Another sort or window is another list: it starts at the top, paging afresh.
@@ -230,6 +221,7 @@ export function HomeScreen() {
                 window={windowFor(page)}
                 // Following needs the session; For You waits for it too, so the first page carries the viewer's marks.
                 readable={page === 'following' ? signedIn : status !== 'unknown' || restoreStalled}
+                restoreStalled={page === 'following' && restoreStalled}
                 live={live && page === tab}
                 offline={offline}
               />
