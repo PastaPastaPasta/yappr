@@ -913,7 +913,7 @@ describe('an engine restart while a post was in flight (NET-04, COMP-10)', () =>
 
   it("leaves a parent's count read again since the bump as read when a cut-short reply proves unsent", async () => {
     const parent = fixturePost({ id: 'parent-reread', author: AUTHORS.bob });
-    queryClient.setQueryData(queryKeys.post.detail(parent.id), parent, { updatedAt: Date.now() - 1000 });
+    queryClient.setQueryData(queryKeys.post.detail(parent.id), parent);
     const replies = () => queryClient.getQueryData<PostDTO>(queryKeys.post.detail(parent.id))?.stats.replies;
     fakeEngine.method('posts.publish').mockRejectedValue(Object.assign(new Error('restarted'), { code: 'ENGINE_RESTARTED' }));
     fakeEngine.method('writes.list').mockResolvedValue([]);
@@ -933,6 +933,29 @@ describe('an engine restart while a post was in flight (NET-04, COMP-10)', () =>
     await nextCheck(orphanJob(localId));
     expect(pendingStatus(only()!)).toEqual({ state: 'failed' });
     expect(replies()).toBe(parent.stats.replies);
+  });
+
+  it("still takes a cut-short reply's bump back from a list the app changed since, without reading it", async () => {
+    const parent = fixturePost({ id: 'parent-listed', author: AUTHORS.bob });
+    queryClient.setQueryData(HOME, page([parent, existing]));
+    const listed = () => queryClient.getQueryData<InfiniteData<Page<PostDTO>>>(HOME)?.pages[0]?.items.find((p) => p.id === parent.id);
+    fakeEngine.method('posts.publish').mockRejectedValue(Object.assign(new Error('restarted'), { code: 'ENGINE_RESTARTED' }));
+    fakeEngine.method('writes.list').mockResolvedValue([]);
+    const localId = publish(['Nice'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    expect(listed()?.stats.replies).toBe(parent.stats.replies + 1);
+
+    // New posts go on top (the new-posts pill): the bumped copy stays as it was.
+    const fresh = fixturePost({ id: 'fresh-1', author: AUTHORS.bob });
+    const current = queryClient.getQueryData<InfiniteData<Page<PostDTO>>>(HOME)!;
+    queryClient.setQueryData(HOME, { ...current, pages: [{ ...current.pages[0]!, items: [fresh, ...current.pages[0]!.items] }] });
+
+    usePendingPosts.setState(({ entries }) => ({
+      entries: { [localId]: { ...entries[localId]!, submittedAt: Date.now() - 2 * 60_000 } },
+    }));
+    await nextCheck(orphanJob(localId));
+    expect(pendingStatus(only()!)).toEqual({ state: 'failed' });
+    expect(listed()?.stats.replies).toBe(parent.stats.replies);
   });
 
   it('never calls a cut-short post unsent while a ticket that could be its own is listed', async () => {

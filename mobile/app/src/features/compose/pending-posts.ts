@@ -12,7 +12,7 @@ import { forgetDmDrafts } from '~/features/messages/drafts';
 import { forgetDeliveredFiles } from '~/features/store/delivered-files';
 import { feedFailureText } from '~/features/private-feed/private-feed-data';
 import { queryKeys } from '~/data/keys';
-import { EMPTY_VIEWER, holdOwnQuote, updateCachedPosts, useRemovedPosts } from '~/data/optimistic';
+import { EMPTY_VIEWER, holdOwnQuote, updateCachedPosts, useRemovedPosts, type CachedPost } from '~/data/optimistic';
 import { reconcile, stopReconciling, ticketJob, useReconcileStore } from '~/data/reconcile';
 import { getCapabilities, useSessionStore } from '~/data/session';
 import { abandonCutShort, noteTicket, recheckWrite, runWrite, writeFailureText, type WriteSpec } from '~/data/writes';
@@ -401,13 +401,20 @@ function bumpTarget(entry: PendingPost | undefined): () => void {
   const target = entry?.draft.replyTo ?? entry?.draft.quote;
   if (!entry || !target) return () => undefined;
   const field = entry.draft.replyTo ? 'replies' : 'quotes';
-  const move = (by: number, only?: ReadonlySet<string>) =>
-    updateCachedPosts(target.id, (post) => ({ ...post, stats: { ...post.stats, [field]: Math.max(0, post.stats[field] + by) } }), only);
-  const readAt = (hash: string) => queryClient.getQueryCache().get(hash)?.state.dataUpdatedAt;
-  const changed = new Map([...move(1)].map((hash) => [hash, readAt(hash)]));
-  // A query read again since holds the chain's count, which has no bump to take back.
+  const withCount = (post: CachedPost, count: number) => ({ ...post, stats: { ...post.stats, [field]: Math.max(0, count) } });
+  // The counts each query's copies were bumped to: a copy read again since holds the chain's count, with no bump to take back.
+  const bumped = new Map<string, Set<number>>();
+  const changed = updateCachedPosts(target.id, (post, queryHash) => {
+    const next = withCount(post, post.stats[field] + 1);
+    bumped.set(queryHash, (bumped.get(queryHash) ?? new Set()).add(next.stats[field]));
+    return next;
+  });
   return () => {
-    move(-1, new Set([...changed].filter(([hash, at]) => readAt(hash) === at).map(([hash]) => hash)));
+    updateCachedPosts(
+      target.id,
+      (post, queryHash) => (bumped.get(queryHash)?.has(post.stats[field]) ? withCount(post, post.stats[field] - 1) : post),
+      changed,
+    );
   };
 }
 
