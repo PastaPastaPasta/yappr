@@ -396,25 +396,58 @@ interface PublishVars {
   retry: boolean;
 }
 
+/**
+ * Per target count in each query (`field:targetId:queryHash`): the value the
+ * last bump or undo wrote there, and the bumps it still holds. A copy showing
+ * another value was read again since, and holds the chain's count instead.
+ */
+const bumpLedger = new Map<string, { shown: number; live: Set<symbol> }>();
+
 /** The parent's reply count or the quoted post's quote count, moved with the post (PRD COMP-03); returns the undo. */
 function bumpTarget(entry: PendingPost | undefined): () => void {
   const target = entry?.draft.replyTo ?? entry?.draft.quote;
   if (!entry || !target) return () => undefined;
   const field = entry.draft.replyTo ? 'replies' : 'quotes';
+  const ledgerKey = (queryHash: string) => `${field}:${target.id}:${queryHash}`;
   const withCount = (post: CachedPost, count: number) => ({ ...post, stats: { ...post.stats, [field]: Math.max(0, count) } });
-  // The counts each query's copies were bumped to: a copy read again since holds the chain's count, with no bump to take back.
-  const bumped = new Map<string, Set<number>>();
+  const bump = Symbol(target.id);
+  const counted = new Set<string>();
   const changed = updateCachedPosts(target.id, (post, queryHash) => {
-    const next = withCount(post, post.stats[field] + 1);
-    bumped.set(queryHash, (bumped.get(queryHash) ?? new Set()).add(next.stats[field]));
-    return next;
+    const key = ledgerKey(queryHash);
+    const count = post.stats[field];
+    if (!counted.has(key)) {
+      counted.add(key);
+      const held = bumpLedger.get(key);
+      const kept = held && held.shown === count ? held : { shown: count, live: new Set<symbol>() };
+      kept.shown = count + 1;
+      kept.live.add(bump);
+      bumpLedger.set(key, kept);
+    }
+    return withCount(post, count + 1);
   });
   return () => {
+    const from = new Map<string, number | null>();
     updateCachedPosts(
       target.id,
-      (post, queryHash) => (bumped.get(queryHash)?.has(post.stats[field]) ? withCount(post, post.stats[field] - 1) : post),
+      (post, queryHash) => {
+        const key = ledgerKey(queryHash);
+        if (!from.has(key)) {
+          const held = bumpLedger.get(key);
+          from.set(key, held?.live.has(bump) && held.shown === post.stats[field] ? held.shown : null);
+        }
+        const shown = from.get(key);
+        return shown != null && post.stats[field] === shown ? withCount(post, shown - 1) : post;
+      },
       changed,
     );
+    for (const key of [...changed].map(ledgerKey)) {
+      const held = bumpLedger.get(key);
+      const shown = from.get(key);
+      if (!held) continue;
+      held.live.delete(bump);
+      if (shown != null) held.shown = shown - 1;
+      if (held.live.size === 0) bumpLedger.delete(key);
+    }
   };
 }
 

@@ -958,6 +958,55 @@ describe('an engine restart while a post was in flight (NET-04, COMP-10)', () =>
     expect(listed()?.stats.replies).toBe(parent.stats.replies);
   });
 
+  it('takes back only the failed reply when two replies to one parent are pending', async () => {
+    const parent = fixturePost({ id: 'parent-two', author: AUTHORS.bob });
+    queryClient.setQueryData(queryKeys.post.detail(parent.id), parent);
+    const replies = () => queryClient.getQueryData<PostDTO>(queryKeys.post.detail(parent.id))?.stats.replies;
+    const first = publishTicket();
+    const second = publishTicket();
+    fakeEngine.method('posts.publish').mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    publish(['One'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    publish(['Two'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    expect(replies()).toBe(parent.stats.replies + 2);
+
+    act(() => fakeEngine.emit('write.status', advance(first, { state: 'failed', error: null })));
+    expect(replies()).toBe(parent.stats.replies + 1);
+    act(() => fakeEngine.emit('write.status', advance(second, { state: 'failed', error: null })));
+    expect(replies()).toBe(parent.stats.replies);
+  });
+
+  it("leaves a re-read count alone when a cut-short reply proves unsent after another reply landed", async () => {
+    const parent = fixturePost({ id: 'parent-landed', author: AUTHORS.bob });
+    queryClient.setQueryData(queryKeys.post.detail(parent.id), parent);
+    const replies = () => queryClient.getQueryData<PostDTO>(queryKeys.post.detail(parent.id))?.stats.replies;
+    fakeEngine.method('writes.list').mockResolvedValue([]);
+    fakeEngine.method('posts.publish').mockRejectedValueOnce(Object.assign(new Error('restarted'), { code: 'ENGINE_RESTARTED' }));
+    const cut = publish(['Cut short'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    const landed = publishTicket();
+    fakeEngine.method('posts.publish').mockResolvedValueOnce(landed);
+    publish(['Landed'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    expect(replies()).toBe(parent.stats.replies + 2);
+
+    // The chain has the second reply only.
+    await act(async () => {
+      await queryClient.fetchQuery({
+        queryKey: queryKeys.post.detail(parent.id),
+        queryFn: async () => ({ ...parent, stats: { ...parent.stats, replies: parent.stats.replies + 1 } }),
+        staleTime: 0,
+      });
+    });
+    usePendingPosts.setState(({ entries }) => ({
+      entries: { ...entries, [cut]: { ...entries[cut]!, submittedAt: Date.now() - 2 * 60_000 } },
+    }));
+    await nextCheck(orphanJob(cut));
+    expect(pendingStatus(usePendingPosts.getState().entries[cut]!)).toEqual({ state: 'failed' });
+    expect(replies()).toBe(parent.stats.replies + 1);
+  });
+
   it('never calls a cut-short post unsent while a ticket that could be its own is listed', async () => {
     fakeEngine.method('posts.publish').mockRejectedValue(Object.assign(new Error('restarted'), { code: 'ENGINE_RESTARTED' }));
     fakeEngine.method('writes.list').mockResolvedValue([]);
