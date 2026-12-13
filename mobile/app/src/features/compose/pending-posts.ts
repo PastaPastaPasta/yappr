@@ -403,9 +403,11 @@ function bumpTarget(entry: PendingPost | undefined): () => void {
   const field = entry.draft.replyTo ? 'replies' : 'quotes';
   const move = (by: number, only?: ReadonlySet<string>) =>
     updateCachedPosts(target.id, (post) => ({ ...post, stats: { ...post.stats, [field]: Math.max(0, post.stats[field] + by) } }), only);
-  const changed = move(1);
+  const readAt = (hash: string) => queryClient.getQueryCache().get(hash)?.state.dataUpdatedAt;
+  const changed = new Map([...move(1)].map((hash) => [hash, readAt(hash)]));
+  // A query read again since holds the chain's count, which has no bump to take back.
   return () => {
-    move(-1, changed);
+    move(-1, new Set([...changed].filter(([hash, at]) => readAt(hash) === at).map(([hash]) => hash)));
   };
 }
 

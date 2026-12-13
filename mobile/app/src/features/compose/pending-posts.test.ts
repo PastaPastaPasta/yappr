@@ -911,6 +911,30 @@ describe('an engine restart while a post was in flight (NET-04, COMP-10)', () =>
     expect(replies()).toBe(parent.stats.replies + 1);
   });
 
+  it("leaves a parent's count read again since the bump as read when a cut-short reply proves unsent", async () => {
+    const parent = fixturePost({ id: 'parent-reread', author: AUTHORS.bob });
+    queryClient.setQueryData(queryKeys.post.detail(parent.id), parent, { updatedAt: Date.now() - 1000 });
+    const replies = () => queryClient.getQueryData<PostDTO>(queryKeys.post.detail(parent.id))?.stats.replies;
+    fakeEngine.method('posts.publish').mockRejectedValue(Object.assign(new Error('restarted'), { code: 'ENGINE_RESTARTED' }));
+    fakeEngine.method('writes.list').mockResolvedValue([]);
+    const localId = publish(['Nice'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    expect(replies()).toBe(parent.stats.replies + 1);
+
+    // The thread is opened again: the chain's count, without the reply.
+    await act(async () => {
+      await queryClient.fetchQuery({ queryKey: queryKeys.post.detail(parent.id), queryFn: async () => parent, staleTime: 0 });
+    });
+    expect(replies()).toBe(parent.stats.replies);
+
+    usePendingPosts.setState(({ entries }) => ({
+      entries: { [localId]: { ...entries[localId]!, submittedAt: Date.now() - 2 * 60_000 } },
+    }));
+    await nextCheck(orphanJob(localId));
+    expect(pendingStatus(only()!)).toEqual({ state: 'failed' });
+    expect(replies()).toBe(parent.stats.replies);
+  });
+
   it('never calls a cut-short post unsent while a ticket that could be its own is listed', async () => {
     fakeEngine.method('posts.publish').mockRejectedValue(Object.assign(new Error('restarted'), { code: 'ENGINE_RESTARTED' }));
     fakeEngine.method('writes.list').mockResolvedValue([]);
