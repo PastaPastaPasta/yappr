@@ -397,11 +397,16 @@ interface PublishVars {
 }
 
 /**
- * Per target count in each query (`field:targetId:queryHash`): the value the
- * last bump or undo wrote there, and the bumps it still holds. A copy showing
- * another value was read again since, and holds the chain's count instead.
+ * Per target count in each query (`field:targetId:queryHash`): for each value
+ * a copy shows, the bumps it still holds. A copy at a value with none was
+ * read again since, and holds the chain's count instead.
  */
-const bumpLedger = new Map<string, { shown: number; live: Set<symbol> }>();
+type BumpsByCount = Map<number, Set<symbol>>;
+const bumpLedger = new Map<string, BumpsByCount>();
+
+function holdAt(counts: BumpsByCount, count: number, bumps: Iterable<symbol>): void {
+  counts.set(count, new Set([...(counts.get(count) ?? []), ...bumps]));
+}
 
 /** The parent's reply count or the quoted post's quote count, moved with the post (PRD COMP-03); returns the undo. */
 function bumpTarget(entry: PendingPost | undefined): () => void {
@@ -411,43 +416,37 @@ function bumpTarget(entry: PendingPost | undefined): () => void {
   const ledgerKey = (queryHash: string) => `${field}:${target.id}:${queryHash}`;
   const withCount = (post: CachedPost, count: number) => ({ ...post, stats: { ...post.stats, [field]: Math.max(0, count) } });
   const bump = Symbol(target.id);
-  const counted = new Set<string>();
-  const changed = updateCachedPosts(target.id, (post, queryHash) => {
-    const key = ledgerKey(queryHash);
-    const count = post.stats[field];
-    if (!counted.has(key)) {
-      counted.add(key);
-      const held = bumpLedger.get(key);
-      const kept = held && held.shown === count ? held : { shown: count, live: new Set<symbol>() };
-      kept.shown = count + 1;
-      kept.live.add(bump);
-      bumpLedger.set(key, kept);
-    }
-    return withCount(post, count + 1);
-  });
-  return () => {
-    const from = new Map<string, number | null>();
-    updateCachedPosts(
+  /** Moves each copy's count by `by` where `move` says, rebuilding each query's ledger from the copies it now holds. */
+  const rewrite = (by: 1 | -1, move: (held: Set<symbol> | undefined) => boolean, only?: ReadonlySet<string>) => {
+    const rebuilt = new Map<string, BumpsByCount>();
+    const changed = updateCachedPosts(
       target.id,
       (post, queryHash) => {
         const key = ledgerKey(queryHash);
-        if (!from.has(key)) {
-          const held = bumpLedger.get(key);
-          from.set(key, held?.live.has(bump) && held.shown === post.stats[field] ? held.shown : null);
+        const counts = rebuilt.get(key) ?? new Map<number, Set<symbol>>();
+        rebuilt.set(key, counts);
+        const count = post.stats[field];
+        const held = bumpLedger.get(key)?.get(count);
+        if (!move(held)) {
+          if (held) holdAt(counts, count, held);
+          return post;
         }
-        const shown = from.get(key);
-        return shown != null && post.stats[field] === shown ? withCount(post, shown - 1) : post;
+        const kept = [...(held ?? [])].filter((b) => by > 0 || b !== bump);
+        holdAt(counts, count + by, by > 0 ? [...kept, bump] : kept);
+        return withCount(post, count + by);
       },
-      changed,
+      only,
     );
-    for (const key of [...changed].map(ledgerKey)) {
-      const held = bumpLedger.get(key);
-      const shown = from.get(key);
-      if (!held) continue;
-      held.live.delete(bump);
-      if (shown != null) held.shown = shown - 1;
-      if (held.live.size === 0) bumpLedger.delete(key);
+    for (const [key, counts] of rebuilt) {
+      for (const [count, bumps] of counts) if (bumps.size === 0) counts.delete(count);
+      if (counts.size > 0) bumpLedger.set(key, counts);
+      else bumpLedger.delete(key);
     }
+    return changed;
+  };
+  const changed = rewrite(1, () => true);
+  return () => {
+    rewrite(-1, (held) => held?.has(bump) === true, changed);
   };
 }
 
