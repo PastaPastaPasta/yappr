@@ -151,6 +151,9 @@ describe('edit-profile-form', () => {
     expect(validateForm({ ...form, pronouns: '😀'.repeat(15) }, DEV_LIMITS)).toEqual({});
     expect(validateForm({ ...form, location: '😀'.repeat(38) }, DEV_LIMITS).location).toBe('Too long. Shorten it and try again.');
     expect(validateForm({ ...form, location: '😀'.repeat(37) }, DEV_LIMITS)).toEqual({});
+    // Exactly 150 bytes fits; 151 does not.
+    expect(validateForm({ ...form, location: `${'😀'.repeat(37)}é` }, DEV_LIMITS)).toEqual({});
+    expect(validateForm({ ...form, location: `${'😀'.repeat(37)}éa` }, DEV_LIMITS).location).toBe('Too long. Shorten it and try again.');
     expect(validateForm({ ...form, bannerUri: `https://x/${'é'.repeat(252)}` }, DEV_LIMITS).bannerUri).toBe(
       'Too long. Shorten it and try again.',
     );
