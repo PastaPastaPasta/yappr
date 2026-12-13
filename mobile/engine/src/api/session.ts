@@ -23,6 +23,7 @@ import { appConnectPlatformPort } from '@/lib/app-connect/platform-port'
 import { appConnectSessions, useAppConnectStatus, type RenewReason } from '@/lib/app-connect/session-manager'
 import type { AppConnectHealth } from '@/lib/app-connect/session-health'
 import { walletKeyRows, type WalletKeyRow } from '@/lib/app-connect/wallet-keys'
+import { SecurityLevel } from '@/lib/crypto/identity-keys'
 import { RpcError } from '../protocol/envelope'
 import { createAccountRegistry, type SignInMethod } from '../session/accounts'
 import { createAppConnectFlow, type AppConnectFlowDTO, type AppConnectRequestKind, type AppConnectReturn } from '../session/app-connect'
@@ -129,9 +130,10 @@ export interface SessionModuleOptions {
   forgetDm?: (identityId: string) => void
   /**
    * Shared with {@link createMobileAuthController}: the identities signed in
-   * by key in this engine while parked, so their stored secrets were never
-   * hydrated here (PRD AUTH-14, signing an account in again). The session
-   * module adds to it; the controller and `dm.unlock` read it.
+   * by key in this engine whose stored secrets were never hydrated here:
+   * parked, or their restore failed on an earlier boot (PRD AUTH-14,
+   * signing an account in again). The session module adds to it; the
+   * controller and `dm.unlock` read it.
    */
   unhydrated?: Set<string>
   /**
@@ -382,25 +384,33 @@ export function createSessionModule(options: SessionModuleOptions) {
     return registry.activeIdentityId() === null && registry.get(identityId)?.savedSession !== undefined
   }
 
+  /**
+   * An account known here whose stored secrets this boot did not load: parked, or one whose restore
+   * failed on an earlier boot (no saved session, yet its bucket is only loaded for the session's account).
+   */
+  function storedUnloaded(identityId: string): boolean {
+    return identityId !== hydratedIdentity && registry.get(identityId) !== undefined
+  }
+
   const keyExchange = createKeyExchange<SessionDTO>({
     controller,
     storage,
     async complete(identityId, loginKey, keyIndex, { reauth }) {
       assertUsable()
       return exclusive(async () => {
+        await restored()
         // The wallet answered for an account parked here: switch to it with its saved keys. Logging
         // in again would put them at risk: a failed login-key login clears the identity's keys by
         // name, and the host then purges the parked account's secrets it never hydrated. Unless the
         // account is being signed in again (`reauth`, PRD AUTH-14): those keys no longer sign.
-        const parked = isParked(identityId)
-        if (parked && !reauth) {
+        if (isParked(identityId) && !reauth) {
           await switchNow(identityId)
           return { status: 'switch', identityId }
         }
         assertSlotFree(identityId)
         // The key this login would store must still sign: else the account would only be marked again.
         await assertWalletKeyEnabled(identityId, loginKey)
-        if (parked) {
+        if (storedUnloaded(identityId)) {
           // A failed login-key login clears the identity's keys by name, and the host would delete
           // the stored ones it never hydrated here (an imported encryption key among them): hold
           // this identity's secure writes until the login has succeeded, and drop them if it fails.
@@ -666,21 +676,29 @@ export function createSessionModule(options: SessionModuleOptions) {
 
     /**
      * Sign in with a private key (WIF or hex). Arguments are sensitive: never logged.
-     * A parked account signed in this way (PRD AUTH-14: the host signs it in
-     * again) keeps its stored encryption key (`unhydrated`); the host
-     * restarts the engine next to load its other secrets.
+     * An account whose stored secrets this boot did not load (parked, or its
+     * restore failed on an earlier boot) signed in this way (PRD AUTH-14: the
+     * host signs it in again) keeps its stored encryption key (`unhydrated`);
+     * the host restarts the engine next to load its other secrets. Not a key
+     * kept for this engine only (App Connect builds, not HIGH) on a boot bound
+     * to no account's bucket: no restart follows it, and there a stored key
+     * counts only as the anchor key, the one the derive must match, so
+     * deriving it here replaces nothing usable. On a boot still bound to
+     * another account (its restore failed), what the derived key recovers
+     * would be filed in that account's bucket, so the guard stays.
      */
     async signInWithKey(input: { key: string }): Promise<SessionDTO> {
       assertUsable()
       await restored()
-      const { identityId, wif } = await verifySignInKey(input.key)
+      const { identityId, wif, securityLevel } = await verifySignInKey(input.key)
+      const sessionOnly = isAppConnectBuild() && securityLevel !== SecurityLevel.HIGH
       return exclusiveSignIn(identityId, async () => {
-        const parked = isParked(identityId)
-        if (parked) unhydrated.add(identityId)
+        const unloaded = storedUnloaded(identityId) && !(sessionOnly && hydratedIdentity === null)
+        if (unloaded) unhydrated.add(identityId)
         try {
           await controller.loginWithAuthKey(identityId, wif, { skipUsernameCheck: true })
         } catch (error) {
-          if (parked) unhydrated.delete(identityId)
+          if (unloaded) unhydrated.delete(identityId)
           throw error
         }
         // The key replaces any wallet grant this account had here: a parked account's ring is not
