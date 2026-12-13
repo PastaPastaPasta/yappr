@@ -1,5 +1,7 @@
 import type { AvatarDTO, CapabilitiesDTO, ProfileDTO, ProfilePatchDTO, WriteTicket } from '@engine/api';
 
+import { utf8ByteCount } from '~/features/compose/limits';
+
 import { sameSocialLinks, socialLinkProblem, type SocialLink } from './social-links';
 
 /**
@@ -10,6 +12,11 @@ import { sameSocialLinks, socialLinkProblem, type SocialLink } from './social-li
 
 /** The fields the engine does not bound by capability (web `app/user/page.tsx`). */
 export const FIXED_LIMITS = { pronouns: 20, location: 50, website: 200, banner: 512 } as const;
+
+/** The same fields' UTF-8 byte limits in the contract's `yapprProfile`, which non-ASCII text reaches first. */
+export const FIXED_BYTE_LIMITS = { pronouns: 60, location: 150, website: 200, banner: 512 } as const;
+
+const TOO_LONG = 'Too long. Shorten it and try again.';
 
 export type AvatarChoice = { uri: string } | { dicebear: { style: string; seed: string } } | null;
 
@@ -97,14 +104,20 @@ export function validateForm(form: ProfileForm, limits: FormLimits): FormErrors 
     errors.displayName = `At most ${limits.profileLimits.displayName} characters`;
   }
   if (charCount(form.bio.trim()) > limits.profileLimits.bio) errors.bio = `At most ${limits.profileLimits.bio} characters`;
-  if (charCount(form.pronouns.trim()) > FIXED_LIMITS.pronouns) errors.pronouns = `At most ${FIXED_LIMITS.pronouns} characters`;
-  if (charCount(form.location.trim()) > FIXED_LIMITS.location) errors.location = `At most ${FIXED_LIMITS.location} characters`;
+  const pronouns = form.pronouns.trim();
+  if (charCount(pronouns) > FIXED_LIMITS.pronouns) errors.pronouns = `At most ${FIXED_LIMITS.pronouns} characters`;
+  else if (utf8ByteCount(pronouns) > FIXED_BYTE_LIMITS.pronouns) errors.pronouns = TOO_LONG;
+  const location = form.location.trim();
+  if (charCount(location) > FIXED_LIMITS.location) errors.location = `At most ${FIXED_LIMITS.location} characters`;
+  else if (utf8ByteCount(location) > FIXED_BYTE_LIMITS.location) errors.location = TOO_LONG;
   const website = normalizeWebsite(form.website);
   if (charCount(website) > FIXED_LIMITS.website) errors.website = `At most ${FIXED_LIMITS.website} characters`;
+  else if (utf8ByteCount(website) > FIXED_BYTE_LIMITS.website) errors.website = TOO_LONG;
   if (website && !/^https:\/\/\S+$/.test(website)) errors.website = 'Website must start with https://';
   const banner = form.bannerUri.trim();
   if (banner && !isMediaUrl(banner)) errors.bannerUri = "That doesn't look like an image link.";
   else if (banner.length > FIXED_LIMITS.banner) errors.bannerUri = `At most ${FIXED_LIMITS.banner} characters`;
+  else if (utf8ByteCount(banner) > FIXED_BYTE_LIMITS.banner) errors.bannerUri = TOO_LONG;
   const { platform, handle } = form.linkDraft;
   const linkProblem = handle.trim() ? socialLinkProblem(form.socialLinks, platform, handle, limits.socialLinkLimits) : null;
   if (linkProblem) errors.linkDraft = linkProblem;

@@ -140,6 +140,26 @@ describe('edit-profile-form', () => {
     expect(validateForm({ ...form, displayName: '😀'.repeat(25) }, DEV_LIMITS)).toEqual({});
   });
 
+  it('checks the contract’s byte limits, which non-ASCII text reaches before the character limits', () => {
+    const form = formFromProfile(profile(), 'thumbs');
+    // 97 two-byte letters after `https://`: 105 characters, 202 bytes.
+    expect(validateForm({ ...form, website: `https://${'é'.repeat(97)}` }, DEV_LIMITS).website).toBe(
+      'Too long. Shorten it and try again.',
+    );
+    expect(validateForm({ ...form, website: `https://${'é'.repeat(96)}` }, DEV_LIMITS)).toEqual({});
+    expect(validateForm({ ...form, pronouns: '😀'.repeat(16) }, DEV_LIMITS).pronouns).toBe('Too long. Shorten it and try again.');
+    expect(validateForm({ ...form, pronouns: '😀'.repeat(15) }, DEV_LIMITS)).toEqual({});
+    expect(validateForm({ ...form, location: '😀'.repeat(38) }, DEV_LIMITS).location).toBe('Too long. Shorten it and try again.');
+    expect(validateForm({ ...form, location: '😀'.repeat(37) }, DEV_LIMITS)).toEqual({});
+    // Exactly 150 bytes fits; 151 does not.
+    expect(validateForm({ ...form, location: `${'😀'.repeat(37)}é` }, DEV_LIMITS)).toEqual({});
+    expect(validateForm({ ...form, location: `${'😀'.repeat(37)}éa` }, DEV_LIMITS).location).toBe('Too long. Shorten it and try again.');
+    expect(validateForm({ ...form, bannerUri: `https://x/${'é'.repeat(252)}` }, DEV_LIMITS).bannerUri).toBe(
+      'Too long. Shorten it and try again.',
+    );
+    expect(validateForm({ ...form, bannerUri: `https://x/${'é'.repeat(251)}` }, DEV_LIMITS)).toEqual({});
+  });
+
   it('adds https:// to a website typed without a scheme when it still fits, as web does', () => {
     expect(normalizeWebsite(' bob.dev ')).toBe('https://bob.dev');
     expect(normalizeWebsite('https://bob.dev')).toBe('https://bob.dev');
