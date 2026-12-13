@@ -12,10 +12,10 @@ import { forgetDmDrafts } from '~/features/messages/drafts';
 import { forgetDeliveredFiles } from '~/features/store/delivered-files';
 import { feedFailureText } from '~/features/private-feed/private-feed-data';
 import { queryKeys } from '~/data/keys';
-import { EMPTY_VIEWER, holdOwnQuote, updateCachedPosts, useRemovedPosts } from '~/data/optimistic';
+import { EMPTY_VIEWER, holdOwnQuote, updateCachedPosts, useRemovedPosts, type CachedPost } from '~/data/optimistic';
 import { reconcile, stopReconciling, ticketJob, useReconcileStore } from '~/data/reconcile';
 import { getCapabilities, useSessionStore } from '~/data/session';
-import { noteTicket, recheckWrite, runWrite, writeFailureText, type WriteSpec } from '~/data/writes';
+import { abandonCutShort, noteTicket, recheckWrite, runWrite, writeFailureText, type WriteSpec } from '~/data/writes';
 import { queryClient } from '~/state/query-client';
 import { syncStorage } from '~/state/storage';
 import { toast } from '~/ui/toast';
@@ -396,16 +396,57 @@ interface PublishVars {
   retry: boolean;
 }
 
+/**
+ * Per target count in each query (`field:targetId:queryHash`): for each value
+ * a copy shows, the bumps it still holds. A copy at a value with none was
+ * read again since, and holds the chain's count instead.
+ */
+type BumpsByCount = Map<number, Set<symbol>>;
+const bumpLedger = new Map<string, BumpsByCount>();
+
+function holdAt(counts: BumpsByCount, count: number, bumps: Iterable<symbol>): void {
+  counts.set(count, new Set([...(counts.get(count) ?? []), ...bumps]));
+}
+
 /** The parent's reply count or the quoted post's quote count, moved with the post (PRD COMP-03); returns the undo. */
 function bumpTarget(entry: PendingPost | undefined): () => void {
   const target = entry?.draft.replyTo ?? entry?.draft.quote;
   if (!entry || !target) return () => undefined;
   const field = entry.draft.replyTo ? 'replies' : 'quotes';
-  const move = (by: number, only?: ReadonlySet<string>) =>
-    updateCachedPosts(target.id, (post) => ({ ...post, stats: { ...post.stats, [field]: Math.max(0, post.stats[field] + by) } }), only);
-  const changed = move(1);
+  const ledgerKey = (queryHash: string) => `${field}:${target.id}:${queryHash}`;
+  const withCount = (post: CachedPost, count: number) => ({ ...post, stats: { ...post.stats, [field]: Math.max(0, count) } });
+  const bump = Symbol(target.id);
+  /** Moves each copy's count by `by` where `move` says, rebuilding each query's ledger from the copies it now holds. */
+  const rewrite = (by: 1 | -1, move: (held: Set<symbol> | undefined) => boolean, only?: ReadonlySet<string>) => {
+    const rebuilt = new Map<string, BumpsByCount>();
+    const changed = updateCachedPosts(
+      target.id,
+      (post, queryHash) => {
+        const key = ledgerKey(queryHash);
+        const counts = rebuilt.get(key) ?? new Map<number, Set<symbol>>();
+        rebuilt.set(key, counts);
+        const count = post.stats[field];
+        const held = bumpLedger.get(key)?.get(count);
+        if (!move(held)) {
+          if (held) holdAt(counts, count, held);
+          return post;
+        }
+        const kept = [...(held ?? [])].filter((b) => by > 0 || b !== bump);
+        holdAt(counts, count + by, by > 0 ? [...kept, bump] : kept);
+        return withCount(post, count + by);
+      },
+      only,
+    );
+    for (const [key, counts] of rebuilt) {
+      for (const [count, bumps] of counts) if (bumps.size === 0) counts.delete(count);
+      if (counts.size > 0) bumpLedger.set(key, counts);
+      else bumpLedger.delete(key);
+    }
+    return changed;
+  };
+  const changed = rewrite(1, () => true);
   return () => {
-    move(-1, changed);
+    rewrite(-1, (held) => held?.has(bump) === true, changed);
   };
 }
 
@@ -490,8 +531,10 @@ function ticketMatches(entry: PendingPost, ticket: WriteTicket, window = ORPHAN_
   return want === got;
 }
 
+const publishKey = (localId: string) => `publish:${localId}`;
+
 export const publishWrite: WriteSpec<PublishVars> = {
-  key: ({ localId }) => `publish:${localId}`,
+  key: ({ localId }) => publishKey(localId),
   submit: (api, { localId, retry }) => {
     const entry = getEntry(localId);
     if (!entry) return Promise.reject(new Error('This post is no longer pending'));
@@ -732,6 +775,15 @@ const LISTED_CONFIRMED_MS = 9 * 60_000;
 function settleNeverTaken(entry: PendingPost, tickets: WriteTicket[], now = Date.now()): void {
   const age = now - (entry.submittedAt ?? entry.createdAt);
   if (age <= ORPHAN_WINDOW_MS || age >= LISTED_CONFIRMED_MS || !neverTaken(entry, tickets)) return;
+  markLost(entry);
+}
+
+/**
+ * An orphan proved never sent: the target's reply or quote count it moved
+ * goes back (a Retry moves it again), and its text returns to the draft.
+ */
+function markLost(entry: PendingPost): void {
+  abandonCutShort(publishKey(entry.localId));
   patchEntry(entry.localId, { lost: true });
   settleFailure({ ...entry, lost: true });
 }
@@ -1064,8 +1116,7 @@ function resumeAccount(identityId: string): void {
         if (entry.identityId !== identityId || !entry.orphaned || entry.ticketId || entry.placement !== 'none') continue;
         if (!neverTaken(entry, tickets)) continue;
         stopReconciling(orphanJob(entry.localId));
-        patchEntry(entry.localId, { lost: true });
-        settleFailure({ ...entry, lost: true });
+        markLost(entry);
       }
     })
     .catch((error: unknown) => appendLog('warn', 'host', `Reading restored posts failed: ${errorMessage(error)}`));

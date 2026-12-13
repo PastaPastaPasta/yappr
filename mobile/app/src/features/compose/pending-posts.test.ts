@@ -886,6 +886,144 @@ describe('an engine restart while a post was in flight (NET-04, COMP-10)', () =>
     expect(pendingStatus(only()!)).toEqual({ state: 'posting' });
   });
 
+  it("a cut-short reply the engine never took gives its parent's count back, so a Retry moves it once", async () => {
+    const parent = fixturePost({ id: 'parent-cut', author: AUTHORS.bob });
+    queryClient.setQueryData(queryKeys.post.detail(parent.id), parent);
+    const replies = () => queryClient.getQueryData<PostDTO>(queryKeys.post.detail(parent.id))?.stats.replies;
+    fakeEngine.method('posts.publish').mockRejectedValue(Object.assign(new Error('restarted'), { code: 'ENGINE_RESTARTED' }));
+    fakeEngine.method('writes.list').mockResolvedValue([]);
+    const localId = publish(['Nice'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    // It may have run: the count keeps the reply while the check looks for its ticket.
+    expect(replies()).toBe(parent.stats.replies + 1);
+
+    usePendingPosts.setState(({ entries }) => ({
+      entries: { [localId]: { ...entries[localId]!, submittedAt: Date.now() - 2 * 60_000 } },
+    }));
+    await nextCheck(orphanJob(localId));
+    expect(pendingStatus(only()!)).toEqual({ state: 'failed' });
+    expect(replies()).toBe(parent.stats.replies);
+
+    fakeEngine.method('posts.publish').mockResolvedValue(publishTicket());
+    retryPending(localId);
+    await settle();
+    expect(fakeEngine.method('posts.publish')).toHaveBeenCalledTimes(2);
+    expect(replies()).toBe(parent.stats.replies + 1);
+  });
+
+  it("leaves a parent's count read again since the bump as read when a cut-short reply proves unsent", async () => {
+    const parent = fixturePost({ id: 'parent-reread', author: AUTHORS.bob });
+    queryClient.setQueryData(queryKeys.post.detail(parent.id), parent);
+    const replies = () => queryClient.getQueryData<PostDTO>(queryKeys.post.detail(parent.id))?.stats.replies;
+    fakeEngine.method('posts.publish').mockRejectedValue(Object.assign(new Error('restarted'), { code: 'ENGINE_RESTARTED' }));
+    fakeEngine.method('writes.list').mockResolvedValue([]);
+    const localId = publish(['Nice'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    expect(replies()).toBe(parent.stats.replies + 1);
+
+    // The thread is opened again: the chain's count, without the reply.
+    await act(async () => {
+      await queryClient.fetchQuery({ queryKey: queryKeys.post.detail(parent.id), queryFn: async () => parent, staleTime: 0 });
+    });
+    expect(replies()).toBe(parent.stats.replies);
+
+    usePendingPosts.setState(({ entries }) => ({
+      entries: { [localId]: { ...entries[localId]!, submittedAt: Date.now() - 2 * 60_000 } },
+    }));
+    await nextCheck(orphanJob(localId));
+    expect(pendingStatus(only()!)).toEqual({ state: 'failed' });
+    expect(replies()).toBe(parent.stats.replies);
+  });
+
+  it("still takes a cut-short reply's bump back from a list the app changed since, without reading it", async () => {
+    const parent = fixturePost({ id: 'parent-listed', author: AUTHORS.bob });
+    queryClient.setQueryData(HOME, page([parent, existing]));
+    const listed = () => queryClient.getQueryData<InfiniteData<Page<PostDTO>>>(HOME)?.pages[0]?.items.find((p) => p.id === parent.id);
+    fakeEngine.method('posts.publish').mockRejectedValue(Object.assign(new Error('restarted'), { code: 'ENGINE_RESTARTED' }));
+    fakeEngine.method('writes.list').mockResolvedValue([]);
+    const localId = publish(['Nice'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    expect(listed()?.stats.replies).toBe(parent.stats.replies + 1);
+
+    // New posts go on top (the new-posts pill): the bumped copy stays as it was.
+    const fresh = fixturePost({ id: 'fresh-1', author: AUTHORS.bob });
+    const current = queryClient.getQueryData<InfiniteData<Page<PostDTO>>>(HOME)!;
+    queryClient.setQueryData(HOME, { ...current, pages: [{ ...current.pages[0]!, items: [fresh, ...current.pages[0]!.items] }] });
+
+    usePendingPosts.setState(({ entries }) => ({
+      entries: { [localId]: { ...entries[localId]!, submittedAt: Date.now() - 2 * 60_000 } },
+    }));
+    await nextCheck(orphanJob(localId));
+    expect(pendingStatus(only()!)).toEqual({ state: 'failed' });
+    expect(listed()?.stats.replies).toBe(parent.stats.replies);
+  });
+
+  it('takes back only the failed reply when two replies to one parent are pending', async () => {
+    const parent = fixturePost({ id: 'parent-two', author: AUTHORS.bob });
+    queryClient.setQueryData(queryKeys.post.detail(parent.id), parent);
+    const replies = () => queryClient.getQueryData<PostDTO>(queryKeys.post.detail(parent.id))?.stats.replies;
+    const first = publishTicket();
+    const second = publishTicket();
+    fakeEngine.method('posts.publish').mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    publish(['One'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    publish(['Two'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    expect(replies()).toBe(parent.stats.replies + 2);
+
+    act(() => fakeEngine.emit('write.status', advance(first, { state: 'failed', error: null })));
+    expect(replies()).toBe(parent.stats.replies + 1);
+    act(() => fakeEngine.emit('write.status', advance(second, { state: 'failed', error: null })));
+    expect(replies()).toBe(parent.stats.replies);
+  });
+
+  it("leaves a re-read count alone when a cut-short reply proves unsent after another reply landed", async () => {
+    const parent = fixturePost({ id: 'parent-landed', author: AUTHORS.bob });
+    queryClient.setQueryData(queryKeys.post.detail(parent.id), parent);
+    const replies = () => queryClient.getQueryData<PostDTO>(queryKeys.post.detail(parent.id))?.stats.replies;
+    fakeEngine.method('writes.list').mockResolvedValue([]);
+    fakeEngine.method('posts.publish').mockRejectedValueOnce(Object.assign(new Error('restarted'), { code: 'ENGINE_RESTARTED' }));
+    const cut = publish(['Cut short'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    const landed = publishTicket();
+    fakeEngine.method('posts.publish').mockResolvedValueOnce(landed);
+    publish(['Landed'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    expect(replies()).toBe(parent.stats.replies + 2);
+
+    // The chain has the second reply only.
+    await act(async () => {
+      await queryClient.fetchQuery({
+        queryKey: queryKeys.post.detail(parent.id),
+        queryFn: async () => ({ ...parent, stats: { ...parent.stats, replies: parent.stats.replies + 1 } }),
+        staleTime: 0,
+      });
+    });
+    usePendingPosts.setState(({ entries }) => ({
+      entries: { ...entries, [cut]: { ...entries[cut]!, submittedAt: Date.now() - 2 * 60_000 } },
+    }));
+    await nextCheck(orphanJob(cut));
+    expect(pendingStatus(usePendingPosts.getState().entries[cut]!)).toEqual({ state: 'failed' });
+    expect(replies()).toBe(parent.stats.replies + 1);
+  });
+
+  it('takes a failed reply back from each copy of its parent in a list, at whatever count each was read', async () => {
+    const parent = fixturePost({ id: 'parent-twice', author: AUTHORS.bob, stats: { likes: 0, reposts: 0, replies: 5, quotes: 0 } });
+    // A later page holds the parent again, quoted with fresher stats.
+    const repost = fixturePost({ id: 'repost-of-parent', quoted: { ...parent, stats: { ...parent.stats, replies: 7 } } });
+    queryClient.setQueryData(HOME, page([parent, repost]));
+    const counts = () =>
+      queryClient.getQueryData<InfiniteData<Page<PostDTO>>>(HOME)?.pages[0]?.items.map((p) => (p.quoted ?? p).stats.replies);
+    const t = publishTicket();
+    fakeEngine.method('posts.publish').mockResolvedValueOnce(t);
+    publish(['Nice'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    expect(counts()).toEqual([6, 8]);
+
+    act(() => fakeEngine.emit('write.status', advance(t, { state: 'failed', error: null })));
+    expect(counts()).toEqual([5, 7]);
+  });
+
   it('never calls a cut-short post unsent while a ticket that could be its own is listed', async () => {
     fakeEngine.method('posts.publish').mockRejectedValue(Object.assign(new Error('restarted'), { code: 'ENGINE_RESTARTED' }));
     fakeEngine.method('writes.list').mockResolvedValue([]);
