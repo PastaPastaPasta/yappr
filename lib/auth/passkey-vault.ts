@@ -1174,10 +1174,12 @@ export async function removeAllPasskeys(identityId: string): Promise<{ removed: 
  * the messaging key is stored only once the sign-in key is. A sign-out or
  * another sign-in meanwhile runs neither, so nothing of this one is left behind.
  */
-export function rawKeyStoreHooks(unlocked: Extract<PasskeyUnlock, { kind: 'raw-key' }>): { beforeStore: () => void; afterStore: () => void } {
+export function rawKeyStoreHooks(unlocked: Extract<PasskeyUnlock, { kind: 'raw-key' }>): { beforeStore: () => void; afterStore: () => void; storeFailed: () => void } {
   const { identityId, signInWif, messagingWif, critical } = unlocked
   return {
     beforeStore: () => { if (critical) expectPasskeyCriticalKey(identityId, signInWif) },
+    // A key that was never stored leaves nothing expected to tag the next store of it.
+    storeFailed: () => settlePasskeyCriticalKey(identityId),
     afterStore: () => {
       settlePasskeyCriticalKey(identityId)
       // Never throws into the commit, which has already stored the session: messaging can be set up again later.

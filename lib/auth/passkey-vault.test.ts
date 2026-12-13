@@ -452,6 +452,12 @@ describe('a raw-key passkey sign-in', () => {
     expect(stores.storeEncryptionKey).toHaveBeenCalledWith(IDENTITY, 'cMessagingKeyIsCheckedEarlier')
   })
 
+  it('settles the expectation when the key store fails', () => {
+    rawKeyStoreHooks(unlocked).storeFailed()
+    expect(stores.settlePasskeyCriticalKey).toHaveBeenCalledWith(IDENTITY)
+    expect(stores.storeEncryptionKey).not.toHaveBeenCalled()
+  })
+
   it('expects a tagged record only for a CRITICAL key', () => {
     rawKeyStoreHooks({ ...unlocked, critical: false }).beforeStore()
     expect(stores.expectPasskeyCriticalKey).not.toHaveBeenCalled()
