@@ -231,6 +231,14 @@ export function setViewerState(postId: string, patch: ViewerPatch): () => void {
 }
 
 /**
+ * {@link setViewerState}'s patch on the post's copies in the queries named
+ * only, with no undo: a write's `reapply` over a read that predates it.
+ */
+export function applyViewerState(postId: string, patch: ViewerPatch, only: ReadonlySet<string>): void {
+  updateCachedPosts(postId, (post) => applyViewerPatch(post, patch), only);
+}
+
+/**
  * The viewer's quote with text `quoteId` of `quotedId`, published on dev
  * (`repostsAreQuotes`), fills their one quote-or-repost slot: every cached
  * copy of the quoted post reads as reposted by that quote, so its repost

@@ -1,7 +1,16 @@
 import type { PostDTO, TargetRef, WriteTicket } from '@engine/api';
 
 import { queryKeys } from '~/data/keys';
-import { applyFollowing, dropFromLists, hidePost, markPostDeleted, setFollowing, setViewerState, showPost } from '~/data/optimistic';
+import {
+  applyFollowing,
+  applyViewerState,
+  dropFromLists,
+  hidePost,
+  markPostDeleted,
+  setFollowing,
+  setViewerState,
+  showPost,
+} from '~/data/optimistic';
 import { useSessionStore } from '~/data/session';
 import { errorCode, type WriteSpec } from '~/data/writes';
 import { queryClient } from '~/state/query-client';
@@ -34,6 +43,8 @@ export const likeWrite: WriteSpec<{ post: PostDTO; like: boolean }> = {
   // Its change is the query cache's alone, which the chain read repairs (`WriteSpec.reconcile`).
   reconcile: null,
   optimistic: ({ post, like }) => setViewerState(post.id, { liked: like }),
+  // A feed or thread read while the write is on its way reads the chain before it lands.
+  reapply: ({ post, like }, queries) => applyViewerState(post.id, { liked: like }, queries),
   intent: ({ like }) => like,
   matches: ticketOnPost('like', 'unlike', ({ like }: { post: PostDTO; like: boolean }) => like),
   failureMessage: ({ like }) => (like ? "Couldn't like this post. Try again." : "Couldn't unlike this post. Try again."),
@@ -46,14 +57,17 @@ export interface RepostVars {
   onQuoteHasText?: () => void;
 }
 
+const repostPatch = (repost: boolean) =>
+  repost ? { reposted: true } : { reposted: false, ownQuoteId: null, ownQuoteBare: false };
+
 export const repostWrite: WriteSpec<RepostVars> = {
   key: ({ post }) => `repost:${post.id}`,
   submit: (api, { post, repost }) => (repost ? api.engage.repost(targetOf(post)) : api.engage.unrepost(targetOf(post))),
   // Undoing a v10 repost deletes the bare quote, which frees the slot.
   // Its change is the query cache's alone, which the chain read repairs (`WriteSpec.reconcile`).
   reconcile: null,
-  optimistic: ({ post, repost }) =>
-    setViewerState(post.id, repost ? { reposted: true } : { reposted: false, ownQuoteId: null, ownQuoteBare: false }),
+  optimistic: ({ post, repost }) => setViewerState(post.id, repostPatch(repost)),
+  reapply: ({ post, repost }, queries) => applyViewerState(post.id, repostPatch(repost), queries),
   intent: ({ repost }) => repost,
   matches: ticketOnPost('repost', 'unrepost', ({ repost }: RepostVars) => repost),
   failureMessage: ({ repost }) => (repost ? "Couldn't repost this post. Try again." : "Couldn't undo your repost. Try again."),
@@ -71,6 +85,7 @@ export const bookmarkWrite: WriteSpec<{ post: PostDTO; bookmark: boolean }> = {
   // Its change is the query cache's alone, which the chain read repairs (`WriteSpec.reconcile`).
   reconcile: null,
   optimistic: ({ post, bookmark }) => setViewerState(post.id, { bookmarked: bookmark }),
+  reapply: ({ post, bookmark }, queries) => applyViewerState(post.id, { bookmarked: bookmark }, queries),
   intent: ({ bookmark }) => bookmark,
   matches: ticketOnPost('bookmark', 'unbookmark', ({ bookmark }: { post: PostDTO; bookmark: boolean }) => bookmark),
   failureMessage: ({ bookmark }) =>
