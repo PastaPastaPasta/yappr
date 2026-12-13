@@ -11,6 +11,7 @@ import { useSessionStore } from '~/data/session';
 import { engineModule, fakeEngine } from '~/data/testing/fake-engine';
 import { waitOutRetry, withoutRetry, withProductionRetry } from '~/data/testing/production-retry';
 import { queryClient } from '~/state/query-client';
+import { syncStorage } from '~/state/storage';
 import { AUTHORS, fixturePost } from '~/ui/post/fixtures';
 import { useToastStore } from '~/ui/toast';
 
@@ -60,6 +61,8 @@ const page = (items: PostDTO[], hasMore = false): Page<PostDTO> => ({
 // The fake supervisor has no restart; Home's engine-down state calls it.
 const restart = jest.fn();
 Object.assign(engineModule.engineSupervisor, { restart });
+
+const LAST_IDENTITY_KEY = 'yappr.session.identity';
 
 const home = () => fakeEngine.method('feed.home');
 const checkNew = () => fakeEngine.method('feed.checkNew');
@@ -116,6 +119,7 @@ beforeAll(() => {
 afterAll(() => queryClient.clear());
 // After the tree unmounts: a read left pending (the skeleton test) otherwise keeps Jest from exiting.
 afterEach(() => {
+  syncStorage.removeItem(LAST_IDENTITY_KEY);
   queryClient.clear();
   withoutRetry();
   resetOwnPosts();
@@ -640,6 +644,61 @@ describe('Home', () => {
       useSessionStore.setState({ status: 'signed-in', session: viewer, accounts: [] });
     });
     expect(home()).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers a retry on Following when the session restore stalls, and waits again after a restart', async () => {
+    jest.useFakeTimers();
+    useSessionStore.setState({ status: 'unknown', session: null, accounts: [] });
+    useHomePrefsStore.setState({ accounts: { [AUTHORS.alice.id]: { tab: 'following', sort: 'recent', window: 'all' } } });
+    syncStorage.setItem(LAST_IDENTITY_KEY, AUTHORS.alice.id);
+    home().mockResolvedValue(page([post('p1', 'first post', 1)]));
+    await renderHome();
+    expect(screen.queryByTestId('following-restore-stalled')).toBeNull();
+
+    await act(async () => {
+      jest.advanceTimersByTime(RESTORE_WAIT_MS);
+    });
+    const stalled = screen.getByTestId('following-restore-stalled');
+    expect(within(stalled).getByText("Your account didn't finish loading.")).toBeTruthy();
+    fireEvent.press(within(stalled).getByText('Try again'));
+    expect(restart).toHaveBeenCalledWith('Try again (Following)');
+
+    // The restarted engine restores again: Following waits for it instead of failing at once.
+    await act(async () => {
+      fakeEngine.setStatus({ state: 'ready', epoch: 2 });
+    });
+    expect(screen.queryByTestId('following-restore-stalled')).toBeNull();
+    // That restore gets the full wait of its own.
+    await act(async () => {
+      jest.advanceTimersByTime(RESTORE_WAIT_MS - 1);
+    });
+    expect(screen.queryByTestId('following-restore-stalled')).toBeNull();
+    await act(async () => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(screen.getByTestId('following-restore-stalled')).toBeTruthy();
+    await act(async () => {
+      useSessionStore.setState({ status: 'signed-in', session: viewer, accounts: [] });
+    });
+    expect(screen.queryByTestId('following-restore-stalled')).toBeNull();
+    expect(home()).toHaveBeenCalledWith(expect.objectContaining({ tab: 'following' }));
+  });
+
+  it('keeps a cached Following list on screen when the session restore stalls', async () => {
+    jest.useFakeTimers();
+    useSessionStore.setState({ status: 'unknown', session: null, accounts: [] });
+    useHomePrefsStore.setState({ accounts: { [AUTHORS.alice.id]: { tab: 'following', sort: 'recent', window: 'all' } } });
+    syncStorage.setItem(LAST_IDENTITY_KEY, AUTHORS.alice.id);
+    queryClient.setQueryData(queryKeys.feed.home({ tab: 'following', sort: 'recent', window: 'all' }), {
+      pages: [page([post('p1', 'cached post', 1)])],
+      pageParams: [null],
+    });
+    await renderHome();
+    await act(async () => {
+      jest.advanceTimersByTime(RESTORE_WAIT_MS);
+    });
+    expect(screen.getByText('cached post')).toBeTruthy();
+    expect(screen.queryByTestId('following-restore-stalled')).toBeNull();
   });
 
   it('shows the offline banner, and a refresh offline ends at once (G-1, FEED-06)', async () => {

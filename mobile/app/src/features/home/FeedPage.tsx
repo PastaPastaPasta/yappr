@@ -48,6 +48,8 @@ export interface FeedPageProps {
   window: RankingWindow;
   /** The feed can be read (Following needs the restored session). */
   readable: boolean;
+  /** Following's session restore stalled: with nothing cached, it offers to try again instead of loading forever. */
+  restoreStalled?: boolean;
   /** Home is on screen, this page is the visible one, and the app is in the foreground. */
   live: boolean;
   offline: boolean;
@@ -103,7 +105,7 @@ function Connecting({ connecting }: { connecting: boolean }) {
  * with pull to refresh, paging, the new-posts pill and its states (PRD
  * FEED-01 – FEED-07, FEED-11).
  */
-export function FeedPage({ tab, sort, window, readable, live, offline, ref }: FeedPageProps) {
+export function FeedPage({ tab, sort, window, readable, restoreStalled = false, live, offline, ref }: FeedPageProps) {
   const c = useColors();
   const reduceMotion = useReducedMotion();
   const { state: engineState } = useEngineStatus();
@@ -228,6 +230,15 @@ export function FeedPage({ tab, sort, window, readable, live, offline, ref }: Fe
           if (readable) feed.refetch().catch(() => undefined);
         }}
         testID="feed-engine-down"
+      />
+    );
+  } else if (feed.data === undefined && restoreStalled) {
+    // A restart runs the session restore again.
+    empty = (
+      <ErrorState
+        message="Your account didn't finish loading."
+        onRetry={() => engineSupervisor.restart('Try again (Following)')}
+        testID="following-restore-stalled"
       />
     );
   } else if (feed.isError && !(isFetchNextPageError && hasNextPage)) {

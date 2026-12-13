@@ -41,16 +41,17 @@ export const RESTORE_WAIT_MS = 20_000;
  * For You should not show skeletons forever.
  */
 function useRestoreStalled(status: SessionStatus): boolean {
-  const { state } = useEngineStatus();
+  const { state, epoch } = useEngineStatus();
   const waiting = status === 'unknown' && (state === 'ready' || state === 'degraded');
-  const [stalled, setStalled] = useState(false);
+  // Per engine boot: a restart runs the restore again, which gets its own wait.
+  const [stalledEpoch, setStalledEpoch] = useState<number | null>(null);
   useEffect(() => {
     if (!waiting) return undefined;
-    const timer = setTimeout(() => setStalled(true), RESTORE_WAIT_MS);
+    const timer = setTimeout(() => setStalledEpoch(epoch), RESTORE_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [waiting]);
+  }, [waiting, epoch]);
   // The session never goes back to unknown, so once it is known the stall is over for good.
-  return waiting && stalled;
+  return waiting && stalledEpoch === epoch;
 }
 
 /**
@@ -220,6 +221,7 @@ export function HomeScreen() {
                 window={windowFor(page)}
                 // Following needs the session; For You waits for it too, so the first page carries the viewer's marks.
                 readable={page === 'following' ? signedIn : status !== 'unknown' || restoreStalled}
+                restoreStalled={page === 'following' && restoreStalled}
                 live={live && page === tab}
                 offline={offline}
               />
