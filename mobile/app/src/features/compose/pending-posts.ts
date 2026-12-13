@@ -15,7 +15,7 @@ import { queryKeys } from '~/data/keys';
 import { EMPTY_VIEWER, holdOwnQuote, updateCachedPosts, useRemovedPosts } from '~/data/optimistic';
 import { reconcile, stopReconciling, ticketJob, useReconcileStore } from '~/data/reconcile';
 import { getCapabilities, useSessionStore } from '~/data/session';
-import { noteTicket, recheckWrite, runWrite, writeFailureText, type WriteSpec } from '~/data/writes';
+import { abandonCutShort, noteTicket, recheckWrite, runWrite, writeFailureText, type WriteSpec } from '~/data/writes';
 import { queryClient } from '~/state/query-client';
 import { syncStorage } from '~/state/storage';
 import { toast } from '~/ui/toast';
@@ -490,8 +490,10 @@ function ticketMatches(entry: PendingPost, ticket: WriteTicket, window = ORPHAN_
   return want === got;
 }
 
+const publishKey = (localId: string) => `publish:${localId}`;
+
 export const publishWrite: WriteSpec<PublishVars> = {
-  key: ({ localId }) => `publish:${localId}`,
+  key: ({ localId }) => publishKey(localId),
   submit: (api, { localId, retry }) => {
     const entry = getEntry(localId);
     if (!entry) return Promise.reject(new Error('This post is no longer pending'));
@@ -732,6 +734,15 @@ const LISTED_CONFIRMED_MS = 9 * 60_000;
 function settleNeverTaken(entry: PendingPost, tickets: WriteTicket[], now = Date.now()): void {
   const age = now - (entry.submittedAt ?? entry.createdAt);
   if (age <= ORPHAN_WINDOW_MS || age >= LISTED_CONFIRMED_MS || !neverTaken(entry, tickets)) return;
+  markLost(entry);
+}
+
+/**
+ * An orphan proved never sent: the target's reply or quote count it moved
+ * goes back (a Retry moves it again), and its text returns to the draft.
+ */
+function markLost(entry: PendingPost): void {
+  abandonCutShort(publishKey(entry.localId));
   patchEntry(entry.localId, { lost: true });
   settleFailure({ ...entry, lost: true });
 }
@@ -1064,8 +1075,7 @@ function resumeAccount(identityId: string): void {
         if (entry.identityId !== identityId || !entry.orphaned || entry.ticketId || entry.placement !== 'none') continue;
         if (!neverTaken(entry, tickets)) continue;
         stopReconciling(orphanJob(entry.localId));
-        patchEntry(entry.localId, { lost: true });
-        settleFailure({ ...entry, lost: true });
+        markLost(entry);
       }
     })
     .catch((error: unknown) => appendLog('warn', 'host', `Reading restored posts failed: ${errorMessage(error)}`));

@@ -886,6 +886,31 @@ describe('an engine restart while a post was in flight (NET-04, COMP-10)', () =>
     expect(pendingStatus(only()!)).toEqual({ state: 'posting' });
   });
 
+  it("a cut-short reply the engine never took gives its parent's count back, so a Retry moves it once", async () => {
+    const parent = fixturePost({ id: 'parent-cut', author: AUTHORS.bob });
+    queryClient.setQueryData(queryKeys.post.detail(parent.id), parent);
+    const replies = () => queryClient.getQueryData<PostDTO>(queryKeys.post.detail(parent.id))?.stats.replies;
+    fakeEngine.method('posts.publish').mockRejectedValue(Object.assign(new Error('restarted'), { code: 'ENGINE_RESTARTED' }));
+    fakeEngine.method('writes.list').mockResolvedValue([]);
+    const localId = publish(['Nice'], { mode: 'reply', targetId: parent.id }, parent);
+    await settle();
+    // It may have run: the count keeps the reply while the check looks for its ticket.
+    expect(replies()).toBe(parent.stats.replies + 1);
+
+    usePendingPosts.setState(({ entries }) => ({
+      entries: { [localId]: { ...entries[localId]!, submittedAt: Date.now() - 2 * 60_000 } },
+    }));
+    await nextCheck(orphanJob(localId));
+    expect(pendingStatus(only()!)).toEqual({ state: 'failed' });
+    expect(replies()).toBe(parent.stats.replies);
+
+    fakeEngine.method('posts.publish').mockResolvedValue(publishTicket());
+    retryPending(localId);
+    await settle();
+    expect(fakeEngine.method('posts.publish')).toHaveBeenCalledTimes(2);
+    expect(replies()).toBe(parent.stats.replies + 1);
+  });
+
   it('never calls a cut-short post unsent while a ticket that could be its own is listed', async () => {
     fakeEngine.method('posts.publish').mockRejectedValue(Object.assign(new Error('restarted'), { code: 'ENGINE_RESTARTED' }));
     fakeEngine.method('writes.list').mockResolvedValue([]);

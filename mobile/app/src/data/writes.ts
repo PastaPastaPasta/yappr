@@ -785,6 +785,19 @@ function dropQueued(key: string | undefined): void {
   fail(failureSentence(next.spec, next.vars));
 }
 
+/**
+ * A cut-short write for `key` that its feature proved never ran (the engine
+ * lists no ticket it could have made): it stops waiting for a ticket, and
+ * its optimistic change is undone, so a retry applies it once, not on top.
+ */
+export function abandonCutShort(key: string): void {
+  const orphan = orphans.find((o) => o.key === key);
+  if (!orphan) return;
+  orphans = orphans.filter((o) => o !== orphan);
+  if (!readsChain(key, orphan)) orphan.undo?.();
+  noteActivity();
+}
+
 /** An untracked ticket (restored after an engine restart): follow it if a cut-short write recognises it. */
 function adopt(ticket: WriteTicket): void {
   if (followed.has(ticket.id)) return;
