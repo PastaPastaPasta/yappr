@@ -34,6 +34,7 @@ const sdkLocks = vi.hoisted(() => vi.fn())
 const sdkPreconditions = vi.hoisted(() => [] as Array<(() => Promise<boolean>) | undefined>)
 const keys = vi.hoisted(() => ({ match: vi.fn(), stepUp: vi.fn() }))
 
+const chosen = vi.hoisted(() => ({ nonce: undefined as bigint | undefined, sending: vi.fn(), writes: vi.fn(), delete: vi.fn() }))
 const sdkWriteErrors = vi.hoisted(() => [] as unknown[])
 const hooks = vi.hoisted(() => ({
   onSdk: undefined as (() => void) | undefined,
@@ -55,6 +56,9 @@ vi.mock('@/lib/moderation-charters/transitions.mjs', () => ({
   charterKeyInCreation: builders.keyInCreation,
 }))
 vi.mock('./state-transition-service', () => ({ stateTransitionService: { settleCreate: settle } }))
+vi.mock('./chosen-nonce-writes', () => ({
+  chosenNonceWrites: (...args: unknown[]) => { chosen.writes(...args); return { documents: { delete: chosen.delete } } },
+}))
 vi.mock('@/lib/identity-write-lock', () => ({
   withIdentityWriteLock: async (_o: string, _c: string, write: () => Promise<unknown>) => { await locks(); return write() },
   withIdentityUpdateLock: async (_i: string, update: () => Promise<unknown>) => { await updateLocks(); return update() },
@@ -67,13 +71,15 @@ vi.mock('./identity-nonce', () => ({
   reserveNonce: nonces.reserve,
   releaseNonce: nonces.release,
   WRITE_PRECONDITION_FAILED: 'This was not sent: what it depended on changed.',
-  withSdkSignedWrite: async (_o: string, _c: string, write: () => Promise<unknown>, _scope?: string, precondition?: () => Promise<boolean>) => {
+  withSdkSignedWrite: async (_o: string, _c: string, write: () => Promise<unknown>, _scope?: string, precondition?: () => Promise<boolean>, writeWithNonce?: (nonce: bigint, sending: () => void) => Promise<unknown>) => {
     sdkPreconditions.push(precondition)
     await sdkLocks()
     if (precondition && !(await precondition())) throw new Error('This was not sent: what it depended on changed.')
     // The real coordinator reserves a nonce here, then awaits the SDK's nonce refresh before the write.
     hooks.afterReserve?.()
     try {
+      // The coordinator chose the nonce (the tip it read is behind one this browser counts as spent, #604).
+      if (chosen.nonce !== undefined && writeWithNonce) return await writeWithNonce(chosen.nonce, chosen.sending)
       return await write()
     } catch (error) {
       sdkWriteErrors.push(error)
@@ -998,6 +1004,25 @@ describe('a landed marker', () => {
     expect(stored('addedModerator', 'e1:m1')).toBeNull()
     await expect(charterService.addMember(OWNER, seated, 'm1')).resolves.toBe('doc-2')
     expect(builders.sign).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('undoing a team change on a nonce the coordinator chose (#604)', () => {
+  it('deletes the change itself at that nonce, never through the SDK, and stops unsent once the session ended', async () => {
+    chosen.nonce = 7n
+    try {
+      await charterService.undoTeamChange(OWNER, 'addedModerator', { documentId: 'doc-9', electedCharterId: 'e8', memberId: 'm1' })
+      expect(sdk.documents.delete).not.toHaveBeenCalled()
+      expect(chosen.writes).toHaveBeenCalledWith(sdk, OWNER, 7n, 'wif', expect.anything(), expect.any(Function), expect.any(Function))
+      expect(chosen.delete).toHaveBeenCalledWith({ document: { id: 'doc-9', ownerId: OWNER, dataContractId: expect.any(String), documentTypeName: 'addedModerator' } })
+      // The session check it is given: once another account is signed in, nothing more is signed.
+      const assertLive = chosen.writes.mock.calls[0][5] as () => void
+      expect(assertLive).not.toThrow()
+      auth.identity = 'someone-else'
+      expect(assertLive).toThrow(sharedKeys.CriticalKeyCancelledError)
+    } finally {
+      chosen.nonce = undefined
+    }
   })
 })
 

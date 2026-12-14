@@ -14,7 +14,7 @@ import { YAPPR_CONTRACT_ID, YAPP_TOKEN_POSITION } from '../constants';
 import { TokenBaseTransition, TokenTransition, BatchedTransition, BatchTransition } from '@dashevo/wasm-sdk';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
 import { lastAcceptedNonce, nonceAdmissible } from '@/lib/nonce-rules.mjs';
-import { WALLET_TOKEN_SCOPE, addReceipts, allocateNonce, awaitPaymentNonce, blocksAllocation, loadReceipts, releaseNonce, reserveNonce, saveReceipts } from './identity-nonce';
+import { WALLET_TOKEN_SCOPE, addReceipts, allocateNonce, awaitPaymentNonce, blocksAllocation, loadReceipts, releaseNonce, reserveNonce, saveReceipts, lostWriteNonces, spendLostWriteNonces } from './identity-nonce';
 import type { WalletPayment } from './wallet-payment-outcome';
 
 /**
@@ -65,10 +65,23 @@ export async function buildUnsignedTokenBatch<P extends WalletPayment>(
   // never takes the last nonce Drive accepts: it stays pending for as long as
   // a wallet may sign it, and that slot is the one left for creates.
   return withIdentityWriteLock(ownerId, YAPPR_CONTRACT_ID, async () => {
-    const { current: rawNonce, value: nonce } = await awaitPaymentNonce(ownerId, YAPPR_CONTRACT_ID, (tip, reservation) => {
-      const allocated = allocateNonce(tip, reservation);
-      return allocated !== null && nonceAdmissible(tip, allocated) && allocated !== lastAcceptedNonce(tip) ? allocated : null;
-    }, blocksAllocation);
+    // A lost SDK-signed payment may still take a nonce behind this one, even one that lapses while this waits: each
+    // such nonce is spent first, once, so both can't pay (#604). One already spent waits for a node to show it consumed.
+    const allocate = async (spent: ReadonlySet<bigint>): Promise<{ current: bigint | undefined; value: bigint }> => {
+      const { current, value } = await awaitPaymentNonce<bigint | bigint[]>(ownerId, YAPPR_CONTRACT_ID, (tip, reservation) => {
+        const lost = lostWriteNonces(tip, reservation);
+        if (lost.length > 0) {
+          const unspent = lost.filter((n) => !spent.has(n));
+          return unspent.length > 0 ? unspent : null;
+        }
+        const allocated = allocateNonce(tip, reservation);
+        return allocated !== null && nonceAdmissible(tip, allocated) && allocated !== lastAcceptedNonce(tip) ? allocated : null;
+      }, blocksAllocation);
+      if (typeof value === 'bigint') return { current, value };
+      await spendLostWriteNonces(ownerId, YAPPR_CONTRACT_ID, current, value);
+      return allocate(new Set([...spent, ...value]));
+    };
+    const { current: rawNonce, value: nonce } = await allocate(new Set());
     logger.debug(`${label}: nonce raw=${rawNonce} using=${nonce}`);
 
     const base = new TokenBaseTransition({

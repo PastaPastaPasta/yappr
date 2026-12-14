@@ -11,6 +11,9 @@ vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => sdk }))
 // Earlier wallet requests are read before each payment (`wallet-receipts.test.ts`, #950); not here.
 vi.mock('./wallet-receipts', () => ({ settleReceipts: async () => [] }))
 vi.mock('./token-service', () => ({ tokenService: { getTokenId: async () => 'token' } }))
+// A no-op that spends a nonce (#777): by default it gets no verdict.
+const voidNonce = vi.hoisted(() => vi.fn<(ownerId: string, contractId: string, nonce: bigint) => Promise<'voided' | 'taken'>>())
+vi.mock('./nonce-void', () => ({ voidNonce, VoidNotSentError: class extends Error {} }))
 vi.mock('@dashevo/wasm-sdk', () => ({
   Identifier: class { constructor(readonly id: string) {} },
   TokenBaseTransition: class { constructor(readonly options: unknown) {} },
@@ -41,12 +44,16 @@ import { withIdentityWriteLock } from '@/lib/identity-write-lock'
 import { WALLET_TOKEN_SCOPE, allocateNonce, loadReceipts, awaitNonce, loadReservation, releaseNonce, reserveNonce, withSdkSignedWrite, stillPending } from './identity-nonce'
 import { buildUnsignedTokenBatch } from './token-transition-builder'
 
-const OWNER = 'owner'
+// A fresh identity per test: this module's floors and released entries live in memory.
+let owner = 0
+let OWNER = ''
 
 beforeEach(() => {
+  OWNER = `owner-${++owner}`
   storage.clear()
   failing.prefix = null
   sdk.identities.contractNonce.mockResolvedValue(BigInt(100))
+  voidNonce.mockReset().mockRejectedValue(new Error('transport error: Failed to fetch'))
 })
 
 afterEach(() => { vi.useRealTimers() })
@@ -58,6 +65,99 @@ async function settle<T>(promise: Promise<T>) {
 }
 
 const build = () => buildUnsignedTokenBatch('test', OWNER, base => new TokenTransferTransition({ base, recipientId: 'recipient', amount: BigInt(1) }), (nonce) => ({ kind: 'transfer' as const, nonce, to: 'recipient', amount: BigInt(1) }))
+
+describe('a wallet request after a lost SDK-signed payment (#604)', () => {
+  it('spends the nonce the lost payment may still take before building, even once a later write left it missing behind the tip', async () => {
+    vi.useFakeTimers()
+    // A payment the SDK signed at tip 100 lost its answer: it may carry 101. A minute later it holds nothing back.
+    await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, async () => { throw new Error('transport error: grpc error: Failed to fetch') }))
+    vi.setSystemTime(Date.now() + 2 * 60 * 1000)
+    // A create landed at 102 past it: 101 is missing, and still admitted.
+    sdk.identities.contractNonce.mockResolvedValue(BigInt(102) | (BigInt(1) << BigInt(40)))
+    voidNonce.mockImplementation(async () => { sdk.identities.contractNonce.mockResolvedValue(BigInt(102)); return 'voided' })
+    const request = await settle(build())
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([BigInt(101)])
+    expect(request).toMatchObject({ value: { nonce: BigInt(103) } })
+  })
+
+  it('spends it when the lost payment lapses while the build waits on it', async () => {
+    vi.useFakeTimers()
+    await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, async () => { throw new Error('transport error: grpc error: Failed to fetch') }))
+    // The build starts 55 s later, while the lost payment still holds payments back; it lapses during the wait.
+    vi.setSystemTime(Date.now() + 55 * 1000)
+    voidNonce.mockImplementation(async () => { sdk.identities.contractNonce.mockResolvedValue(BigInt(101)); return 'voided' })
+    const request = await settle(build())
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([BigInt(101)])
+    expect(request).toMatchObject({ value: { nonce: BigInt(102) } })
+  })
+
+  it('spends a second lost payment that lapses while the build waits, after spending the first', async () => {
+    vi.useFakeTimers()
+    const lost = async () => { throw new Error('transport error: grpc error: Failed to fetch') }
+    // A payment lost at tip 100 may carry 101; a write past it landed at 102, leaving 101 missing.
+    await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, lost))
+    vi.setSystemTime(Date.now() + 2 * 60 * 1000)
+    const chosen = vi.fn(async (nonce: bigint) => {
+      sdk.identities.contractNonce.mockResolvedValue(nonce | (BigInt(1) << BigInt(40)))
+      return 'sent'
+    })
+    expect(await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, async () => 'sdk', undefined, undefined, chosen))).toEqual({ value: 'sent' })
+    expect(chosen).toHaveBeenCalledWith(BigInt(102), expect.any(Function))
+    // Another write the SDK signed past it lost its answer too; the build starts 55 s later.
+    await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, lost, undefined, undefined, chosen))
+    vi.setSystemTime(Date.now() + 55 * 1000)
+    voidNonce.mockImplementation(async (_owner: string, _contract: string, nonce: bigint) => {
+      sdk.identities.contractNonce.mockResolvedValue(nonce === BigInt(101) ? BigInt(102) : nonce)
+      return 'voided'
+    })
+    const request = await settle(build())
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([BigInt(101), BigInt(103)])
+    expect(request).toMatchObject({ value: { nonce: BigInt(104) } })
+  })
+
+  it('leaves a live create\'s nonce alone when a lagging node shows the floor ahead of the tip', async () => {
+    vi.useFakeTimers()
+    // A create at 101 is unconfirmed and still live; one at 102 was proved, raising the floor to 102.
+    reserveNonce(OWNER, YAPPR_CONTRACT_ID, BigInt(101), BigInt(100))
+    releaseNonce(OWNER, YAPPR_CONTRACT_ID, reserveNonce(OWNER, YAPPR_CONTRACT_ID, BigInt(102), BigInt(100)), BigInt(102))
+    voidNonce.mockImplementation(async () => { sdk.identities.contractNonce.mockResolvedValue(BigInt(102) | (BigInt(1) << BigInt(40))); return 'taken' })
+    const request = await settle(build())
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([BigInt(102)])
+    expect(request).toMatchObject({ value: { nonce: BigInt(103) } })
+  })
+
+  it('spends the rest of a lost payment\'s range once another device takes one nonce of it, before requesting past it', async () => {
+    vi.useFakeTimers()
+    // A create refused at broadcast left the mark at 101: the lost payment may carry 101 or 102.
+    releaseNonce(OWNER, YAPPR_CONTRACT_ID, reserveNonce(OWNER, YAPPR_CONTRACT_ID, BigInt(101), BigInt(100)))
+    await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, async () => { throw new Error('transport error: grpc error: Failed to fetch') }))
+    // Another device takes 101 at once: a request at 103 could pay beside the lost payment at 102.
+    sdk.identities.contractNonce.mockResolvedValue(BigInt(101))
+    voidNonce.mockImplementation(async () => { sdk.identities.contractNonce.mockResolvedValue(BigInt(102)); return 'voided' })
+    const request = await settle(build())
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([BigInt(102)])
+    expect(request).toMatchObject({ value: { nonce: BigInt(103) } })
+  })
+
+  it('builds nothing while a nonce it spent still reads unspent', async () => {
+    vi.useFakeTimers()
+    await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, async () => { throw new Error('transport error: grpc error: Failed to fetch') }))
+    vi.setSystemTime(Date.now() + 2 * 60 * 1000)
+    // The no-op lands, but every node read still shows tip 100.
+    voidNonce.mockResolvedValue('voided')
+    expect(await settle(build())).toEqual({ error: new Error(PENDING_WRITE_ERROR) })
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([BigInt(101)])
+    expect(loadReceipts(OWNER, YAPPR_CONTRACT_ID)).toEqual([])
+  })
+
+  it('builds nothing when that nonce cannot be spent', async () => {
+    vi.useFakeTimers()
+    await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, async () => { throw new Error('transport error: grpc error: Failed to fetch') }))
+    vi.setSystemTime(Date.now() + 2 * 60 * 1000)
+    expect(await settle(build())).toEqual({ error: new Error(PENDING_WRITE_ERROR) })
+    expect(loadReceipts(OWNER, YAPPR_CONTRACT_ID)).toEqual([])
+  })
+})
 
 describe('displayed wallet QR reservations (#777)', () => {
   it.each(['this tab', 'reload', 'second tab'])('allows another write with a separate nonce after abandonment in %s', async (context) => {
