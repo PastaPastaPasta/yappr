@@ -962,10 +962,18 @@ export async function withSdkSignedWrite<T>(
  * write whose answer was lost after it stopped holding writes back may carry
  * any of them, and the SDK would sign one past the tip. Once each is consumed,
  * that write can no longer execute, so a payment can never go out twice
- * beside it. Throws {@link PENDING_WRITE_ERROR}, with nothing else sent, when
- * one cannot be spent or is not shown consumed. Runs under the write lock.
+ * beside it. The floor is stored first: the no-ops consume nonces in the
+ * lost write's range, after which it no longer counts for the floor, so one
+ * that fails part way would otherwise let the next write sign inside that
+ * range. Throws {@link PENDING_WRITE_ERROR}, and the write is not sent, when a
+ * nonce cannot be spent or is not shown consumed; {@link NONCE_STORE_ERROR}
+ * when the floor cannot be stored, before any no-op. Runs under the write lock.
  */
 async function spendGap(ownerId: string, contractId: string, current: bigint | undefined, floor: bigint): Promise<void> {
+  const reservation = loadReservation(ownerId, contractId);
+  if (reservation && reservation.floor < floor) saveReservation(ownerId, contractId, { ...reservation, floor });
+  const key = reservationKey(ownerId, contractId);
+  raisedFloors.set(key, max(raisedFloors.get(key) ?? BigInt(0), floor));
   for (let nonce = tipOf(current) + BigInt(1); nonce <= floor; nonce++) {
     if (!nonceAdmissible(current, nonce)) throw new Error(PENDING_WRITE_ERROR);
     let verdict: VoidVerdict | null = null;
