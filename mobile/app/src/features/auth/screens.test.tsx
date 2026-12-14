@@ -188,8 +188,13 @@ describe('private key sign-in (AUTH-08)', () => {
     it('signs in with the CRITICAL key typed, and keeps this engine: a reload would drop that session-only key', async () => {
       act(() => fakeEngine.setStatus({ info: { capabilities: { walletSignIn: 'app-connect', walletCarriers: ['dashpay'] as CapabilitiesDTO['walletCarriers'] } as CapabilitiesDTO } }));
       parkedWithoutKey(1);
+      // Checked on a boot bound to another account; the switch then binds it to this one, so no second restart.
+      fakeEngine
+        .method('session.checkKey')
+        .mockResolvedValue({ identityId: alice.identityId, username: 'alice', keyId: 1, securityLevel: 1, restartFirst: true });
       await typeKeyAndSwitch();
       expect(fakeEngine.method('session.switchAccount')).toHaveBeenCalledWith(alice.identityId);
+      expect(engineSupervisor.restart).toHaveBeenCalledTimes(1);
       expect(fakeEngine.method('session.signInWithKey')).toHaveBeenCalledWith({ key: KEY });
       expect(loadSignedInAgain).not.toHaveBeenCalled();
       expect(mockGoBack).toHaveBeenCalled();
@@ -201,6 +206,58 @@ describe('private key sign-in (AUTH-08)', () => {
       await typeKeyAndSwitch();
       expect(fakeEngine.method('session.signInWithKey')).toHaveBeenCalledWith({ key: KEY });
       expect(loadSignedInAgain).toHaveBeenCalledWith(alice);
+    });
+
+    /** Marked, on a boot still bound to the account whose restore failed: the engine asks for a restart first. */
+    const boundToAnother = async () => {
+      act(() => fakeEngine.setStatus({ info: { capabilities: { walletSignIn: 'app-connect', walletCarriers: ['dashpay'] as CapabilitiesDTO['walletCarriers'] } as CapabilitiesDTO } }));
+      markSessionExpired(alice.identityId);
+      useSessionStore.setState({
+        status: 'signed-out',
+        session: null,
+        accounts: [{ identityId: alice.identityId, username: 'alice', method: 'key', lastUsedAt: new Date(), active: false }],
+      });
+      fakeEngine
+        .method('session.checkKey')
+        .mockResolvedValue({ identityId: alice.identityId, username: 'alice', keyId: 1, securityLevel: 1, restartFirst: true });
+      fakeEngine.method('session.current').mockResolvedValue(null);
+      fakeEngine.method('session.signInWithKey').mockResolvedValue(alice);
+      render(<KeySignInScreen />);
+      fireEvent.changeText(screen.getByTestId('key-input'), KEY);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+      });
+      await act(async () => fireEvent.press(screen.getByTestId('key-sign-in')));
+      await act(async () => {
+        jest.advanceTimersByTime(100);
+      });
+    };
+
+    it('restarts into a boot bound to no account before signing in, when the engine asks: the boot is still bound to another', async () => {
+      jest.mocked(engineSupervisor.restart).mockImplementation(() => {
+        fakeEngine.setStatus({ state: 'ready', epoch: engineSupervisor.getStatus().epoch + 1 });
+      });
+      await boundToAnother();
+
+      const restart = jest.mocked(engineSupervisor.restart);
+      const signIn = fakeEngine.method('session.signInWithKey');
+      expect(restart).toHaveBeenCalledTimes(1);
+      expect(signIn).toHaveBeenCalledWith({ key: KEY });
+      expect(restart.mock.invocationCallOrder[0]).toBeLessThan(signIn.mock.invocationCallOrder[0]);
+      expect(fakeEngine.method('session.switchAccount')).not.toHaveBeenCalled();
+      expect(loadSignedInAgain).not.toHaveBeenCalled();
+      expect(mockGoBack).toHaveBeenCalled();
+    });
+
+    it('signs nothing in when that restart fails, and offers Try again', async () => {
+      jest.mocked(engineSupervisor.restart).mockImplementation(() => {
+        throw new Error('restart failed');
+      });
+      await boundToAnother();
+      expect(fakeEngine.method('session.signInWithKey')).not.toHaveBeenCalled();
+      expect(screen.getByTestId('key-error')).toBeTruthy();
+      expect(screen.getByTestId('key-retry')).toBeTruthy();
+      expect(mockGoBack).not.toHaveBeenCalled();
     });
 
     it('says on this screen when the switch failed for another reason, with Try again, and signs nothing in', async () => {
@@ -247,6 +304,7 @@ describe('private key sign-in (AUTH-08)', () => {
       await act(async () => fireEvent.press(screen.getByTestId('key-sign-in')));
       expect(fakeEngine.method('session.signInWithKey')).toHaveBeenCalledWith({ key: KEY });
       expect(fakeEngine.method('session.switchAccount')).not.toHaveBeenCalled();
+      expect(engineSupervisor.restart).not.toHaveBeenCalled();
       expect(loadSignedInAgain).toHaveBeenCalledWith(alice);
       expect(mockGoBack).toHaveBeenCalled();
     },

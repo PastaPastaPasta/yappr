@@ -24,7 +24,7 @@ import { setWelcomed } from './onboarding';
  */
 
 export interface AccountTransition {
-  /** `reload`: the restart after signing an account in again (`loadSignedInAgain`). */
+  /** `reload`: the restart after signing an account in again (`loadSignedInAgain`), or before a key sign-in (`restartUnbound`). */
   kind: 'switch' | 'add' | 'sign-out' | 'reload';
   label: string;
 }
@@ -266,6 +266,19 @@ export function loadSignedInAgain(session: SessionDTO): Promise<SessionDTO> {
     }
   });
   return reloading;
+}
+
+/**
+ * Before a key sign-in the engine asked for it (`KeyCheckDTO.restartFirst`):
+ * nobody is signed in, but this boot is still bound to the account whose
+ * restore failed, so restart into a boot bound to no account. The typed key
+ * is only on the sign-in screen, so the restart loses nothing. Resolves with
+ * the session the new boot restored (null, as expected).
+ */
+export function restartUnbound(account: { identityId: string; username: string | null }): Promise<SessionDTO | null> {
+  return withTransition({ kind: 'reload', label: copy.accounts.signingInAs(accountName(account)) }, () =>
+    restartEngine('Unbound before signing in'),
+  );
 }
 
 /**
