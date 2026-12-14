@@ -222,6 +222,26 @@ export function isNonceSpentRefusal(error: unknown): boolean {
 }
 
 /**
+ * Whether Platform refused an identity update for the base it was built on,
+ * not for what it adds: another update took the revision first (40203
+ * `InvalidIdentityRevisionError`, "Identity <id> has invalid revision"), took
+ * the key id (40207 `DuplicatedIdentityPublicKeyIdStateError`, "Duplicated
+ * public keys ids … found"), or took the identity nonce (40204, read from a
+ * node behind that update). The same addition built on a fresh read may go
+ * through. Neither a document's revision (40106) nor a key id repeated inside
+ * the transition itself (10501, "public key ids") is one.
+ */
+export function isStaleIdentityBaseRefusal(error: unknown): boolean {
+  const msg = extractErrorMessage(error)
+  return (
+    /invalididentityrevision|identity \S+ has invalid revision/i.test(msg) ||
+    /duplicatedidentitypublickeyidstate|duplicated public keys ids/i.test(msg) ||
+    hasConsensusCode(error, [40203, 40207]) ||
+    isIdentityNonceConflictError(error)
+  )
+}
+
+/**
  * Whether Platform gave a verdict on a transition: refused it (a consensus
  * error, at broadcast or as a paid error at execution) rather than leaving its
  * outcome unknown. A refused transition does not execute later.

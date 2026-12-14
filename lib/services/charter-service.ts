@@ -39,7 +39,7 @@ import { CriticalKeyCancelledError, askForKey, cancelPrompt, criticalKeyFor, cri
 import { currentIdentityId } from '@/lib/auth/active-identity'
 import { hasAppConnectSession } from '@/lib/auth/signing-keys'
 import { getPrivateKey } from '@/lib/secure-storage'
-import { NONCE_STORE_ERROR, extractErrorMessage, isAlreadyExistsError, sentWriteOutcomeUnknown } from '@/lib/error-utils'
+import { NONCE_STORE_ERROR, extractErrorMessage, isAlreadyExistsError, isIdentityNonceConflictError, isStaleIdentityBaseRefusal, sentWriteOutcomeUnknown } from '@/lib/error-utils'
 import { sleep } from '@/lib/retry-utils'
 import { CHARTERS_CONTRACT_ID, CHARTER_KEYS, isCharterKey, type RewardSplit } from '@/lib/moderation-charters/rules.mjs'
 import {
@@ -74,6 +74,7 @@ export interface TeamRecord {
 
 const PROOF_ATTEMPTS = 12
 const PROOF_PAUSE_MS = 5000
+const CHARTER_KEY_TAKEN = 'A charter key was just added to this account from somewhere else. Try again to unlock it.'
 const PAGE = 100
 /** At most this many pages of join requests or reasons are read (10,000 documents). */
 const MAX_PAGES = 100
@@ -645,44 +646,82 @@ class CharterService {
       await withIdentityUpdateLock(identityId, async () => {
         const sdk = await getEvoSdk()
         const w = await wasmModule()
-        // Read under the lock, at least as fresh as the last update proved here and the read the prompt was built on:
-        // this one picks the next key id and revision.
-        const identity = await identityForUpdate(identityId, seenRevision).catch((error: unknown) => {
-          if (error instanceof Error && error.message === STALE_IDENTITY_ERROR) throw new CharterActionError(STALE_IDENTITY_ERROR, 'refused')
-          throw error
-        })
-        if (!identity) throw new CharterActionError("Your account couldn't be read. Try again in a moment.", 'refused')
-        // A session forgotten meanwhile adds no key (and pays no fee). Nothing below awaits until the update.
-        this.assertSameSession(generation, identityId)
         const { purpose, documentType } = CHARTER_KEYS[role]
-        // The role's current key, as charterKey picks it: added from somewhere else meanwhile, it is used only when it is this one.
-        const current = identity.publicKeys.filter((key) => isCharterKey(key, purpose, documentType)).sort((a, b) => b.keyId - a.keyId)[0]
-        if (current && keyMatches(charterKey, keyData(current))) return
-        if (current) throw new CharterActionError('A charter key was just added to this account from somewhere else. Try again to unlock it.', 'refused')
-        const keyId = identity.publicKeys.reduce((max, key) => Math.max(max, key.keyId), 0) + 1
-        const publicKey = secp256k1.getPublicKey(charterKey, true)
-        const signer = new w.IdentitySigner()
-        const masterKey = w.PrivateKey.fromWIF(privateKeyToWif(master, keyNetwork()))
-        // The new key signs its own ownership proof.
-        const newKey = w.PrivateKey.fromWIF(privateKeyToWif(charterKey, keyNetwork()))
-        try {
-          signer.addKey(masterKey)
-          signer.addKey(newKey)
-          // The SDK signs and sends inside this one call: a sign-out during it can no longer stop it (checked just above).
-          await sdk.identities.update({ identity, addPublicKeys: [charterKeyInCreation(w, { keyId, purpose, documentType, publicKey })], signer })
+        const isOurs = (key: IdentityPublicKey) => isCharterKey(key, purpose, documentType) && keyMatches(charterKey, keyData(key))
+        /**
+         * Reads under the lock, at least as fresh as the last update proved here and `floor`, then adds the key on
+         * that base unless the role has one already: the revision showing ours on, the revision the accepted update
+         * left, or the update's error with the revision it was built on.
+         */
+        const attempt = async (floor: bigint | number | undefined): Promise<{ on: number } | { accepted: number } | { error: unknown; base: number }> => {
+          const identity = await identityForUpdate(identityId, floor).catch((error: unknown) => {
+            if (error instanceof Error && error.message === STALE_IDENTITY_ERROR) throw new CharterActionError(STALE_IDENTITY_ERROR, 'refused')
+            throw error
+          })
+          if (!identity) throw new CharterActionError("Your account couldn't be read. Try again in a moment.", 'refused')
+          // A session forgotten meanwhile adds no key (and pays no fee). Nothing below awaits until the update.
+          this.assertSameSession(generation, identityId)
+          const base = Number(identity.revision ?? 0)
+          // The role's current key, as charterKey picks it: added from somewhere else meanwhile, it is used only when it is this one.
+          const current = identity.publicKeys.filter((key) => isCharterKey(key, purpose, documentType)).sort((a, b) => b.keyId - a.keyId)[0]
+          if (current && isOurs(current)) return { on: base }
+          if (current) throw new CharterActionError(CHARTER_KEY_TAKEN, 'refused')
+          const keyId = identity.publicKeys.reduce((max, key) => Math.max(max, key.keyId), 0) + 1
+          const publicKey = secp256k1.getPublicKey(charterKey, true)
+          const signer = new w.IdentitySigner()
+          const masterKey = w.PrivateKey.fromWIF(privateKeyToWif(master, keyNetwork()))
+          // The new key signs its own ownership proof.
+          const newKey = w.PrivateKey.fromWIF(privateKeyToWif(charterKey, keyNetwork()))
+          try {
+            signer.addKey(masterKey)
+            signer.addKey(newKey)
+            // The SDK signs and sends inside this one call: a sign-out during it can no longer stop it (checked just above).
+            await sdk.identities.update({ identity, addPublicKeys: [charterKeyInCreation(w, { keyId, purpose, documentType, publicKey })], signer })
+            return { accepted: base + 1 }
+          } catch (error) {
+            return { error, base }
+          } finally {
+            signer.free()
+            masterKey.free()
+            newKey.free()
+          }
+        }
+        let outcome = await attempt(seenRevision)
+        let retried = false
+        // Built on a base another update had already moved past (another tab's, read from a node behind it): once more
+        // from a fresh read, for this session only. Platform takes one update per revision, so the retry adds no second
+        // key: it finds ours on, or signs at a later revision than the first attempt could have landed at.
+        if ('error' in outcome && isStaleIdentityBaseRefusal(outcome.error) && this.isLive(generation, identityId)) {
+          logger.warn('charters: adding the charter key was refused for a stale base; retrying on a fresh read', extractErrorMessage(outcome.error))
+          // A revision or key id refusal proves the chain past the base; a nonce refusal proves nothing about the revision.
+          const floor = isIdentityNonceConflictError(outcome.error) ? outcome.base : outcome.base + 1
+          const retry = await attempt(floor).catch((error: unknown) => {
+            if (error instanceof CharterActionError && error.message === CHARTER_KEY_TAKEN) throw error
+            // Nothing more was sent: the first attempt settles as it would have without a retry.
+            logger.warn('charters: the charter key retry sent nothing', extractErrorMessage(error))
+            return null
+          })
+          if (retry) {
+            outcome = retry
+            retried = true
+          }
+        }
+        if ('on' in outcome) {
+          noteProvedIdentityRevision(identityId, outcome.on)
+          return
+        }
+        if ('accepted' in outcome) {
           // Accepted: the next update (any tab) waits for a read at this revision even when the readback below lags.
-          noteProvedIdentityRevision(identityId, Number(identity.revision ?? 0) + 1)
-        } catch (error) {
-          if (!sentWriteOutcomeUnknown(error)) throw charterActionError('charter-key', error)
-          logger.warn('charters: adding the charter key reported no verdict; checking the identity', extractErrorMessage(error))
-        } finally {
-          signer.free()
-          masterKey.free()
-          newKey.free()
+          noteProvedIdentityRevision(identityId, outcome.accepted)
+        } else if (!retried && !sentWriteOutcomeUnknown(outcome.error)) {
+          throw charterActionError('charter-key', outcome.error)
+        } else {
+          // No verdict, or a retry refused (a lagging read can refuse it even when the first attempt landed).
+          logger.warn('charters: adding the charter key reported no verdict; checking the identity', extractErrorMessage(outcome.error))
         }
         for (let attempt = 0; attempt < PROOF_ATTEMPTS; attempt++) {
           const fresh = await sdk.identities.fetch(identityId).catch(() => undefined)
-          if (fresh?.publicKeys.some((key) => key.keyId === keyId && isCharterKey(key, purpose, documentType) && keyMatches(charterKey, keyData(key)))) {
+          if (fresh?.publicKeys.some(isOurs)) {
             noteProvedIdentityRevision(identityId, fresh.revision)
             return
           }
