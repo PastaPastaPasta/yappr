@@ -399,6 +399,27 @@ export function createSessionModule(options: SessionModuleOptions) {
     return identityId !== hydratedIdentity && registry.get(identityId) !== undefined
   }
 
+  /**
+   * Nobody is signed in, yet this boot is still bound to the account whose restore failed: the host
+   * files every secret that names no identity (private-feed keys) in that account's bucket.
+   */
+  function boundToFailedRestore(): boolean {
+    return registry.activeIdentityId() === null && hydratedIdentity !== null
+  }
+
+  /**
+   * A wallet sign-in on such a boot would file a new account's secrets in that bucket: the host
+   * restarts into a boot bound to no account first, then repeats the call. Refused before a request
+   * is made (one made here would be filed in that bucket too, out of the next boot's reach) and
+   * before the wallet's answer is taken (taking it ends the persisted request, so a restarted
+   * engine could no longer resume it).
+   */
+  function assertUnboundForKeyExchange(): void {
+    if (boundToFailedRestore()) {
+      throw new RpcError('Restart the engine into a boot bound to no account, then try again', 'RESTART_FIRST')
+    }
+  }
+
   const keyExchange = createKeyExchange<SessionDTO>({
     controller,
     storage,
@@ -681,7 +702,7 @@ export function createSessionModule(options: SessionModuleOptions) {
       await restored()
       const { identityId, securityLevel } = verified
       const sessionOnly = isAppConnectBuild() && securityLevel !== SecurityLevel.HIGH
-      const boundElsewhere = registry.activeIdentityId() === null && hydratedIdentity !== null && hydratedIdentity !== identityId
+      const boundElsewhere = boundToFailedRestore() && hydratedIdentity !== identityId
       const restartFirst = boundElsewhere && (sessionOnly || registry.get(identityId) === undefined)
       return { identityId, username, keyId: verified.keyId, securityLevel, restartFirst }
     },
@@ -735,6 +756,7 @@ export function createSessionModule(options: SessionModuleOptions) {
       if (!Array.isArray(reauth) || !reauth.every(id => typeof id === 'string')) {
         throw new RpcError('reauth must be a list of identity IDs', 'BAD_REQUEST')
       }
+      assertUnboundForKeyExchange()
       return keyExchange.start({ reauth })
     },
 
@@ -883,6 +905,8 @@ export function createSessionModule(options: SessionModuleOptions) {
     async awaitKeyExchange(requestId: string, opts: { waitMs?: number } = {}): Promise<KeyExchangeResultDTO> {
       assertUsable()
       if (isAppConnectBuild()) throw new RpcError('This network signs in with App Connect', 'NOT_SUPPORTED')
+      await restored()
+      assertUnboundForKeyExchange()
       return keyExchange.await(requestId, opts.waitMs)
     },
 
@@ -890,6 +914,8 @@ export function createSessionModule(options: SessionModuleOptions) {
     async awaitKeyRegistration(requestId: string, opts: { waitMs?: number } = {}): Promise<KeyExchangeResultDTO> {
       assertUsable()
       if (isAppConnectBuild()) throw new RpcError('This network signs in with App Connect', 'NOT_SUPPORTED')
+      await restored()
+      assertUnboundForKeyExchange()
       return keyExchange.awaitRegistration(requestId, opts.waitMs)
     },
 

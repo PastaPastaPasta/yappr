@@ -5,7 +5,7 @@ import { Linking } from 'react-native';
 import { useExpiredSessions } from '~/data/session-expiry';
 import { fakeEngine } from '~/data/testing/fake-engine';
 
-import { finishWalletSwitch, loadSignedInAgain } from './accounts';
+import { finishWalletSwitch, loadSignedInAgain, restartUnbound } from './accounts';
 import {
   cancelKeyExchange,
   checkAgain,
@@ -23,7 +23,7 @@ import {
 } from './key-exchange';
 
 jest.mock('~/engine', () => jest.requireActual('~/data/testing/fake-engine').engineModule);
-jest.mock('./accounts', () => ({ finishWalletSwitch: jest.fn(), loadSignedInAgain: jest.fn() }));
+jest.mock('./accounts', () => ({ finishWalletSwitch: jest.fn(), loadSignedInAgain: jest.fn(), restartUnbound: jest.fn() }));
 
 const NOW = Date.now();
 const request = (id = 'r1', expiresIn = 10 * 60_000): KeyExchangeRequestDTO => ({
@@ -57,6 +57,7 @@ beforeEach(() => {
   fakeEngine.reset();
   useExpiredSessions.setState({ ids: [] });
   jest.mocked(loadSignedInAgain).mockReset();
+  jest.mocked(restartUnbound).mockReset().mockResolvedValue(null);
   cancelKeyExchange();
   openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
   fakeEngine.method('session.cancelKeyExchange').mockResolvedValue(undefined);
@@ -144,11 +145,9 @@ describe('wallet sign-in', () => {
     fakeEngine.method('session.awaitKeyExchange').mockReturnValue(new Promise(() => undefined));
 
     startKeyExchange('qr').catch(() => undefined);
-    await Promise.resolve();
-    await Promise.resolve();
+    await waitFor(() => expect(phase()).toEqual({ name: 'waiting', request: request() }));
 
     expect(openURL).not.toHaveBeenCalled();
-    expect(phase()).toEqual({ name: 'waiting', request: request() });
     expect(currentWalletUri(useKeyExchange.getState())).toBe('dash-key:r1?n=d&v=1');
   });
 
@@ -224,6 +223,39 @@ describe('wallet sign-in', () => {
     for (let i = 0; i < 2; i++) await Promise.resolve();
     expect(openURL).toHaveBeenCalledTimes(2);
     expect(useKeyExchange.getState().walletOpenFailed).toBe(false);
+  });
+
+  it('restarts into an unbound boot first when the engine is still bound to an account whose restore failed (#1141)', async () => {
+    fakeEngine.method('session.startKeyExchange').mockRejectedValueOnce(remoteError('RESTART_FIRST')).mockResolvedValue(request());
+    fakeEngine.method('session.awaitKeyExchange').mockResolvedValue({ status: 'signed-in', session });
+
+    await startKeyExchange('qr');
+
+    expect(restartUnbound).toHaveBeenCalledTimes(1);
+    expect(fakeEngine.method('session.startKeyExchange')).toHaveBeenCalledTimes(2);
+    expect(phase()).toEqual({ name: 'signed-in', session });
+  });
+
+  it('restarts unbound and polls the same request when the engine will not take its answer yet (#1141)', async () => {
+    fakeEngine.method('session.pendingKeyExchange').mockResolvedValue(request('kept'));
+    fakeEngine.method('session.awaitKeyExchange').mockRejectedValueOnce(remoteError('RESTART_FIRST')).mockResolvedValue({ status: 'signed-in', session });
+
+    await startKeyExchange('wallet', { resume: true });
+
+    expect(restartUnbound).toHaveBeenCalledTimes(1);
+    expect(fakeEngine.method('session.startKeyExchange')).not.toHaveBeenCalled();
+    expect(fakeEngine.method('session.awaitKeyExchange')).toHaveBeenNthCalledWith(2, 'kept', { waitMs: POLL_MS });
+    expect(phase()).toEqual({ name: 'signed-in', session });
+  });
+
+  it('reports a failed restart before the request as a request that could not be created', async () => {
+    fakeEngine.method('session.startKeyExchange').mockRejectedValue(remoteError('RESTART_FIRST'));
+    jest.mocked(restartUnbound).mockRejectedValue(new Error('restart timed out'));
+
+    await startKeyExchange('wallet');
+
+    expect(fakeEngine.method('session.startKeyExchange')).toHaveBeenCalledTimes(1);
+    expect(phase()).toMatchObject({ name: 'error', retry: 'start' });
   });
 
   it('reports a request that could not be created', async () => {

@@ -145,7 +145,7 @@ export default function KeySignInScreen() {
       // After a failed switch above, the boot is this account's own.
       if (found.restartFirst && !existing) {
         try {
-          await restartUnbound(found);
+          await restartUnbound(copy.accounts.signingInAs(accountName(found)));
         } catch {
           setCheck({ state: 'error', message: copy.signin.unavailable, transient: true, otherAccount: false });
           return;

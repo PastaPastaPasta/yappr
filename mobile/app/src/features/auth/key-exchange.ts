@@ -9,7 +9,7 @@ import { engine } from '~/engine';
 import { appendLog, errorMessage } from '~/engine/logs';
 import { syncStorage } from '~/state/storage';
 
-import { accountName, finishWalletSwitch, loadSignedInAgain } from './accounts';
+import { accountName, finishWalletSwitch, loadSignedInAgain, restartUnbound } from './accounts';
 import { copy } from './copy';
 import { isTransient, walletErrorText } from './errors';
 import { networkName } from './onboarding';
@@ -110,6 +110,21 @@ function failed(error: unknown, retry: 'start' | 'poll' | 'registration', regist
   return { name: 'error', title: copy.signin.failed, message: walletErrorText(error, networkName), retry, registration };
 }
 
+/**
+ * The engine refuses to make or answer a wallet request (`RESTART_FIRST`) on a boot still bound to
+ * the account whose restore failed, which would file the new account's secrets in that account's
+ * bucket: restart into a boot bound to no account, then make the call again, once.
+ */
+async function unboundFirst<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (errorCode(error) !== 'RESTART_FIRST') throw error;
+    await restartUnbound(copy.signin.starting);
+    return call();
+  }
+}
+
 /** The accounts marked "Sign in again", read before a call that may sign one in (which clears its mark). */
 const markedNow = () => useExpiredSessions.getState().ids;
 
@@ -175,7 +190,7 @@ async function poll(gen: number, request: KeyExchangeRequestDTO, superseded = 0)
   set({ phase: { name: 'waiting', request }, request });
   try {
     const marked = markedNow();
-    const step = await engine.api.session.awaitKeyExchange(request.requestId, { waitMs: POLL_MS });
+    const step = await unboundFirst(() => engine.api.session.awaitKeyExchange(request.requestId, { waitMs: POLL_MS }));
     await handleStep(gen, step, request.requestId, marked);
   } catch (error) {
     if (stale(gen)) return;
@@ -209,9 +224,11 @@ export async function startKeyExchange(
   set({ ...initial, mode, phase: { name: 'starting' } });
   let request: KeyExchangeRequestDTO;
   try {
-    const pending = resume ? await engine.api.session.pendingKeyExchange() : null;
-    // Accounts marked "Sign in again" (AUTH-14): the wallet's answer for one logs in, never switches back.
-    request = pending ?? (await engine.api.session.startKeyExchange({ reauth: markedNow() }));
+    request = await unboundFirst(async () => {
+      const pending = resume ? await engine.api.session.pendingKeyExchange() : null;
+      // Accounts marked "Sign in again" (AUTH-14): the wallet's answer for one logs in, never switches back.
+      return pending ?? (await engine.api.session.startKeyExchange({ reauth: markedNow() }));
+    });
     // Cancelled while the request was being made: abandon it, or the next launch would resume it.
     if (stale(gen) && get().phase.name === 'idle') abandon(request);
   } catch (error) {
