@@ -824,6 +824,7 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
       .mockRejectedValueOnce(new VoidNotSentError('offline'))
     expect(await settle(fresh.withSdkSignedWrite(OWNER, CONTRACT, payment))).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
     expect(payment).not.toHaveBeenCalled()
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([n(101), n(102)])
 
     // Another tab reads 101: 102 is still one the lost write may hold, so it is spent before the SDK signs.
     vi.resetModules()
@@ -831,6 +832,41 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
     voidNonce.mockReset().mockImplementation(async (_o, _c, nonce) => { sdk.identities.contractNonce.mockResolvedValue(nonce); return nonce === n(102) ? 'taken' : 'voided' })
     expect(await settle(later.withSdkSignedWrite(OWNER, CONTRACT, payment))).toEqual({ ok: true, value: 'paid' })
     expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([n(102)])
+  })
+
+  it('spends nothing and sends nothing when the floor of a gap cannot be stored first', async () => {
+    await lostAnswer(100)
+    vi.setSystemTime(Date.now() + MINUTE + 1)
+    sdk.identities.contractNonce.mockResolvedValue(n(100))
+    storageFull.value = true
+    const payment = vi.fn(async () => 'paid')
+    expect(await runSdkWrite(payment)).toEqual({ ok: false, error: new Error(PENDING_STORE) })
+    expect(voidNonce).not.toHaveBeenCalled()
+    expect(payment).not.toHaveBeenCalled()
+  })
+
+  it('spends a lost write\'s nonce left missing behind the tip before a payment, once later writes went past it (#604)', async () => {
+    await lostAnswer(100)
+    vi.setSystemTime(Date.now() + MINUTE + 1)
+    vi.resetModules()
+    const fresh = await import('./identity-nonce')
+    // Another tab's write takes 102 past it; Platform then shows 102 with 101 missing, which the lost write may still fill.
+    sdk.identities.contractNonce.mockResolvedValue(n(100))
+    const missing101 = n(102) | (BigInt(1) << BigInt(40))
+    const chosen = vi.fn(async (_nonce: bigint, sending: () => void) => { sending(); sdk.identities.contractNonce.mockResolvedValue(missing101); return 'sent' })
+    expect(await settle(fresh.withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', undefined, undefined, chosen))).toEqual({ ok: true, value: 'sent' })
+    expect(voidNonce).not.toHaveBeenCalled()
+
+    // A payment: the tip is past the floor, but 101 is still open, so it is spent before the SDK signs 103.
+    voidNonce.mockImplementation(async () => { sdk.identities.contractNonce.mockResolvedValue(n(102)); return 'voided' })
+    let tip = 102
+    const payment = vi.fn(async () => { sdk.identities.contractNonce.mockResolvedValue(n(++tip)); return 'paid' })
+    expect(await settle(fresh.withSdkSignedWrite(OWNER, CONTRACT, payment))).toEqual({ ok: true, value: 'paid' })
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([n(101)])
+    expect(voidNonce.mock.invocationCallOrder[0]).toBeLessThan(payment.mock.invocationCallOrder[0])
+    // Nothing is left to spend: the next payment goes straight to the SDK.
+    expect(await settle(fresh.withSdkSignedWrite(OWNER, CONTRACT, payment))).toEqual({ ok: true, value: 'paid' })
+    expect(voidNonce).toHaveBeenCalledOnce()
   })
 
   it('spends the gap at most once per write', async () => {

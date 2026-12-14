@@ -669,7 +669,7 @@ export function reserveNonce(
   saveReservation(ownerId, contractId, {
     mark: max(mark, entry.nonce ?? entry.signedAtMost ?? BigInt(0)),
     floor,
-    pending: [...live, entry],
+    pending: [...live, ...lapsed(current, previous), entry],
   });
   return entry;
 }
@@ -847,9 +847,9 @@ function isVerdict(error: unknown): boolean {
  * admits ({@link nonceAdmissible}) and never takes the last slot Drive
  * accepts, which stays for creates. A chosen nonce is used only while
  * something this browser signed is still pending, or while the tip is behind
- * the floor; otherwise the SDK signs. Without a builder, a write behind the
- * floor first spends the nonces up to it on no-ops ({@link spendGap}), so the
- * SDK signs past any a lost write may hold. It calls `sending` right before its
+ * the floor; otherwise the SDK signs. Without a builder (a payment), a write
+ * first spends on no-ops every nonce a lost write may still take, past the tip
+ * or missing behind it ({@link gapNonces}, {@link spendGap}). It calls `sending` right before its
  * broadcast, and must not send when that throws: from then on the write holds
  * back same-target writes and payments until Platform shows its nonce
  * consumed ({@link markSent}), even if its answer is lost. A chosen write or a
@@ -884,15 +884,17 @@ export async function withSdkSignedWrite<T>(
       return { nonce };
     };
     // Without a chosen-nonce builder (a payment), it waits behind a wallet payment request too.
-    const { current, value } = await (writeWithNonce ? awaitNonce : awaitPaymentNonce)<{ nonce: bigint | null; gapTo?: bigint }>(ownerId, contractId, (tip, reservation) => {
+    const { current, value } = await (writeWithNonce ? awaitNonce : awaitPaymentNonce)<{ nonce: bigint | null; gap?: bigint[] }>(ownerId, contractId, (tip, reservation) => {
       const pending = stillPending(tip, reservation);
       const floor = floorAfterSettling(tip, reservation, pending) ?? tipOf(tip);
       if (pending.length === 0) {
-        if (floor <= tipOf(tip)) return { nonce: null };
         // The SDK signs one past the tip it reads, which may be a nonce a lost write still holds (#604): a write
-        // takes one past the mark itself, or, without a builder, first spends those nonces on no-ops.
-        if (writeWithNonce) return chosen(tip, reservation, floor);
-        return filled ? null : { nonce: null, gapTo: floor };
+        // takes one past the mark itself. Without a builder (a payment) it first spends on no-ops every nonce a
+        // lost write may still take, ahead of the tip or missing behind it, so the two can never both execute.
+        if (writeWithNonce) return floor <= tipOf(tip) ? { nonce: null } : chosen(tip, reservation, floor);
+        const gap = gapNonces(tip, reservation, floor);
+        if (gap.length === 0) return { nonce: null };
+        return filled ? null : { nonce: null, gap };
       }
       if (!writeWithNonce) return null;
       if (pending.some((entry) => entry.scope !== WALLET_TOKEN_SCOPE) && polls++ < PENDING_POLLS) return null;
@@ -900,8 +902,8 @@ export async function withSdkSignedWrite<T>(
       return chosen(tip, reservation, floor);
     }, writeWithNonce ? (entry) => conflicts(entry, scope) : () => true);
     if (precondition && !(await precondition())) throw new Error(WRITE_PRECONDITION_FAILED);
-    if (value.gapTo !== undefined) {
-      await spendGap(ownerId, contractId, current, value.gapTo);
+    if (value.gap !== undefined) {
+      await spendGap(ownerId, contractId, current, value.gap);
       return send(true);
     }
     if (value.nonce !== null && writeWithNonce) {
@@ -957,24 +959,58 @@ export async function withSdkSignedWrite<T>(
 }
 
 /**
- * Spend every nonce from one past the tip through `floor` on a no-op
- * ({@link voidNonce}, #777), lowest first, before a write the SDK signs: a
- * write whose answer was lost after it stopped holding writes back may carry
- * any of them, and the SDK would sign one past the tip. Once each is consumed,
- * that write can no longer execute, so a payment can never go out twice
- * beside it. The floor is stored first: the no-ops consume nonces in the
- * lost write's range, after which it no longer counts for the floor, so one
- * that fails part way would otherwise let the next write sign inside that
- * range. Throws {@link PENDING_WRITE_ERROR}, and the write is not sent, when a
+ * The nonces an SDK-signed entry's write may still take: in its range, not
+ * consumed, and ahead of the tip or still admitted behind it. None for an
+ * entry with a known nonce or no range.
+ */
+function openNonces(current: bigint | undefined | null, entry: PendingTransition): bigint[] {
+  if (entry.nonce !== null || entry.signedAfter === undefined || entry.signedAtMost === undefined) return [];
+  const open: bigint[] = [];
+  for (let nonce = entry.signedAfter + BigInt(1); nonce <= entry.signedAtMost; nonce++) {
+    if (!identityContractNonceConsumed(current, nonce) && (nonce > tipOf(current) || nonceAdmissible(current, nonce))) open.push(nonce);
+  }
+  return open;
+}
+
+/**
+ * SDK-signed entries past their lifetime ({@link PENDING_LIFETIME_MS}) whose
+ * write may still execute at a nonce in their range (#604). They hold nothing
+ * back, but stay stored until none is left, so a write the SDK signs without
+ * a builder spends those nonces first ({@link gapNonces}). A nonce in a range
+ * may be consumed by a no-op or another device rather than by the write, so
+ * one consumed nonce does not settle it.
+ */
+function lapsed(current: bigint | undefined | null, reservation: NonceReservation | null, now = Date.now()): PendingTransition[] {
+  return (reservation?.pending ?? []).filter((p) => p.expiresAt !== null && p.expiresAt <= now && openNonces(current, p).length > 0);
+}
+
+/** What a write without a builder spends before the SDK signs: from one past the tip through the floor, and the open nonces of lapsed entries. */
+function gapNonces(current: bigint | undefined | null, reservation: NonceReservation | null, floor: bigint): bigint[] {
+  const gap = new Set<bigint>();
+  for (let nonce = tipOf(current) + BigInt(1); nonce <= floor; nonce++) gap.add(nonce);
+  for (const entry of lapsed(current, reservation)) for (const nonce of openNonces(current, entry)) gap.add(nonce);
+  return [...gap].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * Spend each of `nonces` on a no-op ({@link voidNonce}, #777), lowest first,
+ * before a write the SDK signs without a builder: a write whose answer was
+ * lost after it stopped holding writes back may carry any of them. Once each
+ * is consumed, that write can no longer execute, so a payment can never go out
+ * twice beside it. The floor goes to the highest first: a no-op that consumes
+ * a nonce in a lost write's range would otherwise stop that range counting
+ * toward it, so one that fails part way could let the next write sign inside
+ * it. Throws {@link PENDING_WRITE_ERROR}, and the write is not sent, when a
  * nonce cannot be spent or is not shown consumed; {@link NONCE_STORE_ERROR}
  * when the floor cannot be stored, before any no-op. Runs under the write lock.
  */
-async function spendGap(ownerId: string, contractId: string, current: bigint | undefined, floor: bigint): Promise<void> {
+async function spendGap(ownerId: string, contractId: string, current: bigint | undefined, nonces: bigint[]): Promise<void> {
+  const floor = nonces.reduce(max, tipOf(current));
   const reservation = loadReservation(ownerId, contractId);
   if (reservation && reservation.floor < floor) saveReservation(ownerId, contractId, { ...reservation, floor });
   const key = reservationKey(ownerId, contractId);
   raisedFloors.set(key, max(raisedFloors.get(key) ?? BigInt(0), floor));
-  for (let nonce = tipOf(current) + BigInt(1); nonce <= floor; nonce++) {
+  for (const nonce of nonces) {
     if (!nonceAdmissible(current, nonce)) throw new Error(PENDING_WRITE_ERROR);
     let verdict: VoidVerdict | null = null;
     try {
@@ -1028,8 +1064,9 @@ export async function settlePendingWrites(ownerId: string, contractId: string): 
     }
     const pending = stillPending(current, reservation);
     keepReceiptsOf(ownerId, contractId, reservation, pending);
-    const settled = reservation.pending.length - pending.length;
-    if (settled > 0) saveReservation(ownerId, contractId, { mark: reservation.mark, floor: floorAfterSettling(current, reservation, pending) ?? reservation.floor, pending });
+    const kept = [...pending, ...lapsed(current, reservation)];
+    const settled = reservation.pending.length - kept.length;
+    if (settled > 0) saveReservation(ownerId, contractId, { mark: reservation.mark, floor: floorAfterSettling(current, reservation, pending) ?? reservation.floor, pending: kept });
     return settled;
   });
 }

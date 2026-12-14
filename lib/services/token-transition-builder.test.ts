@@ -41,9 +41,12 @@ import { withIdentityWriteLock } from '@/lib/identity-write-lock'
 import { WALLET_TOKEN_SCOPE, allocateNonce, loadReceipts, awaitNonce, loadReservation, releaseNonce, reserveNonce, withSdkSignedWrite, stillPending } from './identity-nonce'
 import { buildUnsignedTokenBatch } from './token-transition-builder'
 
-const OWNER = 'owner'
+// A fresh identity per test: this module's floors and released entries live in memory.
+let owner = 0
+let OWNER = ''
 
 beforeEach(() => {
+  OWNER = `owner-${++owner}`
   storage.clear()
   failing.prefix = null
   sdk.identities.contractNonce.mockResolvedValue(BigInt(100))
