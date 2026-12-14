@@ -975,15 +975,17 @@ function openNonces(current: bigint | undefined | null, entry: PendingTransition
 }
 
 /**
- * SDK-signed entries past their lifetime ({@link PENDING_LIFETIME_MS}) whose
- * write may still execute at a nonce in their range (#604). They hold nothing
- * back, but stay stored until none is left, so a write the SDK signs without
- * a builder spends those nonces first ({@link gapNonces}). A nonce in a range
- * may be consumed by a no-op or another device rather than by the write, so
- * one consumed nonce does not settle it.
+ * SDK-signed entries no longer pending ({@link stillPending}: past their
+ * lifetime, or a nonce of their range consumed) whose write may still execute
+ * at a nonce in their range (#604). They hold nothing back, but stay stored
+ * until none is left, so a write the SDK signs without a builder spends those
+ * nonces first ({@link gapNonces}). A nonce in a range may be consumed by a
+ * no-op or another device rather than by the write, so one consumed nonce
+ * does not settle it.
  */
 function lapsed(current: bigint | undefined | null, reservation: NonceReservation | null, now = Date.now()): PendingTransition[] {
-  return (reservation?.pending ?? []).filter((p) => p.expiresAt !== null && p.expiresAt <= now && openNonces(current, p).length > 0);
+  const live = stillPending(current, reservation, now);
+  return (reservation?.pending ?? []).filter((p) => !live.includes(p) && openNonces(current, p).length > 0);
 }
 
 /** What a write without a builder spends before the SDK signs: from one past the tip through the floor, and the open nonces of lapsed entries. */

@@ -869,6 +869,19 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
     expect(voidNonce).toHaveBeenCalledOnce()
   })
 
+  it('spends the rest of a lost write\'s range before a payment once another device takes one nonce of it (#604)', async () => {
+    // A create refused at broadcast left the mark at 101: the SDK may sign 101 or 102.
+    releaseNonce(OWNER, CONTRACT, reserveNonce(OWNER, CONTRACT, n(101), n(100)))
+    await lostAnswer(100)
+    // Another device takes 101 within the minute: the lost write may still execute at 102.
+    sdk.identities.contractNonce.mockResolvedValue(n(101))
+    voidNonce.mockImplementation(async () => { sdk.identities.contractNonce.mockResolvedValue(n(102)); return 'voided' })
+    const payment = vi.fn(async () => { sdk.identities.contractNonce.mockResolvedValue(n(103)); return 'paid' })
+    expect(await runSdkWrite(payment)).toEqual({ ok: true, value: 'paid' })
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([n(102)])
+    expect(voidNonce.mock.invocationCallOrder[0]).toBeLessThan(payment.mock.invocationCallOrder[0])
+  })
+
   it('spends each gap nonce at most once per write', async () => {
     await lostAnswer(100)
     vi.setSystemTime(Date.now() + MINUTE + 1)
