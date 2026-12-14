@@ -259,4 +259,12 @@ describe('identityForUpdate', () => {
     noteProvedIdentityRevision(id, 10)
     expect(localStorage.getItem(revisionKey)).toBe('10')
   })
+
+  it('never hands other tabs an older floor than the one it kept in memory once storage takes writes again', () => {
+    const { id, revisionKey } = freshIdentity()
+    noteWithStorageFull(id, 10)
+    // A lagging read proves an older revision after storage recovered: the kept floor goes out, not the older one.
+    noteProvedIdentityRevision(id, 5)
+    expect(localStorage.getItem(revisionKey)).toBe('10')
+  })
 })

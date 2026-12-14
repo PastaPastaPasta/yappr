@@ -55,12 +55,15 @@ function provedIdentityRevision(identityId: string): number | null {
 /** Records a proved identity update, so the next one (any tab) waits for a read that has it. */
 export function noteProvedIdentityRevision(identityId: string, revision: unknown): void {
   const value = Number(revision)
+  if (!Number.isSafeInteger(value)) return
   const key = provedRevisionKey(identityId)
-  if (!Number.isSafeInteger(value) || value <= (storedRevision(key) ?? -1)) return
+  // A floor only this tab kept is published with it once storage takes writes again, never lowered by an older proof.
+  const floor = Math.max(value, provedHere.get(key) ?? -1)
+  if (floor <= (storedRevision(key) ?? -1)) return
   try {
-    localStorage.setItem(key, String(value))
+    localStorage.setItem(key, String(floor))
   } catch (error) {
-    if (value > (provedHere.get(key) ?? -1)) provedHere.set(key, value)
+    provedHere.set(key, floor)
     logger.warn('identity: storage refused the proved revision, so only this tab waits for it', extractErrorMessage(error))
   }
 }
