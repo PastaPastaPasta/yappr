@@ -63,6 +63,13 @@ export interface KeyCheckDTO {
   username: string | null
   keyId: number
   securityLevel: number
+  /**
+   * The host restarts the engine before `signInWithKey`: this boot is still
+   * bound to another account's bucket (its restore failed), and no reload
+   * would follow this sign-in (a key kept for this engine only, or an
+   * account new here), so what the key recovers would be filed there.
+   */
+  restartFirst: boolean
 }
 
 export type KeyExchangeResultDTO = KeyExchangeStep<SessionDTO>
@@ -671,7 +678,12 @@ export function createSessionModule(options: SessionModuleOptions) {
     async checkKey(input: { key: string }): Promise<KeyCheckDTO> {
       const verified = await verifySignInKey(input.key)
       const username = await dpnsService.resolveUsername(verified.identityId).catch(() => null)
-      return { identityId: verified.identityId, username, keyId: verified.keyId, securityLevel: verified.securityLevel }
+      await restored()
+      const { identityId, securityLevel } = verified
+      const sessionOnly = isAppConnectBuild() && securityLevel !== SecurityLevel.HIGH
+      const boundElsewhere = registry.activeIdentityId() === null && hydratedIdentity !== null && hydratedIdentity !== identityId
+      const restartFirst = boundElsewhere && (sessionOnly || registry.get(identityId) === undefined)
+      return { identityId, username, keyId: verified.keyId, securityLevel, restartFirst }
     },
 
     /**
@@ -685,7 +697,8 @@ export function createSessionModule(options: SessionModuleOptions) {
      * counts only as the anchor key, the one the derive must match, so
      * deriving it here replaces nothing usable. On a boot still bound to
      * another account (its restore failed), what the derived key recovers
-     * would be filed in that account's bucket, so the guard stays.
+     * would be filed in that account's bucket, so the guard stays; `checkKey`
+     * asks the host to restart into an unbound boot first (`restartFirst`).
      */
     async signInWithKey(input: { key: string }): Promise<SessionDTO> {
       assertUsable()

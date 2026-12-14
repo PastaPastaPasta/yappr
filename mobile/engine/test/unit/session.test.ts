@@ -108,10 +108,10 @@ function boot(): Session {
 
 const secureKeys = () => Object.keys(engineStorage.snapshot().secure)
 
-/** Restart the engine without `identityId`'s secrets, as the host hydrates a boot with that account parked. */
-function bootWithout(identityId: string): Session {
+/** Restart the engine without these accounts' secrets, as the host hydrates a boot with them parked. */
+function bootWithout(...identityIds: string[]): Session {
   const { local, secure } = engineStorage.snapshot()
-  engineStorage.hydrate({ local, secure: Object.fromEntries(Object.entries(secure).filter(([key]) => !key.endsWith(identityId))) })
+  engineStorage.hydrate({ local, secure: Object.fromEntries(Object.entries(secure).filter(([key]) => !identityIds.some(id => key.endsWith(id)))) })
   return boot()
 }
 
@@ -428,27 +428,35 @@ describe('accounts: sign in, add, switch, restore, sign out', () => {
     }
   })
 
-  it('keeps the guard for a key kept for this engine only while the boot is bound to another account, on App Connect builds', async () => {
-    const appId = randomId()
-    stubAppConnectBuild(appId, randomId())
-    try {
-      const withCriticalKey = (key: Uint8Array) => {
-        const id = randomId()
-        identities.set(id, {
-          id,
-          balance: 1,
-          publicKeys: [
-            { id: 1, type: SECP256K1, purpose: AUTH, securityLevel: CRITICAL, data: secp256k1.getPublicKey(key, true), readOnly: false },
-            { id: 9, type: SECP256K1, purpose: ENCRYPTION, securityLevel: MEDIUM, data: secp256k1.getPublicKey(deriveEncryptionKey(key, id), true), readOnly: false, contractBounds: { $type: 'singleContract', id: appId } },
-          ],
-        } as unknown as IdentityInfo)
-        return id
-      }
+  describe('a key kept for this engine only while the boot is bound to another account, on App Connect builds', () => {
+    let appId: string
+    beforeEach(() => {
+      appId = randomId()
+      stubAppConnectBuild(appId, randomId())
+    })
+    afterEach(() => vi.unstubAllEnvs())
+
+    const withCriticalKey = (key: Uint8Array, highKey?: Uint8Array) => {
+      const id = randomId()
+      identities.set(id, {
+        id,
+        balance: 1,
+        publicKeys: [
+          { id: 1, type: SECP256K1, purpose: AUTH, securityLevel: CRITICAL, data: secp256k1.getPublicKey(key, true), readOnly: false },
+          ...(highKey ? [{ id: 2, type: SECP256K1, purpose: AUTH, securityLevel: HIGH, data: secp256k1.getPublicKey(highKey, true), readOnly: false }] : []),
+          { id: 9, type: SECP256K1, purpose: ENCRYPTION, securityLevel: MEDIUM, data: secp256k1.getPublicKey(deriveEncryptionKey(key, id), true), readOnly: false, contractBounds: { $type: 'singleContract', id: appId } },
+        ],
+      } as unknown as IdentityInfo)
+      return id
+    }
+
+    /** B signs in and is parked by "Add account", A signs in, and a relaunch loses both keys: this boot stays bound to A. */
+    async function boundToA() {
       const keyA = secp256k1.utils.randomSecretKey()
       const keyB = secp256k1.utils.randomSecretKey()
+      const highKeyB = secp256k1.utils.randomSecretKey()
       const a = withCriticalKey(keyA)
-      const b = withCriticalKey(keyB)
-      // B signs in, is parked by "Add account", and A signs in.
+      const b = withCriticalKey(keyB, highKeyB)
       session = boot()
       await session.restore()
       await session.signInWithKey({ key: bytesToHex(keyB) })
@@ -458,12 +466,25 @@ describe('accounts: sign in, add, switch, restore, sign out', () => {
       await session.restore()
       await session.signInWithKey({ key: bytesToHex(keyA) })
       await settle()
-      // A relaunch loses both keys: the boot loads A's bucket, fails to restore A and frees the slot.
+      // The boot loads A's bucket, fails to restore A and frees the slot.
       clearTabSecrets(a)
       clearTabSecrets(b)
       session = bootWithout(b)
       expect(await session.restore()).toBeNull()
       changes.length = 0
+      return { a, b, keyA, keyB, highKeyB }
+    }
+
+    it('keeps the guard, and has the host restart first', async () => {
+      const { a, b, keyA, keyB, highKeyB } = await boundToA()
+      expect((await session.checkKey({ key: bytesToHex(keyB) })).restartFirst).toBe(true)
+      expect((await session.checkKey({ key: bytesToHex(keyA) })).restartFirst).toBe(false)
+      // A HIGH key is kept, so the reload after its sign-in loads B's bucket: no restart first.
+      expect((await session.checkKey({ key: bytesToHex(highKeyB) })).restartFirst).toBe(false)
+      // An account new here would file what it recovers in A's bucket too, whatever its key.
+      const keyC = secp256k1.utils.randomSecretKey()
+      addIdentity([{ id: 1, purpose: AUTH, securityLevel: HIGH, privateKey: keyC }])
+      expect((await session.checkKey({ key: bytesToHex(keyC) })).restartFirst).toBe(true)
 
       // The host is still bound to A's bucket: what B's derived key would recover would be filed there.
       await session.signInWithKey({ key: bytesToHex(keyB) })
@@ -471,9 +492,22 @@ describe('accounts: sign in, add, switch, restore, sign out', () => {
       expect(secureChangesOf(b).map(c => c.key)).not.toContain(`yappr_secure_ek_${b}`)
       await session.signOut()
       await session.signOut({ identityId: a })
-    } finally {
-      vi.unstubAllEnvs()
-    }
+    })
+
+    it('derives the messaging key once the host restarted into a boot bound to no account', async () => {
+      const { a, b, keyB } = await boundToA()
+      // The host restarts with nobody's session: it loads the shared bucket only.
+      session = bootWithout(a, b)
+      expect(await session.restore()).toBeNull()
+      expect((await session.checkKey({ key: bytesToHex(keyB) })).restartFirst).toBe(false)
+
+      await session.signInWithKey({ key: bytesToHex(keyB) })
+      await settle()
+      expect(secureChangesOf(b).map(c => c.key)).toContain(`yappr_secure_ek_${b}`)
+      expect(JSON.parse(localStorage.getItem(`yappr_secure_ek_${b}`) ?? '""')).toBe(privateKeyToWif(deriveEncryptionKey(keyB, b), 'testnet', true))
+      await session.signOut()
+      await session.signOut({ identityId: a })
+    })
   })
 
   it('turns lib\'s login-modal prompt into session.keyRequired', () => {
