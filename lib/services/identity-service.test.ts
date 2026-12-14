@@ -2,7 +2,7 @@
  * A fresh identity read skips the minute-long cache and refreshes it: a key
  * rotated on chain is seen at once by the caller that asks for it fresh.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { fetch, byPublicKeyHash, byNonUniquePublicKeyHash } = vi.hoisted(() => ({
   fetch: vi.fn(), byPublicKeyHash: vi.fn(), byNonUniquePublicKeyHash: vi.fn(),
@@ -162,6 +162,95 @@ describe('identityService.addEncryptionKey', () => {
     fetch.mockResolvedValue(after)
     await expect(identityService.recordKeyRevision(IDENTITY, getPublicKey(encryptionKey))).resolves.toBe(true)
     expect(localStorage.getItem(revisionKey)).toBe('4')
+  })
+})
+
+describe('identityService.addEncryptionKey refused for a stale base', () => {
+  const encryptionKey = new Uint8Array(32).fill(1)
+  const ours = getPublicKey(encryptionKey)
+  const master = { keyId: 0, purpose: 0, securityLevel: 0, keyType: 0, data: new Uint8Array(33) }
+  const at = (revision: number, ...keys: object[]) => ({ revision: BigInt(revision), publicKeys: [master, ...keys], toJSON: () => ({ revision }) })
+  const encryptionKeyOf = (keyId: number, data: Uint8Array) => ({ keyId, purpose: 1, securityLevel: 3, keyType: 0, data })
+  const nonceTaken = () => Object.assign(new Error(`Identity ${IDENTITY} is trying to set an invalid identity nonce. The current identity nonce is 4, we are setting 4, error is nonce already present at tip`), { code: 40204 })
+  const revisionTaken = () => Object.assign(new Error(`Identity ${IDENTITY} has invalid revision. The current revision is 4`), { code: 40203 })
+  const revisionKey = () => `yappr:identity-revision:${getConfiguredNetwork()}:${IDENTITY}`
+  const add = (options: { cancelled?: () => boolean } = {}) => identityService.addEncryptionKey(IDENTITY, encryptionKey, 'master-wif', undefined, options)
+  let validate: { mockRestore: () => void }
+
+  beforeEach(() => {
+    validate = vi.spyOn(identityService, 'validateKeySecurityLevel').mockResolvedValue({ isValid: true, keyId: 0, securityLevel: 0 })
+  })
+  afterEach(() => validate.mockRestore())
+
+  it('retries once on a fresh read after a nonce another update took, and records the retry\'s revision', async () => {
+    fetch.mockResolvedValue(at(3))
+    update.mockRejectedValueOnce(nonceTaken()).mockResolvedValueOnce(undefined)
+    await expect(add()).resolves.toEqual({ success: true, keyId: 1 })
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(localStorage.getItem(revisionKey())).toBe('4')
+  })
+
+  it('waits out a lagging node after a revision refusal and builds on the fresher identity with the next key id', async () => {
+    const other = { keyId: 1, purpose: 0, securityLevel: 2, keyType: 0, data: new Uint8Array(33).fill(7) }
+    fetch.mockResolvedValueOnce(at(3)).mockResolvedValueOnce(at(3)).mockResolvedValue(at(4, other))
+    update.mockRejectedValueOnce(revisionTaken()).mockResolvedValueOnce(undefined)
+    await expect(add()).resolves.toEqual({ success: true, keyId: 2 })
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(update.mock.calls[1][0].identity.revision).toBe(4n)
+    expect(localStorage.getItem(revisionKey())).toBe('5')
+  })
+
+  it('sends nothing more when the fresh read already shows this key', async () => {
+    fetch.mockResolvedValueOnce(at(3)).mockResolvedValue(at(4, encryptionKeyOf(1, ours)))
+    update.mockRejectedValueOnce(nonceTaken())
+    await expect(add()).resolves.toEqual({ success: true, keyId: 1 })
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem(revisionKey())).toBe('4')
+  })
+
+  it('reads back rather than refuses when the first attempt may have landed and the retry is refused', async () => {
+    fetch.mockResolvedValueOnce(at(3)).mockResolvedValueOnce(at(3)).mockResolvedValue(at(4, encryptionKeyOf(1, ours)))
+    update.mockRejectedValueOnce(nonceTaken()).mockRejectedValueOnce(revisionTaken())
+    await expect(add()).resolves.toEqual({ success: true, keyId: 1 })
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(localStorage.getItem(revisionKey())).toBe('4')
+  })
+
+  it('reports two definite refusals without reading back', async () => {
+    fetch.mockResolvedValueOnce(at(3)).mockResolvedValue(at(4))
+    update.mockRejectedValue(revisionTaken())
+    await expect(add()).resolves.toMatchObject({ success: false, error: expect.stringContaining('invalid revision') })
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses as before when the fresh read shows another encryption key', async () => {
+    fetch.mockResolvedValueOnce(at(3)).mockResolvedValue(at(4, encryptionKeyOf(1, new Uint8Array(33).fill(9))))
+    update.mockRejectedValueOnce(revisionTaken())
+    await expect(add()).resolves.toEqual({ success: false, error: 'Identity already has an encryption key' })
+    expect(update).toHaveBeenCalledTimes(1)
+  })
+
+  it('settles the first refusal as before when the retry cannot read past the base', async () => {
+    fetch.mockResolvedValue(at(3))
+    update.mockRejectedValueOnce(revisionTaken())
+    await expect(add()).resolves.toMatchObject({ success: false, error: expect.stringContaining('invalid revision') })
+    expect(update).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not retry once the caller backed out', async () => {
+    let closed = false
+    fetch.mockResolvedValue(at(3))
+    update.mockImplementationOnce(async () => { closed = true; throw revisionTaken() })
+    await expect(add({ cancelled: () => closed })).resolves.toMatchObject({ success: false })
+    expect(update).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries no other refusal', async () => {
+    fetch.mockResolvedValue(at(3))
+    update.mockRejectedValueOnce(Object.assign(new Error('Identity public key with id 1 already exists'), { code: 40206 }))
+    await expect(add()).resolves.toMatchObject({ success: false })
+    expect(update).toHaveBeenCalledTimes(1)
   })
 })
 

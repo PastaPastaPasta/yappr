@@ -8,7 +8,7 @@ import { isBoundToContract } from '@/lib/crypto/encryption-key-lookup';
 import { DEVNET_NAME, getConfiguredNetwork, keyNetwork } from '@/lib/constants'
 import { bytesEqual, requireBytes } from '@/lib/bytes'
 import { findMatchingKeyIndex, getPublicKey } from '@/lib/crypto/keys'
-import { extractErrorMessage, sentWriteOutcomeUnknown } from '@/lib/error-utils'
+import { extractErrorMessage, isIdentityNonceConflictError, isStaleIdentityBaseRefusal, sentWriteOutcomeUnknown } from '@/lib/error-utils'
 import { getSecurityLevelName, KeyPurpose, KeyType, SecurityLevel, resolveKeyPurpose, resolveKeyType } from '@/lib/crypto/identity-keys'
 import { crossTabLocks, withIdentityUpdateLock } from '@/lib/identity-write-lock'
 import { sleep } from '@/lib/retry-utils'
@@ -350,27 +350,31 @@ class IdentityService {
     }
   }
 
-  /** The revision of one fresh read whose identity has a key with exactly `data` (and id `keyId` when given), or null. */
-  private async keyRevision(identityId: string, data: Uint8Array, keyId?: number): Promise<number | null> {
+  /** The revision of one fresh read whose identity has a key with exactly `data`, and that key's id, or null. */
+  private async keyOnIdentity(identityId: string, data: Uint8Array): Promise<{ revision: number; keyId: number } | null> {
     const sdk = await getEvoSdk();
     const identity = await sdk.identities.fetch(identityId);
-    const key = identity?.publicKeys.find((candidate) =>
-      (keyId === undefined || candidate.keyId === keyId) && bytesEqual(requireBytes(candidate.data, 'identity key data'), data));
-    return identity && key ? Number(identity.revision ?? 0) : null;
+    const key = identity?.publicKeys.find((candidate) => bytesEqual(requireBytes(candidate.data, 'identity key data'), data));
+    return identity && key ? { revision: Number(identity.revision ?? 0), keyId: key.keyId } : null;
+  }
+
+  /** The revision of one fresh read whose identity has a key with exactly `data`, or null. */
+  private async keyRevision(identityId: string, data: Uint8Array): Promise<number | null> {
+    return (await this.keyOnIdentity(identityId, data))?.revision ?? null;
   }
 
   /**
-   * The revision of the first fresh read (a few, paced) whose identity has key `keyId` with exactly `data`,
-   * or null when none does.
+   * The first fresh read (a few, paced) whose identity has a key with exactly `data`: its revision and the
+   * key's id, or null when none does.
    */
-  private async keyReadBackRevision(identityId: string, keyId: number, data: Uint8Array): Promise<number | null> {
+  private async keyReadBack(identityId: string, data: Uint8Array): Promise<{ revision: number; keyId: number } | null> {
     for (let read = 0; read < FRESH_READS; read++) {
       if (read > 0) await sleep(FRESH_READ_PAUSE_MS);
       try {
-        const revision = await this.keyRevision(identityId, data, keyId);
-        if (revision !== null) return revision;
+        const found = await this.keyOnIdentity(identityId, data);
+        if (found) return found;
       } catch (error) {
-        logger.warn(`Could not read back key ${keyId} of ${identityId}:`, extractErrorMessage(error));
+        logger.warn(`Could not read back the new key of ${identityId}:`, extractErrorMessage(error));
       }
     }
     return null;
@@ -493,11 +497,6 @@ class IdentityService {
     try {
       const sdk = await getEvoSdk();
 
-      const identity = await identityForUpdate(identityId);
-      if (!identity) {
-        return { success: false, error: 'Identity not found' };
-      }
-
       // On App Connect builds the messaging key is bound to the yappr-app
       // anchor (the only key peers look up there); other encryption keys,
       // such as DashPay's, neither count nor stand in for it.
@@ -505,119 +504,122 @@ class IdentityService {
       if (isAppConnectBuild() && !anchorId) {
         return { success: false, error: 'Encryption keys can\'t be added on this build' };
       }
-
-      // Check if encryption key already exists
-      const existingKey = identity.publicKeys.find(
-        (key) => isIdentityKeyForPurpose(key, KeyPurpose.ENCRYPTION)
-          && !key.disabledAt
-          && (!anchorId || isBoundToContract(key.contractBounds, anchorId))
-      );
-      if (existingKey) {
-        return { success: false, error: 'Identity already has an encryption key' };
-      }
-
-      // Get the next available key ID
-      const currentKeys = identity.publicKeys;
-      const maxKeyId = currentKeys.reduce((max, key) => Math.max(max, key.keyId), 0);
-      const newKeyId = maxKeyId + 1;
-
-      // Derive public key from private key
-      const publicKeyBytes = getPublicKey(encryptionPrivateKey);
-
-      // Use IdentityPublicKeyInCreation from the shared WASM instance.
-      // so the WASM object shares the same linear memory as sdk.identities.update().
-      logger.debug(`Creating IdentityPublicKeyInCreation: id=${newKeyId}, purpose=ENCRYPTION, securityLevel=MEDIUM, keyType=ECDSA_SECP256K1`);
-      logger.debug(`Public key bytes length: ${publicKeyBytes.length}`);
-
-      // dev.8 narrowed PurposeLike/SecurityLevelLike/KeyTypeLike to require
-      // lowercase string variants (or numeric enum values).
-      const newKey = new IdentityPublicKeyInCreation({
-        keyId: newKeyId,
-        purpose: 'encryption',
-        securityLevel: 'medium',
-        keyType: 'ecdsa_secp256k1',
-        isReadOnly: false,
-        data: publicKeyBytes,
-        ...(anchorId ? { contractBounds: ContractBounds.SingleContract(anchorId) } : {}),
-      });
-      logger.debug('IdentityPublicKeyInCreation created successfully');
-
-      // Validate signing key has sufficient security level before calling SDK
-      const validation = await this.validateKeySecurityLevel(signingPrivateKeyWif, identityId);
-      if (!validation.isValid) {
-        logger.error('Signing key validation failed:', validation.error);
-        return { success: false, error: validation.error };
-      }
-      logger.debug(`Signing key validated: keyId=${validation.keyId}, securityLevel=${validation.securityLevel}`);
-
-      logger.debug(`Adding encryption key (id=${newKeyId}) to identity ${identityId}...`);
-
-      // Log identity revision for debugging
-      const identityJson = identity.toJSON();
-      logger.debug('Identity revision before update:', identityJson.revision);
-
-      if (options.cancelled?.()) return { success: false, cancelled: true };
-
       if (encryptionPrivateKey.length !== 32) {
         return { success: false, error: `Invalid encryption private key: expected 32 bytes, got ${encryptionPrivateKey.length}` };
       }
+      const publicKeyBytes = getPublicKey(encryptionPrivateKey);
       const encryptionKeyHex = Array.from(encryptionPrivateKey).map(b => b.toString(16).padStart(2, '0')).join('');
 
-      // Create signer with the master key (for signing the update transition)
-      const signer = await signerService.createSigner(signingPrivateKeyWif);
-      let unanswered: { error: unknown } | null = null;
-      let encryptionPrivateKeyObj: PrivateKey | undefined;
-      try {
-        // Also add the NEW encryption key's private key to the signer.
-        // Dash Platform requires a "key proof" signature from each new key being added,
-        // proving ownership of the private key. The SDK looks up the private key by
-        // Hash160(compressed_public_key) in the signer, so it must contain both:
-        // 1. The master key (to authorize the identity update)
-        // 2. The new key (to generate the key proof)
-        encryptionPrivateKeyObj = PrivateKey.fromHex(encryptionKeyHex, keyNetwork());
-        signer.addKey(encryptionPrivateKeyObj);
-        logger.debug(`Signer now has ${signer.keyCount} keys (master + new encryption key)`);
+      type Result = { success: boolean; keyId?: number; error?: string; cancelled?: boolean };
+      type Attempt = { done: Result } | { on: number; keyId: number } | { accepted: number; keyId: number } | { error: unknown; base: number };
+      const alreadyHasKey: Result = { success: false, error: 'Identity already has an encryption key' };
 
-        // The last moment a caller can still back out: everything after this may be on chain.
-        if (options.cancelled?.()) return { success: false, cancelled: true };
+      /**
+       * Reads under the lock (at least as fresh as `floor`) and adds the key on that base. A retry that finds
+       * this very key already on the identity has nothing to add.
+       */
+      const attempt = async (retrying: boolean, floor?: number): Promise<Attempt> => {
+        const identity = await identityForUpdate(identityId, floor);
+        if (!identity) return { done: { success: false, error: 'Identity not found' } };
+        const base = Number(identity.revision ?? 0);
 
-        // Update the identity using typed API
-        logger.debug('Calling sdk.identities.update...');
-        try {
-          await sdk.identities.update({
-            identity,
-            addPublicKeys: [newKey],
-            signer
-          });
-          logger.debug('sdk.identities.update completed successfully');
-        } catch (updateError) {
-          // No verdict (a timeout, or a result proof that could not be checked
-          // during a quorum rotation): the key may be on the identity already.
-          if (!sentWriteOutcomeUnknown(updateError)) throw updateError;
-          unanswered = { error: updateError };
+        const existingKey = identity.publicKeys.find(
+          (key) => isIdentityKeyForPurpose(key, KeyPurpose.ENCRYPTION)
+            && !key.disabledAt
+            && (!anchorId || isBoundToContract(key.contractBounds, anchorId))
+        );
+        if (existingKey) {
+          const ours = retrying && bytesEqual(requireBytes(existingKey.data, 'identity key data'), publicKeyBytes);
+          return ours ? { on: base, keyId: existingKey.keyId } : { done: alreadyHasKey };
         }
-      } finally {
-        encryptionPrivateKeyObj?.free();
-        signer.free();
+
+        const keyId = identity.publicKeys.reduce((max, key) => Math.max(max, key.keyId), 0) + 1;
+        // dev.8 narrowed PurposeLike/SecurityLevelLike/KeyTypeLike to require
+        // lowercase string variants (or numeric enum values).
+        const newKey = new IdentityPublicKeyInCreation({
+          keyId,
+          purpose: 'encryption',
+          securityLevel: 'medium',
+          keyType: 'ecdsa_secp256k1',
+          isReadOnly: false,
+          data: publicKeyBytes,
+          ...(anchorId ? { contractBounds: ContractBounds.SingleContract(anchorId) } : {}),
+        });
+
+        // Validate signing key has sufficient security level before calling SDK
+        const validation = await this.validateKeySecurityLevel(signingPrivateKeyWif, identityId);
+        if (!validation.isValid) {
+          logger.error('Signing key validation failed:', validation.error);
+          return { done: { success: false, error: validation.error } };
+        }
+        if (options.cancelled?.()) return { done: { success: false, cancelled: true } };
+
+        logger.debug(`Adding encryption key (id=${keyId}) to identity ${identityId} at revision ${base}...`);
+        // Create signer with the master key (for signing the update transition)
+        const signer = await signerService.createSigner(signingPrivateKeyWif);
+        let encryptionPrivateKeyObj: PrivateKey | undefined;
+        try {
+          // Dash Platform requires a "key proof" signature from each new key being added,
+          // so the signer holds both the master key and the new encryption key.
+          encryptionPrivateKeyObj = PrivateKey.fromHex(encryptionKeyHex, keyNetwork());
+          signer.addKey(encryptionPrivateKeyObj);
+
+          // The last moment a caller can still back out: everything after this may be on chain.
+          if (options.cancelled?.()) return { done: { success: false, cancelled: true } };
+
+          try {
+            await sdk.identities.update({ identity, addPublicKeys: [newKey], signer });
+            return { accepted: base + 1, keyId };
+          } catch (error) {
+            return { error, base };
+          }
+        } finally {
+          encryptionPrivateKeyObj?.free();
+          signer.free();
+        }
+      };
+
+      let outcome = await attempt(false);
+      if ('done' in outcome) return outcome.done;
+      // A revision or key id refusal is definite even when its code was lost; of the stale-base refusals only a nonce one may hide a landed update.
+      const mayHaveLanded = (error: unknown) => isStaleIdentityBaseRefusal(error) ? isIdentityNonceConflictError(error) : sentWriteOutcomeUnknown(error);
+      // Whether the first attempt may have landed, so a refused retry is read back rather than reported.
+      let firstUnknown = false;
+      // Refused for a base another update had moved past: once more from a fresh read, unless the caller backed out.
+      // Platform takes one update per revision, so the retry can't land a second key beside the first.
+      if ('error' in outcome && isStaleIdentityBaseRefusal(outcome.error) && !options.cancelled?.()) {
+        logger.warn('Adding the encryption key was refused for a stale base; retrying on a fresh read', extractErrorMessage(outcome.error));
+        // A nonce refusal says nothing about the revision; a revision or key id refusal says the chain is (most likely) past it.
+        const floor = isIdentityNonceConflictError(outcome.error) ? outcome.base : outcome.base + 1;
+        const first = outcome.error;
+        const retry = await attempt(true, floor).catch((error: unknown) => {
+          // Nothing more was sent: the first attempt settles as it would have without a retry.
+          logger.warn('The encryption key retry sent nothing', extractErrorMessage(error));
+          return null;
+        });
+        if (retry && 'done' in retry && retry.done === alreadyHasKey) return alreadyHasKey;
+        if (retry && !('done' in retry)) {
+          outcome = retry;
+          firstUnknown = mayHaveLanded(first);
+        }
       }
 
-      if (unanswered) {
-        // Still under the lock: the next update must not read a revision before this key's.
-        const revision = await this.keyReadBackRevision(identityId, newKeyId, publicKeyBytes);
-        if (revision === null) throw unanswered.error;
-        logger.warn(`Adding key ${newKeyId} reported "${extractErrorMessage(unanswered.error)}" but the identity has it`);
-        noteProvedIdentityRevision(identityId, revision);
+      if ('on' in outcome || 'accepted' in outcome) {
+        // Still under the lock: the next update (any tab) waits for a read at this revision.
+        noteProvedIdentityRevision(identityId, 'on' in outcome ? outcome.on : outcome.accepted);
         this.clearCache(identityId);
-        return { success: true, keyId: newKeyId };
+        return { success: true, keyId: outcome.keyId };
       }
+      if (!firstUnknown && !mayHaveLanded(outcome.error)) throw outcome.error;
 
-      logger.debug('Encryption key added successfully');
-      noteProvedIdentityRevision(identityId, Number(identity.revision ?? 0) + 1);
-
-      // Clear cache to reflect the update
+      // No verdict (a timeout, a result proof that could not be checked during a quorum rotation, or a nonce
+      // another update may have taken): the key may be on the identity already, under either attempt's id.
+      const found = await this.keyReadBack(identityId, publicKeyBytes);
+      if (!found) throw outcome.error;
+      logger.warn(`Adding key ${found.keyId} reported "${extractErrorMessage(outcome.error)}" but the identity has it`);
+      noteProvedIdentityRevision(identityId, found.revision);
       this.clearCache(identityId);
-
-      return { success: true, keyId: newKeyId };
+      return { success: true, keyId: found.keyId };
     } catch (error) {
       logger.error('Error adding encryption key:', error);
       // Extract more detailed error info
