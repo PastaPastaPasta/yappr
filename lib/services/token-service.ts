@@ -57,9 +57,8 @@ async function sendTokenWrite(ownerId: string, write: (nonce?: bigint, sending?:
       sent = true;
       return write(nonce, sending);
     };
-    // A payment waits behind anything that may still execute, a wallet payment request included: it takes a chosen
-    // nonce only when nothing is pending and the tip is behind the floor.
-    await withSdkSignedWrite(ownerId, YAPPR_CONTRACT_ID, send, undefined, undefined, send, payment);
+    // A payment takes no chosen nonce: it waits behind anything that may still execute, a wallet payment request included.
+    await withSdkSignedWrite(ownerId, YAPPR_CONTRACT_ID, send, undefined, undefined, payment ? undefined : send);
   } catch (error) {
     if (error instanceof CriticalKeyCancelledError) throw error;
     if (sent && sentWriteOutcomeUnknown(error)) throw new UnconfirmedTokenWriteError(error);
@@ -157,9 +156,9 @@ class TokenService {
 
     try {
       const sdk = await getEvoSdk();
-      const { signer, identityKey, assertLive, wif } = await this.getAuthSigner(buyerId);
+      const { signer, identityKey, assertLive } = await this.getAuthSigner(buyerId);
 
-      await sendTokenWrite(buyerId, (nonce, sending) => (nonce === undefined ? sdk : chosenNonceWrites(sdk, buyerId, nonce, wif, identityKey, assertLive, sending)).tokens.directPurchase({
+      await sendTokenWrite(buyerId, () => sdk.tokens.directPurchase({
         dataContractId: new Identifier(YAPPR_CONTRACT_ID),
         tokenPosition: YAPP_TOKEN_POSITION,
         buyerId: new Identifier(buyerId),
@@ -204,9 +203,9 @@ class TokenService {
     }
     try {
       const sdk = await getEvoSdk();
-      const { signer, identityKey, assertLive, wif } = await this.getAuthSigner(senderId);
+      const { signer, identityKey, assertLive } = await this.getAuthSigner(senderId);
 
-      await sendTokenWrite(senderId, (nonce, sending) => (nonce === undefined ? sdk : chosenNonceWrites(sdk, senderId, nonce, wif, identityKey, assertLive, sending)).tokens.transfer({
+      await sendTokenWrite(senderId, () => sdk.tokens.transfer({
         dataContractId: new Identifier(YAPPR_CONTRACT_ID),
         tokenPosition: YAPP_TOKEN_POSITION,
         senderId: new Identifier(senderId),

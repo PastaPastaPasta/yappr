@@ -1144,8 +1144,7 @@ class CharterService {
           privateKey.free()
         }
       }, `${type}:${documentId}`, async () => this.isLive(generation, ownerId), async (nonce, sending) => {
-        sent = true
-        await chosenNonceWrites(sdk, ownerId, nonce, wif, identityKey, assertLive, sending).documents.delete({ document } as Parameters<typeof sdk.documents.delete>[0])
+        await chosenNonceWrites(sdk, ownerId, nonce, wif, identityKey, assertLive, () => { sending(); sent = true }).documents.delete({ document } as Parameters<typeof sdk.documents.delete>[0])
       })
     } catch (error) {
       if (error instanceof Error && error.message === WRITE_PRECONDITION_FAILED) throw new CharterActionError('Nothing was sent.', 'cancelled')

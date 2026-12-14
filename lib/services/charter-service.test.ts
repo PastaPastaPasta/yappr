@@ -1013,7 +1013,7 @@ describe('undoing a team change on a nonce the coordinator chose (#604)', () => 
     try {
       await charterService.undoTeamChange(OWNER, 'addedModerator', { documentId: 'doc-9', electedCharterId: 'e8', memberId: 'm1' })
       expect(sdk.documents.delete).not.toHaveBeenCalled()
-      expect(chosen.writes).toHaveBeenCalledWith(sdk, OWNER, 7n, 'wif', expect.anything(), expect.any(Function), chosen.sending)
+      expect(chosen.writes).toHaveBeenCalledWith(sdk, OWNER, 7n, 'wif', expect.anything(), expect.any(Function), expect.any(Function))
       expect(chosen.delete).toHaveBeenCalledWith({ document: { id: 'doc-9', ownerId: OWNER, dataContractId: expect.any(String), documentTypeName: 'addedModerator' } })
       // The session check it is given: once another account is signed in, nothing more is signed.
       const assertLive = chosen.writes.mock.calls[0][5] as () => void

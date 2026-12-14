@@ -645,15 +645,14 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
     expect(loadReservation(OWNER, CONTRACT)).toMatchObject({ mark: n(102), floor: n(102), pending: [] })
   })
 
-  it('holds a write with no chosen-nonce builder while a node is behind an earlier write of this browser, and lets the SDK sign once it caught up', async () => {
+  it('spends nothing on a nonce past a lagging node\'s tip that another node shows consumed, then lets the SDK sign', async () => {
     sdk.identities.contractNonce.mockResolvedValue(n(100))
     await runSdkWrite(async () => { throw { code: 40106, message: 'Document X has invalid revision' } })
-    const next = vi.fn(async () => 'sent')
-    expect(await runSdkWrite(next)).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
-    expect(next).not.toHaveBeenCalled()
-
+    // A payment (no builder) reads a node at 100; the no-op for 101 gets no verdict, and the read back shows 101 consumed.
     sdk.identities.contractNonce.mockResolvedValueOnce(n(100)).mockResolvedValue(n(101))
+    const next = vi.fn(async () => 'sent')
     expect(await runSdkWrite(next)).toEqual({ ok: true, value: 'sent' })
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([n(101)])
     expect(next).toHaveBeenCalledOnce()
   })
 
@@ -765,7 +764,7 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
     expect(allocateNonce(n(100), loadReservation(OWNER, CONTRACT), later)).toBe(n(102))
   })
 
-  it.each(['a write', 'a payment'])('never lets the SDK sign a nonce a lost write may still take once it stopped holding writes back (#604): %s', async (kind) => {
+  it('never lets the SDK sign a nonce a lost write may still take once it stopped holding writes back (#604)', async () => {
     await lostAnswer(100)
     vi.setSystemTime(Date.now() + MINUTE + 1)
     // Another tab: its SDK knows nothing of the lost write, and would sign 101 off a tip of 100.
@@ -774,29 +773,49 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
     sdk.identities.contractNonce.mockResolvedValue(n(100))
     const sdkWrite = vi.fn(async () => 'sdk')
     const chosen = vi.fn(async (_nonce: bigint, sending: () => void) => { sending(); sdk.identities.contractNonce.mockResolvedValue(n(102) | (BigInt(1) << BigInt(40))); return 'sent' })
-    expect(await settle(fresh.withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen, kind === 'a payment'))).toEqual({ ok: true, value: 'sent' })
+    expect(await settle(fresh.withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen))).toEqual({ ok: true, value: 'sent' })
     expect(sdkWrite).not.toHaveBeenCalled()
     expect(chosen).toHaveBeenCalledWith(n(102), expect.any(Function))
+    expect(voidNonce).not.toHaveBeenCalled()
     // Once the tip is past every nonce it may carry, the SDK signs again.
-    const next = vi.fn(async () => 'sdk')
-    expect(await settle(fresh.withSdkSignedWrite(OWNER, CONTRACT, next, undefined, undefined, chosen, kind === 'a payment'))).toEqual({ ok: true, value: 'sdk' })
+    expect(await settle(fresh.withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen))).toEqual({ ok: true, value: 'sdk' })
     expect(chosen).toHaveBeenCalledOnce()
   })
 
-  it('holds a write with no chosen-nonce builder while a lost write that stopped holding writes back may still take the nonce past the tip', async () => {
+  it('spends the nonce a lost write may still take on a no-op before a payment, so the two can never both execute (#604)', async () => {
     await lostAnswer(100)
     vi.setSystemTime(Date.now() + MINUTE + 1)
-    const next = vi.fn(async () => 'sent')
-    expect(await runSdkWrite(next)).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
-    expect(next).not.toHaveBeenCalled()
+    vi.resetModules()
+    const fresh = await import('./identity-nonce')
+    sdk.identities.contractNonce.mockResolvedValue(n(100))
+    voidNonce.mockImplementation(async (_o, _c, nonce) => { sdk.identities.contractNonce.mockResolvedValue(nonce); return 'voided' })
+    const payment = vi.fn(async () => 'paid')
+    expect(await settle(fresh.withSdkSignedWrite(OWNER, CONTRACT, payment))).toEqual({ ok: true, value: 'paid' })
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([n(101)])
+    expect(voidNonce.mock.invocationCallOrder[0]).toBeLessThan(payment.mock.invocationCallOrder[0])
   })
 
-  it('keeps a payment with a chosen-nonce builder behind a pending write rather than taking a nonce past it', async () => {
-    reserveNonce(OWNER, CONTRACT, n(101), n(100), WALLET_TOKEN_SCOPE)
+  it('sends a payment nowhere when the nonce a lost write may still take cannot be spent first', async () => {
+    await lostAnswer(100)
+    vi.setSystemTime(Date.now() + MINUTE + 1)
+    voidNonce.mockRejectedValue(new VoidNotSentError('no key'))
+    const payment = vi.fn(async () => 'paid')
+    expect(await runSdkWrite(payment)).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
+    // No verdict, and nothing shows it consumed: still not sent.
+    voidNonce.mockRejectedValue(new Error('transport error: Failed to fetch'))
+    expect(await runSdkWrite(payment)).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
+    expect(payment).not.toHaveBeenCalled()
+  })
+
+  it('never chooses a nonce at or below one counted spent, even when the mark is too far ahead for Drive', async () => {
+    // Floor 105 off an expired lost write; the node reports 100, and one past the mark (131) is more than Drive admits.
+    storage.set(`yappr:nonce-reservation:${OWNER}:${CONTRACT}`, JSON.stringify({ mark: '130', floor: '105', pending: [] }))
     sdk.identities.contractNonce.mockResolvedValue(n(100))
+    const sdkWrite = vi.fn(async () => 'sdk')
     const chosen = vi.fn(async () => 'sent')
-    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', undefined, undefined, chosen, true))).toEqual({ ok: false, error: new Error(PAYMENT_PENDING_ERROR) })
+    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen))).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
     expect(chosen).not.toHaveBeenCalled()
+    expect(sdkWrite).not.toHaveBeenCalled()
   })
 
   it('takes a nonce past the mark, not a tip a lagging node reports behind this browser\'s own writes', async () => {
