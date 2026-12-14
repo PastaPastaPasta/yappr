@@ -52,6 +52,7 @@ import {
 import { CHARTER_UNCERTAIN_MESSAGE, CharterActionError, charterActionError, isStatelessRefusal, type CharterAction } from '@/lib/moderation-charters/refusals'
 import type { CreateFees } from '@/lib/moderation-charters/costs'
 import { getEvoSdk } from './evo-sdk-service'
+import { chosenNonceWrites } from './chosen-nonce-writes'
 import { WRITE_PRECONDITION_FAILED, allocateNonce, awaitNonce, releaseNonce, reserveNonce, withSdkSignedWrite, type PendingTransition } from './identity-nonce'
 import { stateTransitionService } from './state-transition-service'
 import { base58ToBytes, documentToPlainObject, identifierToBase58 } from './sdk-helpers'
@@ -1122,25 +1123,30 @@ class CharterService {
       const { wif, identityKey } = await this.signingKey(ownerId, generation)
       const sdk = await getEvoSdk()
       const w = await wasmModule()
-      // The SDK picks this nonce itself: the coordinator holds other writes off it. Queued behind
-      // another write, a session forgotten meanwhile fails the precondition: nothing reserved or sent.
+      // Past the precondition the coordinator has reserved a nonce: a session that ended since (while it
+      // refreshed the SDK's nonce) stops with the step-up's cancellation, which it releases unspent. Any
+      // other error would keep the reservation pending and hold every charters write back for its lifetime.
+      const assertLive = () => { if (!this.isLive(generation, ownerId)) throw new CriticalKeyCancelledError() }
+      const document = { id: documentId, ownerId, dataContractId: CHARTERS_CONTRACT_ID, documentTypeName: type }
+      // The SDK picks this nonce itself unless the coordinator chooses one: it holds other writes off either. Queued
+      // behind another write, a session forgotten meanwhile fails the precondition: nothing reserved or sent.
       await withSdkSignedWrite(ownerId, CHARTERS_CONTRACT_ID, async () => {
-        // Past the precondition the coordinator has reserved a nonce: a session that ended since (while it
-        // refreshed the SDK's nonce) stops with the step-up's cancellation, which it releases unspent. Any
-        // other error would keep the reservation pending and hold every charters write back for its lifetime.
-        if (!this.isLive(generation, ownerId)) throw new CriticalKeyCancelledError()
+        assertLive()
         const signer = new w.IdentitySigner()
         const privateKey = w.PrivateKey.fromWIF(wif)
         try {
           signer.addKey(privateKey)
           sent = true
           // The SDK signs and sends inside this one call: a sign-out during it can no longer stop it (checked just above).
-          await sdk.documents.delete({ document: { id: documentId, ownerId, dataContractId: CHARTERS_CONTRACT_ID, documentTypeName: type }, identityKey, signer })
+          await sdk.documents.delete({ document, identityKey, signer })
         } finally {
           signer.free()
           privateKey.free()
         }
-      }, `${type}:${documentId}`, async () => this.isLive(generation, ownerId))
+      }, `${type}:${documentId}`, async () => this.isLive(generation, ownerId), async (nonce, sending) => {
+        sent = true
+        await chosenNonceWrites(sdk, ownerId, nonce, wif, identityKey, assertLive, sending).documents.delete({ document } as Parameters<typeof sdk.documents.delete>[0])
+      })
     } catch (error) {
       if (error instanceof Error && error.message === WRITE_PRECONDITION_FAILED) throw new CharterActionError('Nothing was sent.', 'cancelled')
       throw charterActionError('undo-team-change', error)

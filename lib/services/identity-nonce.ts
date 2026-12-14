@@ -22,6 +22,10 @@
  *    `signedAtMost`, so nothing this browser builds takes any nonce in that
  *    range, and the transition is settled once Platform shows any nonce in it
  *    consumed: nothing but this transition can take one while it is pending.
+ *    It holds writes back only for {@link PENDING_LIFETIME_MS}, but the nonces
+ *    it may carry stay spent for good (the floor): while the tip is behind
+ *    them, the SDK, which would sign one past that tip, signs nothing, and a
+ *    write takes a chosen nonce past the mark instead (#604).
  * A lost answer therefore holds nothing back once its transition lands: the
  * next write reads the tip, sees it, and goes ahead.
  *
@@ -674,7 +678,8 @@ export function reserveNonce(
  * at least the tip, and at least the last nonce of an SDK-signed entry that
  * expired. That one never showed landing, but it was never refused either
  * (its page may have closed mid-write), so it may still take any nonce in its
- * range; nothing in that range may then settle a later write. A known nonce
+ * range; nothing in that range may then settle a later write, and no write
+ * signs in it ({@link withSdkSignedWrite}, #604). A known nonce
  * that expired was never sent ({@link markSent}), so it spent nothing. Null
  * without a reservation.
  */
@@ -834,14 +839,16 @@ function isVerdict(error: unknown): boolean {
  * Same-scope writes, or app writes unscoped on either side, keep waiting and
  * fail unsent with PENDING_WRITE_ERROR if they do not settle. Wallet requests
  * impose no ordering on these writes. Their nonces stay reserved until
- * consumed, including after a QR closes or a page reloads. Without
- * `writeWithNonce` (a payment), a wallet request still holds the write back
+ * consumed, including after a QR closes or a page reloads. A `payment`
+ * never goes past anything pending: a wallet request still holds it back
  * ({@link PAYMENT_PENDING_ERROR}).
  * Unknown SDK nonces still hold writes back. A chosen nonce must be one Drive
  * admits ({@link nonceAdmissible}) and never takes the last slot Drive
  * accepts, which stays for creates. A chosen nonce is used only while
- * something this browser signed is still pending; with nothing pending the
- * SDK signs, as without a builder. It calls `sending` right before its
+ * something this browser signed is still pending (never for a payment), or
+ * while the tip is behind the floor ({@link behindFloor}); otherwise the SDK
+ * signs. Without a builder, a write behind the floor waits as it would behind
+ * a pending transition. It calls `sending` right before its
  * broadcast, and must not send when that throws: from then on the write holds
  * back same-target writes and payments until Platform shows its nonce
  * consumed ({@link markSent}), even if its answer is lost. A chosen write or a
@@ -864,22 +871,29 @@ export async function withSdkSignedWrite<T>(
   write: () => Promise<T>,
   scope?: string,
   precondition?: () => Promise<boolean>,
-  writeWithNonce?: (nonce: bigint, sending: () => void) => Promise<T>
+  writeWithNonce?: (nonce: bigint, sending: () => void) => Promise<T>,
+  payment = false
 ): Promise<T> {
   const send = async () => {
     let polls = 0;
-    // Without a chosen-nonce builder (a payment), it waits behind a wallet payment request too.
-    const { current, value } = await (writeWithNonce ? awaitNonce : awaitPaymentNonce)<{ nonce: bigint | null }>(ownerId, contractId, (tip, reservation) => {
-      const pending = stillPending(tip, reservation);
-      if (pending.length === 0) return { nonce: null };
+    const bypass = writeWithNonce !== undefined && !payment;
+    const chosen = (tip: bigint | undefined, reservation: NonceReservation | null) => {
       if (!writeWithNonce) return null;
-      if (pending.some((entry) => entry.scope !== WALLET_TOKEN_SCOPE) && polls++ < PENDING_POLLS) return null;
-      if (pending.some((entry) => conflicts(entry, scope))) return null;
       const nonce = allocateNonce(tip, reservation);
       // Drive must admit it, and the last slot it accepts stays for creates.
       if (nonce === null || !nonceAdmissible(tip, nonce) || nonce === lastAcceptedNonce(tip)) return null;
       return { nonce };
-    }, writeWithNonce ? (entry) => conflicts(entry, scope) : () => true);
+    };
+    // A payment waits behind a wallet payment request too.
+    const { current, value } = await (bypass ? awaitNonce : awaitPaymentNonce)<{ nonce: bigint | null }>(ownerId, contractId, (tip, reservation) => {
+      const pending = stillPending(tip, reservation);
+      // The SDK signs one past the tip it reads, which below the floor may be a nonce a lost write still holds (#604).
+      if (pending.length === 0) return behindFloor(tip, reservation, pending) ? chosen(tip, reservation) : { nonce: null };
+      if (!bypass) return null;
+      if (pending.some((entry) => entry.scope !== WALLET_TOKEN_SCOPE) && polls++ < PENDING_POLLS) return null;
+      if (pending.some((entry) => conflicts(entry, scope))) return null;
+      return chosen(tip, reservation);
+    }, bypass ? (entry) => conflicts(entry, scope) : () => true);
     if (precondition && !(await precondition())) throw new Error(WRITE_PRECONDITION_FAILED);
     if (value.nonce !== null && writeWithNonce) {
       const previousMark = loadReservation(ownerId, contractId)?.mark ?? BigInt(0);
@@ -931,6 +945,18 @@ export async function withSdkSignedWrite<T>(
     return result;
   };
   return withIdentityWriteLock(ownerId, contractId, send);
+}
+
+/**
+ * Whether the tip is behind a nonce this browser counts as spent: one a write
+ * whose answer was lost may carry after it stopped holding writes back
+ * ({@link PENDING_LIFETIME_MS}), or one a node that is behind does not show
+ * yet. The SDK would sign one past that tip, possibly at that same nonce, so a
+ * write then takes one past the mark instead.
+ */
+function behindFloor(current: bigint | undefined | null, reservation: NonceReservation | null, live: PendingTransition[]): boolean {
+  const floor = floorAfterSettling(current, reservation, live);
+  return floor !== null && floor > tipOf(current);
 }
 
 /** Whether a pending entry holds back an app write to `scope`: it is not a wallet request, and either is unscoped or both share a scope. */

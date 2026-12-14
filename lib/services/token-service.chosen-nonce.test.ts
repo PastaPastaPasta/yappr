@@ -119,14 +119,44 @@ describe.each(['tip', 'purchase'] as const)('a local %s behind an unpaid wallet 
 
   it('stays held while the QR can still execute 24 nonces later, and goes ahead once it falls out of the window', async () => {
     vi.useFakeTimers()
-    // 24 later writes landed and 101 is still unused: the wallet can still broadcast it.
-    sdk.identities.contractNonce.mockResolvedValue(BigInt(125) | (BigInt(1) << BigInt(40 + 23)))
-    expect(await settle(pay())).toMatchObject({ value: { success: false, error: PAYMENT_PENDING_ERROR } })
-    expect(sdkWrite()).not.toHaveBeenCalled()
-    // One more: 101 can never execute now, so the payment is sent.
-    sdk.identities.contractNonce.mockResolvedValue(BigInt(126))
-    sdkWrite().mockResolvedValue(undefined)
-    expect(await settle(pay())).toEqual({ value: { success: true } })
-    expect(sdkWrite()).toHaveBeenCalledOnce()
+    // A fresh tab: the floor an earlier case's payment raised in this one's memory would hold this one off the SDK.
+    vi.resetModules()
+    const unbindOther = (await import('@/lib/auth/active-identity')).bindCurrentIdentity(() => currentIdentity)
+    const service = (await import('./token-service')).tokenService
+    try {
+      // 24 later writes landed and 101 is still unused: the wallet can still broadcast it.
+      sdk.identities.contractNonce.mockResolvedValue(BigInt(125) | (BigInt(1) << BigInt(40 + 23)))
+      expect(await settle(pay(service))).toMatchObject({ value: { success: false, error: PAYMENT_PENDING_ERROR } })
+      expect(sdkWrite()).not.toHaveBeenCalled()
+      // One more: 101 can never execute now, so the payment is sent.
+      sdk.identities.contractNonce.mockResolvedValue(BigInt(126))
+      sdkWrite().mockResolvedValue(undefined)
+      expect(await settle(pay(service))).toEqual({ value: { success: true } })
+      expect(sdkWrite()).toHaveBeenCalledOnce()
+    } finally { unbindOther() }
+  })
+
+  it('takes a nonce of its own, never the SDK\'s, while the tip is behind one this browser counts as spent (#604)', async () => {
+    vi.useFakeTimers()
+    // An earlier SDK-signed write whose answer was lost may carry 102; it stopped holding writes back a minute later.
+    const ready = BigInt(101)
+    reserveNonce(OWNER, YAPPR_CONTRACT_ID, null, ready)
+    vi.setSystemTime(Date.now() + 2 * 60_000)
+    vi.resetModules()
+    const unbindOther = (await import('@/lib/auth/active-identity')).bindCurrentIdentity(() => currentIdentity)
+    const service = (await import('./token-service')).tokenService
+    try {
+      // Another tab reads 101: the QR's nonce is spent, and the lost write's 102 is not.
+      sdk.identities.contractNonce.mockResolvedValue(ready)
+      sdk.contracts.fetch.mockResolvedValue({})
+      broadcast.mockImplementationOnce(async (transition: StateTransition) => {
+        expect(transition.identityContractNonce).toBe(BigInt(103))
+        sdk.identities.contractNonce.mockResolvedValue(BigInt(103) | (BigInt(1) << BigInt(40)))
+        throw new Error('transport error: Failed to fetch')
+      })
+      expect(await settle(pay(service))).toMatchObject({ value: { success: false, errorCode: 'UNCONFIRMED' } })
+      expect(sdkWrite()).not.toHaveBeenCalled()
+      expect(broadcast).toHaveBeenCalledOnce()
+    } finally { unbindOther() }
   })
 })

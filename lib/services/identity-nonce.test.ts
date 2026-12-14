@@ -630,36 +630,31 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
     expect(allocateNonce(n(100), loadReservation(OWNER, CONTRACT), Date.now() + 2 * MINUTE)).toBe(n(103))
   })
 
-  it('never settles a lost answer off a nonce an earlier write of this browser took, when a node is behind', async () => {
+  it('takes a nonce past the mark, not one the SDK picks, while a node is behind an earlier write of this browser', async () => {
     // W1 is refused with Platform at 100: this tab's SDK signed 101, which nothing took; nothing shows it, so the floor counts it.
     sdk.identities.contractNonce.mockResolvedValue(n(100))
     await runSdkWrite(async () => { throw { code: 40106, message: 'Document X has invalid revision' } })
     expect(loadReservation(OWNER, CONTRACT)).toMatchObject({ mark: n(101), floor: n(101) })
 
-    // W2: the SDK signs 102, past its own last nonce, and Platform then shows 102 with 101 missing.
-    const shows102 = n(102) | (BigInt(1) << BigInt(40))
-    sdk.identities.contractNonce.mockResolvedValueOnce(n(100)).mockResolvedValue(shows102)
-    expect(await runSdkWrite(async () => 'sent')).toEqual({ ok: true, value: 'sent' })
-    expect(loadReservation(OWNER, CONTRACT)?.floor).toBe(n(102))
-
-    // W3 reads a node still at 100, and its answer is lost.
-    await lostAnswer(100)
-    expect(loadReservation(OWNER, CONTRACT)?.pending[0]).toMatchObject({ signedAfter: n(102), signedAtMost: n(103) })
-    // W4 (another tab, a fresh SDK that would sign 103) reads 102: W2's nonce does not settle W3.
-    expect(stillPending(shows102, loadReservation(OWNER, CONTRACT))).toHaveLength(1)
-    expect(stillPending(n(103), loadReservation(OWNER, CONTRACT))).toEqual([])
+    // W2 (another tab, whose SDK would sign 101 off that node) reads 100: it takes 102 itself.
+    const sdkWrite = vi.fn(async () => 'sdk')
+    const chosen = vi.fn(async (_nonce: bigint, sending: () => void) => { sending(); sdk.identities.contractNonce.mockResolvedValue(n(102) | (BigInt(1) << BigInt(40))); return 'sent' })
+    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen))).toEqual({ ok: true, value: 'sent' })
+    expect(sdkWrite).not.toHaveBeenCalled()
+    expect(chosen).toHaveBeenCalledWith(n(102), expect.any(Function))
+    expect(loadReservation(OWNER, CONTRACT)).toMatchObject({ mark: n(102), floor: n(102), pending: [] })
   })
 
-  it('never settles a lost answer off a paid refusal Platform showed only later', async () => {
-    // W1 takes 101 as a paid error, but every read back still shows 100.
+  it('holds a write with no chosen-nonce builder while a node is behind an earlier write of this browser, and lets the SDK sign once it caught up', async () => {
     sdk.identities.contractNonce.mockResolvedValue(n(100))
     await runSdkWrite(async () => { throw { code: 40106, message: 'Document X has invalid revision' } })
-    // W2 reads 100, its SDK signs 102 past its own last nonce, and its answer is lost.
-    await lostAnswer(100)
-    expect(loadReservation(OWNER, CONTRACT)?.pending[0]).toMatchObject({ signedAfter: n(101), signedAtMost: n(102) })
-    // Another tab now reads W1's 101: W2 still holds writes back.
-    expect(stillPending(n(101), loadReservation(OWNER, CONTRACT))).toHaveLength(1)
-    expect(allocateNonce(n(101), loadReservation(OWNER, CONTRACT))).toBeNull()
+    const next = vi.fn(async () => 'sent')
+    expect(await runSdkWrite(next)).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
+    expect(next).not.toHaveBeenCalled()
+
+    sdk.identities.contractNonce.mockResolvedValueOnce(n(100)).mockResolvedValue(n(101))
+    expect(await runSdkWrite(next)).toEqual({ ok: true, value: 'sent' })
+    expect(next).toHaveBeenCalledOnce()
   })
 
   it('keeps a floor it raised when localStorage refused to store it', async () => {
@@ -770,16 +765,55 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
     expect(allocateNonce(n(100), loadReservation(OWNER, CONTRACT), later)).toBe(n(102))
   })
 
-  it('signs past the floor, not a tip a lagging node reports behind this browser\'s own writes', async () => {
+  it.each(['a write', 'a payment'])('never lets the SDK sign a nonce a lost write may still take once it stopped holding writes back (#604): %s', async (kind) => {
+    await lostAnswer(100)
+    vi.setSystemTime(Date.now() + MINUTE + 1)
+    // Another tab: its SDK knows nothing of the lost write, and would sign 101 off a tip of 100.
+    vi.resetModules()
+    const fresh = await import('./identity-nonce')
+    sdk.identities.contractNonce.mockResolvedValue(n(100))
+    const sdkWrite = vi.fn(async () => 'sdk')
+    const chosen = vi.fn(async (_nonce: bigint, sending: () => void) => { sending(); sdk.identities.contractNonce.mockResolvedValue(n(102) | (BigInt(1) << BigInt(40))); return 'sent' })
+    expect(await settle(fresh.withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen, kind === 'a payment'))).toEqual({ ok: true, value: 'sent' })
+    expect(sdkWrite).not.toHaveBeenCalled()
+    expect(chosen).toHaveBeenCalledWith(n(102), expect.any(Function))
+    // Once the tip is past every nonce it may carry, the SDK signs again.
+    const next = vi.fn(async () => 'sdk')
+    expect(await settle(fresh.withSdkSignedWrite(OWNER, CONTRACT, next, undefined, undefined, chosen, kind === 'a payment'))).toEqual({ ok: true, value: 'sdk' })
+    expect(chosen).toHaveBeenCalledOnce()
+  })
+
+  it('holds a write with no chosen-nonce builder while a lost write that stopped holding writes back may still take the nonce past the tip', async () => {
+    await lostAnswer(100)
+    vi.setSystemTime(Date.now() + MINUTE + 1)
+    const next = vi.fn(async () => 'sent')
+    expect(await runSdkWrite(next)).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
+    expect(next).not.toHaveBeenCalled()
+  })
+
+  it('keeps a payment with a chosen-nonce builder behind a pending write rather than taking a nonce past it', async () => {
+    reserveNonce(OWNER, CONTRACT, n(101), n(100), WALLET_TOKEN_SCOPE)
+    sdk.identities.contractNonce.mockResolvedValue(n(100))
+    const chosen = vi.fn(async () => 'sent')
+    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', undefined, undefined, chosen, true))).toEqual({ ok: false, error: new Error(PAYMENT_PENDING_ERROR) })
+    expect(chosen).not.toHaveBeenCalled()
+  })
+
+  it('takes a nonce past the mark, not a tip a lagging node reports behind this browser\'s own writes', async () => {
     // A replace confirmed with Platform at 100: it took 101.
     sdk.identities.contractNonce.mockResolvedValue(n(100))
     expect(await runSdkWrite(async () => 'sent')).toEqual({ ok: true, value: 'sent' })
     expect(loadReservation(OWNER, CONTRACT)?.floor).toBe(n(101))
 
-    // The next one reads a node still at 100, while the SDK reads one at 101 and signs 102.
-    await lostAnswer(100)
-    expect(loadReservation(OWNER, CONTRACT)?.pending[0]).toMatchObject({ signedAfter: n(101) })
-    // 101 consumed proves nothing about 102.
+    // The next one reads a node still at 100: the SDK would sign 101 off it.
+    sdk.identities.contractNonce.mockResolvedValue(n(100))
+    const sdkWrite = vi.fn(async () => 'sdk')
+    const lost = new Error('transport error: grpc error: Failed to fetch')
+    const chosen = vi.fn(async (_nonce: bigint, sending: () => void) => { sending(); throw lost })
+    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen))).toEqual({ ok: false, error: lost })
+    expect(sdkWrite).not.toHaveBeenCalled()
+    expect(chosen).toHaveBeenCalledWith(n(102), expect.any(Function))
+    // Its nonce is known: only 102 settles it.
     expect(stillPending(n(101), loadReservation(OWNER, CONTRACT))).toHaveLength(1)
     expect(stillPending(n(102), loadReservation(OWNER, CONTRACT))).toEqual([])
   })
