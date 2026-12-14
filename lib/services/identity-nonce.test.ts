@@ -953,6 +953,21 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
 })
 
 describe('settlePendingWrites', () => {
+  it('keeps a lapsed SDK-signed write while a nonce it may take is still open, so the next payment spends it (#604)', async () => {
+    await lostAnswer(100)
+    vi.setSystemTime(Date.now() + MINUTE + 1)
+    // A create landed at 102: 101 is missing behind the tip.
+    sdk.identities.contractNonce.mockResolvedValue(n(102) | (BigInt(1) << BigInt(40)))
+    expect(await settle(settlePendingWrites(OWNER, CONTRACT))).toEqual({ ok: true, value: 0 })
+    expect(loadReservation(OWNER, CONTRACT)?.pending).toMatchObject([{ nonce: null, signedAfter: n(100), signedAtMost: n(101) }])
+    voidNonce.mockImplementation(async () => { sdk.identities.contractNonce.mockResolvedValue(n(102)); return 'voided' })
+    let tip = 102
+    const payment = vi.fn(async () => { sdk.identities.contractNonce.mockResolvedValue(n(++tip)); return 'paid' })
+    expect(await runSdkWrite(payment)).toEqual({ ok: true, value: 'paid' })
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([n(101)])
+    expect(voidNonce.mock.invocationCallOrder[0]).toBeLessThan(payment.mock.invocationCallOrder[0])
+  })
+
   it('drops what Platform shows can no longer execute and keeps the rest', async () => {
     await lostAnswer(100)
     reserveNonce(OWNER, CONTRACT, n(102), n(100))

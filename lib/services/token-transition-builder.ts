@@ -14,7 +14,7 @@ import { YAPPR_CONTRACT_ID, YAPP_TOKEN_POSITION } from '../constants';
 import { TokenBaseTransition, TokenTransition, BatchedTransition, BatchTransition } from '@dashevo/wasm-sdk';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
 import { lastAcceptedNonce, nonceAdmissible } from '@/lib/nonce-rules.mjs';
-import { WALLET_TOKEN_SCOPE, addReceipts, allocateNonce, awaitPaymentNonce, blocksAllocation, loadReceipts, releaseNonce, reserveNonce, saveReceipts } from './identity-nonce';
+import { WALLET_TOKEN_SCOPE, addReceipts, allocateNonce, awaitPaymentNonce, blocksAllocation, loadReceipts, releaseNonce, reserveNonce, saveReceipts, spendLostWriteNonces } from './identity-nonce';
 import type { WalletPayment } from './wallet-payment-outcome';
 
 /**
@@ -65,6 +65,8 @@ export async function buildUnsignedTokenBatch<P extends WalletPayment>(
   // never takes the last nonce Drive accepts: it stays pending for as long as
   // a wallet may sign it, and that slot is the one left for creates.
   return withIdentityWriteLock(ownerId, YAPPR_CONTRACT_ID, async () => {
+    // A lost SDK-signed payment may still take a nonce behind this one: spent first, so both can't pay (#604).
+    await spendLostWriteNonces(ownerId, YAPPR_CONTRACT_ID);
     const { current: rawNonce, value: nonce } = await awaitPaymentNonce(ownerId, YAPPR_CONTRACT_ID, (tip, reservation) => {
       const allocated = allocateNonce(tip, reservation);
       return allocated !== null && nonceAdmissible(tip, allocated) && allocated !== lastAcceptedNonce(tip) ? allocated : null;

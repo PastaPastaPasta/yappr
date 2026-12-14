@@ -993,6 +993,21 @@ function gapNonces(current: bigint | undefined | null, reservation: NonceReserva
 }
 
 /**
+ * Before a payment that takes a nonce of its own (a wallet request), under
+ * the caller's write lock: spend every nonce a lost SDK-signed write may still
+ * take ({@link gapNonces}) on a no-op, so the two can never both execute
+ * (#604). Throws as {@link spendGap} does, with nothing built.
+ */
+export async function spendLostWriteNonces(ownerId: string, contractId: string): Promise<void> {
+  const sdk = await getEvoSdk();
+  const current = await sdk.identities.contractNonce(ownerId, contractId);
+  const reservation = loadReservation(ownerId, contractId);
+  const floor = floorAfterSettling(current, reservation, stillPending(current, reservation)) ?? tipOf(current);
+  const gap = gapNonces(current, reservation, floor);
+  if (gap.length > 0) await spendGap(ownerId, contractId, current, gap);
+}
+
+/**
  * Spend each of `nonces` on a no-op ({@link voidNonce}, #777), lowest first,
  * before a write the SDK signs without a builder: a write whose answer was
  * lost after it stopped holding writes back may carry any of them. Once each
