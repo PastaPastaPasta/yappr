@@ -1031,17 +1031,19 @@ export async function spendLostWriteNonces(ownerId: string, contractId: string, 
  * a nonce in a lost write's range would otherwise stop that range counting
  * toward it, so one that fails part way could let the next write sign inside
  * it. Throws {@link PENDING_WRITE_ERROR}, and the write is not sent, when a
- * nonce cannot be spent or is not shown consumed; {@link NONCE_STORE_ERROR}
- * when the floor cannot be stored, before any no-op. Runs under the write lock.
+ * nonce cannot be spent or is not shown consumed, and before any no-op when
+ * Drive would not admit every one of them; {@link NONCE_STORE_ERROR} when the
+ * floor cannot be stored, before any no-op. Runs under the write lock.
  */
 async function spendGap(ownerId: string, contractId: string, current: bigint | undefined, nonces: bigint[]): Promise<void> {
+  // All or none: a gap Drive would not admit to its end (a node far behind) pays for no no-op it cannot finish.
+  if (nonces.some((nonce) => !nonceAdmissible(current, nonce))) throw new Error(PENDING_WRITE_ERROR);
   const floor = nonces.reduce(max, tipOf(current));
   const reservation = loadReservation(ownerId, contractId);
   if (reservation && reservation.floor < floor) saveReservation(ownerId, contractId, { ...reservation, floor });
   const key = reservationKey(ownerId, contractId);
   raisedFloors.set(key, max(raisedFloors.get(key) ?? BigInt(0), floor));
   for (const nonce of nonces) {
-    if (!nonceAdmissible(current, nonce)) throw new Error(PENDING_WRITE_ERROR);
     let verdict: VoidVerdict | null = null;
     try {
       verdict = await voidNonce(ownerId, contractId, nonce);

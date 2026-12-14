@@ -882,6 +882,17 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
     expect(voidNonce.mock.invocationCallOrder[0]).toBeLessThan(payment.mock.invocationCallOrder[0])
   })
 
+  it('spends no no-op on a gap a node too far behind cannot admit to its end', async () => {
+    // Floor 130 off lost writes; the node reports 100, so 125 to 130 are past what Drive admits from it.
+    storage.set(`yappr:nonce-reservation:${OWNER}:${CONTRACT}`, JSON.stringify({ mark: '130', floor: '130', pending: [] }))
+    sdk.identities.contractNonce.mockResolvedValue(n(100))
+    voidNonce.mockResolvedValue('voided')
+    const payment = vi.fn(async () => 'paid')
+    expect(await runSdkWrite(payment)).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
+    expect(voidNonce).not.toHaveBeenCalled()
+    expect(payment).not.toHaveBeenCalled()
+  })
+
   it('spends each gap nonce at most once per write', async () => {
     await lostAnswer(100)
     vi.setSystemTime(Date.now() + MINUTE + 1)
