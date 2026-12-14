@@ -683,7 +683,9 @@ class CharterService {
           }
         }
         let outcome = await attempt(seenRevision)
-        // Whether the first attempt may have landed (only a nonce refusal leaves that open), so a refused retry is read back rather than reported.
+        // A revision or key id refusal is definite even when its code was lost; of the stale-base refusals only a nonce one may hide a landed update.
+        const mayHaveLanded = (error: unknown) => isStaleIdentityBaseRefusal(error) ? isIdentityNonceConflictError(error) : sentWriteOutcomeUnknown(error)
+        // Whether the first attempt may have landed, so a refused retry is read back rather than reported.
         let firstUnknown = false
         // Refused for a base another update had moved past: once more from a fresh read, for this session only.
         // Platform takes one update per revision, so the retry can't land a second key beside the first.
@@ -700,7 +702,7 @@ class CharterService {
           })
           if (retry) {
             outcome = retry
-            firstUnknown = isIdentityNonceConflictError(first)
+            firstUnknown = mayHaveLanded(first)
           }
         }
         if ('on' in outcome) {
@@ -710,7 +712,7 @@ class CharterService {
         if ('accepted' in outcome) {
           // Accepted: the next update (any tab) waits for a read at this revision even when the readback below lags.
           noteProvedIdentityRevision(identityId, outcome.accepted)
-        } else if (!firstUnknown && !sentWriteOutcomeUnknown(outcome.error)) {
+        } else if (!firstUnknown && !mayHaveLanded(outcome.error)) {
           throw charterActionError('charter-key', outcome.error)
         } else {
           logger.warn('charters: adding the charter key reported no verdict; checking the identity', extractErrorMessage(outcome.error))

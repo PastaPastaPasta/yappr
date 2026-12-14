@@ -1286,6 +1286,17 @@ describe('a charter key added from two tabs at once', () => {
       expect(sdk.identities.fetch).toHaveBeenCalledTimes(3)
     })
 
+    it('reports a code-less revision refusal as refused when the retry cannot read the identity, signing nothing more', async () => {
+      sdk.identities.fetch
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(base)
+        .mockRejectedValue(new Error('DAPI unavailable'))
+      sdk.identities.update.mockRejectedValueOnce(new Error(`Identity ${OWNER} has invalid revision. The current revision is 3`))
+      keys.stepUp.mockImplementationOnce(async () => masterHex)
+      await expect(charterService.charterKey(OWNER, 'leader', { create: true })).rejects.toMatchObject({ outcome: 'refused' })
+      expect(sdk.identities.update).toHaveBeenCalledTimes(1)
+    })
+
     it('signs nothing more once the session is forgotten before the retry', async () => {
       sdk.identities.fetch.mockResolvedValue(base)
       sdk.identities.update.mockImplementationOnce(async () => {
