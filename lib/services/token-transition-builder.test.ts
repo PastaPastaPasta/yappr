@@ -126,6 +126,19 @@ describe('a wallet request after a lost SDK-signed payment (#604)', () => {
     expect(request).toMatchObject({ value: { nonce: BigInt(103) } })
   })
 
+  it('spends the rest of a lost payment\'s range once another device takes one nonce of it, before requesting past it', async () => {
+    vi.useFakeTimers()
+    // A create refused at broadcast left the mark at 101: the lost payment may carry 101 or 102.
+    releaseNonce(OWNER, YAPPR_CONTRACT_ID, reserveNonce(OWNER, YAPPR_CONTRACT_ID, BigInt(101), BigInt(100)))
+    await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, async () => { throw new Error('transport error: grpc error: Failed to fetch') }))
+    // Another device takes 101 at once: a request at 103 could pay beside the lost payment at 102.
+    sdk.identities.contractNonce.mockResolvedValue(BigInt(101))
+    voidNonce.mockImplementation(async () => { sdk.identities.contractNonce.mockResolvedValue(BigInt(102)); return 'voided' })
+    const request = await settle(build())
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([BigInt(102)])
+    expect(request).toMatchObject({ value: { nonce: BigInt(103) } })
+  })
+
   it('builds nothing while a nonce it spent still reads unspent', async () => {
     vi.useFakeTimers()
     await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, async () => { throw new Error('transport error: grpc error: Failed to fetch') }))
