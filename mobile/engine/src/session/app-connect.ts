@@ -285,8 +285,11 @@ export function createAppConnectFlow(options: { emit(state: AppConnectFlowDTO): 
         callbackUrl: (hash) => appConnectReturnUrl(returnTo, hash),
         onError: (message, error) => logger.warn(message, error),
         // A signed-out request is marked opened last once it is chosen, before the wallet can see it; without the
-        // mark a kill while the wallet answers could resume the other one, so none is handed out.
-        ...(input.renew ? {} : { beforeHandout: (current) => markActiveSignIn(slotOf(input) ?? 'login', current, options.durable) }),
+        // mark a kill while the wallet answers could resume the other one, so none is handed out. A renewal waits
+        // for the host too: the wallet supersedes the old keys as it answers.
+        beforeHandout: input.renew
+          ? async (current) => { await options.durable?.(); return current() }
+          : (current) => markActiveSignIn(slotOf(input) ?? 'login', current, options.durable),
       })
       login = instance
       instance.subscribe((next) => publish(id, instance, next))
