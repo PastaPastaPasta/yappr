@@ -648,11 +648,7 @@ class CharterService {
         const w = await wasmModule()
         const { purpose, documentType } = CHARTER_KEYS[role]
         const isOurs = (key: IdentityPublicKey) => isCharterKey(key, purpose, documentType) && keyMatches(charterKey, keyData(key))
-        /**
-         * Reads under the lock, at least as fresh as the last update proved here and `floor`, then adds the key on
-         * that base unless the role has one already: the revision showing ours on, the revision the accepted update
-         * left, or the update's error with the revision it was built on.
-         */
+        /** Reads under the lock (at least as fresh as `floor`) and adds the key on that base unless the role has one. */
         const attempt = async (floor: bigint | number | undefined): Promise<{ on: number } | { accepted: number } | { error: unknown; base: number }> => {
           const identity = await identityForUpdate(identityId, floor).catch((error: unknown) => {
             if (error instanceof Error && error.message === STALE_IDENTITY_ERROR) throw new CharterActionError(STALE_IDENTITY_ERROR, 'refused')
@@ -687,14 +683,15 @@ class CharterService {
           }
         }
         let outcome = await attempt(seenRevision)
-        let retried = false
-        // Built on a base another update had already moved past (another tab's, read from a node behind it): once more
-        // from a fresh read, for this session only. Platform takes one update per revision, so the retry adds no second
-        // key: it finds ours on, or signs at a later revision than the first attempt could have landed at.
+        // Whether the first attempt may have landed, so a refused retry is read back rather than reported.
+        let firstUnknown = false
+        // Refused for a base another update had moved past: once more from a fresh read, for this session only.
+        // Platform takes one update per revision, so the retry can't land a second key beside the first.
         if ('error' in outcome && isStaleIdentityBaseRefusal(outcome.error) && this.isLive(generation, identityId)) {
           logger.warn('charters: adding the charter key was refused for a stale base; retrying on a fresh read', extractErrorMessage(outcome.error))
-          // A revision or key id refusal proves the chain past the base; a nonce refusal proves nothing about the revision.
+          // A nonce refusal says nothing about the revision; a revision or key id refusal says the chain is (most likely) past it.
           const floor = isIdentityNonceConflictError(outcome.error) ? outcome.base : outcome.base + 1
+          const first = outcome.error
           const retry = await attempt(floor).catch((error: unknown) => {
             if (error instanceof CharterActionError && error.message === CHARTER_KEY_TAKEN) throw error
             // Nothing more was sent: the first attempt settles as it would have without a retry.
@@ -703,7 +700,7 @@ class CharterService {
           })
           if (retry) {
             outcome = retry
-            retried = true
+            firstUnknown = sentWriteOutcomeUnknown(first)
           }
         }
         if ('on' in outcome) {
@@ -713,10 +710,9 @@ class CharterService {
         if ('accepted' in outcome) {
           // Accepted: the next update (any tab) waits for a read at this revision even when the readback below lags.
           noteProvedIdentityRevision(identityId, outcome.accepted)
-        } else if (!retried && !sentWriteOutcomeUnknown(outcome.error)) {
+        } else if (!firstUnknown && !sentWriteOutcomeUnknown(outcome.error)) {
           throw charterActionError('charter-key', outcome.error)
         } else {
-          // No verdict, or a retry refused (a lagging read can refuse it even when the first attempt landed).
           logger.warn('charters: adding the charter key reported no verdict; checking the identity', extractErrorMessage(outcome.error))
         }
         for (let attempt = 0; attempt < PROOF_ATTEMPTS; attempt++) {
