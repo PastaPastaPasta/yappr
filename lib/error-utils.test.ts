@@ -45,6 +45,7 @@ import {
   isGasPayerError,
   isGasSponsorShortError,
   isIdentityNonceConflictError,
+  isStaleIdentityBaseRefusal,
   isImmutablePropertyChangedError,
   isInvalidDocumentIdError,
   isModerationBarredError,
@@ -946,6 +947,29 @@ describe('isIdentityNonceConflictError (40204)', () => {
     expect(isIdentityNonceConflictError(new Error('waitForResponse timed out'))).toBe(false)
     expect(isIdentityNonceConflictError(new Error('Document Duplicate unique properties'))).toBe(false)
     expect(isIdentityNonceConflictError(new Error('balance 1790294020400 too low'))).toBe(false)
+  })
+})
+
+describe('isStaleIdentityBaseRefusal (40203, 40204, 40207)', () => {
+  // rs-dpp Display strings at v5.1.0.
+  const REVISION = 'Identity E2m5VDqxnJ2hyPp8u9MwMjaaCqFLE2Mfq7ScoGpEe5eN has invalid revision. The current revision is 4'
+  const KEY_ID = 'Duplicated public keys ids [4] found'
+
+  it('matches an identity update refused for the revision, key id or nonce another update took first', () => {
+    expect(isStaleIdentityBaseRefusal(new Error(REVISION))).toBe(true)
+    expect(isStaleIdentityBaseRefusal(new Error(KEY_ID))).toBe(true)
+    expect(isStaleIdentityBaseRefusal(new Error('InvalidIdentityRevisionError'))).toBe(true)
+    expect(isStaleIdentityBaseRefusal({ message: 'state transition broadcast error: {"code":40207}' })).toBe(true)
+    expect(isStaleIdentityBaseRefusal(Object.assign(new Error('refused'), { code: 40203 }))).toBe(true)
+    expect(isStaleIdentityBaseRefusal(new Error('Identity X is trying to set an invalid identity nonce. The current identity nonce is 5, we are setting 5, error is nonce already present at tip'))).toBe(true)
+  })
+
+  it("does not claim a document's revision, a key id repeated inside the transition, the same key data, or an unknown outcome", () => {
+    expect(isStaleIdentityBaseRefusal(new Error('Document X has invalid revision Some(2). The desired revision is 2 | code=40106'))).toBe(false)
+    expect(isStaleIdentityBaseRefusal(new Error('Duplicated public key ids [4] found'))).toBe(false)
+    expect(isStaleIdentityBaseRefusal(new Error('Duplicated public keys [4] found | code=40206'))).toBe(false)
+    expect(isStaleIdentityBaseRefusal(new Error('waitForResponse timed out'))).toBe(false)
+    expect(isStaleIdentityBaseRefusal(new Error('balance 1790294020300 too low'))).toBe(false)
   })
 })
 

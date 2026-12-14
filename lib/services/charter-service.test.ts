@@ -1161,6 +1161,162 @@ describe('a charter key added from two tabs at once', () => {
     expect(keys.stepUp).not.toHaveBeenCalled()
   })
 
+  describe('an update refused for a stale base (another tab updated first, read from a node behind it)', () => {
+    const nonceTaken = () => Object.assign(new Error(`Identity ${OWNER} is trying to set an invalid identity nonce. The current identity nonce is 4, we are setting 4, error is nonce already present at tip`), { code: 40204 })
+    const revisionTaken = () => Object.assign(new Error(`Identity ${OWNER} has invalid revision. The current revision is 3`), { code: 40203 })
+    const base = { revision: 2, publicKeys: [{ keyId: 2 }] }
+
+    it('retries a nonce refusal once on a fresh read and keeps the key, asking for the MASTER key once', async () => {
+      const { key, publicKey } = await leaderKey()
+      sdk.identities.fetch
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(base)
+        .mockResolvedValue({ revision: 3, publicKeys: [{ keyId: 2 }, charterKeyOnChain(3, publicKey, 'leader')] })
+      sdk.identities.update.mockRejectedValueOnce(nonceTaken())
+      keys.stepUp.mockImplementationOnce(async () => masterHex)
+      await expect(charterService.charterKey(OWNER, 'leader', { create: true })).resolves.toEqual(key)
+      expect(sdk.identities.update).toHaveBeenCalledTimes(2)
+      expect(keys.stepUp).toHaveBeenCalledTimes(1)
+      // Held: unlocking it again asks for nothing.
+      await expect(charterService.charterKey(OWNER, 'leader', { create: false })).resolves.toEqual(key)
+      expect(keys.stepUp).toHaveBeenCalledTimes(1)
+    })
+
+    it('retries a revision refusal on a read past the refused base, with the next key id, and keeps that revision', async () => {
+      const { key, publicKey } = await leaderKey()
+      const fresher = { revision: 3, publicKeys: [{ keyId: 2 }, charterKeyOnChain(3, new Uint8Array(33).fill(1), 'member')] }
+      sdk.identities.fetch
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(base)
+        // The retry waits out a node still at the refused base.
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(fresher)
+        .mockResolvedValue({ revision: 4, publicKeys: [...fresher.publicKeys, charterKeyOnChain(4, publicKey, 'leader')] })
+      sdk.identities.update.mockRejectedValueOnce(revisionTaken())
+      keys.stepUp.mockImplementationOnce(async () => masterHex)
+      await expect(charterService.charterKey(OWNER, 'leader', { create: true })).resolves.toEqual(key)
+      expect(sdk.identities.update).toHaveBeenCalledTimes(2)
+      expect(sdk.identities.update).toHaveBeenLastCalledWith(expect.objectContaining({ identity: fresher }))
+      expect(builders.keyInCreation).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ keyId: 4 }))
+      expect(localStorage.getItem(revisionKey)).toBe('4')
+    })
+
+    it('signs nothing more when the fresh read shows the key already on (the first attempt had landed)', async () => {
+      const { key, publicKey } = await leaderKey()
+      sdk.identities.fetch
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(base)
+        .mockResolvedValue({ revision: 3, publicKeys: [{ keyId: 2 }, charterKeyOnChain(3, publicKey, 'leader')] })
+      sdk.identities.update.mockRejectedValueOnce(nonceTaken())
+      keys.stepUp.mockImplementationOnce(async () => masterHex)
+      await expect(charterService.charterKey(OWNER, 'leader', { create: true })).resolves.toEqual(key)
+      expect(sdk.identities.update).toHaveBeenCalledTimes(1)
+      expect(localStorage.getItem(revisionKey)).toBe('3')
+    })
+
+    it('reads back a refused retry, and keeps the key the readback shows instead of reporting a refusal', async () => {
+      const { key, publicKey } = await leaderKey()
+      sdk.identities.fetch
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(base)
+        // The retry's read lags behind the first attempt, which had landed.
+        .mockResolvedValueOnce(base)
+        .mockResolvedValue({ revision: 3, publicKeys: [{ keyId: 2 }, charterKeyOnChain(3, publicKey, 'leader')] })
+      sdk.identities.update.mockRejectedValueOnce(nonceTaken()).mockRejectedValueOnce(revisionTaken())
+      keys.stepUp.mockImplementationOnce(async () => masterHex)
+      await expect(charterService.charterKey(OWNER, 'leader', { create: true })).resolves.toEqual(key)
+      expect(sdk.identities.update).toHaveBeenCalledTimes(2)
+      expect(localStorage.getItem(revisionKey)).toBe('3')
+    })
+
+    it('reports a revision refusal as before when no read reaches past the refused base, signing nothing more', async () => {
+      sdk.identities.fetch.mockResolvedValue(base)
+      sdk.identities.update.mockRejectedValueOnce(revisionTaken())
+      keys.stepUp.mockImplementationOnce(async () => masterHex)
+      await expect(charterService.charterKey(OWNER, 'leader', { create: true })).rejects.toMatchObject({ outcome: 'refused' })
+      expect(sdk.identities.update).toHaveBeenCalledTimes(1)
+    })
+
+    it('reads back a nonce refusal as before when the retry cannot read the identity, signing nothing more', async () => {
+      sdk.identities.fetch
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(base)
+        .mockRejectedValue(new Error('DAPI unavailable'))
+      sdk.identities.update.mockRejectedValueOnce(nonceTaken())
+      keys.stepUp.mockImplementationOnce(async () => masterHex)
+      await expect(charterService.charterKey(OWNER, 'leader', { create: true })).rejects.toMatchObject({ outcome: 'uncertain' })
+      expect(sdk.identities.update).toHaveBeenCalledTimes(1)
+    })
+
+    it('refuses, signing nothing more, when the fresh read shows another charter key of the role', async () => {
+      sdk.identities.fetch
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(base)
+        .mockResolvedValue({ revision: 3, publicKeys: [{ keyId: 2 }, charterKeyOnChain(3, new Uint8Array(33).fill(1), 'leader')] })
+      sdk.identities.update.mockRejectedValueOnce(revisionTaken())
+      keys.stepUp.mockImplementationOnce(async () => masterHex)
+      await expect(charterService.charterKey(OWNER, 'leader', { create: true })).rejects.toMatchObject({
+        outcome: 'refused', message: 'A charter key was just added to this account from somewhere else. Try again to unlock it.',
+      })
+      expect(sdk.identities.update).toHaveBeenCalledTimes(1)
+    })
+
+    it('reports a refused retry without reading back when the first attempt was refused too (nothing can have landed)', async () => {
+      sdk.identities.fetch
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(base)
+        .mockResolvedValue({ revision: 3, publicKeys: [{ keyId: 2 }, charterKeyOnChain(3, new Uint8Array(33).fill(1), 'member')] })
+      sdk.identities.update.mockRejectedValueOnce(revisionTaken()).mockRejectedValueOnce(revisionTaken())
+      keys.stepUp.mockImplementationOnce(async () => masterHex)
+      await expect(charterService.charterKey(OWNER, 'leader', { create: true })).rejects.toMatchObject({ outcome: 'refused' })
+      expect(sdk.identities.update).toHaveBeenCalledTimes(2)
+      expect(sdk.identities.fetch).toHaveBeenCalledTimes(3)
+    })
+
+    it('reports a refused retry without reading back when the first refusal lost its code (a revision refusal is still definite)', async () => {
+      sdk.identities.fetch
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(base)
+        .mockResolvedValue({ revision: 3, publicKeys: [{ keyId: 2 }, charterKeyOnChain(3, new Uint8Array(33).fill(1), 'member')] })
+      sdk.identities.update.mockRejectedValueOnce(new Error(`Identity ${OWNER} has invalid revision. The current revision is 3`)).mockRejectedValueOnce(revisionTaken())
+      keys.stepUp.mockImplementationOnce(async () => masterHex)
+      await expect(charterService.charterKey(OWNER, 'leader', { create: true })).rejects.toMatchObject({ outcome: 'refused' })
+      expect(sdk.identities.update).toHaveBeenCalledTimes(2)
+      expect(sdk.identities.fetch).toHaveBeenCalledTimes(3)
+    })
+
+    it('reports a code-less revision refusal as refused when the retry cannot read the identity, signing nothing more', async () => {
+      sdk.identities.fetch
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(base)
+        .mockRejectedValue(new Error('DAPI unavailable'))
+      sdk.identities.update.mockRejectedValueOnce(new Error(`Identity ${OWNER} has invalid revision. The current revision is 3`))
+      keys.stepUp.mockImplementationOnce(async () => masterHex)
+      await expect(charterService.charterKey(OWNER, 'leader', { create: true })).rejects.toMatchObject({ outcome: 'refused' })
+      expect(sdk.identities.update).toHaveBeenCalledTimes(1)
+    })
+
+    it('signs nothing more once the session is forgotten before the retry', async () => {
+      sdk.identities.fetch.mockResolvedValue(base)
+      sdk.identities.update.mockImplementationOnce(async () => {
+        charterService.forgetKeys()
+        throw revisionTaken()
+      })
+      keys.stepUp.mockImplementationOnce(async () => masterHex)
+      await expect(charterService.charterKey(OWNER, 'leader', { create: true })).rejects.toMatchObject({ outcome: 'refused' })
+      expect(sdk.identities.update).toHaveBeenCalledTimes(1)
+    })
+
+    it('retries once only: a retry refused again with no key on reads back and ends uncertain', async () => {
+      sdk.identities.fetch.mockResolvedValue(base)
+      sdk.identities.update.mockRejectedValueOnce(nonceTaken()).mockRejectedValueOnce(nonceTaken())
+      keys.stepUp.mockImplementationOnce(async () => masterHex)
+      await expect(charterService.charterKey(OWNER, 'leader', { create: true })).rejects.toMatchObject({ outcome: 'uncertain' })
+      expect(sdk.identities.update).toHaveBeenCalledTimes(2)
+    })
+  })
+
   it('adds no second charter key of the role when another one appeared meanwhile', async () => {
     sdk.identities.fetch
       .mockResolvedValueOnce({ publicKeys: [{ keyId: 2 }] })
