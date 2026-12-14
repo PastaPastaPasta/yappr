@@ -224,6 +224,15 @@ describe('identityService.addEncryptionKey refused for a stale base', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
+  it('recognizes this key on the retry even beside another encryption key added from elsewhere', async () => {
+    const elsewhere = encryptionKeyOf(1, new Uint8Array(33).fill(9))
+    fetch.mockResolvedValueOnce(at(3)).mockResolvedValue(at(5, elsewhere, encryptionKeyOf(6, ours)))
+    update.mockRejectedValueOnce(nonceTaken())
+    await expect(add()).resolves.toEqual({ success: true, keyId: 6 })
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem(revisionKey())).toBe('5')
+  })
+
   it('refuses as before when the fresh read shows another encryption key', async () => {
     fetch.mockResolvedValueOnce(at(3)).mockResolvedValue(at(4, encryptionKeyOf(1, new Uint8Array(33).fill(9))))
     update.mockRejectedValueOnce(revisionTaken())

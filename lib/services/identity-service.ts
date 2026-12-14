@@ -541,11 +541,11 @@ class IdentityService {
         if (!identity) return { done: { success: false, error: 'Identity not found' } };
         const base = Number(identity.revision ?? 0);
 
-        const existingKey = identity.publicKeys.find(isUsableEncryptionKey);
-        if (existingKey) {
-          const ours = retrying && bytesEqual(requireBytes(existingKey.data, 'identity key data'), publicKeyBytes);
-          return ours ? { on: base, keyId: existingKey.keyId } : { done: alreadyHasKey };
-        }
+        const usable = identity.publicKeys.filter(isUsableEncryptionKey);
+        // On a retry the first attempt's key may be on already, beside one added from elsewhere.
+        const ours = retrying ? usable.find((key) => bytesEqual(requireBytes(key.data, 'identity key data'), publicKeyBytes)) : undefined;
+        if (ours) return { on: base, keyId: ours.keyId };
+        if (usable.length > 0) return { done: alreadyHasKey };
 
         const keyId = identity.publicKeys.reduce((max, key) => Math.max(max, key.keyId), 0) + 1;
         // dev.8 narrowed PurposeLike/SecurityLevelLike/KeyTypeLike to require
