@@ -878,9 +878,13 @@ export async function withSdkSignedWrite<T>(
     let polls = 0;
     const chosen = (tip: bigint | undefined, reservation: NonceReservation | null, floor: bigint) => {
       if (!writeWithNonce) return null;
-      const nonce = allocateNonce(tip, reservation);
+      const allocated = allocateNonce(tip, reservation);
+      if (allocated === null) return null;
+      // Past the floor too where a node lags behind it; not from a fallback below a mark too far ahead, where
+      // this browser's own earlier writes may hold the nonces past the floor.
+      const nonce = allocated > (reservation?.mark ?? BigInt(0)) ? max(allocated, floor + BigInt(1)) : allocated;
       // Drive must admit it, the last slot it accepts stays for creates, and it must be past every nonce counted spent.
-      if (nonce === null || !nonceAdmissible(tip, nonce) || nonce === lastAcceptedNonce(tip) || nonce <= floor) return null;
+      if (!nonceAdmissible(tip, nonce) || nonce === lastAcceptedNonce(tip) || nonce <= floor) return null;
       return { nonce };
     };
     // Without a chosen-nonce builder (a payment), it waits behind a wallet payment request too.

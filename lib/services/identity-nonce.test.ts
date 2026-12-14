@@ -894,6 +894,17 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
     expect(payment).not.toHaveBeenCalled()
   })
 
+  it('chooses one past the floor when the floor is ahead of the mark and a node lags behind it', async () => {
+    // Settled at tip 105 with the mark at 101; the next read comes from a node still at 104.
+    storage.set(`yappr:nonce-reservation:${OWNER}:${CONTRACT}`, JSON.stringify({ mark: '101', floor: '105', pending: [] }))
+    sdk.identities.contractNonce.mockResolvedValue(n(104))
+    const sdkWrite = vi.fn(async () => 'sdk')
+    const chosen = vi.fn(async (_nonce: bigint, sending: () => void) => { sending(); return 'sent' })
+    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen))).toEqual({ ok: true, value: 'sent' })
+    expect(chosen).toHaveBeenCalledWith(n(106), expect.any(Function))
+    expect(sdkWrite).not.toHaveBeenCalled()
+  })
+
   it('never chooses a nonce at or below one counted spent, even when the mark is too far ahead for Drive', async () => {
     // Floor 105 off an expired lost write; the node reports 100, and one past the mark (131) is more than Drive admits.
     storage.set(`yappr:nonce-reservation:${OWNER}:${CONTRACT}`, JSON.stringify({ mark: '130', floor: '105', pending: [] }))
