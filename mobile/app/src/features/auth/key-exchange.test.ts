@@ -248,6 +248,21 @@ describe('wallet sign-in', () => {
     expect(phase()).toEqual({ name: 'signed-in', session });
   });
 
+  it('makes no request after the restart when the user cancelled while it ran (#1141)', async () => {
+    fakeEngine.method('session.startKeyExchange').mockRejectedValueOnce(remoteError('RESTART_FIRST')).mockResolvedValue(request());
+    const restart = deferred<null>();
+    jest.mocked(restartUnbound).mockReturnValue(restart.promise);
+
+    const started = startKeyExchange('wallet');
+    await waitFor(() => expect(restartUnbound).toHaveBeenCalledTimes(1));
+    cancelKeyExchange();
+    restart.resolve(null);
+    await started;
+
+    expect(fakeEngine.method('session.startKeyExchange')).toHaveBeenCalledTimes(1);
+    expect(phase()).toEqual({ name: 'idle' });
+  });
+
   it('reports a failed restart before the request as a request that could not be created', async () => {
     fakeEngine.method('session.startKeyExchange').mockRejectedValue(remoteError('RESTART_FIRST'));
     jest.mocked(restartUnbound).mockRejectedValue(new Error('restart timed out'));

@@ -915,6 +915,8 @@ export function createSessionModule(options: SessionModuleOptions) {
       assertUsable()
       if (isAppConnectBuild()) throw new RpcError('This network signs in with App Connect', 'NOT_SUPPORTED')
       await restored()
+      // Unreachable once awaitKeyExchange refuses such a boot (the approval is in memory only, so a restart
+      // could not resume it either): a backstop that writes nothing to the wrong bucket.
       assertUnboundForKeyExchange()
       return keyExchange.awaitRegistration(requestId, opts.waitMs)
     },

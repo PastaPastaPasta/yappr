@@ -115,12 +115,14 @@ function failed(error: unknown, retry: 'start' | 'poll' | 'registration', regist
  * the account whose restore failed, which would file the new account's secrets in that account's
  * bucket: restart into a boot bound to no account, then make the call again, once.
  */
-async function unboundFirst<T>(call: () => Promise<T>): Promise<T> {
+async function unboundFirst<T>(gen: number, call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (error) {
-    if (errorCode(error) !== 'RESTART_FIRST') throw error;
+    // Cancelled or superseded meanwhile: no restart, and no request made after the user left.
+    if (errorCode(error) !== 'RESTART_FIRST' || stale(gen)) throw error;
     await restartUnbound(copy.signin.starting);
+    if (stale(gen)) throw error;
     return call();
   }
 }
@@ -190,7 +192,7 @@ async function poll(gen: number, request: KeyExchangeRequestDTO, superseded = 0)
   set({ phase: { name: 'waiting', request }, request });
   try {
     const marked = markedNow();
-    const step = await unboundFirst(() => engine.api.session.awaitKeyExchange(request.requestId, { waitMs: POLL_MS }));
+    const step = await unboundFirst(gen, () => engine.api.session.awaitKeyExchange(request.requestId, { waitMs: POLL_MS }));
     await handleStep(gen, step, request.requestId, marked);
   } catch (error) {
     if (stale(gen)) return;
@@ -224,7 +226,7 @@ export async function startKeyExchange(
   set({ ...initial, mode, phase: { name: 'starting' } });
   let request: KeyExchangeRequestDTO;
   try {
-    request = await unboundFirst(async () => {
+    request = await unboundFirst(gen, async () => {
       const pending = resume ? await engine.api.session.pendingKeyExchange() : null;
       // Accounts marked "Sign in again" (AUTH-14): the wallet's answer for one logs in, never switches back.
       return pending ?? (await engine.api.session.startKeyExchange({ reauth: markedNow() }));
