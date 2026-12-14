@@ -885,6 +885,40 @@ describe('key exchange (dash-key:) with a stubbed chain', () => {
     expect(await session.current()).toBeNull()
   })
 
+  it('has the host restart into an unbound boot first while the boot is still bound to an account whose restore failed (#1141)', async () => {
+    const loginKey = crypto.getRandomValues(new Uint8Array(32))
+    const newAccount = walletIdentity(loginKey, true)
+    // A request made while nobody was signed in, still pending when A signs in with a key.
+    const request = await session.startKeyExchange()
+    const keyA = secp256k1.utils.randomSecretKey()
+    const a = addIdentity([{ id: 2, purpose: AUTH, securityLevel: HIGH, privateKey: keyA }])
+    await session.signInWithKey({ key: bytesToHex(keyA) })
+    // A's stored key is lost: the next boot loads A's bucket, fails to restore A and frees the slot.
+    localStorage.removeItem(`yappr_secure_pk_${a}`)
+    session = boot()
+    expect(await session.restore()).toBeNull()
+    await engineStorage.secureDurable()
+    changes.length = 0
+
+    const login = vi.spyOn(auth.PlatformAuthController.prototype, 'completeYapprKeyExchangeLogin')
+    await expect(session.startKeyExchange()).rejects.toMatchObject({ code: 'RESTART_FIRST' })
+    await walletApproves(request.uri, newAccount, loginKey)
+    expect(await session.pendingKeyExchange()).toEqual(request)
+    await expect(session.awaitKeyExchange(request.requestId, { waitMs: 1 })).rejects.toMatchObject({ code: 'RESTART_FIRST' })
+    // The answer was not even read, so the request stays resumable, and nothing reached the host.
+    expect(polledHash).toBeNull()
+    expect(login).not.toHaveBeenCalled()
+    await engineStorage.secureDurable()
+    expect(changes.filter(c => c.area === 'secure')).toEqual([])
+
+    // The host restarts with nobody's session and polls the same request.
+    session = boot()
+    expect(await session.restore()).toBeNull()
+    expect(await session.awaitKeyExchange(request.requestId, { waitMs: 1 })).toMatchObject({ status: 'signed-in', session: { identityId: newAccount } })
+    expect(login).toHaveBeenCalledTimes(1)
+    login.mockRestore()
+  })
+
   it('cancels a waiting poll', async () => {
     const request = await session.startKeyExchange()
     const waiting = session.awaitKeyExchange(request.requestId, { waitMs: 5_000 })

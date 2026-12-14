@@ -61,6 +61,9 @@ describe('secure key names', () => {
     expect(isSharedKey('yappr_secure_ac_secret_testnet_pending_request_login_x')).toBe(false);
     expect(isSharedKey('yappr_secure_ac_secret_testnet_pending_request_active_sign_in')).toBe(true);
     expect(isSharedKey('yappr:pf:feed_seed')).toBe(false);
+    expect(isSharedKey('yappr_secure_kx_request')).toBe(true);
+    expect(isSharedKey('testing:yappr_secure_kx_request')).toBe(true);
+    expect(isSharedKey(`yappr_secure_kx_request_${ALICE}`)).toBe(false);
   });
 
   it('reads the identity only from lib secret-store keys', () => {
@@ -116,6 +119,7 @@ describe('engine storage', () => {
     const reauth = 'yappr_secure_ac_secret_testnet_pending_request_reauth';
     const active = 'yappr_secure_ac_secret_testnet_pending_request_active_sign_in';
     const renewal = `yappr_secure_ac_secret_testnet_pending_request_${ALICE}`;
+    const legacy = 'yappr_secure_kx_request';
     await storage.apply({
       area: 'secure',
       seq: 2,
@@ -124,16 +128,17 @@ describe('engine storage', () => {
         ['set', reauth, 'reauth'],
         ['set', active, 'login'],
         ['set', renewal, 'renewal'],
+        ['set', legacy, 'legacy'],
       ],
     });
     storage.apply({ area: 'local', seq: 3, ops: [['del', 'yappr_session']] });
 
-    const signedOut = { [login]: 'login', [reauth]: 'reauth', [active]: 'login' };
+    const signedOut = { [login]: 'login', [reauth]: 'reauth', [active]: 'login', [legacy]: 'legacy' };
     expect((await storage.snapshot(null)).secure).toEqual(signedOut);
     expect((await storage.snapshot(BOB)).secure).toEqual(signedOut);
     expect((await storage.snapshot(ALICE)).secure).toMatchObject({ [renewal]: 'renewal' });
     await storage.apply({ area: 'secure', seq: 4, ops: [['del', reauth]] });
-    expect((await storage.snapshot(null)).secure).toEqual({ [login]: 'login', [active]: 'login' });
+    expect((await storage.snapshot(null)).secure).toEqual({ [login]: 'login', [active]: 'login', [legacy]: 'legacy' });
   });
 
   it('reads and deletes a pending sign-in only as the shared copy, and deletes one an older build left with an account', async () => {

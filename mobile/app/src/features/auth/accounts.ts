@@ -24,7 +24,7 @@ import { setWelcomed } from './onboarding';
  */
 
 export interface AccountTransition {
-  /** `reload`: the restart after signing an account in again (`loadSignedInAgain`), or before a key sign-in (`restartUnbound`). */
+  /** `reload`: the restart after signing an account in again (`loadSignedInAgain`), or before a sign-in (`restartUnbound`). */
   kind: 'switch' | 'add' | 'sign-out' | 'reload';
   label: string;
 }
@@ -269,16 +269,14 @@ export function loadSignedInAgain(session: SessionDTO): Promise<SessionDTO> {
 }
 
 /**
- * Before a key sign-in the engine asked for it (`KeyCheckDTO.restartFirst`):
- * nobody is signed in, but this boot is still bound to the account whose
- * restore failed, so restart into a boot bound to no account. The typed key
- * is only on the sign-in screen, so the restart loses nothing. Resolves with
- * the session the new boot restored (null, as expected).
+ * Before a sign-in the engine asked for it (a key's `KeyCheckDTO.restartFirst`,
+ * a wallet sign-in's `RESTART_FIRST`): nobody is signed in, but this boot is
+ * still bound to the account whose restore failed, so restart into a boot
+ * bound to no account. Neither the typed key nor a pending wallet request is
+ * lost by it. Resolves with the session the new boot restored (null, as expected).
  */
-export function restartUnbound(account: { identityId: string; username: string | null }): Promise<SessionDTO | null> {
-  return withTransition({ kind: 'reload', label: copy.accounts.signingInAs(accountName(account)) }, () =>
-    restartEngine('Unbound before signing in'),
-  );
+export function restartUnbound(label: string): Promise<SessionDTO | null> {
+  return withTransition({ kind: 'reload', label }, () => restartEngine('Unbound before signing in'));
 }
 
 /**
