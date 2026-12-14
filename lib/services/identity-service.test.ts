@@ -246,6 +246,23 @@ describe('identityService.addEncryptionKey refused for a stale base', () => {
     expect(update).toHaveBeenCalledTimes(1)
   })
 
+  it('reads back only a usable messaging key, never a disabled one with the same data', async () => {
+    const disabled = { ...encryptionKeyOf(1, ours), disabledAt: 5 }
+    fetch.mockResolvedValueOnce(at(3, disabled)).mockResolvedValue(at(4, disabled))
+    update.mockRejectedValueOnce(nonceTaken()).mockRejectedValueOnce(Object.assign(new Error('Identity public key data already exists'), { code: 40206 }))
+    await expect(add()).resolves.toMatchObject({ success: false })
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(localStorage.getItem(revisionKey())).toBeNull()
+  })
+
+  it('reports a retry cancelled before it sent anything as cancelled after a definite refusal', async () => {
+    let closed = false
+    fetch.mockResolvedValueOnce(at(3)).mockImplementation(async () => { closed = true; return at(4) })
+    update.mockRejectedValueOnce(revisionTaken())
+    await expect(add({ cancelled: () => closed })).resolves.toEqual({ success: false, cancelled: true })
+    expect(update).toHaveBeenCalledTimes(1)
+  })
+
   it('retries no other refusal', async () => {
     fetch.mockResolvedValue(at(3))
     update.mockRejectedValueOnce(Object.assign(new Error('Identity public key with id 1 already exists'), { code: 40206 }))

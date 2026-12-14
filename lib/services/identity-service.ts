@@ -120,6 +120,8 @@ type IdentityPublicKeyLike = {
   keyType?: unknown;
   keyTypeNumber?: unknown;
   type?: unknown;
+  disabledAt?: unknown;
+  contractBounds?: unknown;
 };
 
 function isIdentityKeyForPurpose(key: IdentityPublicKeyLike, purpose: number): boolean {
@@ -350,11 +352,18 @@ class IdentityService {
     }
   }
 
-  /** The revision of one fresh read whose identity has a key with exactly `data`, and that key's id, or null. */
-  private async keyOnIdentity(identityId: string, data: Uint8Array): Promise<{ revision: number; keyId: number } | null> {
+  /**
+   * The revision of one fresh read whose identity has a key with exactly `data` (that `counts`, when given),
+   * and that key's id, or null.
+   */
+  private async keyOnIdentity(
+    identityId: string,
+    data: Uint8Array,
+    counts: (key: IdentityPublicKeyLike) => boolean = () => true,
+  ): Promise<{ revision: number; keyId: number } | null> {
     const sdk = await getEvoSdk();
     const identity = await sdk.identities.fetch(identityId);
-    const key = identity?.publicKeys.find((candidate) => bytesEqual(requireBytes(candidate.data, 'identity key data'), data));
+    const key = identity?.publicKeys.find((candidate) => counts(candidate) && bytesEqual(requireBytes(candidate.data, 'identity key data'), data));
     return identity && key ? { revision: Number(identity.revision ?? 0), keyId: key.keyId } : null;
   }
 
@@ -367,11 +376,15 @@ class IdentityService {
    * The first fresh read (a few, paced) whose identity has a key with exactly `data`: its revision and the
    * key's id, or null when none does.
    */
-  private async keyReadBack(identityId: string, data: Uint8Array): Promise<{ revision: number; keyId: number } | null> {
+  private async keyReadBack(
+    identityId: string,
+    data: Uint8Array,
+    counts: (key: IdentityPublicKeyLike) => boolean,
+  ): Promise<{ revision: number; keyId: number } | null> {
     for (let read = 0; read < FRESH_READS; read++) {
       if (read > 0) await sleep(FRESH_READ_PAUSE_MS);
       try {
-        const found = await this.keyOnIdentity(identityId, data);
+        const found = await this.keyOnIdentity(identityId, data, counts);
         if (found) return found;
       } catch (error) {
         logger.warn(`Could not read back the new key of ${identityId}:`, extractErrorMessage(error));
@@ -510,6 +523,11 @@ class IdentityService {
       const publicKeyBytes = getPublicKey(encryptionPrivateKey);
       const encryptionKeyHex = Array.from(encryptionPrivateKey).map(b => b.toString(16).padStart(2, '0')).join('');
 
+      /** An encryption key that counts for messaging here: enabled, and bound to the anchor on App Connect builds. */
+      const isUsableEncryptionKey = (key: IdentityPublicKeyLike) => isIdentityKeyForPurpose(key, KeyPurpose.ENCRYPTION)
+        && !key.disabledAt
+        && (!anchorId || isBoundToContract(key.contractBounds, anchorId));
+
       type Result = { success: boolean; keyId?: number; error?: string; cancelled?: boolean };
       type Attempt = { done: Result } | { on: number; keyId: number } | { accepted: number; keyId: number } | { error: unknown; base: number };
       const alreadyHasKey: Result = { success: false, error: 'Identity already has an encryption key' };
@@ -523,11 +541,7 @@ class IdentityService {
         if (!identity) return { done: { success: false, error: 'Identity not found' } };
         const base = Number(identity.revision ?? 0);
 
-        const existingKey = identity.publicKeys.find(
-          (key) => isIdentityKeyForPurpose(key, KeyPurpose.ENCRYPTION)
-            && !key.disabledAt
-            && (!anchorId || isBoundToContract(key.contractBounds, anchorId))
-        );
+        const existingKey = identity.publicKeys.find(isUsableEncryptionKey);
         if (existingKey) {
           const ours = retrying && bytesEqual(requireBytes(existingKey.data, 'identity key data'), publicKeyBytes);
           return ours ? { on: base, keyId: existingKey.keyId } : { done: alreadyHasKey };
@@ -597,7 +611,9 @@ class IdentityService {
           logger.warn('The encryption key retry sent nothing', extractErrorMessage(error));
           return null;
         });
-        if (retry && 'done' in retry && retry.done === alreadyHasKey) return alreadyHasKey;
+        // A retry that stopped before sending (cancelled, refused locally, or another key appeared) answers for
+        // itself, unless the first attempt may have landed: then that key is read back below.
+        if (retry && 'done' in retry && (retry.done === alreadyHasKey || !mayHaveLanded(first))) return retry.done;
         if (retry && !('done' in retry)) {
           outcome = retry;
           firstUnknown = mayHaveLanded(first);
@@ -614,7 +630,7 @@ class IdentityService {
 
       // No verdict (a timeout, a result proof that could not be checked during a quorum rotation, or a nonce
       // another update may have taken): the key may be on the identity already, under either attempt's id.
-      const found = await this.keyReadBack(identityId, publicKeyBytes);
+      const found = await this.keyReadBack(identityId, publicKeyBytes, isUsableEncryptionKey);
       if (!found) throw outcome.error;
       logger.warn(`Adding key ${found.keyId} reported "${extractErrorMessage(outcome.error)}" but the identity has it`);
       noteProvedIdentityRevision(identityId, found.revision);
