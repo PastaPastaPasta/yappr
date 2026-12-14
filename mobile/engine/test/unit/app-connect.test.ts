@@ -836,6 +836,41 @@ describe('App Connect requests across kills and engine restarts', () => {
     expect(reopened.requestHash).toBe(plain.requestHash)
   })
 
+  it('hands a renewal\'s request out only once the host holds it: the wallet supersedes the old keys as it answers (#953)', async () => {
+    const engine = await walletSignIn(await signedOut(), [74, 75])
+    heldAcks = []
+    emitted = []
+    const renewing = engine.appConnectStart({ renew: true, fresh: true, returnTo: RETURN_TO })
+    await until(() => heldAcks?.length, 'the renewal on its way to the host')
+    await settle()
+    expect(flows().some(flow => flow.phase === 'waiting')).toBe(false)
+    releaseAcks()
+    const renewal = await renewing
+    if (renewal.phase !== 'waiting') throw new Error('not waiting')
+    expect(renewal.renew).toBe(true)
+    expect(stored()).toContain(RENEWAL_SLOT)
+    await engine.appConnectCancel()
+    await engine.signOut()
+  })
+
+  it('never hands out a renewal the host has not acknowledged (a failed write restarts the engine), and a cancel meanwhile forgets it', async () => {
+    const engine = await walletSignIn(await signedOut(), [76, 77])
+    heldAcks = []
+    emitted = []
+    let settled = false
+    const renewing = engine.appConnectStart({ renew: true, fresh: true, returnTo: RETURN_TO }).finally(() => { settled = true })
+    await until(() => heldAcks?.length, 'the renewal on its way to the host')
+    await settle()
+    expect(settled).toBe(false)
+    expect(flows().some(flow => flow.phase === 'waiting')).toBe(false)
+    await engine.appConnectCancel()
+    releaseAcks()
+    expect((await renewing).phase).not.toBe('waiting')
+    expect(flows().some(flow => flow.phase === 'waiting')).toBe(false)
+    expect(stored()).not.toContain(RENEWAL_SLOT)
+    await engine.signOut()
+  })
+
   const activeMark = async () => {
     const mark = await appConnectSessions.keyStore().loadSecret(appConnectSessions.network(), 'pending-request:active-sign-in')
     return mark && new TextDecoder().decode(mark)
