@@ -997,12 +997,18 @@ function gapNonces(current: bigint | undefined | null, reservation: NonceReserva
 /**
  * What a payment that takes a nonce of its own (a wallet request) spends
  * before it is built: every nonce a lost SDK-signed write may still take
- * ({@link gapNonces}), so the two can never both execute (#604). Read on every
+ * ({@link gapNonces}), so the two can never both execute (#604). None a
+ * write still pending may take: a live create keeps its nonce. Read on every
  * poll: a write still holding payments back may lapse while one waits.
  */
 export function lostWriteNonces(current: bigint | undefined | null, reservation: NonceReservation | null): bigint[] {
-  const floor = floorAfterSettling(current, reservation, stillPending(current, reservation)) ?? tipOf(current);
-  return gapNonces(current, reservation, floor);
+  const pending = stillPending(current, reservation);
+  const floor = floorAfterSettling(current, reservation, pending) ?? tipOf(current);
+  // A write still pending keeps every nonce it may take: only a lost one's are spent.
+  const held = (nonce: bigint) => pending.some((p) => p.nonce !== null
+    ? p.nonce === nonce
+    : p.signedAfter === undefined || p.signedAtMost === undefined || (nonce > p.signedAfter && nonce <= p.signedAtMost));
+  return gapNonces(current, reservation, floor).filter((nonce) => !held(nonce));
 }
 
 /** Spend some of {@link lostWriteNonces} on no-ops under the caller's write lock. Throws as {@link spendGap} does. */

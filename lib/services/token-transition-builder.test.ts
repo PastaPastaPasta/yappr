@@ -115,6 +115,17 @@ describe('a wallet request after a lost SDK-signed payment (#604)', () => {
     expect(request).toMatchObject({ value: { nonce: BigInt(104) } })
   })
 
+  it('leaves a live create\'s nonce alone when a lagging node shows the floor ahead of the tip', async () => {
+    vi.useFakeTimers()
+    // A create at 101 is unconfirmed and still live; one at 102 was proved, raising the floor to 102.
+    reserveNonce(OWNER, YAPPR_CONTRACT_ID, BigInt(101), BigInt(100))
+    releaseNonce(OWNER, YAPPR_CONTRACT_ID, reserveNonce(OWNER, YAPPR_CONTRACT_ID, BigInt(102), BigInt(100)), BigInt(102))
+    voidNonce.mockImplementation(async () => { sdk.identities.contractNonce.mockResolvedValue(BigInt(102) | (BigInt(1) << BigInt(40))); return 'taken' })
+    const request = await settle(build())
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([BigInt(102)])
+    expect(request).toMatchObject({ value: { nonce: BigInt(103) } })
+  })
+
   it('builds nothing while a nonce it spent still reads unspent', async () => {
     vi.useFakeTimers()
     await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, async () => { throw new Error('transport error: grpc error: Failed to fetch') }))
