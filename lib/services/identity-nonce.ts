@@ -993,18 +993,19 @@ function gapNonces(current: bigint | undefined | null, reservation: NonceReserva
 }
 
 /**
- * Before a payment that takes a nonce of its own (a wallet request), under
- * the caller's write lock: spend every nonce a lost SDK-signed write may still
- * take ({@link gapNonces}) on a no-op, so the two can never both execute
- * (#604). Throws as {@link spendGap} does, with nothing built.
+ * What a payment that takes a nonce of its own (a wallet request) spends
+ * before it is built: every nonce a lost SDK-signed write may still take
+ * ({@link gapNonces}), so the two can never both execute (#604). Read on every
+ * poll: a write still holding payments back may lapse while one waits.
  */
-export async function spendLostWriteNonces(ownerId: string, contractId: string): Promise<void> {
-  const sdk = await getEvoSdk();
-  const current = await sdk.identities.contractNonce(ownerId, contractId);
-  const reservation = loadReservation(ownerId, contractId);
+export function lostWriteNonces(current: bigint | undefined | null, reservation: NonceReservation | null): bigint[] {
   const floor = floorAfterSettling(current, reservation, stillPending(current, reservation)) ?? tipOf(current);
-  const gap = gapNonces(current, reservation, floor);
-  if (gap.length > 0) await spendGap(ownerId, contractId, current, gap);
+  return gapNonces(current, reservation, floor);
+}
+
+/** Spend {@link lostWriteNonces} on no-ops under the caller's write lock. Throws as {@link spendGap} does. */
+export async function spendLostWriteNonces(ownerId: string, contractId: string, current: bigint | undefined): Promise<void> {
+  await spendGap(ownerId, contractId, current, lostWriteNonces(current, loadReservation(ownerId, contractId)));
 }
 
 /**
