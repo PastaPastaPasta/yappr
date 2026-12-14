@@ -1274,6 +1274,18 @@ describe('a charter key added from two tabs at once', () => {
       expect(sdk.identities.fetch).toHaveBeenCalledTimes(3)
     })
 
+    it('reports a refused retry without reading back when the first refusal lost its code (a revision refusal is still definite)', async () => {
+      sdk.identities.fetch
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce(base)
+        .mockResolvedValue({ revision: 3, publicKeys: [{ keyId: 2 }, charterKeyOnChain(3, new Uint8Array(33).fill(1), 'member')] })
+      sdk.identities.update.mockRejectedValueOnce(new Error(`Identity ${OWNER} has invalid revision. The current revision is 3`)).mockRejectedValueOnce(revisionTaken())
+      keys.stepUp.mockImplementationOnce(async () => masterHex)
+      await expect(charterService.charterKey(OWNER, 'leader', { create: true })).rejects.toMatchObject({ outcome: 'refused' })
+      expect(sdk.identities.update).toHaveBeenCalledTimes(2)
+      expect(sdk.identities.fetch).toHaveBeenCalledTimes(3)
+    })
+
     it('signs nothing more once the session is forgotten before the retry', async () => {
       sdk.identities.fetch.mockResolvedValue(base)
       sdk.identities.update.mockImplementationOnce(async () => {

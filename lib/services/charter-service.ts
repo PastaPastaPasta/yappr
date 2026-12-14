@@ -683,7 +683,7 @@ class CharterService {
           }
         }
         let outcome = await attempt(seenRevision)
-        // Whether the first attempt may have landed, so a refused retry is read back rather than reported.
+        // Whether the first attempt may have landed (only a nonce refusal leaves that open), so a refused retry is read back rather than reported.
         let firstUnknown = false
         // Refused for a base another update had moved past: once more from a fresh read, for this session only.
         // Platform takes one update per revision, so the retry can't land a second key beside the first.
@@ -700,7 +700,7 @@ class CharterService {
           })
           if (retry) {
             outcome = retry
-            firstUnknown = sentWriteOutcomeUnknown(first)
+            firstUnknown = isIdentityNonceConflictError(first)
           }
         }
         if ('on' in outcome) {
