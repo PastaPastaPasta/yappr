@@ -39,7 +39,7 @@ vi.mock('@dashevo/wasm-sdk', () => ({
   Identifier: class {},
 }))
 
-import { identityService } from './identity-service'
+import { STALE_IDENTITY_ERROR, identityForUpdate, identityService, noteProvedIdentityRevision } from './identity-service'
 import { getConfiguredNetwork } from '@/lib/constants'
 import { getPublicKey } from '@/lib/crypto/keys'
 
@@ -203,5 +203,68 @@ describe('identityService.recordKeyRevision', () => {
       updateLock.refused = false
     }
     expect(localStorage.getItem(revisionKey())).toBeNull()
+  })
+})
+
+describe('identityForUpdate', () => {
+  // The floor a tab keeps in memory lasts as long as the module: each case takes an identity of its own.
+  let identities = 0
+  const freshIdentity = () => {
+    const id = `1111111111111111111111111111111${String.fromCharCode(51 + identities++)}`
+    return { id, revisionKey: `yappr:identity-revision:${getConfiguredNetwork()}:${id}` }
+  }
+  const noteWithStorageFull = (id: string, revision: number) => {
+    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new DOMException('Storage is full', 'QuotaExceededError') })
+    try {
+      noteProvedIdentityRevision(id, revision)
+    } finally {
+      setItem.mockRestore()
+    }
+  }
+
+  it('still waits for a revision this tab proved when storage refused to keep it', async () => {
+    const { id, revisionKey } = freshIdentity()
+    noteWithStorageFull(id, 5)
+    expect(localStorage.getItem(revisionKey)).toBeNull()
+    fetch.mockResolvedValueOnce({ revision: 4n }).mockResolvedValueOnce({ revision: 4n }).mockResolvedValue({ revision: 5n })
+    await expect(identityForUpdate(id)).resolves.toMatchObject({ revision: 5n })
+    expect(fetch).toHaveBeenCalledTimes(3)
+    // No read reaches it: refused as stale rather than built on the lagging one.
+    fetch.mockReset().mockResolvedValue({ revision: 4n })
+    await expect(identityForUpdate(id)).rejects.toThrow(STALE_IDENTITY_ERROR)
+  })
+
+  it('waits for the newer floor this tab kept over an older one in storage', async () => {
+    const { id, revisionKey } = freshIdentity()
+    localStorage.setItem(revisionKey, '3')
+    noteWithStorageFull(id, 4)
+    expect(localStorage.getItem(revisionKey)).toBe('3')
+    fetch.mockResolvedValueOnce({ revision: 3n }).mockResolvedValue({ revision: 4n })
+    await expect(identityForUpdate(id)).resolves.toMatchObject({ revision: 4n })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('takes a newer floor another tab stored over the one this tab kept', async () => {
+    const { id, revisionKey } = freshIdentity()
+    noteWithStorageFull(id, 7)
+    localStorage.setItem(revisionKey, '8')
+    fetch.mockResolvedValueOnce({ revision: 7n }).mockResolvedValue({ revision: 8n })
+    await expect(identityForUpdate(id)).resolves.toMatchObject({ revision: 8n })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('hands a floor it kept in memory to storage once storage takes it again', () => {
+    const { id, revisionKey } = freshIdentity()
+    noteWithStorageFull(id, 10)
+    noteProvedIdentityRevision(id, 10)
+    expect(localStorage.getItem(revisionKey)).toBe('10')
+  })
+
+  it('never hands other tabs an older floor than the one it kept in memory once storage takes writes again', () => {
+    const { id, revisionKey } = freshIdentity()
+    noteWithStorageFull(id, 10)
+    // A lagging read proves an older revision after storage recovered: the kept floor goes out, not the older one.
+    noteProvedIdentityRevision(id, 5)
+    expect(localStorage.getItem(revisionKey)).toBe('10')
   })
 })

@@ -26,26 +26,45 @@ const FRESH_READS = 5
 const FRESH_READ_PAUSE_MS = 1500
 export const STALE_IDENTITY_ERROR = "Your account's latest change hasn't reached the network yet. Try again in a moment."
 
-/** The revision the last identity update this browser proved left the identity at, or null. */
-function provedIdentityRevision(identityId: string): number | null {
+/**
+ * Floors this tab proved that storage refused to keep (full or blocked), by
+ * storage key: the other tabs can't see them, but this one still waits for them.
+ */
+const provedHere = new Map<string, number>()
+
+/** The floor stored for every tab under `key`, or null. */
+function storedRevision(key: string): number | null {
   let raw: string | null = null
   try {
-    raw = localStorage.getItem(provedRevisionKey(identityId))
+    raw = localStorage.getItem(key)
   } catch {
-    // Storage blocked: nothing was noted.
+    // Storage blocked: nothing was stored.
   }
   const revision = raw === null ? NaN : Number(raw)
   return Number.isSafeInteger(revision) ? revision : null
 }
 
+/** The revision the last identity update this browser stored (or this tab could not store) proved left the identity at, or null. */
+function provedIdentityRevision(identityId: string): number | null {
+  const key = provedRevisionKey(identityId)
+  const stored = storedRevision(key)
+  const here = provedHere.get(key) ?? null
+  return stored === null ? here : here === null ? stored : Math.max(stored, here)
+}
+
 /** Records a proved identity update, so the next one (any tab) waits for a read that has it. */
 export function noteProvedIdentityRevision(identityId: string, revision: unknown): void {
   const value = Number(revision)
-  if (!Number.isSafeInteger(value) || value <= (provedIdentityRevision(identityId) ?? -1)) return
+  if (!Number.isSafeInteger(value)) return
+  const key = provedRevisionKey(identityId)
+  // A floor only this tab kept is published with it once storage takes writes again, never lowered by an older proof.
+  const floor = Math.max(value, provedHere.get(key) ?? -1)
+  if (floor <= (storedRevision(key) ?? -1)) return
   try {
-    localStorage.setItem(provedRevisionKey(identityId), String(value))
-  } catch {
-    // Storage blocked: the next update reads without a floor.
+    localStorage.setItem(key, String(floor))
+  } catch (error) {
+    provedHere.set(key, floor)
+    logger.warn('identity: storage refused the proved revision, so only this tab waits for it', extractErrorMessage(error))
   }
 }
 
