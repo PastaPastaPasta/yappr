@@ -65,19 +65,23 @@ export async function buildUnsignedTokenBatch<P extends WalletPayment>(
   // never takes the last nonce Drive accepts: it stays pending for as long as
   // a wallet may sign it, and that slot is the one left for creates.
   return withIdentityWriteLock(ownerId, YAPPR_CONTRACT_ID, async () => {
-    // A lost SDK-signed payment may still take a nonce behind this one, even one that lapses while this waits: those
-    // are spent first, once, so both can't pay (#604).
-    const allocate = async (spent: boolean): Promise<{ current: bigint | undefined; value: bigint }> => {
-      const { current, value } = await awaitPaymentNonce<bigint | 'spend'>(ownerId, YAPPR_CONTRACT_ID, (tip, reservation) => {
-        if (lostWriteNonces(tip, reservation).length > 0) return spent ? null : 'spend';
+    // A lost SDK-signed payment may still take a nonce behind this one, even one that lapses while this waits: each
+    // such nonce is spent first, once, so both can't pay (#604). One already spent waits for a node to show it consumed.
+    const allocate = async (spent: ReadonlySet<bigint>): Promise<{ current: bigint | undefined; value: bigint }> => {
+      const { current, value } = await awaitPaymentNonce<bigint | bigint[]>(ownerId, YAPPR_CONTRACT_ID, (tip, reservation) => {
+        const lost = lostWriteNonces(tip, reservation);
+        if (lost.length > 0) {
+          const unspent = lost.filter((n) => !spent.has(n));
+          return unspent.length > 0 ? unspent : null;
+        }
         const allocated = allocateNonce(tip, reservation);
         return allocated !== null && nonceAdmissible(tip, allocated) && allocated !== lastAcceptedNonce(tip) ? allocated : null;
       }, blocksAllocation);
-      if (value !== 'spend') return { current, value };
-      await spendLostWriteNonces(ownerId, YAPPR_CONTRACT_ID, current);
-      return allocate(true);
+      if (typeof value === 'bigint') return { current, value };
+      await spendLostWriteNonces(ownerId, YAPPR_CONTRACT_ID, current, value);
+      return allocate(new Set([...spent, ...value]));
     };
-    const { current: rawNonce, value: nonce } = await allocate(false);
+    const { current: rawNonce, value: nonce } = await allocate(new Set());
     logger.debug(`${label}: nonce raw=${rawNonce} using=${nonce}`);
 
     const base = new TokenBaseTransition({

@@ -869,7 +869,7 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
     expect(voidNonce).toHaveBeenCalledOnce()
   })
 
-  it('spends the gap at most once per write', async () => {
+  it('spends each gap nonce at most once per write', async () => {
     await lostAnswer(100)
     vi.setSystemTime(Date.now() + MINUTE + 1)
     // Each no-op lands, but every node read still lags at 100.

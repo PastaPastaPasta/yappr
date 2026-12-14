@@ -874,7 +874,7 @@ export async function withSdkSignedWrite<T>(
   precondition?: () => Promise<boolean>,
   writeWithNonce?: (nonce: bigint, sending: () => void) => Promise<T>
 ): Promise<T> {
-  const send = async (filled: boolean): Promise<T> => {
+  const send = async (spent: ReadonlySet<bigint>): Promise<T> => {
     let polls = 0;
     const chosen = (tip: bigint | undefined, reservation: NonceReservation | null, floor: bigint) => {
       if (!writeWithNonce) return null;
@@ -894,7 +894,9 @@ export async function withSdkSignedWrite<T>(
         if (writeWithNonce) return floor <= tipOf(tip) ? { nonce: null } : chosen(tip, reservation, floor);
         const gap = gapNonces(tip, reservation, floor);
         if (gap.length === 0) return { nonce: null };
-        return filled ? null : { nonce: null, gap };
+        // Each nonce is spent once: one this write already spent waits for a node to show it consumed.
+        const unspent = gap.filter((nonce) => !spent.has(nonce));
+        return unspent.length === 0 ? null : { nonce: null, gap: unspent };
       }
       if (!writeWithNonce) return null;
       if (pending.some((entry) => entry.scope !== WALLET_TOKEN_SCOPE) && polls++ < PENDING_POLLS) return null;
@@ -904,7 +906,7 @@ export async function withSdkSignedWrite<T>(
     if (precondition && !(await precondition())) throw new Error(WRITE_PRECONDITION_FAILED);
     if (value.gap !== undefined) {
       await spendGap(ownerId, contractId, current, value.gap);
-      return send(true);
+      return send(new Set([...spent, ...value.gap]));
     }
     if (value.nonce !== null && writeWithNonce) {
       const previousMark = loadReservation(ownerId, contractId)?.mark ?? BigInt(0);
@@ -955,7 +957,7 @@ export async function withSdkSignedWrite<T>(
     releaseNonce(ownerId, contractId, entry, await nonceTakenOnAnswer(ownerId, contractId, entry, true, tipOf(current)));
     return result;
   };
-  return withIdentityWriteLock(ownerId, contractId, () => send(false));
+  return withIdentityWriteLock(ownerId, contractId, () => send(new Set()));
 }
 
 /**
@@ -1003,9 +1005,9 @@ export function lostWriteNonces(current: bigint | undefined | null, reservation:
   return gapNonces(current, reservation, floor);
 }
 
-/** Spend {@link lostWriteNonces} on no-ops under the caller's write lock. Throws as {@link spendGap} does. */
-export async function spendLostWriteNonces(ownerId: string, contractId: string, current: bigint | undefined): Promise<void> {
-  await spendGap(ownerId, contractId, current, lostWriteNonces(current, loadReservation(ownerId, contractId)));
+/** Spend some of {@link lostWriteNonces} on no-ops under the caller's write lock. Throws as {@link spendGap} does. */
+export async function spendLostWriteNonces(ownerId: string, contractId: string, current: bigint | undefined, nonces: bigint[]): Promise<void> {
+  await spendGap(ownerId, contractId, current, nonces);
 }
 
 /**

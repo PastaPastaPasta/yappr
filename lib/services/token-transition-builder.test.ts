@@ -91,6 +91,41 @@ describe('a wallet request after a lost SDK-signed payment (#604)', () => {
     expect(request).toMatchObject({ value: { nonce: BigInt(102) } })
   })
 
+  it('spends a second lost payment that lapses while the build waits, after spending the first', async () => {
+    vi.useFakeTimers()
+    const lost = async () => { throw new Error('transport error: grpc error: Failed to fetch') }
+    // A payment lost at tip 100 may carry 101; a write past it landed at 102, leaving 101 missing.
+    await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, lost))
+    vi.setSystemTime(Date.now() + 2 * 60 * 1000)
+    const chosen = vi.fn(async (nonce: bigint) => {
+      sdk.identities.contractNonce.mockResolvedValue(nonce | (BigInt(1) << BigInt(40)))
+      return 'sent'
+    })
+    expect(await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, async () => 'sdk', undefined, undefined, chosen))).toEqual({ value: 'sent' })
+    expect(chosen).toHaveBeenCalledWith(BigInt(102), expect.any(Function))
+    // Another write the SDK signed past it lost its answer too; the build starts 55 s later.
+    await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, lost, undefined, undefined, chosen))
+    vi.setSystemTime(Date.now() + 55 * 1000)
+    voidNonce.mockImplementation(async (_owner: string, _contract: string, nonce: bigint) => {
+      sdk.identities.contractNonce.mockResolvedValue(nonce === BigInt(101) ? BigInt(102) : nonce)
+      return 'voided'
+    })
+    const request = await settle(build())
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([BigInt(101), BigInt(103)])
+    expect(request).toMatchObject({ value: { nonce: BigInt(104) } })
+  })
+
+  it('builds nothing while a nonce it spent still reads unspent', async () => {
+    vi.useFakeTimers()
+    await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, async () => { throw new Error('transport error: grpc error: Failed to fetch') }))
+    vi.setSystemTime(Date.now() + 2 * 60 * 1000)
+    // The no-op lands, but every node read still shows tip 100.
+    voidNonce.mockResolvedValue('voided')
+    expect(await settle(build())).toEqual({ error: new Error(PENDING_WRITE_ERROR) })
+    expect(voidNonce.mock.calls.map(([, , nonce]) => nonce)).toEqual([BigInt(101)])
+    expect(loadReceipts(OWNER, YAPPR_CONTRACT_ID)).toEqual([])
+  })
+
   it('builds nothing when that nonce cannot be spent', async () => {
     vi.useFakeTimers()
     await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, async () => { throw new Error('transport error: grpc error: Failed to fetch') }))
