@@ -1,5 +1,5 @@
-// The export-compliance check of `ios-signing-gate.sh app` (ITMS-90592). Uses macOS's
-// plutil when present, and test-support/plutil-shim elsewhere.
+// The export-compliance check of `ios-signing-gate.sh app` (ITMS-90592). Uses plutil on
+// macOS, and test-support/plutil-shim elsewhere (another OS's plutil takes other arguments).
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,7 +10,6 @@ import assert from 'node:assert/strict';
 
 const GATE = fileURLToPath(new URL('./ios-signing-gate.sh', import.meta.url));
 const SHIM = fileURLToPath(new URL('./test-support/plutil-shim', import.meta.url));
-const hasPlutil = spawnSync('sh', ['-c', 'command -v plutil'], { stdio: 'ignore' }).status === 0;
 const dir = mkdtempSync(join(tmpdir(), 'ios-signing-gate-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -32,7 +31,7 @@ ${extra}
 </plist>
 `,
   );
-  const PATH = hasPlutil ? process.env.PATH : `${SHIM}${delimiter}${process.env.PATH}`;
+  const PATH = process.platform === 'darwin' ? process.env.PATH : `${SHIM}${delimiter}${process.env.PATH}`;
   return spawnSync('bash', [GATE, 'app', plist, 'pr.yap.app.beta', '1.0.0', '42'], {
     encoding: 'utf8',
     env: { ...process.env, PATH, APPLE_TEAM_ID: 'TEAM123456', APPLE_EXPECTED_ORG_NAME: 'Example Org', SIGNING_NAME_DENYLIST: '' },
@@ -57,4 +56,10 @@ test('neither key passes, reported absent', () => {
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /ITSAppUsesNonExemptEncryption: `absent`/);
   assert.match(run.stdout, /ITSEncryptionExportComplianceCode: `absent`/);
+});
+
+test('exempt encryption (NO) passes without a code', () => {
+  const run = gate('  <key>ITSAppUsesNonExemptEncryption</key><false/>');
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /ITSAppUsesNonExemptEncryption: `false`/);
 });
