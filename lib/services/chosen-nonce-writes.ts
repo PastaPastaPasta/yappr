@@ -41,8 +41,8 @@ function knownContract(sdk: EvoSDK, contractId: IdentifierLike): Promise<Fetched
   return contract
 }
 
-/** Writes with an explicit nonce. `executed` is told when the answer proves this transition executed, which spends its nonce. */
-export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, wif: string, identityKey: IdentityPublicKey, assertLive?: () => void, sending?: () => void, executed?: () => void) {
+/** Writes with an explicit nonce: past one a wallet or a dropped create still owns, or past every nonce this browser signed (#604). */
+export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, wif: string, identityKey: IdentityPublicKey, assertLive?: () => void, sending?: () => void) {
   let broadcastStarted = false
   function unsent<A extends unknown[], R>(operation: (...args: A) => Promise<R>) {
     return async (...args: A): Promise<R> => {
@@ -87,10 +87,8 @@ export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, w
   }
 
   async function token(transition: ConstructorParameters<typeof TokenTransition>[0], action: 'transfer' | 'purchase' | 'claim' | 'freeze' | 'unfreeze' | 'destroy'): Promise<void> {
-    const strict = action === 'claim' || action === 'destroy'
-    const result = await send(batch(new BatchedTransition(new TokenTransition(transition))), strict)
+    const result = await send(batch(new BatchedTransition(new TokenTransition(transition))), action === 'claim' || action === 'destroy')
     requireTokenResult(result, action)
-    if (strict) executed?.()
   }
 
   async function moderate(options: Omit<ContractUserModerationTransitionOptions, 'ownerId' | 'identityContractNonce'>) {
@@ -128,7 +126,6 @@ export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, w
         replace.revision = revision
         const result = await send(batch(new BatchedTransition(replace.toDocumentTransition())), true)
         requireDocument(result, options.document.id.toBase58(), false)
-        executed?.()
       }),
       delete: unsent(async (options: Parameters<Documents['delete']>[0]): Promise<void> => {
         const target = options.document
@@ -142,7 +139,6 @@ export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, w
         const document = target instanceof Document ? target : Document.fromJSON(encoded, networkPlatformVersion(PlatformVersion, sdk))
         const result = await send(batch(new BatchedTransition(new DocumentDeleteTransition({ document, identityContractNonce: nonce }).toDocumentTransition())), true)
         requireDocument(result, document.id.toBase58(), true)
-        executed?.()
       }),
     },
     tokens: {
@@ -177,7 +173,10 @@ export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, w
         if (!(result instanceof VerifiedContractDocumentRemoval)) requireDocument(result, new Identifier(options.documentId).toBase58(), true)
       }),
       moderatorRestoreDocument: unsent(async (options: Parameters<Contracts['moderatorRestoreDocument']>[0]): Promise<void> => {
-        const contract = await prepare(options.contractId)
+        // Serialized against the contract as it is now, as the snapshot was decoded, never a copy cached earlier.
+        const contract = await sdk.contracts.fetch(options.contractId)
+        if (!contract) throw new Error('This item is no longer available.')
+        await sdk.contracts.addKnown(contract)
         const result = await moderate({ action: 'restoreDocument', dataContractId: options.contractId, documentTypeName: options.documentTypeName, document: options.document.toBytes(contract, networkPlatformVersion(PlatformVersion, sdk)) })
         if (!(result instanceof VerifiedContractDocumentRemoval)) throw unverifiedResult()
       }),

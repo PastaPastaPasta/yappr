@@ -1937,10 +1937,10 @@ class ModerationService {
       // A batch's held signer still answers to its session: `assertLive` refuses it once that ended.
       const auth = heldAuth ?? await this.getCriticalSigner(moderatorId);
       const send: ModerationSend = <R>(write: (context: { writer: ModerationWriter; nonce?: bigint; sending?: () => void }) => R, scope = moderatedIdentityId ? this.identityScope(moderatedIdentityId) : undefined, precondition?: () => Promise<boolean>) => {
-        const run = async (nonce?: bigint, sending?: () => void, executed?: () => void): Promise<Awaited<R>> => {
+        const run = async (nonce?: bigint, sending?: () => void): Promise<Awaited<R>> => {
           auth.assertLive();
           started = true;
-          const writer = nonce === undefined ? sdk : chosenNonceWrites(sdk, moderatorId, nonce, auth.wif, auth.identityKey, auth.assertLive, sending, executed);
+          const writer = nonce === undefined ? sdk : chosenNonceWrites(sdk, moderatorId, nonce, auth.wif, auth.identityKey, auth.assertLive, sending);
           return Promise.resolve(write({ writer, nonce, sending }));
         };
         return withSdkSignedWrite(moderatorId, this.contract.contractId, run, scope, precondition, run);

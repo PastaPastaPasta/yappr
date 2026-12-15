@@ -102,9 +102,9 @@ describe('a wallet request after a lost SDK-signed payment (#604)', () => {
       return 'sent'
     })
     expect(await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, async () => 'sdk', undefined, undefined, chosen))).toEqual({ value: 'sent' })
-    expect(chosen).toHaveBeenCalledWith(BigInt(102), expect.any(Function), expect.any(Function))
-    // A tab on an earlier build let the SDK sign another write past it, and lost its answer too; the build starts 55 s later.
-    reserveNonce(OWNER, YAPPR_CONTRACT_ID, null, await sdk.identities.contractNonce())
+    expect(chosen).toHaveBeenCalledWith(BigInt(102), expect.any(Function))
+    // Another write past it lost its answer too; the build starts 55 s later.
+    await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, lost, undefined, undefined, lost))
     vi.setSystemTime(Date.now() + 55 * 1000)
     voidNonce.mockImplementation(async (_owner: string, _contract: string, nonce: bigint) => {
       sdk.identities.contractNonce.mockResolvedValue(nonce === BigInt(101) ? BigInt(102) : nonce)
@@ -178,7 +178,7 @@ describe('displayed wallet QR reservations (#777)', () => {
     expect(await settle(write(OWNER, YAPPR_CONTRACT_ID, sdkWrite, undefined, undefined, chosen))).toEqual({ value: 'sent 102' })
     expect(Date.now()).toBe(startedAt)
     expect(sdkWrite).not.toHaveBeenCalled()
-    expect(chosen).toHaveBeenCalledWith(BigInt(102), expect.any(Function), expect.any(Function))
+    expect(chosen).toHaveBeenCalledWith(BigInt(102), expect.any(Function))
     expect(loadReservation(OWNER, YAPPR_CONTRACT_ID)?.pending.map(p => p.nonce)).toEqual([BigInt(101)])
     if (context === 'second tab') {
       expect(await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, sdkWrite, undefined, undefined, chosen))).toEqual({ value: 'sent 103' })

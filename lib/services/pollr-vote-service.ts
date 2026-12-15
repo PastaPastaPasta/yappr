@@ -22,6 +22,7 @@ import {
   pollrVoteDocType,
 } from '@/lib/constants';
 import {
+  CHOSEN_WRITE_NOT_SENT_ERROR,
   NONCE_STORE_ERROR,
   PENDING_WRITE_ERROR,
   extractErrorMessage,
@@ -298,7 +299,7 @@ function isPollClosedError(error: unknown, endsAt?: number): boolean {
 /** The write path refused before signing anything: nothing can land from it. */
 function neverSent(error: unknown): boolean {
   const message = extractErrorMessage(error);
-  return message === PENDING_WRITE_ERROR || message === NONCE_STORE_ERROR;
+  return message === PENDING_WRITE_ERROR || message === NONCE_STORE_ERROR || message === CHOSEN_WRITE_NOT_SENT_ERROR;
 }
 
 /**

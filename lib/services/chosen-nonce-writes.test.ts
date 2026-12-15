@@ -61,7 +61,7 @@ function document() {
 
 const auth = () => ({ signer: {} as IdentitySigner, identity: {} as Identity, identityKey })
 const tokenOptions = () => ({ ...auth(), dataContractId: new Identifier(CONTRACT), tokenPosition: 0 })
-const writer = (assertLive?: () => void, executed?: () => void, client: EvoSDK = sdk) => chosenNonceWrites(client, OWNER, NONCE, wif, identityKey, assertLive, undefined, executed)
+const writer = (assertLive?: () => void, client: EvoSDK = sdk) => chosenNonceWrites(client, OWNER, NONCE, wif, identityKey, assertLive)
 
 function batchJSON(): string {
   expect(sent[0].identityContractNonce).toBe(NONCE)
@@ -148,57 +148,35 @@ describe('chosen nonce writes, real WASM signatures and exact serialization', ()
   it('marks preparation failures as unsent and leaves broadcast failures uncertain', async () => {
     const failure = new Error('unavailable')
     const fresh = { ...sdk, contracts: { fetch: vi.fn().mockRejectedValueOnce(failure).mockResolvedValue({}), addKnown: vi.fn(async () => true) } } as unknown as EvoSDK
-    await expect(writer(undefined, undefined, fresh).documents.replace({ ...auth(), document: document() })).rejects.toBeInstanceOf(ChosenWriteNotSentError)
+    await expect(writer(undefined, fresh).documents.replace({ ...auth(), document: document() })).rejects.toBeInstanceOf(ChosenWriteNotSentError)
     expect(broadcast).not.toHaveBeenCalled()
     strictBroadcast.mockRejectedValueOnce(failure)
-    await expect(writer(undefined, undefined, fresh).documents.replace({ ...auth(), document: document() })).rejects.toBe(failure)
+    await expect(writer(undefined, fresh).documents.replace({ ...auth(), document: document() })).rejects.toBe(failure)
+  })
+
+  it('serializes a restore against the contract fetched for it, never a copy cached by an earlier write', async () => {
+    const fetch = vi.fn(async () => ({}))
+    const fresh = { ...sdk, contracts: { fetch, addKnown: vi.fn(async () => true) } } as unknown as EvoSDK
+    await writer(undefined, fresh).documents.delete({ ...auth(), document: document() })
+    const contracts: unknown[] = []
+    const restored = { toBytes: vi.fn((contract: unknown) => { contracts.push(contract); throw new Error('stop before signing') }) }
+    for (let round = 0; round < 2; round++) {
+      fetch.mockResolvedValueOnce({ round })
+      await expect(writer(undefined, fresh).contracts.moderatorRestoreDocument({ ...auth(), contractId: CONTRACT, documentTypeName: 'post', document: restored } as unknown as Parameters<EvoSDK['contracts']['moderatorRestoreDocument']>[0])).rejects.toBeInstanceOf(ChosenWriteNotSentError)
+    }
+    expect(contracts).toEqual([{ round: 0 }, { round: 1 }])
   })
 
   it('fetches each contract once per SDK, and again after a fetch that failed', async () => {
     const fetch = vi.fn().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue({})
     const fresh = { ...sdk, contracts: { fetch, addKnown: vi.fn(async () => true) } } as unknown as EvoSDK
     response = VerifiedDocuments.fromObject({ documents: new Map([[TARGET, undefined]]) })
-    await expect(writer(undefined, undefined, fresh).documents.delete({ ...auth(), document: document() })).rejects.toBeInstanceOf(ChosenWriteNotSentError)
-    await writer(undefined, undefined, fresh).documents.delete({ ...auth(), document: document() })
-    await writer(undefined, undefined, fresh).documents.delete({ ...auth(), document: document() })
+    await expect(writer(undefined, fresh).documents.delete({ ...auth(), document: document() })).rejects.toBeInstanceOf(ChosenWriteNotSentError)
+    await writer(undefined, fresh).documents.delete({ ...auth(), document: document() })
+    await writer(undefined, fresh).documents.delete({ ...auth(), document: document() })
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
-  it('reports execution only for a strict answer that proved this transition, never for a snapshot or a failed check', async () => {
-    const executed = vi.fn()
-    response = VerifiedDocuments.fromObject({ documents: new Map([[TARGET, document()]]) })
-    await writer(undefined, executed).documents.replace({ ...auth(), document: document() })
-    expect(executed).toHaveBeenCalledOnce()
-    response = VerifiedDocuments.fromObject({ documents: new Map([[TARGET, undefined]]) })
-    await writer(undefined, executed).documents.delete({ ...auth(), document: document() })
-    expect(executed).toHaveBeenCalledTimes(2)
-    // An affected-state answer: the entry is gone, but that does not prove this transition removed it.
-    await writer(undefined, executed).documents.deleteByValues(document())
-    expect(executed).toHaveBeenCalledTimes(2)
-    // A strict answer whose proof does not show what this write did.
-    response = VerifiedDocuments.fromObject({ documents: new Map([[TARGET, document()]]) })
-    await expect(writer(undefined, executed).documents.delete({ ...auth(), document: document() })).rejects.toMatchObject({ name: 'DriveProofError' })
-    expect(executed).toHaveBeenCalledTimes(2)
-  })
-
-  it.each(['transfer', 'directPurchase', 'claim', 'freeze', 'unfreeze', 'destroyFrozen'] as const)('reports execution for %s only on a strict proof that passes its check', async action => {
-    const executed = vi.fn()
-    const options = { ...tokenOptions(), senderId: new Identifier(OWNER), buyerId: new Identifier(OWNER), identityId: new Identifier(OWNER), authorityId: new Identifier(OWNER), recipientId: new Identifier(TARGET), frozenIdentityId: new Identifier(TARGET), amount: BigInt(25), maxTotalCost: BigInt(1000), distributionType: 'oncePerIdentity' as const, publicNote: 'note' }
-    response = VerifiedTokenActionWithDocument.fromObject({ document: document().toObject() })
-    await writer(undefined, executed).tokens[action](options)
-    expect(executed).toHaveBeenCalledTimes(action === 'claim' || action === 'destroyFrozen' ? 1 : 0)
-    executed.mockClear()
-    response = VerifiedDocuments.fromObject({ documents: new Map() })
-    await expect(writer(undefined, executed).tokens[action](options)).rejects.toMatchObject({ name: 'DriveProofError' })
-    expect(executed).not.toHaveBeenCalled()
-  })
-
-  it('never reports execution for a moderation action, whose answer is the affected state', async () => {
-    const executed = vi.fn()
-    await expect(writer(undefined, executed).contracts.warnUser({ ...auth(), contractId: CONTRACT, identityId: TARGET, reason: { text: 'Spam' } })).rejects.toMatchObject({ name: 'DriveProofError' })
-    await writer(undefined, executed).contracts.moderatorDeleteDocument({ ...auth(), contractId: CONTRACT, documentId: TARGET, documentTypeName: 'post', reason: { text: 'Spam' } })
-    expect(executed).not.toHaveBeenCalled()
-  })
 
   it('checks the session again after awaited preparation and before signing', async () => {
     const assertLive = vi.fn(() => { throw new Error('signed out') })

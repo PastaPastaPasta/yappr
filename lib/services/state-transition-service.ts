@@ -1024,9 +1024,9 @@ class StateTransitionService {
       const { signer, identityKey: signingKey } = await signerService.createSignerFromWasmKey(key.wif, key.identityKey);
 
       const wif = key.wif;
-      const write = (nonce?: bigint, sending?: () => void, executed?: () => void) => {
+      const write = (nonce?: bigint, sending?: () => void) => {
         sent = true;
-        const writer = nonce === undefined ? sdk : chosenNonceWrites(sdk, ownerId, nonce, wif, signingKey, assertLive, sending, executed);
+        const writer = nonce === undefined ? sdk : chosenNonceWrites(sdk, ownerId, nonce, wif, signingKey, assertLive, sending);
         return writer.documents.replace({ document, identityKey: signingKey, signer });
       };
       await withSdkSignedWrite(ownerId, contractId, write, reservationScope, undefined, write);
@@ -1098,9 +1098,9 @@ class StateTransitionService {
       const { signer, identityKey: signingKey } = await signerService.createSignerFromWasmKey(key.wif, key.identityKey);
 
       const wif = key.wif;
-      const write = (nonce?: bigint, sending?: () => void, executed?: () => void) => {
+      const write = (nonce?: bigint, sending?: () => void) => {
         sent = true;
-        const writer = nonce === undefined ? sdk : chosenNonceWrites(sdk, ownerId, nonce, wif, signingKey, assertLive, sending, executed);
+        const writer = nonce === undefined ? sdk : chosenNonceWrites(sdk, ownerId, nonce, wif, signingKey, assertLive, sending);
         return writer.documents.delete({ document: documentForDelete, identityKey: signingKey, signer });
       };
       await withSdkSignedWrite(ownerId, contractId, write, undefined, precondition, write);
