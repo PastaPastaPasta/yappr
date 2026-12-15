@@ -24,7 +24,9 @@ const sdk = {
   wasm: { refreshIdentityNonce: vi.fn(async () => {}) },
 }
 
-vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => sdk }))
+// A new client per test, as after a reconnect: the contracts a chosen write prepares are cached per client.
+let client = sdk
+vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => client }))
 // Earlier wallet requests are read before each payment (`wallet-receipts.test.ts`, #950); not here.
 vi.mock('./wallet-receipts', () => ({ settleReceipts: async () => [] }))
 const voidNonce = vi.hoisted(() => vi.fn())
@@ -56,6 +58,7 @@ beforeAll(async () => {
   privateKey.free()
 })
 beforeEach(() => {
+  client = { ...sdk }
   storage.clear()
   currentIdentity = OWNER
   unbind = bindCurrentIdentity(() => currentIdentity)

@@ -46,7 +46,7 @@
  */
 import { Identifier } from '@dashevo/wasm-sdk';
 import { logger } from '@/lib/logger';
-import { EARLIER_PAYMENT_UNCHECKED_ERROR, NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR, isConsensusRefusal, isIdentityNonceConflictError, isNonceSpentRefusal, sentWriteOutcomeUnknown } from '@/lib/error-utils';
+import { CHOSEN_WRITE_NOT_SENT_ERROR, EARLIER_PAYMENT_UNCHECKED_ERROR, NONCE_STORE_ERROR, PAYMENT_PENDING_ERROR, PENDING_WRITE_ERROR, isConsensusRefusal, isIdentityNonceConflictError, isNonceSpentRefusal, sentWriteOutcomeUnknown } from '@/lib/error-utils';
 import { allocateIdentityContractNonce, identityContractNonceConsumed, nextIdentityContractNonce } from '@/lib/document-id';
 import { lastAcceptedNonce, nonceAdmissible } from '@/lib/nonce-rules.mjs';
 import { withIdentityWriteLock } from '@/lib/identity-write-lock';
@@ -653,7 +653,9 @@ export function reserveNonce(
   nonce: bigint | null,
   current: bigint | undefined | null,
   scope?: string,
-  lifetime = false
+  lifetime = false,
+  /** For an SDK-style entry: the one nonce of its range a builder signs, which it then holds alone. */
+  signs?: bigint
 ): PendingTransition {
   const previous = loadReservation(ownerId, contractId);
   const mark = previous?.mark ?? BigInt(0);
@@ -662,8 +664,10 @@ export function reserveNonce(
   const floor = floorAfterSettling(current, previous, live) ?? max(raisedFloors.get(reservationKey(ownerId, contractId)) ?? BigInt(0), tipOf(current));
   // Unique across tabs: releasing one must never release another.
   const id = crypto.randomUUID();
+  const signedAtMost = max(floor, mark) + BigInt(1);
+  const own = signs !== undefined && signs > floor && signs <= signedAtMost;
   const entry: PendingTransition = nonce === null
-    ? { id, nonce, signedAfter: floor, signedAtMost: max(floor, mark) + BigInt(1), expiresAt: Date.now() + PENDING_LIFETIME_MS }
+    ? { id, nonce, signedAfter: own ? signs - BigInt(1) : floor, signedAtMost: own ? signs : signedAtMost, expiresAt: Date.now() + PENDING_LIFETIME_MS }
     : lifetime ? { id, nonce, expiresAt: Date.now() + PENDING_LIFETIME_MS } : { id, nonce, expiresAt: null, sentAt: Date.now() };
   if (scope !== undefined) entry.scope = scope;
   saveReservation(ownerId, contractId, {
@@ -805,7 +809,7 @@ async function nonceTakenOnAnswer(
 /** Preparation failed before a chosen-nonce transition could be broadcast. */
 export class ChosenWriteNotSentError extends Error {
   constructor(readonly reason: unknown) {
-    super('This change hasn’t been sent. Please try again.');
+    super(CHOSEN_WRITE_NOT_SENT_ERROR);
     this.name = 'ChosenWriteNotSentError';
   }
 }
@@ -847,7 +851,11 @@ function isVerdict(error: unknown): boolean {
  * admits ({@link nonceAdmissible}) and never takes the last slot Drive
  * accepts, which stays for creates. A chosen nonce is used only while
  * something this browser signed is still pending, or while the tip is behind
- * the floor; otherwise the SDK signs. Without a builder (a payment), a write
+ * the floor. Otherwise the write is recorded as one the SDK signs, with its
+ * range of nonces and its lifetime; a write with a builder then signs the top
+ * of that range itself rather than one past the tip the SDK reads, which a
+ * node behind this browser's own creates would put on a nonce they took
+ * (#604). Without a builder (a payment), a write
  * first spends on no-ops every nonce a lost write may still take, past the tip
  * or missing behind it ({@link gapNonces}, {@link spendGap}). It calls `sending` right before its
  * broadcast, and must not send when that throws: from then on the write holds
@@ -888,14 +896,18 @@ export async function withSdkSignedWrite<T>(
       return { nonce };
     };
     // Without a chosen-nonce builder (a payment), it waits behind a wallet payment request too.
-    const { current, value } = await (writeWithNonce ? awaitNonce : awaitPaymentNonce)<{ nonce: bigint | null; gap?: bigint[] }>(ownerId, contractId, (tip, reservation) => {
+    const { current, value } = await (writeWithNonce ? awaitNonce : awaitPaymentNonce)<{ nonce: bigint | null; gap?: bigint[]; own?: bigint }>(ownerId, contractId, (tip, reservation) => {
       const pending = stillPending(tip, reservation);
       const floor = floorAfterSettling(tip, reservation, pending) ?? tipOf(tip);
       if (pending.length === 0) {
         // The SDK signs one past the tip it reads, which may be a nonce a lost write still holds (#604): a write
         // takes one past the mark itself. Without a builder (a payment) it first spends on no-ops every nonce a
         // lost write may still take, ahead of the tip or missing behind it, so the two can never both execute.
-        if (writeWithNonce) return floor <= tipOf(tip) ? { nonce: null } : chosen(tip, reservation, floor);
+        if (writeWithNonce) {
+          if (floor > tipOf(tip)) return chosen(tip, reservation, floor);
+          const own = chosen(tip, reservation, floor)?.nonce;
+          return own === undefined ? { nonce: null } : { nonce: null, own };
+        }
         const gap = gapNonces(tip, reservation, floor);
         if (gap.length === 0) return { nonce: null };
         // Each nonce is spent once: one this write already spent waits for a node to show it consumed.
@@ -938,17 +950,33 @@ export async function withSdkSignedWrite<T>(
         throw error instanceof ChosenWriteNotSentError && error.reason instanceof CriticalKeyCancelledError ? error.reason : error;
       }
     }
-    const sdk = await getEvoSdk();
-    try { await sdk.wasm.refreshIdentityNonce(new Identifier(ownerId)); } catch { /* best effort */ }
-    const entry = reserveNonce(ownerId, contractId, null, current, scope);
+    // The SDK signs one past the larger of its own cache and the tip a node reports, and knows nothing of the creates
+    // this browser chose nonces for: a node a block behind one makes it sign a nonce that create took (#604). A write
+    // with a builder signs the top of the range an SDK-signed write would carry instead, past every nonce this browser
+    // signed, and its entry holds that one nonce alone, with the SDK's lifetime.
+    const entry = reserveNonce(ownerId, contractId, null, current, scope, false, writeWithNonce ? value.own : undefined);
+    const own = writeWithNonce && value.own !== undefined && entry.signedAfter === value.own - BigInt(1) && entry.signedAtMost === value.own ? value.own : undefined;
+    if (own === undefined) {
+      let sdk: Awaited<ReturnType<typeof getEvoSdk>>;
+      try {
+        sdk = await getEvoSdk();
+      } catch (error) {
+        // Nothing was signed: the write never started.
+        releaseNonce(ownerId, contractId, entry);
+        throw error;
+      }
+      try { await sdk.wasm.refreshIdentityNonce(new Identifier(ownerId)); } catch { /* best effort */ }
+    }
     // While the SDK works, its lifetime keeps starting over: it runs out only
     // a minute after this page stopped (closed, or the answer was lost).
     const alive = setInterval(() => renewPending(ownerId, contractId, entry), PENDING_LIFETIME_MS / 4);
     let result: T;
     try {
-      result = await write();
-    } catch (error) {
+      // Kept as an SDK-signed entry, so it is never marked sent: its lifetime ends as the SDK's own would.
+      result = await (own !== undefined && writeWithNonce ? writeWithNonce(own, () => undefined) : write());
+    } catch (raised) {
       clearInterval(alive);
+      const error = raised instanceof ChosenWriteNotSentError && raised.reason instanceof CriticalKeyCancelledError ? raised.reason : raised;
       // A step-up key's session ended before it signed (lib/auth/critical-key.ts): nothing was sent, so no nonce was spent.
       if (error instanceof CriticalKeyCancelledError) releaseNonce(ownerId, contractId, entry);
       else if (isVerdict(error)) releaseNonce(ownerId, contractId, entry, await nonceTakenOnAnswer(ownerId, contractId, entry, false, tipOf(current)));

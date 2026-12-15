@@ -61,7 +61,7 @@ function document() {
 
 const auth = () => ({ signer: {} as IdentitySigner, identity: {} as Identity, identityKey })
 const tokenOptions = () => ({ ...auth(), dataContractId: new Identifier(CONTRACT), tokenPosition: 0 })
-const writer = (assertLive?: () => void) => chosenNonceWrites(sdk, OWNER, NONCE, wif, identityKey, assertLive)
+const writer = (assertLive?: () => void, client: EvoSDK = sdk) => chosenNonceWrites(client, OWNER, NONCE, wif, identityKey, assertLive)
 
 function batchJSON(): string {
   expect(sent[0].identityContractNonce).toBe(NONCE)
@@ -147,12 +147,36 @@ describe('chosen nonce writes, real WASM signatures and exact serialization', ()
 
   it('marks preparation failures as unsent and leaves broadcast failures uncertain', async () => {
     const failure = new Error('unavailable')
-    vi.mocked(sdk.contracts.fetch).mockRejectedValueOnce(failure)
-    await expect(writer().documents.replace({ ...auth(), document: document() })).rejects.toBeInstanceOf(ChosenWriteNotSentError)
+    const fresh = { ...sdk, contracts: { fetch: vi.fn().mockRejectedValueOnce(failure).mockResolvedValue({}), addKnown: vi.fn(async () => true) } } as unknown as EvoSDK
+    await expect(writer(undefined, fresh).documents.replace({ ...auth(), document: document() })).rejects.toBeInstanceOf(ChosenWriteNotSentError)
     expect(broadcast).not.toHaveBeenCalled()
     strictBroadcast.mockRejectedValueOnce(failure)
-    await expect(writer().documents.replace({ ...auth(), document: document() })).rejects.toBe(failure)
+    await expect(writer(undefined, fresh).documents.replace({ ...auth(), document: document() })).rejects.toBe(failure)
   })
+
+  it('serializes a restore against the contract fetched for it, never a copy cached by an earlier write', async () => {
+    const fetch = vi.fn(async () => ({}))
+    const fresh = { ...sdk, contracts: { fetch, addKnown: vi.fn(async () => true) } } as unknown as EvoSDK
+    await writer(undefined, fresh).documents.delete({ ...auth(), document: document() })
+    const contracts: unknown[] = []
+    const restored = { toBytes: vi.fn((contract: unknown) => { contracts.push(contract); throw new Error('stop before signing') }) }
+    for (let round = 0; round < 2; round++) {
+      fetch.mockResolvedValueOnce({ round })
+      await expect(writer(undefined, fresh).contracts.moderatorRestoreDocument({ ...auth(), contractId: CONTRACT, documentTypeName: 'post', document: restored } as unknown as Parameters<EvoSDK['contracts']['moderatorRestoreDocument']>[0])).rejects.toBeInstanceOf(ChosenWriteNotSentError)
+    }
+    expect(contracts).toEqual([{ round: 0 }, { round: 1 }])
+  })
+
+  it('fetches each contract once per SDK, and again after a fetch that failed', async () => {
+    const fetch = vi.fn().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue({})
+    const fresh = { ...sdk, contracts: { fetch, addKnown: vi.fn(async () => true) } } as unknown as EvoSDK
+    response = VerifiedDocuments.fromObject({ documents: new Map([[TARGET, undefined]]) })
+    await expect(writer(undefined, fresh).documents.delete({ ...auth(), document: document() })).rejects.toBeInstanceOf(ChosenWriteNotSentError)
+    await writer(undefined, fresh).documents.delete({ ...auth(), document: document() })
+    await writer(undefined, fresh).documents.delete({ ...auth(), document: document() })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
 
   it('checks the session again after awaited preparation and before signing', async () => {
     const assertLive = vi.fn(() => { throw new Error('signed out') })

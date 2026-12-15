@@ -18,8 +18,30 @@ import {
 type Documents = EvoSDK['documents']
 type Tokens = EvoSDK['tokens']
 type Contracts = EvoSDK['contracts']
+type FetchedContract = NonNullable<Awaited<ReturnType<Contracts['fetch']>>>
 
-/** Writes with an explicit nonce when a wallet or a dropped create still owns the next one. */
+/** Each SDK's contracts, fetched and made known once: every write that has a builder signs through here. */
+const knownContracts = new WeakMap<EvoSDK, Map<string, Promise<FetchedContract>>>()
+
+function knownContract(sdk: EvoSDK, contractId: IdentifierLike): Promise<FetchedContract> {
+  let contracts = knownContracts.get(sdk)
+  if (!contracts) knownContracts.set(sdk, contracts = new Map())
+  const key = new Identifier(contractId).toBase58()
+  let contract = contracts.get(key)
+  if (!contract) {
+    contract = (async () => {
+      const fetched = await sdk.contracts.fetch(contractId)
+      if (!fetched) throw new Error('This item is no longer available.')
+      await sdk.contracts.addKnown(fetched)
+      return fetched
+    })()
+    contracts.set(key, contract)
+    contract.catch(() => { if (contracts.get(key) === contract) contracts.delete(key) })
+  }
+  return contract
+}
+
+/** Writes with an explicit nonce: past one a wallet or a dropped create still owns, or past every nonce this browser signed (#604). */
 export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, wif: string, identityKey: IdentityPublicKey, assertLive?: () => void, sending?: () => void) {
   let broadcastStarted = false
   function unsent<A extends unknown[], R>(operation: (...args: A) => Promise<R>) {
@@ -32,12 +54,7 @@ export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, w
     }
   }
 
-  async function prepare(contractId: IdentifierLike) {
-    const contract = await sdk.contracts.fetch(contractId)
-    if (!contract) throw new Error('This item is no longer available.')
-    await sdk.contracts.addKnown(contract)
-    return contract
-  }
+  const prepare = (contractId: IdentifierLike) => knownContract(sdk, contractId)
 
   async function send(transition: StateTransition, strict = false): Promise<StateTransitionProofResultType> {
     const privateKey = PrivateKey.fromWIF(wif)
@@ -156,7 +173,10 @@ export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, w
         if (!(result instanceof VerifiedContractDocumentRemoval)) requireDocument(result, new Identifier(options.documentId).toBase58(), true)
       }),
       moderatorRestoreDocument: unsent(async (options: Parameters<Contracts['moderatorRestoreDocument']>[0]): Promise<void> => {
-        const contract = await prepare(options.contractId)
+        // Serialized against the contract as it is now, as the snapshot was decoded, never a copy cached earlier.
+        const contract = await sdk.contracts.fetch(options.contractId)
+        if (!contract) throw new Error('This item is no longer available.')
+        await sdk.contracts.addKnown(contract)
         const result = await moderate({ action: 'restoreDocument', dataContractId: options.contractId, documentTypeName: options.documentTypeName, document: options.document.toBytes(contract, networkPlatformVersion(PlatformVersion, sdk)) })
         if (!(result instanceof VerifiedContractDocumentRemoval)) throw unverifiedResult()
       }),

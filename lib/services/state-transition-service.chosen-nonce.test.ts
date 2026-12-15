@@ -20,7 +20,9 @@ const sdk = {
   wasm: { refreshIdentityNonce: vi.fn(async () => {}) },
 }
 
-vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => sdk }))
+// A new client per test, as after a reconnect: the contracts a chosen write prepares are cached per client.
+let client = sdk
+vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => client }))
 vi.mock('./signer-service', () => ({ signerService: { createSignerFromWasmKey: () => ({ signer: {}, identityKey }) } }))
 vi.mock('@/lib/auth/signing-keys', () => ({
   resolveSigningKey: async () => ({ wif, identityKey }),
@@ -58,6 +60,7 @@ beforeAll(async () => {
   privateKey.free()
 })
 beforeEach(() => {
+  client = { ...sdk }
   storage.clear()
   vi.clearAllMocks()
   currentIdentity = OWNER

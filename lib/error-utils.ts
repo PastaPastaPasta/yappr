@@ -326,6 +326,13 @@ export const HELD_PAYMENT_ERRORS: readonly string[] = [PAYMENT_PENDING_ERROR, EA
 export const NONCE_STORE_ERROR = 'This browser\'s storage is full or blocked, so this was not sent. Free up site storage, then try again.'
 
 /**
+ * Why a write that signs its own nonce was not sent: building it failed
+ * before anything was broadcast (`ChosenWriteNotSentError`, a contract that
+ * could not be read, say). Nothing went out; trying again is safe.
+ */
+export const CHOSEN_WRITE_NOT_SENT_ERROR = 'This change hasn’t been sent. Please try again.'
+
+/**
  * Checks if an error from waitForResponse is a non-fatal verification
  * issue that should not fail an operation whose broadcast succeeded.
  * These are typically transient network/propagation issues (e.g. a newly

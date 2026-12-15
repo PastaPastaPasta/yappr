@@ -103,8 +103,8 @@ describe('a wallet request after a lost SDK-signed payment (#604)', () => {
     })
     expect(await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, async () => 'sdk', undefined, undefined, chosen))).toEqual({ value: 'sent' })
     expect(chosen).toHaveBeenCalledWith(BigInt(102), expect.any(Function))
-    // Another write the SDK signed past it lost its answer too; the build starts 55 s later.
-    await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, lost, undefined, undefined, chosen))
+    // Another write past it lost its answer too; the build starts 55 s later.
+    await settle(withSdkSignedWrite(OWNER, YAPPR_CONTRACT_ID, lost, undefined, undefined, lost))
     vi.setSystemTime(Date.now() + 55 * 1000)
     voidNonce.mockImplementation(async (_owner: string, _contract: string, nonce: bigint) => {
       sdk.identities.contractNonce.mockResolvedValue(nonce === BigInt(101) ? BigInt(102) : nonce)
