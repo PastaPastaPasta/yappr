@@ -40,9 +40,11 @@
  * Creates catch such a clash after the fact (`stateTransitionService.createDocument`).
  *
  * `stateTransitionService.createDocument` and the wallet token builder choose
- * their nonce with {@link allocateNonce}, through {@link awaitNonce}. Writes
- * the SDK signs itself (document replace and delete, token and moderation
- * transitions) go through {@link withSdkSignedWrite}.
+ * their nonce with {@link allocateNonce}, through {@link awaitNonce}. Document
+ * replace and delete, token and moderation transitions go through
+ * {@link withSdkSignedWrite}: with a builder they carry a nonce chosen there,
+ * and only payments (and a write with no admissible nonce left) let the SDK
+ * sign its own.
  */
 import { Identifier } from '@dashevo/wasm-sdk';
 import { logger } from '@/lib/logger';

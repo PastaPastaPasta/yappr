@@ -18,6 +18,28 @@ import {
 type Documents = EvoSDK['documents']
 type Tokens = EvoSDK['tokens']
 type Contracts = EvoSDK['contracts']
+type FetchedContract = NonNullable<Awaited<ReturnType<Contracts['fetch']>>>
+
+/** Each SDK's contracts, fetched and made known once: every write that has a builder signs through here. */
+const knownContracts = new WeakMap<EvoSDK, Map<string, Promise<FetchedContract>>>()
+
+function knownContract(sdk: EvoSDK, contractId: IdentifierLike): Promise<FetchedContract> {
+  let contracts = knownContracts.get(sdk)
+  if (!contracts) knownContracts.set(sdk, contracts = new Map())
+  const key = new Identifier(contractId).toBase58()
+  let contract = contracts.get(key)
+  if (!contract) {
+    contract = (async () => {
+      const fetched = await sdk.contracts.fetch(contractId)
+      if (!fetched) throw new Error('This item is no longer available.')
+      await sdk.contracts.addKnown(fetched)
+      return fetched
+    })()
+    contracts.set(key, contract)
+    contract.catch(() => { if (contracts.get(key) === contract) contracts.delete(key) })
+  }
+  return contract
+}
 
 /** Writes with an explicit nonce. `executed` is told when the answer proves this transition executed, which spends its nonce. */
 export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, wif: string, identityKey: IdentityPublicKey, assertLive?: () => void, sending?: () => void, executed?: () => void) {
@@ -32,12 +54,7 @@ export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, w
     }
   }
 
-  async function prepare(contractId: IdentifierLike) {
-    const contract = await sdk.contracts.fetch(contractId)
-    if (!contract) throw new Error('This item is no longer available.')
-    await sdk.contracts.addKnown(contract)
-    return contract
-  }
+  const prepare = (contractId: IdentifierLike) => knownContract(sdk, contractId)
 
   async function send(transition: StateTransition, strict = false): Promise<StateTransitionProofResultType> {
     const privateKey = PrivateKey.fromWIF(wif)
