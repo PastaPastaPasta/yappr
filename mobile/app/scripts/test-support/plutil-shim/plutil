@@ -1,0 +1,10 @@
+#!/usr/bin/env node
+// `plutil -extract <key> raw -o - <file>` for top-level keys of an XML plist, so
+// ios-signing-gate.test.mjs runs where macOS's plutil is missing.
+const { readFileSync } = require('node:fs');
+const [flag, key, format, out, dash, file] = process.argv.slice(2);
+if (flag !== '-extract' || format !== 'raw' || out !== '-o' || dash !== '-' || !file) process.exit(2);
+const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const match = new RegExp(`<key>${escaped}</key>\\s*(<true/>|<false/>|<string>([^<]*)</string>)`).exec(readFileSync(file, 'utf8'));
+if (!match) process.exit(1);
+process.stdout.write(match[1] === '<true/>' ? 'true' : match[1] === '<false/>' ? 'false' : match[2]);
