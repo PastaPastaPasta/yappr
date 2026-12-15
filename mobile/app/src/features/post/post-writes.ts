@@ -5,6 +5,7 @@ import {
   applyFollowing,
   applyViewerState,
   dropFromLists,
+  dropReplyFromCount,
   hidePost,
   markPostDeleted,
   setFollowing,
@@ -134,19 +135,21 @@ export const followWrite: WriteSpec<{ authorId: string; follow: boolean }> = {
  * `quotedPostId` is set for the viewer's v10 quote (from the repost menu's
  * "Delete your quote", or its own menu): the post whose one slot it holds.
  */
-export const deleteWrite: WriteSpec<{ target: TargetRef; quotedPostId?: string }> = {
+export const deleteWrite: WriteSpec<{ target: TargetRef; quotedPostId?: string; parentId?: string }> = {
   key: ({ target }) => `delete:${target.id}`,
   submit: (api, { target }) => api.posts.delete(target),
   // Hidden in the removed-posts store, outside the query cache: shown again, and the chain read says if it is gone.
   reconcile: ({ target }) => showPost(target.id),
-  optimistic: ({ target, quotedPostId }) => {
+  optimistic: ({ target, quotedPostId, parentId }) => {
     const unhide = hidePost(target.id);
+    const uncount = parentId ? dropReplyFromCount(parentId) : undefined;
     // Deleting the viewer's quote frees their slot on the quoted post, and takes it out of its count.
     const unslot = quotedPostId
       ? setViewerState(quotedPostId, { reposted: false, ownQuoteId: null, ownQuoteBare: false })
       : undefined;
     return () => {
       unhide();
+      uncount?.();
       unslot?.();
     };
   },

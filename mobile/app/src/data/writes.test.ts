@@ -1148,3 +1148,53 @@ describe('useWrite', () => {
     expect(result.current.status).toBe('confirmed');
   });
 });
+
+describe("deleting the viewer's reply", () => {
+  const parentKey = queryKeys.post.detail('parent-post');
+  const parent = (replies: number) => fixturePost({ id: 'parent-post', stats: { likes: 0, reposts: 0, replies, quotes: 0 } }) as PostDTO;
+  const shownReplies = () => queryClient.getQueryData<PostDTO>(parentKey)?.stats.replies;
+  const reply = (): TargetRef => ({ id: `reply-${postNumber}`, kind: 'reply', ownerId: 'viewer', rootPostId: 'parent-post' });
+
+  beforeAll(() => notifyManager.setScheduler((cb) => cb()));
+  beforeEach(() => queryClient.clear());
+  afterAll(() => {
+    queryClient.clear();
+    notifyManager.setScheduler(defaultScheduler);
+  });
+
+  it("takes it out of the parent's reply count", async () => {
+    queryClient.setQueryData(parentKey, parent(3));
+    const target = reply();
+    fakeEngine.method('posts.delete').mockResolvedValueOnce(ticket({ op: 'post.delete', target }));
+    await runWrite(deleteWrite, { target, parentId: 'parent-post' });
+    expect(shownReplies()).toBe(2);
+  });
+
+  it('puts the count back when the delete fails', async () => {
+    queryClient.setQueryData(parentKey, parent(3));
+    fakeEngine.method('posts.delete').mockRejectedValueOnce(Object.assign(new Error('refused'), { code: 'REJECTED' }));
+    await runWrite(deleteWrite, { target: reply(), parentId: 'parent-post' });
+    expect(shownReplies()).toBe(3);
+  });
+
+  it('leaves a count read again meanwhile as read when the delete fails', async () => {
+    queryClient.setQueryData(parentKey, parent(3));
+    let refuse: (error: Error) => void = () => undefined;
+    fakeEngine.method('posts.delete').mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    const pending = runWrite(deleteWrite, { target: reply(), parentId: 'parent-post' });
+    expect(shownReplies()).toBe(2);
+    queryClient.setQueryData(parentKey, parent(3), { updatedAt: Date.now() + 1000 });
+    await act(async () => {
+      refuse(Object.assign(new Error('refused'), { code: 'REJECTED' }));
+      await pending;
+    });
+    expect(shownReplies()).toBe(3);
+  });
+
+  it('leaves a count already at zero alone', async () => {
+    queryClient.setQueryData(parentKey, parent(0));
+    fakeEngine.method('posts.delete').mockRejectedValueOnce(Object.assign(new Error('refused'), { code: 'REJECTED' }));
+    await runWrite(deleteWrite, { target: reply(), parentId: 'parent-post' });
+    expect(shownReplies()).toBe(0);
+  });
+});

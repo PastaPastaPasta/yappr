@@ -399,6 +399,7 @@ async function confirmDelete(
   target: TargetRef,
   noun: keyof typeof DELETED_TOAST,
   quotedPostId?: string,
+  parentId?: string,
 ): Promise<void> {
   const kind = noun === 'reply' ? 'reply' : 'post';
   const confirmed = await confirmAlert({
@@ -407,7 +408,7 @@ async function confirmDelete(
     confirmText: 'Delete',
     destructive: true,
   });
-  if (confirmed) sendWrite(deleteWrite, { target, quotedPostId }, DELETED_TOAST[noun]);
+  if (confirmed) sendWrite(deleteWrite, { target, quotedPostId, parentId }, DELETED_TOAST[noun]);
 }
 
 /**
@@ -571,7 +572,7 @@ export const PostItem = memo(function PostItem({
       delete: () => {
         // A v10 quote holds the viewer's one slot on the post it quotes: deleting it frees that.
         const quotedPostId = capabilities?.repostsAreQuotes ? post.quotedPostId : undefined;
-        confirmDelete(targetOf(post), post.kind, quotedPostId).catch(() => undefined);
+        confirmDelete(targetOf(post), post.kind, quotedPostId, post.kind === 'reply' ? post.parentId : undefined).catch(() => undefined);
       },
       block: () => requireAuth(() => router.push({ pathname: '/block/[userId]', params: { userId: post.author.id } })),
       report: () => {

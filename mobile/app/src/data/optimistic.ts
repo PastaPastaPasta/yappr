@@ -426,6 +426,38 @@ export function markPostDeleted(postId: string): void {
   updateCachedPosts(postId, (post) => ({ ...post, deleted: true }) as CachedPost & Pick<PostDTO, 'deleted'>);
 }
 
+/**
+ * Takes a reply deleted here out of every cached copy of its parent's reply
+ * count, as the proved count does once its index is keyed on `live` (v17+).
+ * The undo puts it back only on the copies it lowered, in queries not read
+ * again since.
+ */
+export function dropReplyFromCount(parentId: string): () => void {
+  const readAt = (hash: string) => queryClient.getQueryCache().get(hash)?.state.dataUpdatedAt;
+  // Per query, in visiting order, whether each copy was lowered (a copy at 0 is not).
+  const lowered = new Map<string, { at: number | undefined; copies: boolean[] }>();
+  const withReplies = (post: CachedPost, by: 1 | -1) => ({ ...post, stats: { ...post.stats, replies: post.stats.replies + by } });
+  const changed = updateCachedPosts(parentId, (post, queryHash) => {
+    const seen = lowered.get(queryHash) ?? { at: readAt(queryHash), copies: [] };
+    lowered.set(queryHash, seen);
+    seen.copies.push(post.stats.replies > 0);
+    return post.stats.replies > 0 ? withReplies(post, -1) : post;
+  });
+  return () => {
+    const unread = new Set([...changed].filter((hash) => readAt(hash) === lowered.get(hash)?.at));
+    const visited = new Map<string, number>();
+    updateCachedPosts(
+      parentId,
+      (post, queryHash) => {
+        const index = visited.get(queryHash) ?? 0;
+        visited.set(queryHash, index + 1);
+        return lowered.get(queryHash)?.copies[index] ? withReplies(post, 1) : post;
+      },
+      unread,
+    );
+  };
+}
+
 interface RemovedPosts {
   ids: ReadonlySet<string>;
 }
