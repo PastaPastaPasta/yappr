@@ -426,6 +426,50 @@ export function markPostDeleted(postId: string): void {
   updateCachedPosts(postId, (post) => ({ ...post, deleted: true }) as CachedPost & Pick<PostDTO, 'deleted'>);
 }
 
+/**
+ * Takes a reply deleted here out of every cached copy of its parent's reply
+ * count, as the proved count does once its index is keyed on `live` (v17+).
+ * The undo puts it back only on the copies it lowered, in queries not read
+ * again since; one that lost a copy of the parent meanwhile is read again.
+ */
+export function dropReplyFromCount(parentId: string): () => void {
+  const readAt = (hash: string) => queryClient.getQueryCache().get(hash)?.state.dataUpdatedAt;
+  // Per query, in visiting order, whether each copy was lowered (a copy at 0 is not).
+  const lowered = new Map<string, { at: number | undefined; copies: boolean[] }>();
+  const withReplies = (post: CachedPost, by: 1 | -1) => ({ ...post, stats: { ...post.stats, replies: post.stats.replies + by } });
+  const changed = updateCachedPosts(parentId, (post, queryHash) => {
+    const seen = lowered.get(queryHash) ?? { at: readAt(queryHash), copies: [] };
+    lowered.set(queryHash, seen);
+    seen.copies.push(post.stats.replies > 0);
+    return post.stats.replies > 0 ? withReplies(post, -1) : post;
+  });
+  return () => {
+    // A query holding another number of copies now (one dropped from a list) can't be matched by order: it is read again.
+    const copiesNow = new Map<string, number>();
+    updateCachedPosts(parentId, (post, queryHash) => {
+      copiesNow.set(queryHash, (copiesNow.get(queryHash) ?? 0) + 1);
+      return post;
+    }, changed);
+    const unread = new Set([...changed].filter((hash) => readAt(hash) === lowered.get(hash)?.at));
+    for (const hash of unread) {
+      if (copiesNow.get(hash) === lowered.get(hash)?.copies.length) continue;
+      unread.delete(hash);
+      const query = queryClient.getQueryCache().get(hash);
+      if (query) queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }).catch(() => undefined);
+    }
+    const visited = new Map<string, number>();
+    updateCachedPosts(
+      parentId,
+      (post, queryHash) => {
+        const index = visited.get(queryHash) ?? 0;
+        visited.set(queryHash, index + 1);
+        return lowered.get(queryHash)?.copies[index] ? withReplies(post, 1) : post;
+      },
+      unread,
+    );
+  };
+}
+
 interface RemovedPosts {
   ids: ReadonlySet<string>;
 }

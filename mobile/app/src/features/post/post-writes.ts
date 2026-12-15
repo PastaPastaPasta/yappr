@@ -5,6 +5,7 @@ import {
   applyFollowing,
   applyViewerState,
   dropFromLists,
+  dropReplyFromCount,
   hidePost,
   markPostDeleted,
   setFollowing,
@@ -134,27 +135,33 @@ export const followWrite: WriteSpec<{ authorId: string; follow: boolean }> = {
  * `quotedPostId` is set for the viewer's v10 quote (from the repost menu's
  * "Delete your quote", or its own menu): the post whose one slot it holds.
  */
-export const deleteWrite: WriteSpec<{ target: TargetRef; quotedPostId?: string }> = {
+export const deleteWrite: WriteSpec<{ target: TargetRef; quotedPostId?: string; parentId?: string }> = {
   key: ({ target }) => `delete:${target.id}`,
   submit: (api, { target }) => api.posts.delete(target),
   // Hidden in the removed-posts store, outside the query cache: shown again, and the chain read says if it is gone.
   reconcile: ({ target }) => showPost(target.id),
-  optimistic: ({ target, quotedPostId }) => {
+  optimistic: ({ target, quotedPostId, parentId }) => {
     const unhide = hidePost(target.id);
+    const uncount = parentId ? dropReplyFromCount(parentId) : undefined;
     // Deleting the viewer's quote frees their slot on the quoted post, and takes it out of its count.
     const unslot = quotedPostId
       ? setViewerState(quotedPostId, { reposted: false, ownQuoteId: null, ownQuoteBare: false })
       : undefined;
     return () => {
       unhide();
+      uncount?.();
       unslot?.();
     };
   },
   // A second delete while the first is pending asks for the same thing: dropped, never sent.
   intent: () => 'deleted',
-  onConfirmed: (_ticket, { target }) => {
+  onConfirmed: (_ticket, { target, parentId }) => {
     markPostDeleted(target.id);
     dropFromLists(target.id);
+    // A nested reply also leaves its thread's root count, which only a read of the root brings down.
+    if (parentId && target.rootPostId && target.rootPostId !== parentId) {
+      queryClient.invalidateQueries({ queryKey: queryKeys.post.detail(target.rootPostId) }).catch(() => undefined);
+    }
   },
   matches: (ticket, { target }) => ticket.op === 'post.delete' && (ticket.target as { id?: string } | null)?.id === target.id,
   failureMessage: ({ target }) => `Couldn't delete ${target.kind === 'reply' ? 'reply' : 'post'}. Try again.`,
