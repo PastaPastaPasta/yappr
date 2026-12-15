@@ -19,8 +19,8 @@ type Documents = EvoSDK['documents']
 type Tokens = EvoSDK['tokens']
 type Contracts = EvoSDK['contracts']
 
-/** Writes with an explicit nonce when a wallet or a dropped create still owns the next one. */
-export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, wif: string, identityKey: IdentityPublicKey, assertLive?: () => void, sending?: () => void) {
+/** Writes with an explicit nonce. `executed` is told when the answer proves this transition executed, which spends its nonce. */
+export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, wif: string, identityKey: IdentityPublicKey, assertLive?: () => void, sending?: () => void, executed?: () => void) {
   let broadcastStarted = false
   function unsent<A extends unknown[], R>(operation: (...args: A) => Promise<R>) {
     return async (...args: A): Promise<R> => {
@@ -70,8 +70,10 @@ export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, w
   }
 
   async function token(transition: ConstructorParameters<typeof TokenTransition>[0], action: 'transfer' | 'purchase' | 'claim' | 'freeze' | 'unfreeze' | 'destroy'): Promise<void> {
-    const result = await send(batch(new BatchedTransition(new TokenTransition(transition))), action === 'claim' || action === 'destroy')
+    const strict = action === 'claim' || action === 'destroy'
+    const result = await send(batch(new BatchedTransition(new TokenTransition(transition))), strict)
     requireTokenResult(result, action)
+    if (strict) executed?.()
   }
 
   async function moderate(options: Omit<ContractUserModerationTransitionOptions, 'ownerId' | 'identityContractNonce'>) {
@@ -109,6 +111,7 @@ export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, w
         replace.revision = revision
         const result = await send(batch(new BatchedTransition(replace.toDocumentTransition())), true)
         requireDocument(result, options.document.id.toBase58(), false)
+        executed?.()
       }),
       delete: unsent(async (options: Parameters<Documents['delete']>[0]): Promise<void> => {
         const target = options.document
@@ -122,6 +125,7 @@ export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, w
         const document = target instanceof Document ? target : Document.fromJSON(encoded, networkPlatformVersion(PlatformVersion, sdk))
         const result = await send(batch(new BatchedTransition(new DocumentDeleteTransition({ document, identityContractNonce: nonce }).toDocumentTransition())), true)
         requireDocument(result, document.id.toBase58(), true)
+        executed?.()
       }),
     },
     tokens: {

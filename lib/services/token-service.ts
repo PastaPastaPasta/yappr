@@ -48,14 +48,14 @@ class UnconfirmedTokenWriteError extends Error {
  * comes back as {@link UnconfirmedTokenWriteError}; a failure before that sent
  * nothing and is rethrown as is.
  */
-async function sendTokenWrite(ownerId: string, write: (nonce?: bigint, sending?: () => void) => Promise<unknown>, assertLive?: () => void, payment = false): Promise<void> {
+async function sendTokenWrite(ownerId: string, write: (nonce?: bigint, sending?: () => void, executed?: () => void) => Promise<unknown>, assertLive?: () => void, payment = false): Promise<void> {
   let sent = false;
   try {
-    const send = (nonce?: bigint, sending?: () => void) => {
+    const send = (nonce?: bigint, sending?: () => void, executed?: () => void) => {
       // Last check before a step-up key signs: the session it was given in must still be the one signed in.
       assertLive?.();
       sent = true;
-      return write(nonce, sending);
+      return write(nonce, sending, executed);
     };
     // A payment takes no chosen nonce: it waits behind anything that may still execute, a wallet payment request included.
     await withSdkSignedWrite(ownerId, YAPPR_CONTRACT_ID, send, undefined, undefined, payment ? undefined : send);
@@ -286,7 +286,7 @@ class TokenService {
       const auth = await this.getAuthSigner(identityId, { keyRing: true });
       const { signer, identityKey, assertLive, wif } = auth;
       signingKey = auth.signingKey;
-      await sendTokenWrite(identityId, (nonce, sending) => (nonce === undefined ? sdk : chosenNonceWrites(sdk, identityId, nonce, wif, identityKey, assertLive, sending)).tokens.claim({
+      await sendTokenWrite(identityId, (nonce, sending, executed) => (nonce === undefined ? sdk : chosenNonceWrites(sdk, identityId, nonce, wif, identityKey, assertLive, sending, executed)).tokens.claim({
         dataContractId: new Identifier(YAPPR_CONTRACT_ID),
         tokenPosition: YAPP_TOKEN_POSITION,
         identityId: new Identifier(identityId),
@@ -341,8 +341,8 @@ class TokenService {
         signer,
       };
 
-      await sendTokenWrite(authorityId, async (nonce, sending) => {
-        const writer = nonce === undefined ? sdk : chosenNonceWrites(sdk, authorityId, nonce, wif, identityKey, assertLive, sending);
+      await sendTokenWrite(authorityId, async (nonce, sending, executed) => {
+        const writer = nonce === undefined ? sdk : chosenNonceWrites(sdk, authorityId, nonce, wif, identityKey, assertLive, sending, executed);
         if (action === 'freeze') {
           await writer.tokens.freeze(options as Parameters<typeof sdk.tokens.freeze>[0]);
         } else if (action === 'unfreeze') {

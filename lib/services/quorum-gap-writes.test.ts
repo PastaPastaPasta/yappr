@@ -44,6 +44,15 @@ vi.mock('@/lib/crypto/keys', () => ({ matchIdentityKey: () => ({ ok: true, key: 
 vi.mock('../secure-storage', () => ({ getPrivateKey: () => 'wif', hasPrivateKey: () => true }))
 vi.mock('../auth-utils', () => ({ promptForAuthKey: () => undefined }))
 vi.mock('./token-service', () => ({ tokenService: {} }))
+// A replace or delete takes the nonce the coordinator chose (#604): its builder sends through the mocked SDK call.
+vi.mock('./chosen-nonce-writes', () => ({
+  chosenNonceWrites: (client: typeof sdk, _owner: string, _nonce: bigint, _wif: string, _key: unknown, _assertLive: unknown, sending?: () => void) => ({
+    documents: {
+      replace: async (options: unknown) => { sending?.(); return client.documents.replace(options) },
+      delete: async (options: unknown) => { sending?.(); return client.documents.delete(options) },
+    },
+  }),
+}))
 
 const storage = new Map<string, string>()
 vi.stubGlobal('localStorage', {

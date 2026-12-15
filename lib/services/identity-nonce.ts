@@ -845,9 +845,12 @@ function isVerdict(error: unknown): boolean {
  * ({@link PAYMENT_PENDING_ERROR}).
  * Unknown SDK nonces still hold writes back. A chosen nonce must be one Drive
  * admits ({@link nonceAdmissible}) and never takes the last slot Drive
- * accepts, which stays for creates. A chosen nonce is used only while
- * something this browser signed is still pending, or while the tip is behind
- * the floor; otherwise the SDK signs. Without a builder (a payment), a write
+ * accepts, which stays for creates. With a builder the write always takes a
+ * chosen nonce past the mark and the floor, so a node behind this browser's
+ * own creates can never make the SDK sign a nonce they already took (#604);
+ * the SDK signs only when no admissible nonce can be chosen. A write that
+ * reports execution proof (`executed`) frees its nonce as spent at once;
+ * otherwise it is freed once a nonce read shows it consumed. Without a builder (a payment), a write
  * first spends on no-ops every nonce a lost write may still take, past the tip
  * or missing behind it ({@link gapNonces}, {@link spendGap}). It calls `sending` right before its
  * broadcast, and must not send when that throws: from then on the write holds
@@ -872,7 +875,7 @@ export async function withSdkSignedWrite<T>(
   write: () => Promise<T>,
   scope?: string,
   precondition?: () => Promise<boolean>,
-  writeWithNonce?: (nonce: bigint, sending: () => void) => Promise<T>
+  writeWithNonce?: (nonce: bigint, sending: () => void, executed: () => void) => Promise<T>
 ): Promise<T> {
   const send = async (spent: ReadonlySet<bigint>): Promise<T> => {
     let polls = 0;
@@ -892,10 +895,12 @@ export async function withSdkSignedWrite<T>(
       const pending = stillPending(tip, reservation);
       const floor = floorAfterSettling(tip, reservation, pending) ?? tipOf(tip);
       if (pending.length === 0) {
-        // The SDK signs one past the tip it reads, which may be a nonce a lost write still holds (#604): a write
-        // takes one past the mark itself. Without a builder (a payment) it first spends on no-ops every nonce a
-        // lost write may still take, ahead of the tip or missing behind it, so the two can never both execute.
-        if (writeWithNonce) return floor <= tipOf(tip) ? { nonce: null } : chosen(tip, reservation, floor);
+        // The SDK signs one past the larger of its own cache and the tip a node reports, and knows nothing of the
+        // creates this browser chose nonces for: a node a block behind one makes it sign a taken nonce (#604). A
+        // write with a builder takes one past the mark and the floor itself, falling back to the SDK only when no
+        // admissible nonce is left. Without a builder (a payment) it first spends on no-ops every nonce a lost
+        // write may still take, ahead of the tip or missing behind it, so the two can never both execute.
+        if (writeWithNonce) return chosen(tip, reservation, floor) ?? (floor <= tipOf(tip) ? { nonce: null } : null);
         const gap = gapNonces(tip, reservation, floor);
         if (gap.length === 0) return { nonce: null };
         // Each nonce is spent once: one this write already spent waits for a node to show it consumed.
@@ -918,12 +923,14 @@ export async function withSdkSignedWrite<T>(
       // nothing back for good; markSent ends it right before the broadcast.
       const entry = reserveNonce(ownerId, contractId, value.nonce, current, scope, true);
       const alive = setInterval(() => renewPending(ownerId, contractId, entry), PENDING_LIFETIME_MS / 4);
+      let executed = false;
       try {
-        const result = await writeWithNonce(value.nonce, () => markSent(ownerId, contractId, entry));
+        const result = await writeWithNonce(value.nonce, () => markSent(ownerId, contractId, entry), () => { executed = true; });
         clearInterval(alive);
-        // An affected-state answer can be a snapshot rather than execution proof: released early only once a
-        // nonce read proves it can no longer execute.
-        await settleChosenNonce(ownerId, contractId, entry);
+        // An execution proof spends the nonce. An affected-state answer can be a snapshot rather than execution
+        // proof: released early only once a nonce read proves it can no longer execute.
+        if (executed) releaseNonce(ownerId, contractId, entry, value.nonce);
+        else await settleChosenNonce(ownerId, contractId, entry);
         return result;
       } catch (error) {
         clearInterval(alive);

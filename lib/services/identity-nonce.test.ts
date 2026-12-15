@@ -132,7 +132,7 @@ describe('withSdkSignedWrite', () => {
 
     expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosenWrite))).toEqual({ ok: true, value: 'sent 102' })
     expect(sdkWrite).not.toHaveBeenCalled()
-    expect(chosenWrite).toHaveBeenCalledWith(n(102), expect.any(Function))
+    expect(chosenWrite).toHaveBeenCalledWith(n(102), expect.any(Function), expect.any(Function))
     expect(loadReservation(OWNER, CONTRACT)?.pending.map(p => p.nonce)).toEqual([n(101)])
   })
 
@@ -173,7 +173,7 @@ describe('withSdkSignedWrite', () => {
       // The delayed clear can still land; only after that may the new warn start.
       sdk.identities.contractNonce.mockResolvedValue(n(102) | (BigInt(1) << BigInt(40)))
       expect(await settle(write(OWNER, CONTRACT, sdkWrite, laterScope, undefined, warn))).toEqual({ ok: true, value: 'warned' })
-      expect(warn).toHaveBeenCalledWith(n(103), expect.any(Function))
+      expect(warn).toHaveBeenCalledWith(n(103), expect.any(Function), expect.any(Function))
     })
 
     it('bypasses a pending chosen write on a different target after the normal wait', async () => {
@@ -191,7 +191,7 @@ describe('withSdkSignedWrite', () => {
       expect(await settle(write(OWNER, CONTRACT, sdkWrite, `${target}-other`, undefined, chosen))).toEqual({ ok: true, value: 'sent' })
       expect(Date.now() - startedAt).toBe(10_000)
       expect(sdkWrite).not.toHaveBeenCalled()
-      expect(chosen).toHaveBeenCalledWith(n(103), expect.any(Function))
+      expect(chosen).toHaveBeenCalledWith(n(103), expect.any(Function), expect.any(Function))
       expect(loadReservation(OWNER, CONTRACT)?.pending.map(p => p.nonce)).toEqual([n(101), n(102), n(103)])
     })
   })
@@ -275,10 +275,10 @@ describe('withSdkSignedWrite', () => {
     const lost = new Error('transport error: grpc error: Failed to fetch')
     const clear = vi.fn<(nonce: bigint, sending: () => void) => Promise<string>>(async (_nonce, sending) => { sending(); throw lost })
     expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', 'target:a', undefined, clear))).toEqual({ ok: false, error: lost })
-    expect(clear).toHaveBeenCalledWith(n(102), expect.any(Function))
+    expect(clear).toHaveBeenCalledWith(n(102), expect.any(Function), expect.any(Function))
     const warn = vi.fn<(nonce: bigint, sending: () => void) => Promise<string>>(async (_nonce, sending) => { sending(); return 'warned' })
     expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', 'target:b', undefined, warn))).toEqual({ ok: true, value: 'warned' })
-    expect(warn).toHaveBeenLastCalledWith(n(103), expect.any(Function))
+    expect(warn).toHaveBeenLastCalledWith(n(103), expect.any(Function), expect.any(Function))
     await vi.advanceTimersByTimeAsync(10 * MINUTE)
     // 103 landed past 102, which never showed up: 102 may still fill its gap.
     if (landedPast) sdk.identities.contractNonce.mockResolvedValue(n(103) | (BigInt(1) << BigInt(40)))
@@ -291,9 +291,10 @@ describe('withSdkSignedWrite', () => {
     expect(await settle(write(OWNER, CONTRACT, async () => 'sdk', 'target:a', undefined, warn))).toEqual({ ok: false, error: new Error(PENDING_WRITE_ERROR) })
     expect(warn).not.toHaveBeenCalled()
     expect(loadReservation(OWNER, CONTRACT)?.pending.filter(p => p.nonce === n(102))).toMatchObject([{ expiresAt: null, scope: 'target:a' }])
-    // Once 102 can no longer execute, nothing is pending and the same target goes.
+    // Once 102 can no longer execute, nothing is pending and the same target goes, past every nonce this browser signed.
     sdk.identities.contractNonce.mockResolvedValue(n(103))
-    expect(await settle(write(OWNER, CONTRACT, async () => 'sdk', 'target:a', undefined, warn))).toEqual({ ok: true, value: 'sdk' })
+    expect(await settle(write(OWNER, CONTRACT, async () => 'sdk', 'target:a', undefined, warn))).toEqual({ ok: true, value: 'warned' })
+    expect(warn).toHaveBeenLastCalledWith(n(104), expect.any(Function), expect.any(Function))
   })
 
   it('keeps a local payment off a sent chosen write\'s nonce, in a fresh tab and however long ago, until Platform shows it consumed', async () => {
@@ -302,7 +303,7 @@ describe('withSdkSignedWrite', () => {
     const lost = new Error('transport error: grpc error: Failed to fetch')
     const edit = vi.fn<(nonce: bigint, sending: () => void) => Promise<string>>(async (_nonce, sending) => { sending(); throw lost })
     expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', undefined, undefined, edit))).toEqual({ ok: false, error: lost })
-    expect(edit).toHaveBeenCalledWith(n(102), expect.any(Function))
+    expect(edit).toHaveBeenCalledWith(n(102), expect.any(Function), expect.any(Function))
     // The wallet pays QR 101; the edit at 102 never shows up.
     sdk.identities.contractNonce.mockResolvedValue(n(101))
     await vi.advanceTimersByTimeAsync(10 * MINUTE)
@@ -434,17 +435,39 @@ describe('withSdkSignedWrite', () => {
     expect(await nextCreateNonce()).toEqual({ ok: true, value: n(103) })
     // Creates landing past it carry it out of Drive's window; the QR's 101 goes with it.
     sdk.identities.contractNonce.mockResolvedValue(n(126))
-    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', undefined, undefined, next))).toEqual({ ok: true, value: 'sdk' })
+    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', undefined, undefined, next))).toEqual({ ok: true, value: 'sent 127' })
   })
 
-  it('lets the SDK sign when nothing is pending, as without a chosen-nonce builder, even with the mark ahead of the tip', async () => {
+  it('takes a nonce past the mark itself when nothing is pending, never one the SDK reads off a node behind this browser (#604)', async () => {
     const entry = reserveNonce(OWNER, CONTRACT, n(102), n(100))
     releaseNonce(OWNER, CONTRACT, entry)
     sdk.identities.contractNonce.mockResolvedValue(n(100))
     const chosen = vi.fn(async () => 'sent')
     const sdkWrite = vi.fn(async () => 'sdk')
-    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen))).toEqual({ ok: true, value: 'sdk' })
+    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen))).toEqual({ ok: true, value: 'sent' })
+    expect(chosen).toHaveBeenCalledWith(n(103), expect.any(Function), expect.any(Function))
+    expect(sdkWrite).not.toHaveBeenCalled()
+  })
+
+  it('lets the SDK sign when nothing is pending and the only nonce left to choose is the last one Drive accepts', async () => {
+    const entry = reserveNonce(OWNER, CONTRACT, lastAcceptedNonce(n(100)) - n(1), n(100))
+    releaseNonce(OWNER, CONTRACT, entry)
+    sdk.identities.contractNonce.mockResolvedValue(n(100))
+    const chosen = vi.fn(async () => 'sent')
+    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', undefined, undefined, chosen))).toEqual({ ok: true, value: 'sdk' })
     expect(chosen).not.toHaveBeenCalled()
+  })
+
+  it('spends a chosen nonce at once on an execution proof, and waits for a nonce read without one', async () => {
+    sdk.identities.contractNonce.mockResolvedValue(n(100))
+    const proved = vi.fn(async (_nonce: bigint, sending: () => void, executed: () => void) => { sending(); executed(); return 'proved' })
+    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', undefined, undefined, proved))).toEqual({ ok: true, value: 'proved' })
+    expect(loadReservation(OWNER, CONTRACT)).toMatchObject({ floor: n(101), pending: [] })
+    // An affected-state answer, and a node that does not show 102 consumed yet: it stays pending.
+    const snapshot = vi.fn(async (_nonce: bigint, sending: () => void) => { sending(); return 'snapshot' })
+    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', undefined, undefined, snapshot))).toEqual({ ok: true, value: 'snapshot' })
+    expect(snapshot).toHaveBeenCalledWith(n(102), expect.any(Function), expect.any(Function))
+    expect(loadReservation(OWNER, CONTRACT)?.pending.map(p => p.nonce)).toEqual([n(102)])
   })
 
   it('keeps an uncertain chosen write reserved but releases one Platform refused', async () => {
@@ -456,16 +479,17 @@ describe('withSdkSignedWrite', () => {
     const refusal = new Error('state transition broadcast error: code=40101 DocumentNotFoundError')
     const refused = vi.fn(async () => { throw refusal })
     expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', 'target:b', undefined, refused))).toEqual({ ok: false, error: refusal })
-    expect(refused).toHaveBeenCalledWith(n(103), expect.any(Function))
+    expect(refused).toHaveBeenCalledWith(n(103), expect.any(Function), expect.any(Function))
     expect(loadReservation(OWNER, CONTRACT)?.pending.map(p => p.nonce)).toEqual([n(101), n(102)])
   })
 
-  it('waits for earlier writes to settle before falling back to a chosen nonce', async () => {
+  it('waits for earlier writes to settle, then takes the nonce past them', async () => {
     reserveNonce(OWNER, CONTRACT, n(101), n(100))
     sdk.identities.contractNonce.mockResolvedValueOnce(n(100)).mockResolvedValue(n(101))
     const chosen = vi.fn(async () => 'chosen')
-    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', undefined, undefined, chosen))).toEqual({ ok: true, value: 'sdk' })
-    expect(chosen).not.toHaveBeenCalled()
+    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', undefined, undefined, chosen))).toEqual({ ok: true, value: 'chosen' })
+    expect(chosen).toHaveBeenCalledOnce()
+    expect(chosen).toHaveBeenCalledWith(n(102), expect.any(Function), expect.any(Function))
   })
 
   it('bypasses unrelated writes once the conflicting write settles on the final poll', async () => {
@@ -476,7 +500,7 @@ describe('withSdkSignedWrite', () => {
     const chosen = vi.fn(async () => 'chosen')
     expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', 'target:a', undefined, chosen)))
       .toEqual({ ok: true, value: 'chosen' })
-    expect(chosen).toHaveBeenCalledWith(n(103), expect.any(Function))
+    expect(chosen).toHaveBeenCalledWith(n(103), expect.any(Function), expect.any(Function))
   })
 
   it('does not bypass an unknown SDK nonce or reuse a full window of outstanding known nonces', async () => {
@@ -641,7 +665,7 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
     const chosen = vi.fn(async (_nonce: bigint, sending: () => void) => { sending(); sdk.identities.contractNonce.mockResolvedValue(n(102) | (BigInt(1) << BigInt(40))); return 'sent' })
     expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen))).toEqual({ ok: true, value: 'sent' })
     expect(sdkWrite).not.toHaveBeenCalled()
-    expect(chosen).toHaveBeenCalledWith(n(102), expect.any(Function))
+    expect(chosen).toHaveBeenCalledWith(n(102), expect.any(Function), expect.any(Function))
     expect(loadReservation(OWNER, CONTRACT)).toMatchObject({ mark: n(102), floor: n(102), pending: [] })
   })
 
@@ -775,11 +799,12 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
     const chosen = vi.fn(async (_nonce: bigint, sending: () => void) => { sending(); sdk.identities.contractNonce.mockResolvedValue(n(102) | (BigInt(1) << BigInt(40))); return 'sent' })
     expect(await settle(fresh.withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen))).toEqual({ ok: true, value: 'sent' })
     expect(sdkWrite).not.toHaveBeenCalled()
-    expect(chosen).toHaveBeenCalledWith(n(102), expect.any(Function))
+    expect(chosen).toHaveBeenCalledWith(n(102), expect.any(Function), expect.any(Function))
     expect(voidNonce).not.toHaveBeenCalled()
-    // Once the tip is past every nonce it may carry, the SDK signs again.
-    expect(await settle(fresh.withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen))).toEqual({ ok: true, value: 'sdk' })
-    expect(chosen).toHaveBeenCalledOnce()
+    // Once the tip is past every nonce it may carry, the next write still takes its own nonce past it.
+    expect(await settle(fresh.withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen))).toEqual({ ok: true, value: 'sent' })
+    expect(chosen).toHaveBeenLastCalledWith(n(103), expect.any(Function), expect.any(Function))
+    expect(sdkWrite).not.toHaveBeenCalled()
   })
 
   it('spends the nonce a lost write may still take on a no-op before a payment, so the two can never both execute (#604)', async () => {
@@ -912,7 +937,7 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
     const sdkWrite = vi.fn(async () => 'sdk')
     const chosen = vi.fn(async (_nonce: bigint, sending: () => void) => { sending(); return 'sent' })
     expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen))).toEqual({ ok: true, value: 'sent' })
-    expect(chosen).toHaveBeenCalledWith(n(106), expect.any(Function))
+    expect(chosen).toHaveBeenCalledWith(n(106), expect.any(Function), expect.any(Function))
     expect(sdkWrite).not.toHaveBeenCalled()
   })
 
@@ -940,7 +965,7 @@ describe('an SDK-signed write whose answer was lost (#644)', () => {
     const chosen = vi.fn(async (_nonce: bigint, sending: () => void) => { sending(); throw lost })
     expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, sdkWrite, undefined, undefined, chosen))).toEqual({ ok: false, error: lost })
     expect(sdkWrite).not.toHaveBeenCalled()
-    expect(chosen).toHaveBeenCalledWith(n(102), expect.any(Function))
+    expect(chosen).toHaveBeenCalledWith(n(102), expect.any(Function), expect.any(Function))
     // Its nonce is known: only 102 settles it.
     expect(stillPending(n(101), loadReservation(OWNER, CONTRACT))).toHaveLength(1)
     expect(stillPending(n(102), loadReservation(OWNER, CONTRACT))).toEqual([])
@@ -1350,7 +1375,7 @@ describe('a nonce spent on a no-op (#777)', () => {
       const chosen = vi.fn(async () => 'sent')
       expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', 'target-b', undefined, chosen))).toEqual({ ok: true, value: 'sent' })
       expect(voidNonce).not.toHaveBeenCalled()
-      expect(chosen).toHaveBeenCalledWith(n(102), expect.any(Function))
+      expect(chosen).toHaveBeenCalledWith(n(102), expect.any(Function), expect.any(Function))
     })
 
     it('lets a payment go ahead too', async () => {
