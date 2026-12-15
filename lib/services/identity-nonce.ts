@@ -653,7 +653,9 @@ export function reserveNonce(
   nonce: bigint | null,
   current: bigint | undefined | null,
   scope?: string,
-  lifetime = false
+  lifetime = false,
+  /** For an SDK-style entry: the one nonce of its range a builder signs, which it then holds alone. */
+  signs?: bigint
 ): PendingTransition {
   const previous = loadReservation(ownerId, contractId);
   const mark = previous?.mark ?? BigInt(0);
@@ -662,8 +664,10 @@ export function reserveNonce(
   const floor = floorAfterSettling(current, previous, live) ?? max(raisedFloors.get(reservationKey(ownerId, contractId)) ?? BigInt(0), tipOf(current));
   // Unique across tabs: releasing one must never release another.
   const id = crypto.randomUUID();
+  const signedAtMost = max(floor, mark) + BigInt(1);
+  const own = signs !== undefined && signs > floor && signs <= signedAtMost;
   const entry: PendingTransition = nonce === null
-    ? { id, nonce, signedAfter: floor, signedAtMost: max(floor, mark) + BigInt(1), expiresAt: Date.now() + PENDING_LIFETIME_MS }
+    ? { id, nonce, signedAfter: own ? signs - BigInt(1) : floor, signedAtMost: own ? signs : signedAtMost, expiresAt: Date.now() + PENDING_LIFETIME_MS }
     : lifetime ? { id, nonce, expiresAt: Date.now() + PENDING_LIFETIME_MS } : { id, nonce, expiresAt: null, sentAt: Date.now() };
   if (scope !== undefined) entry.scope = scope;
   saveReservation(ownerId, contractId, {
@@ -946,14 +950,21 @@ export async function withSdkSignedWrite<T>(
         throw error instanceof ChosenWriteNotSentError && error.reason instanceof CriticalKeyCancelledError ? error.reason : error;
       }
     }
-    const entry = reserveNonce(ownerId, contractId, null, current, scope);
     // The SDK signs one past the larger of its own cache and the tip a node reports, and knows nothing of the creates
     // this browser chose nonces for: a node a block behind one makes it sign a nonce that create took (#604). A write
-    // with a builder signs the top of the range it is recorded with instead, past every nonce this browser signed.
-    const own = writeWithNonce && value.own !== undefined && entry.signedAfter !== undefined && entry.signedAtMost !== undefined
-      && value.own > entry.signedAfter && value.own <= entry.signedAtMost ? value.own : undefined;
+    // with a builder signs the top of the range an SDK-signed write would carry instead, past every nonce this browser
+    // signed, and its entry holds that one nonce alone, with the SDK's lifetime.
+    const entry = reserveNonce(ownerId, contractId, null, current, scope, false, writeWithNonce ? value.own : undefined);
+    const own = writeWithNonce && value.own !== undefined && entry.signedAfter === value.own - BigInt(1) && entry.signedAtMost === value.own ? value.own : undefined;
     if (own === undefined) {
-      const sdk = await getEvoSdk();
+      let sdk: Awaited<ReturnType<typeof getEvoSdk>>;
+      try {
+        sdk = await getEvoSdk();
+      } catch (error) {
+        // Nothing was signed: the write never started.
+        releaseNonce(ownerId, contractId, entry);
+        throw error;
+      }
       try { await sdk.wasm.refreshIdentityNonce(new Identifier(ownerId)); } catch { /* best effort */ }
     }
     // While the SDK works, its lifetime keeps starting over: it runs out only

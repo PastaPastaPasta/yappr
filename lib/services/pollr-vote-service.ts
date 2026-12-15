@@ -12,6 +12,7 @@ import {
 } from './pollr-pending-writes';
 import { markPollHasBallots, pollHasKnownBallots } from './pollr-known-ballots';
 import { pollrPollService } from './pollr-poll-service';
+import { CRITICAL_KEY_CANCELLED } from '@/lib/auth/critical-key';
 import {
   POLLR_CONTRACT_ID,
   POLLR_DOCUMENT_TYPES,
@@ -299,7 +300,8 @@ function isPollClosedError(error: unknown, endsAt?: number): boolean {
 /** The write path refused before signing anything: nothing can land from it. */
 function neverSent(error: unknown): boolean {
   const message = extractErrorMessage(error);
-  return message === PENDING_WRITE_ERROR || message === NONCE_STORE_ERROR || message === CHOSEN_WRITE_NOT_SENT_ERROR;
+  return message === PENDING_WRITE_ERROR || message === NONCE_STORE_ERROR || message === CHOSEN_WRITE_NOT_SENT_ERROR
+    || message === CRITICAL_KEY_CANCELLED;
 }
 
 /**

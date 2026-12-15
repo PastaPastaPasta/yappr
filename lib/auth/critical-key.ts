@@ -70,10 +70,13 @@ export interface CriticalKeyAnswer {
   keep: boolean
 }
 
-/** The user closed the sheet: the action stops before anything is signed. */
+/** What a {@link CriticalKeyCancelledError} says, wherever a service passes on only its message. */
+export const CRITICAL_KEY_CANCELLED = 'The highest-security key was not given'
+
+/** The user closed the sheet, or the session the key was given in ended: the action stops before anything is signed. */
 export class CriticalKeyCancelledError extends Error {
   constructor() {
-    super('The highest-security key was not given')
+    super(CRITICAL_KEY_CANCELLED)
     this.name = 'CriticalKeyCancelledError'
   }
 }

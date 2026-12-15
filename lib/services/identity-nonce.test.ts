@@ -13,7 +13,13 @@ const sdk = vi.hoisted(() => ({
   identities: { contractNonce: vi.fn() },
   wasm: { refreshIdentityNonce: vi.fn(async () => undefined) },
 }))
-vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => sdk }))
+const sdkLoads = vi.hoisted(() => ({ count: 0, failAt: -1 }))
+vi.mock('./evo-sdk-service', () => ({
+  getEvoSdk: async () => {
+    if (sdkLoads.count++ === sdkLoads.failAt) throw new Error('SDK unavailable')
+    return sdk
+  },
+}))
 // Earlier wallet requests are read before each payment (`wallet-receipts.test.ts`, #950); not here.
 vi.mock('./wallet-receipts', () => ({ settleReceipts: async () => [] }))
 vi.mock('@dashevo/evo-sdk', () => ({ Identifier: class { constructor(readonly id: string) {} } }))
@@ -53,6 +59,8 @@ beforeEach(() => {
   // A fresh identity per test: this tab's in-memory copies are module state.
   OWNER = `owner-${++owner}`
   sdk.identities.contractNonce.mockReset()
+  sdkLoads.count = 0
+  sdkLoads.failAt = -1
   voidNonce.mockReset()
   voidNonce.mockRejectedValue(new Error('transport error: Failed to fetch'))
   vi.useFakeTimers()
@@ -445,7 +453,7 @@ describe('withSdkSignedWrite', () => {
     sdk.identities.contractNonce.mockResolvedValue(n(100))
     const chosen = vi.fn(async () => {
       // Recorded as the SDK's own write would be: its range, its lifetime, never marked sent.
-      expect(loadReservation(OWNER, CONTRACT)?.pending).toMatchObject([{ nonce: null, signedAfter: n(100), signedAtMost: n(103), expiresAt: expect.any(Number) }])
+      expect(loadReservation(OWNER, CONTRACT)?.pending).toMatchObject([{ nonce: null, signedAfter: n(102), signedAtMost: n(103), expiresAt: expect.any(Number) }])
       return 'sent'
     })
     const sdkWrite = vi.fn(async () => 'sdk')
@@ -469,6 +477,27 @@ describe('withSdkSignedWrite', () => {
     expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', undefined, undefined, next))).toEqual({ ok: true, value: 'sent' })
     expect(next).toHaveBeenCalledWith(n(102), expect.any(Function))
     expect(voidNonce).not.toHaveBeenCalled()
+  })
+
+  it('keeps a lost write it signed that way pending until its own nonce is consumed, not another below it', async () => {
+    const entry = reserveNonce(OWNER, CONTRACT, n(101), n(100))
+    releaseNonce(OWNER, CONTRACT, entry)
+    sdk.identities.contractNonce.mockResolvedValue(n(100))
+    const lost = new Error('transport error: grpc error: Failed to fetch')
+    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, async () => 'sdk', undefined, undefined, async (_nonce: bigint, sending: () => void) => { sending(); throw lost }))).toEqual({ ok: false, error: lost })
+    // 101 is consumed (another device), 102 is not: the write that signed 102 may still execute.
+    expect(stillPending(n(101), loadReservation(OWNER, CONTRACT)).map(p => p.signedAtMost)).toEqual([n(102)])
+    expect(stillPending(n(102), loadReservation(OWNER, CONTRACT))).toEqual([])
+  })
+
+  it('releases its reservation when the SDK cannot be loaded before it signs', async () => {
+    sdk.identities.contractNonce.mockResolvedValue(n(100))
+    // The nonce read loads it first; the second load, for the SDK's own signature, fails.
+    sdkLoads.failAt = 1
+    const payment = vi.fn(async () => 'paid')
+    expect(await settle(withSdkSignedWrite(OWNER, CONTRACT, payment))).toEqual({ ok: false, error: new Error('SDK unavailable') })
+    expect(payment).not.toHaveBeenCalled()
+    expect(loadReservation(OWNER, CONTRACT)?.pending).toEqual([])
   })
 
   it('releases the nonce of a write that failed before its broadcast, and answers a cancelled step-up as cancelled', async () => {

@@ -391,13 +391,15 @@ describe('v7 ballot writes', () => {
     expect(await service.setVote(open(), [2], VOTER)).toMatchObject({ success: false, unconfirmed: true });
   });
 
-  it('lets a ballot edit that failed before its broadcast be tried again against the same ballot', async () => {
+  it.each([
+    ['failed before its broadcast', 'This change hasn’t been sent. Please try again.'],
+    ['was cancelled when its session ended during preparation', 'The highest-security key was not given'],
+  ])('lets a ballot edit that %s be tried again against the same ballot', async (_label, refusal) => {
     const service = await loadService('v7');
-    const { CHOSEN_WRITE_NOT_SENT_ERROR } = await import('@/lib/error-utils');
     const target = open();
     mocks.query.mockResolvedValue(ballots(ballotDoc([0], 2)));
     mocks.getDocument.mockResolvedValue({ $revision: 2 });
-    mocks.updateDocument.mockResolvedValueOnce({ success: false, error: CHOSEN_WRITE_NOT_SENT_ERROR });
+    mocks.updateDocument.mockResolvedValueOnce({ success: false, error: refusal });
     expect(await service.setVote(target, [1], VOTER)).toMatchObject({ success: false });
     expect(await service.getBallotState(target, VOTER)).toEqual({ choices: [0], pending: false });
 
