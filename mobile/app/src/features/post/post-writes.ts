@@ -155,9 +155,13 @@ export const deleteWrite: WriteSpec<{ target: TargetRef; quotedPostId?: string; 
   },
   // A second delete while the first is pending asks for the same thing: dropped, never sent.
   intent: () => 'deleted',
-  onConfirmed: (_ticket, { target }) => {
+  onConfirmed: (_ticket, { target, parentId }) => {
     markPostDeleted(target.id);
     dropFromLists(target.id);
+    // A nested reply also leaves its thread's root count, which only a read of the root brings down.
+    if (parentId && target.rootPostId && target.rootPostId !== parentId) {
+      queryClient.invalidateQueries({ queryKey: queryKeys.post.detail(target.rootPostId) }).catch(() => undefined);
+    }
   },
   matches: (ticket, { target }) => ticket.op === 'post.delete' && (ticket.target as { id?: string } | null)?.id === target.id,
   failureMessage: ({ target }) => `Couldn't delete ${target.kind === 'reply' ? 'reply' : 'post'}. Try again.`,

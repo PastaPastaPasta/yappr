@@ -15,6 +15,7 @@ import { SESSION_EXPIRED_MESSAGE, isSessionExpired, setReauthHandler, useExpired
 import { getLogs } from '~/engine/logs';
 
 import { queryKeys } from './keys';
+import { dropFromLists } from './optimistic';
 import { isExhausted, ticketJob } from './reconcile';
 import { advance, fakeEngine, ticket } from './testing/fake-engine';
 import { useSessionStore } from './session';
@@ -1168,6 +1169,27 @@ describe("deleting the viewer's reply", () => {
     fakeEngine.method('posts.delete').mockResolvedValueOnce(ticket({ op: 'post.delete', target }));
     await runWrite(deleteWrite, { target, parentId: 'parent-post' });
     expect(shownReplies()).toBe(2);
+    act(() => fakeEngine.emit('write.status', advance(ticket({ op: 'post.delete', target }), { state: 'confirmed' })));
+    expect(shownReplies()).toBe(2);
+  });
+
+  it('reads a query again, rather than undo by position, once a copy of the parent left it', async () => {
+    const feedKey = queryKeys.feed.home({ tab: 'forYou' });
+    const quote = { ...(fixturePost({ id: 'own-quote' }) as PostDTO), quoted: parent(0) };
+    queryClient.setQueryData(feedKey, { pages: [{ items: [quote, parent(3)], cursor: null, hasMore: false }], pageParams: [null] });
+    const feedReplies = () =>
+      queryClient.getQueryData<{ pages: { items: PostDTO[] }[] }>(feedKey)?.pages[0].items.find((p) => p.id === 'parent-post')?.stats.replies;
+    let refuse: (error: Error) => void = () => undefined;
+    fakeEngine.method('posts.delete').mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    const pending = runWrite(deleteWrite, { target: reply(), parentId: 'parent-post' });
+    expect(feedReplies()).toBe(2);
+    dropFromLists('own-quote');
+    await act(async () => {
+      refuse(Object.assign(new Error('refused'), { code: 'REJECTED' }));
+      await pending;
+    });
+    expect(feedReplies()).toBe(2);
+    expect(queryClient.getQueryState(feedKey)?.isInvalidated).toBe(true);
   });
 
   it('puts the count back when the delete fails', async () => {
@@ -1193,8 +1215,14 @@ describe("deleting the viewer's reply", () => {
 
   it('leaves a count already at zero alone', async () => {
     queryClient.setQueryData(parentKey, parent(0));
-    fakeEngine.method('posts.delete').mockRejectedValueOnce(Object.assign(new Error('refused'), { code: 'REJECTED' }));
-    await runWrite(deleteWrite, { target: reply(), parentId: 'parent-post' });
+    let refuse: (error: Error) => void = () => undefined;
+    fakeEngine.method('posts.delete').mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    const pending = runWrite(deleteWrite, { target: reply(), parentId: 'parent-post' });
+    expect(shownReplies()).toBe(0);
+    await act(async () => {
+      refuse(Object.assign(new Error('refused'), { code: 'REJECTED' }));
+      await pending;
+    });
     expect(shownReplies()).toBe(0);
   });
 });
