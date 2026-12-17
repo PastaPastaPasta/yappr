@@ -579,6 +579,44 @@ describe('EngineSupervisor', () => {
     s.supervisor.stop();
   });
 
+  it.each([
+    ['the boot', 'engine.boot'],
+    ["the engine's own reconnect", 'engine.connectivity'],
+  ])('keeps retrying a degraded boot when %s back online fails too', async (_, failing) => {
+    let reachable = false;
+    const s = setup({
+      supervisor: { pingIntervalMs: 600_000 },
+      configure: (engine) => {
+        const original = engine.handlers[failing];
+        engine.handlers['engine.boot'] = () => {
+          if (!reachable) throw new RpcError('Failed to prefetch quorums', 'NETWORK');
+          return { webAssembly: true, ready: true };
+        };
+        if (failing === 'engine.connectivity') {
+          engine.handlers['engine.connectivity'] = (args) => {
+            if (args[0] === true && !reachable) throw new RpcError('Failed to prefetch quorums', 'NETWORK');
+            return original(args);
+          };
+        }
+      },
+    });
+    s.supervisor.start();
+    await boot(s);
+    expect(s.supervisor.getStatus().state).toBe('degraded');
+
+    // Offline: the scheduled retry is skipped, and coming back online is what boots again.
+    await s.supervisor.connectivity(false);
+    await settle(5000);
+    await expect(s.supervisor.connectivity(true)).rejects.toThrow('Failed to prefetch quorums');
+    expect(s.supervisor.getStatus().state).toBe('degraded');
+
+    // Platform comes back a little later: the backoff boots it without another trigger.
+    reachable = true;
+    await settle(5000);
+    expect(s.supervisor.getStatus()).toMatchObject({ state: 'ready', reason: null });
+    s.supervisor.stop();
+  });
+
   it('holds app calls while the engine boots, so none reaches an SDK that is not configured yet', async () => {
     const s = setup({
       configure: (engine) => {

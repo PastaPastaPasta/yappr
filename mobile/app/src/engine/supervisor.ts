@@ -522,8 +522,14 @@ export class EngineSupervisor<Load = unknown> {
     this.online = online;
     const client = this.client;
     if (!client || !this.accepting) return;
-    await client.api.engine.connectivity(online);
-    if (online && this.status.state === 'degraded') await this.bootAgain(client);
+    try {
+      await client.api.engine.connectivity(online);
+      if (online && this.status.state === 'degraded') await this.bootAgain(client);
+    } catch (error) {
+      // The retry skipped while offline is not coming back: keep the backoff going.
+      if (online && this.client === client && this.status.state === 'degraded') this.retryBoot(0);
+      throw error;
+    }
   }
 
   /**
