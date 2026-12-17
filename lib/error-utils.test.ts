@@ -1122,6 +1122,7 @@ describe('v13 propertyConstraints rules', () => {
     ['oneTarget', /exactly one post, reply or profile/],
     ['boxOnContent', /profile report/],
     ['otherNote', /Say what is wrong/],
+    ['noBannedTags', /moderators have banned one of this post's tags/],
   ])('explains the v13 rule %s', (rule, copy) => {
     expect(categorizeError(broken(rule))).toMatch(copy)
   })

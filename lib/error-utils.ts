@@ -907,6 +907,8 @@ const PROPERTY_RULE_COPY: ReadonlyMap<string, string> = new Map([
   ['boxOnContent', 'A profile report can\'t carry private content.'],
   ['otherNote', OTHER_NEEDS_NOTE],
   ['otherHasNote', OTHER_NEEDS_NOTE],
+  // v21: the composer asks first (lib/services/banned-tag-service.ts); this is the ban that landed in between.
+  ['noBannedTags', 'The moderators have banned one of this post\'s tags. Remove it to post.'],
 ])
 
 /** The 10419 (`distinctFrom`) member of {@link isDocumentPropertyRuleError}. */

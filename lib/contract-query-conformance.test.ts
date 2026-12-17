@@ -166,6 +166,7 @@ import socialV17 from '@/contracts/yappr-social-contract-v17.json'
 import socialV18 from '@/contracts/yappr-social-contract-v18.json'
 import socialV19 from '@/contracts/yappr-social-contract-v19.json'
 import socialV20 from '@/contracts/yappr-social-contract-v20.json'
+import socialV21 from '@/contracts/yappr-social-contract-v21.json'
 import blogV11 from '@/contracts/yappr-blog-contract-v11.json'
 import storefrontV12 from '@/contracts/yappr-storefront-contract-v12.json'
 import blogV10 from '@/contracts/yappr-blog-contract-v10.json'
@@ -219,6 +220,12 @@ const RELEASE_SETS: readonly { name: string; env: Record<string, string>; models
     name: 'the v20 release cut',
     env: { NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v20', NEXT_PUBLIC_BLOG_TOPOLOGY: 'v11', NEXT_PUBLIC_STOREFRONT_TOPOLOGY: 'v12' },
     models: { social: parseContract(socialV20), blog: parseContract(blogV11), storefront: parseContract(storefrontV12), ...SHARED_MODELS },
+  },
+  {
+    // v20 with the moderators' table of banned tags (docs/SOCIAL_V21.md); no release set selects it yet.
+    name: 'the v21 cut',
+    env: { NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v21', NEXT_PUBLIC_BLOG_TOPOLOGY: 'v11', NEXT_PUBLIC_STOREFRONT_TOPOLOGY: 'v12' },
+    models: { social: parseContract(socialV21), blog: parseContract(blogV11), storefront: parseContract(storefrontV12), ...SHARED_MODELS },
   },
   {
     // "Hide, don't delete" (docs/SOCIAL_V18.md): every listing pins the listed lane.
@@ -848,6 +855,34 @@ describe('the spec bites', () => {
     expect(checkDocumentsQuery(v16, unpinnedTimeline)).toEqual({ servable: true, route: 'index', index: 'timeline [$createdAt]' })
     expect(checkDocumentsQuery(v17, { ...unpinnedTimeline, where: [['live', '==', true], ['$createdAt', '>', 0]] }))
       .toEqual({ servable: true, route: 'index', index: 'timeline [live, $createdAt]' })
+  })
+})
+
+/**
+ * Social v21's table of banned tags (docs/SOCIAL_V21.md): the three reads
+ * lib/services/banned-tag-service.ts sends. The release-set loop above drives
+ * only the readers every cut has, so these are judged here, as the shapes the
+ * service's own spec pins.
+ */
+describe('the v21 cut serves the banned-tag reads', () => {
+  const bannedTag = parseContract(socialV21).get('bannedTag')
+  if (!bannedTag) throw new Error('bannedTag doctype missing')
+  const servedBy = (verdict: Verdict) => (verdict.servable ? verdict.index : verdict.reason)
+
+  it('reads the bans in force among a post\'s tags, and the whole list, through byState', () => {
+    expect(servedBy(checkDocumentsQuery(bannedTag, { where: [['state', '==', 1], ['tag', 'in', ['dash', 'spam']]], orderBy: [['tag', 'asc']], limit: 2 })))
+      .toBe('byState [state, tag]')
+    expect(servedBy(checkDocumentsQuery(bannedTag, { where: [['state', '==', 1]], orderBy: [['tag', 'asc']], limit: 100 }))).toBe('byState [state, tag]')
+    expect(servedBy(checkDocumentsQuery(bannedTag, { where: [['state', '==', 1], ['tag', '>', 'spam']], orderBy: [['tag', 'asc']], limit: 100 })))
+      .toBe('byState [state, tag]')
+  })
+
+  it('reads one tag\'s row through byTag', () => {
+    expect(servedBy(checkDocumentsQuery(bannedTag, { where: [['tag', '==', 'spam']], limit: 1 }))).toBe('byTag [tag]')
+  })
+
+  it('has no such type on v20', () => {
+    expect(parseContract(socialV20).get('bannedTag')).toBeUndefined()
   })
 })
 
