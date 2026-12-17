@@ -1,6 +1,7 @@
 # Wait until the engine is up. Devnet and testnet builds show a network chip
 # whose label ends with the connection state ("... Connected."); mainnet has no
-# chip, so there it waits for Home's first page instead.
+# chip, so there it waits for Home's first page instead. When it never connects,
+# Troubleshooting is recorded (engine-diagnostics.yaml) before the flow fails.
 appId: ${APP_ID}
 ---
 - extendedWaitUntil:
@@ -17,3 +18,14 @@ appId: ${APP_ID}
             id: network-chip
             text: ".*\\. Connected\\..*"
           timeout: 120000
+          optional: true
+      - runFlow:
+          when:
+            notVisible:
+              id: network-chip
+              text: ".*\\. Connected\\..*"
+          commands:
+            - runFlow: engine-diagnostics.yaml
+            - assertTrue:
+                condition: ${false}
+                label: The engine connects (network chip "Connected.")

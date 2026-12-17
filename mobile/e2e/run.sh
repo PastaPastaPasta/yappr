@@ -40,7 +40,8 @@
 # from a run without it, and never *.raw.log.
 #
 # Output: junit.xml (all flows), junit/<flow>.xml, summary.md, screenshots/<platform>-<flow>-<name>.png,
-# logs/<flow>.log, artifacts/<flow>/ (Maestro's commands, device logs, failure screenshots).
+# logs/<flow>.log, logs/<flow>.diagnostics.txt (iOS: Troubleshooting's diagnostics when the engine never
+# connected), artifacts/<flow>/ (Maestro's commands, device logs, failure screenshots).
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -391,6 +392,8 @@ for flow in "${flows[@]}"; do
   art="$out/artifacts/$name"
   reinstall=(--no-reinstall-driver); [ $first = 1 ] && reinstall=(); first=0
   start=$(date +%s)
+  # engine-diagnostics.yaml leaves Troubleshooting's "Copy diagnostics" on the clipboard.
+  [ "$platform" = ios ] && printf '' | xcrun simctl pbcopy "$device" 2>/dev/null
   maestro_tmp_before="$(maestro_tmp_dirs)" maestro_drivers_before="$(maestro_drivers)"
   redact <"$fifo" >"$out/logs/$name.log" &
   redact_pid=$!
@@ -410,6 +413,11 @@ for flow in "${flows[@]}"; do
     pass=$((pass + 1)); echo "$name PASS $secs" >>"$out/status.txt"; echo "  PASS $name (${secs}s)"
   else
     fail=$((fail + 1)); failed_names+=("$name"); echo "$name FAIL $secs" >>"$out/status.txt"
+    if [ "$platform" = ios ]; then
+      diag="$out/logs/$name.diagnostics.txt"
+      xcrun simctl pbpaste "$device" 2>/dev/null | redact >"$diag"
+      head -c 6 "$diag" | grep -q '^Yappr ' || rm -f "$diag"
+    fi
     echo "  FAIL $name (${secs}s): $(grep -m1 -E '\[Failed\]|FAILED|Error' "$out/logs/$name.log" | cut -c1-200)"
   fi
 done
