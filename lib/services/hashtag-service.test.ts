@@ -98,6 +98,26 @@ describe('trending hashtags where the moderators ban tags (social v21)', () => {
     expect(ranked).toHaveBeenCalledTimes(2)
   })
 
+  it('does not cache, or share, a read that was under way when the cached lists were forgotten', async () => {
+    banned.supported = true
+    const { hashtagService } = await import('./hashtag-service')
+    ranked.mockResolvedValue(twoTags)
+    // The first read has its ranking and is waiting on the table when a moderator bans #spam.
+    let answerBans: (rows: { tag: string }[]) => void = () => undefined
+    banned.bannedAmong.mockReturnValueOnce(new Promise((resolve) => { answerBans = resolve }))
+    const underWay = hashtagService.getTrendingHashtags()
+    await vi.waitFor(() => expect(banned.bannedAmong).toHaveBeenCalledTimes(1))
+    hashtagService.forgetTrending()
+    banned.bannedAmong.mockResolvedValue([{ tag: 'spam' }])
+    // A request made after the ban starts its own read instead of joining the earlier one.
+    expect((await hashtagService.getTrendingHashtags()).map((trend) => trend.hashtag)).toEqual(['dash'])
+    answerBans([])
+    expect((await underWay).map((trend) => trend.hashtag)).toEqual(['spam', 'dash'])
+    // The earlier read finished last and did not write over the ranking read after the ban.
+    expect((await hashtagService.getTrendingHashtags()).map((trend) => trend.hashtag)).toEqual(['dash'])
+    expect(ranked).toHaveBeenCalledTimes(2)
+  })
+
   it('reads no table where the cut keeps none', async () => {
     const { hashtagService } = await import('./hashtag-service')
     ranked.mockResolvedValue(twoTags)
