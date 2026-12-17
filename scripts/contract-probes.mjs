@@ -122,6 +122,14 @@ const SIGNATURE_ALLOWANCE = 100;
  * ajv pass names the failing path more precisely. The property type shorthands
  * never reach it: the node expands them first, and so does `metaSchemaProblems`.
  * The wasm-dpp2 5.0.0-rc.4 build embeds this same document (compared as JSON), so the pin stands.
+ *
+ * Protocol version 15 (Platform 5.1) checks a registration natively instead of
+ * with this document, which v5.1.0 ships unchanged, and admits one form the
+ * document does not have: a `countOf`/`sumOf` filter value `{ "in": "<typed
+ * array>" }`, a key matching any element of a list (social v21's
+ * `noBannedTags`). `metaSchemaProblems` reads such a value as the plain
+ * property path it names, so the rest of the type is still checked here; the
+ * form itself is judged by the wasm-dpp2 parse.
  */
 const META_SCHEMA_PATH = join(dirname(fileURLToPath(import.meta.url)), 'meta-schema', 'document-meta-v3.json');
 const META_SCHEMA_SHA256 = '742f99130f75940a3ba2962f243713fb745be0689093cd48d496f5026afc0d15';
@@ -152,6 +160,23 @@ function metaSchemaValidator() {
   return metaValidator;
 }
 
+/**
+ * `schema` with every `countOf`/`sumOf` filter value of the protocol version 15
+ * form `{ "in": "<typed array>" }` written as the path alone, the nearest form
+ * meta-schema v3 has (see above). Everything else is returned as it is.
+ */
+function withoutElementFilters(schema) {
+  if (Array.isArray(schema)) return schema.map(withoutElementFilters);
+  if (!schema || typeof schema !== 'object') return schema;
+  return Object.fromEntries(Object.entries(schema).map(([key, value]) => {
+    const filter = (key === 'countOf' || key === 'sumOf') && Array.isArray(value) ? value.at(-1) : null;
+    if (!filter || typeof filter !== 'object' || Array.isArray(filter)) return [key, withoutElementFilters(value)];
+    const plain = Object.fromEntries(Object.entries(filter).map(([name, bound]) =>
+      [name, bound && typeof bound === 'object' && typeof bound.in === 'string' && Object.keys(bound).length === 1 ? bound.in : bound]));
+    return [key, [...value.slice(0, -1), plain]];
+  }));
+}
+
 /** Meta-schema problems per doctype; [] when every doctype validates (or ajv is absent). */
 export function metaSchemaProblems(source) {
   const meta = metaSchemaValidator();
@@ -159,7 +184,7 @@ export function metaSchemaProblems(source) {
   const problems = [];
   for (const [name, schema] of Object.entries(source.documentSchemas)) {
     // The node expands the property type shorthands before its meta-schema runs.
-    const enriched = expandShorthands({ $schema: meta.id, ...schema, ...(source.$defs ? { $defs: source.$defs } : {}) });
+    const enriched = withoutElementFilters(expandShorthands({ $schema: meta.id, ...schema, ...(source.$defs ? { $defs: source.$defs } : {}) }));
     if (!meta.validate(enriched)) {
       const first = meta.validate.errors?.[0];
       problems.push(`${name}: meta-schema ${first?.instancePath || '/'} ${first?.message ?? 'invalid'} (${first?.schemaPath ?? ''})`);

@@ -17,6 +17,7 @@ import socialContractV17 from '@/contracts/yappr-social-contract-v17.json'
 import socialContractV18 from '@/contracts/yappr-social-contract-v18.json'
 import socialContractV19 from '@/contracts/yappr-social-contract-v19.json'
 import socialContractV20 from '@/contracts/yappr-social-contract-v20.json'
+import socialContractV21 from '@/contracts/yappr-social-contract-v21.json'
 import { getContractTopology } from '@/lib/constants'
 import { contentLimits } from '@/lib/contract-topology'
 import { ElectionStatusPanel } from '@/components/moderation/election-status-panel'
@@ -36,6 +37,7 @@ const CONTRACTS_BY_TOPOLOGY = {
   v18: socialContractV18,
   v19: socialContractV19,
   v20: socialContractV20,
+  v21: socialContractV21,
 }
 const socialContract = CONTRACTS_BY_TOPOLOGY[getContractTopology()]
 const dataContract = {

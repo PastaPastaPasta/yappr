@@ -1,19 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { ranked } = vi.hoisted(() => ({ ranked: vi.fn() }))
+const { ranked, banned } = vi.hoisted(() => ({ ranked: vi.fn(), banned: { supported: false, bannedAmong: vi.fn() } }))
 vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => ({ documents: { ranked } }) }))
+vi.mock('./banned-tag-service', () => ({ bannedAmong: banned.bannedAmong }))
 vi.mock('./state-transition-service', () => ({ stateTransitionService: {} }))
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn(), debug: vi.fn() } }))
 vi.mock('../contract-topology', async (importOriginal) => ({
   ...await importOriginal<typeof import('../contract-topology')>(),
   prefixRankingsAvailable: () => true,
   windowedRankingsAvailable: () => true,
+  tagsCanBeBanned: () => banned.supported,
 }))
 
 beforeEach(() => {
   // A new module gives each test its own trending cache.
   vi.resetModules()
   ranked.mockReset()
+  banned.supported = false
+  banned.bannedAmong.mockReset().mockResolvedValue([])
 })
 
 describe('trending hashtags', () => {
@@ -58,5 +62,33 @@ describe('trending hashtags', () => {
     // A different window is its own read.
     await hashtagService.getTrendingHashtags({ window: 'today' })
     expect(ranked).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('trending hashtags where the moderators ban tags (social v21)', () => {
+  const twoTags = { entries: [{ groupValue: 'spam', value: BigInt(9) }, { groupValue: 'dash', value: BigInt(7) }] }
+
+  it('leaves a banned tag out of the ranking, whose likes still count it', async () => {
+    banned.supported = true
+    banned.bannedAmong.mockResolvedValue([{ tag: 'spam' }])
+    const { hashtagService } = await import('./hashtag-service')
+    ranked.mockResolvedValue(twoTags)
+    expect(await hashtagService.getTrendingHashtags()).toEqual([{ hashtag: 'dash', postCount: 7 }])
+    expect(banned.bannedAmong).toHaveBeenCalledExactlyOnceWith(['spam', 'dash'])
+  })
+
+  it('lists the ranking as it is when the table cannot be read', async () => {
+    banned.supported = true
+    banned.bannedAmong.mockRejectedValue(new Error('DAPI unavailable'))
+    const { hashtagService } = await import('./hashtag-service')
+    ranked.mockResolvedValue(twoTags)
+    expect((await hashtagService.getTrendingHashtags()).map((trend) => trend.hashtag)).toEqual(['spam', 'dash'])
+  })
+
+  it('reads no table where the cut keeps none', async () => {
+    const { hashtagService } = await import('./hashtag-service')
+    ranked.mockResolvedValue(twoTags)
+    expect((await hashtagService.getTrendingHashtags()).map((trend) => trend.hashtag)).toEqual(['spam', 'dash'])
+    expect(banned.bannedAmong).not.toHaveBeenCalled()
   })
 })

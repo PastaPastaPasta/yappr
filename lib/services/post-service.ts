@@ -13,6 +13,7 @@ import { extractMentions, indexedTags } from '@/lib/post-helpers';
 import { tagLimitProblem } from '@/lib/compose/limits';
 import { tombstoneDocument } from './tombstone-helpers';
 import { createInLiveLane } from './live-lane';
+import { assertNoBannedTags } from './banned-tag-service';
 import { postModerationOf } from '@/lib/feed/post-moderation';
 import { nextReadVersion, withoutHiddenItems } from '@/lib/moderation-view';
 import { enrichPostsBatch as enrichPostsBatchHelper, resolvePostAuthor as resolvePostAuthorHelper, resolvePostAuthorsBatch as resolvePostAuthorsBatchHelper } from './post-enrichment-helpers';
@@ -528,7 +529,11 @@ class PostService extends BaseDocumentService<Post> {
       const publicText = (data.content as string | undefined) ?? '';
       const tooMany = tagLimitProblem(publicText);
       if (tooMany) throw new Error(tooMany);
-      Object.assign(data, tagFieldsFor(indexedTags(publicText, tagging.max, HASHTAG_MAX_LENGTH)));
+      const tags = indexedTags(publicText, tagging.max, HASHTAG_MAX_LENGTH);
+      // v21: a post naming a tag the moderators banned is refused by the contract, and charged
+      // for (`noBannedTags`, 10422), so it is refused here first, before anything is signed.
+      await assertNoBannedTags(tags, (error) => logger.warn('Could not read the banned tags; the contract judges the post', error));
+      Object.assign(data, tagFieldsFor(tags));
     }
 
     // v10: the indexed mentions, off the same PUBLIC content (a private post's

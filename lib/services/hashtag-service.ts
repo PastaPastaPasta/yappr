@@ -4,7 +4,7 @@ import { BaseDocumentService } from './document-service';
 import { stateTransitionService } from './state-transition-service';
 import { identifierStringToDocumentBytes, identifierToBase58, normalizeSDKResponse, RequestDeduplicator } from './sdk-helpers';
 import { documentCount, paginateFetchAll } from './pagination-utils';
-import { hashtagsAreInline, prefixRankingsAvailable } from '../contract-topology';
+import { hashtagsAreInline, prefixRankingsAvailable, tagsCanBeBanned } from '../contract-topology';
 
 export interface PostHashtagDocument {
   $id: string;
@@ -318,8 +318,11 @@ class HashtagService extends BaseDocumentService<PostHashtagDocument> {
       try {
         const { topHashtagsByLikes } = await import('./ranked-likes');
         const ranked = await topHashtagsByLikes(limit, window);
+        // v21: a ban refuses new posts only, so a banned tag keeps the likes it had and stays in
+        // the ranking; it is left out here. A failed read of the table lists the ranking as it is.
+        const banned = await this.bannedAmongRanked(ranked.map((entry) => entry.key));
         const trending: TrendingHashtag[] = ranked
-          .filter((entry) => entry.count >= minPosts)
+          .filter((entry) => entry.count >= minPosts && !banned.has(entry.key))
           .map((entry) => ({ hashtag: entry.key, postCount: entry.count }));
         this.trendingCacheByWindow.set(window, { limit, hashtags: trending });
         return trending.slice(0, limit);
@@ -358,6 +361,18 @@ class HashtagService extends BaseDocumentService<PostHashtagDocument> {
     } catch (error) {
       logger.error('Error calculating trending hashtags:', error);
       return [];
+    }
+  }
+
+  /** The tags of a ranking the moderators have banned (social v21); empty where no table is kept or it cannot be read. */
+  private async bannedAmongRanked(tags: string[]): Promise<ReadonlySet<string>> {
+    if (!tagsCanBeBanned() || tags.length === 0) return new Set();
+    try {
+      const { bannedAmong } = await import('./banned-tag-service');
+      return new Set((await bannedAmong(tags)).map((row) => row.tag));
+    } catch (error) {
+      logger.warn('Could not read the banned tags; trending is listed unfiltered', error);
+      return new Set();
     }
   }
 

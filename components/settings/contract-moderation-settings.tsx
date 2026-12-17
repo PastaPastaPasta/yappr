@@ -14,6 +14,7 @@ import { ElectionStatusPanel } from '@/components/moderation/election-status-pan
 import { ContractReportQueue } from '@/components/moderation/contract-report-queue'
 import { ReportQueue } from '@/components/moderation/report-queue'
 import { TeamActionsPanel } from '@/components/moderation/team-actions-panel'
+import { BannedTagsPanel } from '@/components/moderation/banned-tags-panel'
 import { barredAuthorsCanTombstone, contractTakesReports, deletesAreTombstones } from '@/lib/contract-topology'
 import { moderatedContract, type ModeratedContractKey } from '@/lib/moderated-contracts'
 import type { ReportTargetKind } from '@/lib/reports'
@@ -392,6 +393,7 @@ export function ContractModerationSettings({ contract = 'social', citation }: { 
       {social && contractTakesReports() && <ReportQueue seatedReasons={seatedReasons} onModerateAuthor={moderateAuthor} />}
       {contract !== 'social' && moderatedContract(contract).reportsResolved() && <ContractReportQueue contract={contract} seatedReasons={seatedReasons} />}
       <TeamActionsPanel contract={contract} seatedReasons={seatedReasons} onChanged={() => { refresh().catch(() => { /* reported inside */ }) }} />
+      {social && <BannedTagsPanel seatedReasons={seatedReasons} />}
       <Card>
         <CardHeader>
           <CardTitle>{social ? 'Contract Moderation' : `${moderatedContract(contract).label} Moderation`}</CardTitle>

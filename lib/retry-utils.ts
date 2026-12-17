@@ -152,6 +152,11 @@ export async function retryPostCreation<T>(
       // 'consensus error' text that the allowlist below would retry.
       if (isPermanentProtocol14Error(error)) return false
 
+      // v21: the composer's own refusal of a banned tag (lib/services/banned-tag-service.ts).
+      // Nothing was sent, and asking again reads the same ban; its message names the
+      // tag, which may itself spell one of the words matched below ("#network").
+      if (error instanceof Error && error.name === 'BannedTagsError') return false
+
       // defaultRetryCondition covers network/timeout errors. A timed-out WAIT never
       // reaches here: createDocument returns optimistic success (`confirmed: false`)
       // for it, so what is retried is a failure before or at broadcast. A retry
