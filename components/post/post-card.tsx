@@ -62,7 +62,8 @@ import { moderationService } from '@/lib/services/moderation-service'
 import { bulkHideAvailable } from '@/lib/services/bulk-hide-service'
 import { GatedPostMedia } from './gated-media'
 import { PostActionBar, stopAndRun } from './post-action-bar'
-import { PostAuthorLine, hasRealProfile, resolveUsernameState, type UsernameState } from './post-author-line'
+import { PostAuthorLine, resolveUsernameState, type UsernameState } from './post-author-line'
+import { hasRealProfile } from '@/lib/author-name'
 
 /** What progressive loading has resolved so far for a card. */
 export interface ProgressiveEnrichment {

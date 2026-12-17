@@ -13,6 +13,7 @@ import { useRelativeTime } from '@/hooks/use-relative-time'
 import { privateContentOf } from '@/lib/services/private-feed-reader'
 import { useAuth } from '@/contexts/auth-context'
 import { useMediaGate } from '@/hooks/use-media-gate'
+import { authorName } from '@/lib/author-name'
 import { decryptQuote, useRetryWhenKeysArrive, type QuoteDecryptionState } from '@/hooks/use-quote-decryption'
 
 interface PrivateQuotedPostContentProps {
@@ -41,6 +42,7 @@ export function PrivateQuotedPostContent({
 
   // Get display name for author
   const authorDisplay = getAuthorDisplay(quotedPost.author)
+  const name = authorName(quotedPost.author)
 
   const attemptDecryption = useCallback(async () => {
     if (!privateContentOf(quotedPost)) {
@@ -92,9 +94,9 @@ export function PrivateQuotedPostContent({
   // Common header for quoted post
   const renderHeader = () => (
     <div className="flex items-center gap-2 text-sm text-gray-500">
-      <UserAvatar userId={quotedPost.author.id} size="sm" alt={quotedPost.author.displayName} />
+      <UserAvatar userId={quotedPost.author.id} size="sm" alt={name} />
       <span className="font-semibold text-gray-900 dark:text-gray-100">
-        {quotedPost.author.displayName}
+        {name}
       </span>
       {quotedPost.author.username && !quotedPost.author.username.startsWith('user_') ? (
         <span className="text-gray-500">@{quotedPost.author.username}</span>

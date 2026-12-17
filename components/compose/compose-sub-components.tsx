@@ -12,6 +12,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { LockClosedIcon as LockClosedIconSolid } from '@heroicons/react/24/solid'
 import { useAuth } from '@/contexts/auth-context'
 import { isPrivatePost } from '@/components/post/private-post-content'
+import { authorName } from '@/lib/author-name'
 
 // Formatting button for the compose toolbar
 interface FormatButtonProps {
@@ -269,15 +270,16 @@ function PostPreviewHeader({ author, createdAt, showLockIcon, authorDisplayOverr
     : hasValidUsername
       ? `@${author.username}`
       : (authorDisplayOverride || '')
+  const name = authorName(author)
 
   return (
     <div className="flex items-center gap-1.5 text-sm min-w-0">
       <Avatar className="h-5 w-5 flex-shrink-0">
         <AvatarImage src={author.avatar} />
-        <AvatarFallback>{getInitials(author.displayName)}</AvatarFallback>
+        <AvatarFallback>{getInitials(name)}</AvatarFallback>
       </Avatar>
       <span className="font-semibold text-gray-900 dark:text-gray-100 truncate">
-        {author.displayName}
+        {name}
       </span>
       {usernameDisplay && <span className="text-gray-500 truncate min-w-[4ch] shrink-[4]">{usernameDisplay}</span>}
       <span className="text-gray-500 flex-shrink-0">·</span>
