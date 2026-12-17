@@ -1,0 +1,39 @@
+# Record why the engine is not connected: Troubleshooting (Settings › About) with its
+# recent errors open, in screenshots, and "Copy diagnostics" on the clipboard, which
+# run.sh saves as logs/<flow>.diagnostics.txt when the flow fails (iOS). Every step is
+# optional: this runs only on the way to a failure, which it must not replace.
+appId: ${APP_ID}
+---
+- takeScreenshot: engine-not-connected
+- runFlow:
+    file: open-link.yaml
+    optional: true
+    env:
+      LINK: ${SCHEME}://settings?section=about
+      EXPECT: about-version
+- scrollUntilVisible:
+    element:
+      id: settings-diagnostics
+    direction: DOWN
+    optional: true
+- tapOn:
+    id: settings-diagnostics
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: diagnostics-copy
+    timeout: 15000
+    optional: true
+- tapOn:
+    id: diagnostics-copy
+    optional: true
+- takeScreenshot: diagnostics-status
+- scrollUntilVisible:
+    element:
+      id: diagnostics-errors-toggle
+    direction: DOWN
+    optional: true
+- tapOn:
+    id: diagnostics-errors-toggle
+    optional: true
+- takeScreenshot: diagnostics-errors
