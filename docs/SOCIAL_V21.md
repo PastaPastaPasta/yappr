@@ -116,11 +116,13 @@ the filter's keys.
   only replace there is.
 - **A moderator's restore is judged.** Restoring a removed post whose tag has
   since been banned is refused while the ban is in force.
-- **Likes are not judged.** A like copies its post's `tags` and is checked
-  against the post, not the table: liking an existing post with a since-banned
-  tag still works, and still counts in `byHashtagPost` and
-  `byTrendHashtagPost`. The client leaves banned tags out of the trending list
-  (below).
+- **Likes are not judged, and cannot be.** A like copies its post's `tags` and
+  is checked against the post, not the table: liking an existing post with a
+  since-banned tag still works, and still counts in `byHashtagPost` and
+  `byTrendHashtagPost`. The same rule on `like` does not register: a like is
+  `indexOnly`, and Platform refuses a rule reading a `countOf` there ("which a
+  delete of an indexOnly document is not given", 10231, 5.1.0 SDK). The client
+  leaves banned tags out of the trending list instead (below).
 - **Replies have no tags**, so nothing changes for them.
 - **It uses the whole budget.** A document type's rules may read four totals,
   and a total matched by the elements of an array counts as the array's
