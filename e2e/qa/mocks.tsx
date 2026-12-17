@@ -54,6 +54,7 @@ export function useSeatedReasons() { return { required: false, failed: false, lo
 export function ContractReportQueue() { return null }
 export function ReportQueue() { return null }
 export function TeamActionsPanel() { return null }
+export function BannedTagsPanel() { return null }
 export function postedOnLabel() { return '' }
 let claimed = false
 let historyEpoch: number | null = null
