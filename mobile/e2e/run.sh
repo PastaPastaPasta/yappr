@@ -40,7 +40,8 @@
 # from a run without it, and never *.raw.log.
 #
 # Output: junit.xml (all flows), junit/<flow>.xml, summary.md, screenshots/<platform>-<flow>-<name>.png,
-# logs/<flow>.log, artifacts/<flow>/ (Maestro's commands, device logs, failure screenshots).
+# logs/<flow>.log, logs/<flow>.diagnostics.txt (iOS: Troubleshooting's diagnostics when the engine never
+# connected), artifacts/<flow>/ (Maestro's commands, device logs, failure screenshots).
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -415,7 +416,7 @@ for flow in "${flows[@]}"; do
     if [ "$platform" = ios ]; then
       diag="$out/logs/$name.diagnostics.txt"
       xcrun simctl pbpaste "$device" 2>/dev/null | redact >"$diag"
-      [ -s "$diag" ] || rm -f "$diag"
+      head -c 6 "$diag" | grep -q '^Yappr ' || rm -f "$diag"
     fi
     echo "  FAIL $name (${secs}s): $(grep -m1 -E '\[Failed\]|FAILED|Error' "$out/logs/$name.log" | cut -c1-200)"
   fi

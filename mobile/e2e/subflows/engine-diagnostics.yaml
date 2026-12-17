@@ -10,7 +10,6 @@ appId: ${APP_ID}
     optional: true
     env:
       LINK: ${SCHEME}://settings?section=about
-      EXPECT: about-version
 - scrollUntilVisible:
     element:
       id: settings-diagnostics

@@ -83,7 +83,9 @@ share a persona.
 
 Output (`--out`, default `mobile/e2e/out/`, gitignored): `summary.md`,
 `junit.xml`, per-flow JUnit and logs, `screenshots/`, and `artifacts/` with
-Maestro's command logs and failure screenshots. `scrubbed` is written last, once
+Maestro's command logs and failure screenshots. When the engine never connects,
+`engine-ready.yaml` records Troubleshooting first: screenshots, and on iOS its
+diagnostics in `logs/<flow>.diagnostics.txt`. `scrubbed` is written last, once
 every key is scrubbed from all of it: read or upload nothing from a run without
 it (one killed outright), and never a `*.raw.log`.
 
