@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { useAuth } from '@/contexts/auth-context'
 import { logger } from '@/lib/logger'
 import { cashtagDisplayToStorage, getTagDisplayText, hashtagDisplayToStorage } from '@/lib/post-helpers'
-import { listBannedTags, type BannedTag } from '@/lib/services/banned-tag-service'
+import { listBannedTagPages, type BannedTag } from '@/lib/services/banned-tag-service'
 import { moderationServiceFor, tagBanProblem, type ModerationResult } from '@/lib/services/moderation-service'
 import { CharterReasonPicker, type SeatedReasonsState } from './charter-reason-picker'
 
@@ -33,6 +33,8 @@ export function BannedTagsPanel({ seatedReasons }: { seatedReasons: SeatedReason
   const service = moderationServiceFor('social')
   const [banned, setBanned] = useState<BannedTag[]>([])
   const [more, setMore] = useState(false)
+  /** How many pages of the table the list holds: "Show more" adds one, and a refresh reads them all again. */
+  const [pages, setPages] = useState(1)
   const [failed, setFailed] = useState(false)
   const [tag, setTag] = useState('')
   const [reason, setReason] = useState('')
@@ -41,15 +43,15 @@ export function BannedTagsPanel({ seatedReasons }: { seatedReasons: SeatedReason
 
   const refresh = useCallback(async () => {
     try {
-      const page = await listBannedTags()
-      setBanned(page.banned)
-      setMore(page.more)
+      const listed = await listBannedTagPages(pages)
+      setBanned(listed.banned)
+      setMore(listed.more)
       setFailed(false)
     } catch (error) {
       logger.warn('Banned tags: could not read the table', error)
       setFailed(true)
     }
-  }, [])
+  }, [pages])
 
   useEffect(() => {
     refresh().catch(() => { /* reported inside */ })
@@ -158,7 +160,11 @@ export function BannedTagsPanel({ seatedReasons }: { seatedReasons: SeatedReason
             ))}
           </ul>
         )}
-        {more && <p className="text-xs text-gray-500 dark:text-gray-400">More tags are banned than are listed here.</p>}
+        {more && !failed && (
+          <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => setPages((shown) => shown + 1)}>
+            Show more banned tags
+          </Button>
+        )}
       </CardContent>
     </Card>
   )

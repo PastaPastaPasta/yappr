@@ -127,6 +127,24 @@ export async function listBannedTags(after?: string): Promise<{ banned: BannedTa
 }
 
 /**
+ * The first `pages` pages of {@link listBannedTags} as one list, each page
+ * continuing after the last row of the one before: what a list that grows by
+ * "show more" holds, read again from the top so a ban lifted or placed since
+ * is reflected. Stops early when the table ends. Rejects when a read fails.
+ */
+export async function listBannedTagPages(pages: number): Promise<{ banned: BannedTag[]; more: boolean }> {
+  const banned: BannedTag[] = []
+  let more = true
+  for (let page = 0; page < Math.max(1, pages) && more; page++) {
+    const next = await listBannedTags(banned.at(-1)?.tag)
+    banned.push(...next.banned)
+    // A full page holding no row in force has nothing to continue after.
+    more = next.more && next.banned.length > 0
+  }
+  return { banned, more }
+}
+
+/**
  * Throws {@link BannedTagsError} when a ban is in force on one of `tags`, so a
  * post the contract would refuse (and charge for) is never signed. A failed
  * read lets the post through: the contract judges it either way.

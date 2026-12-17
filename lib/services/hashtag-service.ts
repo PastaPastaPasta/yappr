@@ -364,6 +364,16 @@ class HashtagService extends BaseDocumentService<PostHashtagDocument> {
     }
   }
 
+  /**
+   * Forgets the cached rankings, so the next read applies the bans as they now
+   * stand: a ranking cached before a ban would otherwise list the tag until it
+   * expires. Called in the session that placed or lifted the ban; every other
+   * session catches up when its own cache expires, within five minutes.
+   */
+  forgetTrending(): void {
+    this.trendingCacheByWindow.clear();
+  }
+
   /** The tags of a ranking the moderators have banned (social v21); empty where no table is kept or it cannot be read. */
   private async bannedAmongRanked(tags: string[]): Promise<ReadonlySet<string>> {
     if (!tagsCanBeBanned() || tags.length === 0) return new Set();

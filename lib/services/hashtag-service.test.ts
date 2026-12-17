@@ -85,6 +85,19 @@ describe('trending hashtags where the moderators ban tags (social v21)', () => {
     expect((await hashtagService.getTrendingHashtags()).map((trend) => trend.hashtag)).toEqual(['spam', 'dash'])
   })
 
+  it('reads the ranking and the bans again once the cached lists are forgotten', async () => {
+    banned.supported = true
+    const { hashtagService } = await import('./hashtag-service')
+    ranked.mockResolvedValue(twoTags)
+    expect((await hashtagService.getTrendingHashtags()).map((trend) => trend.hashtag)).toEqual(['spam', 'dash'])
+    // A moderator bans #spam in this session: the cached ranking would keep listing it.
+    banned.bannedAmong.mockResolvedValue([{ tag: 'spam' }])
+    expect((await hashtagService.getTrendingHashtags()).map((trend) => trend.hashtag)).toEqual(['spam', 'dash'])
+    hashtagService.forgetTrending()
+    expect((await hashtagService.getTrendingHashtags()).map((trend) => trend.hashtag)).toEqual(['dash'])
+    expect(ranked).toHaveBeenCalledTimes(2)
+  })
+
   it('reads no table where the cut keeps none', async () => {
     const { hashtagService } = await import('./hashtag-service')
     ranked.mockResolvedValue(twoTags)

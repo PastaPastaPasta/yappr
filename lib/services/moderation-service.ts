@@ -1450,6 +1450,7 @@ class ModerationService {
       const raced = await readBannedTag(tag).catch(() => null);
       result = raced?.state === 1 ? TAG_ALREADY_BANNED : raced ? await flip(raced) : result;
     }
+    await this.tagBansChanged(result);
     if (result.errorCode === 'MAYBE_APPLIED') {
       return { ...result, error: 'The network did not confirm in time: the tag may already be banned. Check again before retrying.' };
     }
@@ -1467,10 +1468,22 @@ class ModerationService {
     }
     if (existing?.state !== 1) return { success: false, error: 'This tag is not banned', errorCode: 'TAG_NOT_BANNED' };
     const result = await this.changeFields(moderatorId, 'bannedTag', existing.id, { state: 2 }, transitionReason);
+    await this.tagBansChanged(result);
     if (result.errorCode === 'MAYBE_APPLIED') {
       return { ...result, error: 'The network did not confirm in time: the ban may already be lifted. Check again before retrying.' };
     }
     return result;
+  }
+
+  /** After a ban or lift that landed, or may have: this session's cached trending lists predate it. */
+  private async tagBansChanged(result: ModerationResult): Promise<void> {
+    if (!result.success && result.errorCode !== 'MAYBE_APPLIED') return;
+    try {
+      const { hashtagService } = await import('./hashtag-service');
+      hashtagService.forgetTrending();
+    } catch (error) {
+      logger.warn('moderationService: could not forget the cached trending tags', error);
+    }
   }
 
   /**
