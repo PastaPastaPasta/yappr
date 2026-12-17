@@ -13,6 +13,7 @@ import type { AuthorPostCounts } from '@/lib/services/post-query-helpers';
 import { topLikedPosts } from '@/lib/services/ranked-likes';
 import { documentToPlainObject } from '@/lib/services/sdk-helpers';
 import { unifiedProfileService, type UnifiedProfileDocument } from '@/lib/services/unified-profile-service';
+import { authorName } from '@/lib/author-name';
 
 /**
  * The anonymous homepage in two waves of document queries, on topologies with
@@ -167,7 +168,7 @@ function postsWithAuthors(page: CompositeFeedPage | null, likesById: ReadonlyMap
       author: {
         ...post.author,
         username: username ?? post.author.username,
-        displayName: displayName || username || post.author.displayName,
+        displayName: displayName || post.author.displayName,
         avatar: avatar || post.author.avatar,
         hasDpns: username === undefined ? post.author.hasDpns : username !== null,
       },
@@ -309,7 +310,7 @@ function buildTopUsers(
     return {
       id: authorId,
       username,
-      displayName: profiles.get(authorId)?.displayName || username || `${authorId.substring(0, 8)}…`,
+      displayName: authorName({ id: authorId, username, displayName: profiles.get(authorId)?.displayName }),
       postCount,
     };
   });

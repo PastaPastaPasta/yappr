@@ -13,6 +13,7 @@ import { targetKindOf, tombstonesAreHidden } from '@/lib/contract-topology'
 import { AuthorDeletedStub } from '@/components/moderation/removed-post-stub'
 import { useSettingsStore } from '@/lib/store'
 import { useMediaGate } from '@/hooks/use-media-gate'
+import { authorName } from '@/lib/author-name'
 
 export interface EmbeddedPostCardProps {
   post: Post
@@ -43,6 +44,7 @@ export function EmbeddedPostCard({ post, className = '' }: EmbeddedPostCardProps
   // A quote of a sensitive post gates the inner content independently of the
   // quoting card — the mini author row stays visible, the content does not.
   const gateSensitive = shouldGateSensitive(post, sensitiveContentMode)
+  const name = authorName(post.author)
 
   return (
     <Link
@@ -51,9 +53,9 @@ export function EmbeddedPostCard({ post, className = '' }: EmbeddedPostCardProps
       className={cn(EMBED_CONTAINER_CLASS, className)}
     >
       <div className="flex items-center gap-2 text-sm text-gray-500">
-        <UserAvatar userId={post.author.id} size="sm" alt={post.author.displayName} />
+        <UserAvatar userId={post.author.id} size="sm" alt={name} />
         <span className="font-semibold text-gray-900 dark:text-gray-100">
-          {post.author.displayName}
+          {name}
         </span>
         {post.author.username && !post.author.username.startsWith('user_') ? (
           <span className="text-gray-500">@{post.author.username}</span>

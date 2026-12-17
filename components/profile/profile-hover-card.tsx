@@ -14,6 +14,7 @@ import { unifiedProfileService } from '@/lib/services/unified-profile-service'
 import { followService } from '@/lib/services/follow-service'
 import { dpnsService } from '@/lib/services/dpns-service'
 import { loadUserStats } from '@/lib/services/social-stats-service'
+import { authorName } from '@/lib/author-name'
 import toast from 'react-hot-toast'
 
 interface ProfileHoverCardProps {
@@ -137,7 +138,7 @@ export function ProfileHoverCard({
         unifiedProfileService.getDefaultAvatarUrl(userId)
 
       setProfileData({
-        displayName: profile?.displayName || preloadedDisplayName || 'Unknown User',
+        displayName: authorName({ id: userId, username, displayName: profile?.displayName || preloadedDisplayName }),
         bio: profile?.bio,
         username: username,
         avatarUrl,
@@ -148,7 +149,7 @@ export function ProfileHoverCard({
       logger.error('Failed to load profile data:', error)
       // Set minimal data so we show something
       setProfileData({
-        displayName: preloadedDisplayName || 'Unknown User',
+        displayName: authorName({ id: userId, username: preloadedUsername, displayName: preloadedDisplayName }),
         bio: undefined,
         username: preloadedUsername,
         avatarUrl: preloadedAvatarUrl || unifiedProfileService.getDefaultAvatarUrl(userId),

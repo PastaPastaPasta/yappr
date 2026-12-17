@@ -30,7 +30,7 @@ import { targetKindOf, yappIsLocked } from '@/lib/contract-topology'
 import { creditTipsEnabled } from '@/lib/feature-flags'
 import { PaymentSchemeIcon, getPaymentLabel, truncateAddress, PAYMENT_SCHEME_LABELS } from '@/components/ui/payment-icons'
 import { PaymentQRCodeDialog } from '@/components/ui/payment-qr-dialog'
-import { hasRealProfile } from '@/components/post/post-author-line'
+import { hasRealProfile } from '@/lib/author-name'
 import type { ParsedPaymentUri } from '@/lib/types'
 import {
   getTransferKey,

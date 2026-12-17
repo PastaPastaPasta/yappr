@@ -26,6 +26,7 @@ import { archivalBuild, isHidden } from '@/lib/moderation-view'
 import { isHiddenTombstone } from '@/lib/feed/hidden-tombstones'
 import { countVisibleReplies, recordVisibleReplies } from '@/lib/feed/visible-reply-counts'
 import { useDocumentTitle } from '@/hooks/use-document-title'
+import { authorName } from '@/lib/author-name'
 
 function PostDetailContent() {
   const router = useRouter()
@@ -56,8 +57,7 @@ function PostDetailContent() {
     postId,
     enabled: !!postId
   })
-  const authorName = post?.author.displayName || (post?.author.username ? `@${post.author.username}` : '')
-  useDocumentTitle(authorName ? `Post by ${authorName}` : null)
+  useDocumentTitle(post ? `Post by ${authorName(post.author)}` : null)
 
   const {
     sentinelRef: repliesSentinelRef,

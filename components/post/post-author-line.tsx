@@ -6,6 +6,7 @@ import { useCopy } from '@/hooks/use-copy'
 import { ProfileHoverCard } from '@/components/profile/profile-hover-card'
 import { TooltipBadge } from '@/components/ui/tooltip-button'
 import { stopPropagation } from '@/lib/utils/events'
+import { authorName, hasRealProfile } from '@/lib/author-name'
 
 /** `undefined` while the lookup is running, `null` for an author with no DPNS name. */
 export type UsernameState = string | null | undefined
@@ -15,12 +16,6 @@ export function resolveUsernameState(progressiveUsername: UsernameState, author:
   if (progressiveUsername !== undefined) return progressiveUsername
   if (author.hasDpns === undefined) return undefined
   return author.hasDpns ? author.username : null
-}
-
-/** Whether a display name is a real profile name rather than one of our placeholders. */
-export function hasRealProfile(displayName: string | undefined, identityId: string): boolean {
-  if (!displayName || displayName === 'Unknown User') return false
-  return displayName !== `User ${identityId.slice(-6)}` && displayName !== `User ${identityId.slice(-8)}`
 }
 
 const VERIFIED_PATH =
@@ -77,9 +72,7 @@ export function PostAuthorLine({ author, usernameState, displayName, avatarUrl, 
       ) : (
         <ProfileHoverCard {...hover} username={usernameState}>
           <Link href={`/user?id=${author.id}`} onClick={stopPropagation} className="font-semibold hover:underline truncate min-w-[3ch]">
-            {/* A profile is optional: without one the DPNS label is the name, and
-                without either the same "User abc123" the profile page shows. */}
-            {hasProfile ? displayName : usernameState?.replace(/\.dash$/, '') || `User ${author.id.slice(-6)}`}
+            {authorName({ id: author.id, username: usernameState, displayName })}
           </Link>
         </ProfileHoverCard>
       )}
