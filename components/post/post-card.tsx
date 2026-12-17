@@ -704,7 +704,7 @@ function PostCardView({
       <div className="flex gap-3">
         {!hideAvatar && (
           <ProfileHoverCard userId={post.author.id} username={usernameState} displayName={displayName} avatarUrl={avatarUrl}>
-            <Link href={`/user?id=${post.author.id}`} onClick={stopPropagation} className="h-12 w-12 rounded-full overflow-hidden bg-white dark:bg-neutral-900 block flex-shrink-0">
+            <Link href={`/user?id=${post.author.id}`} onClick={stopPropagation} aria-label={shownAuthorName} className="h-12 w-12 rounded-full overflow-hidden bg-white dark:bg-neutral-900 block flex-shrink-0">
               <UserAvatar userId={post.author.id} size="lg" alt={shownAuthorName} preloadedUrl={avatarUrl || undefined} />
             </Link>
           </ProfileHoverCard>
