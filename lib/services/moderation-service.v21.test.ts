@@ -22,6 +22,7 @@ const sdk = vi.hoisted(() => ({
   stateTransitions: { broadcastStateTransition: vi.fn(), waitForResponse: vi.fn() },
 }))
 const bannedTags = vi.hoisted(() => ({ readBannedTag: vi.fn() }))
+const trending = vi.hoisted(() => ({ forgetTrending: vi.fn() }))
 const built = vi.hoisted(() => ({ buildDocumentForCreate: vi.fn(), buildSignedCreateTransition: vi.fn() }))
 
 vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => sdk }))
@@ -34,6 +35,7 @@ vi.mock('@/lib/auth/signing-keys', () => ({ hasAppConnectSession: () => false })
 vi.mock('@/lib/crypto/keys', () => ({ matchIdentityKey: () => ({ ok: true, key: { keyId: 0 } }) }))
 vi.mock('@dashevo/wasm-sdk', () => ({ Document: { fromBytes: vi.fn() }, PlatformVersion: { latest: () => 'latest' }, PrivateKey: { fromWIF: (wif: string) => ({ wif }) } }))
 vi.mock('./banned-tag-service', () => bannedTags)
+vi.mock('./hashtag-service', () => ({ hashtagService: trending }))
 vi.mock('./document-builder-service', () => ({ documentBuilderService: { buildDocumentForCreate: built.buildDocumentForCreate } }))
 vi.mock('@/lib/manual-batch', () => ({ buildSignedCreateTransition: built.buildSignedCreateTransition }))
 
@@ -47,7 +49,7 @@ beforeEach(() => {
   for (const group of [sdk.contracts, sdk.identities, sdk.documents, sdk.stateTransitions]) {
     for (const fn of Object.values(group)) fn.mockReset()
   }
-  for (const fn of [bannedTags.readBannedTag, built.buildDocumentForCreate, built.buildSignedCreateTransition]) fn.mockReset()
+  for (const fn of [bannedTags.readBannedTag, trending.forgetTrending, built.buildDocumentForCreate, built.buildSignedCreateTransition]) fn.mockReset()
   sdk.identities.fetch.mockResolvedValue({ id: MODERATOR, publicKeys: [] })
   sdk.identities.contractNonce.mockResolvedValue(BigInt(6))
   sdk.contracts.moderatorChangeDocumentFields.mockResolvedValue({})
@@ -133,6 +135,20 @@ describe('ban and lift a tag', () => {
     bannedTags.readBannedTag.mockResolvedValue(row(1))
     expect(await moderationServiceFor('social').liftTagBan(MODERATOR, 'spam', { text: 'The wave passed' })).toMatchObject({ success: true })
     expect(changeCall()).toMatchObject({ documentTypeName: 'bannedTag', documentId: ROW, fields: { state: 2 } })
+  })
+
+  it('forgets this session\'s cached trending lists after a ban and after a lift, and only then', async () => {
+    bannedTags.readBannedTag.mockResolvedValue(null)
+    await moderationServiceFor('social').banTag(MODERATOR, 'spam', 'A spam wave')
+    expect(trending.forgetTrending).toHaveBeenCalledTimes(1)
+    bannedTags.readBannedTag.mockResolvedValue(row(1))
+    await moderationServiceFor('social').liftTagBan(MODERATOR, 'spam')
+    expect(trending.forgetTrending).toHaveBeenCalledTimes(2)
+    // Refused before anything was sent: the cached lists still stand.
+    await moderationServiceFor('social').banTag(MODERATOR, 'spam', 'A spam wave')
+    bannedTags.readBannedTag.mockResolvedValue(null)
+    await moderationServiceFor('social').liftTagBan(MODERATOR, 'spam')
+    expect(trending.forgetTrending).toHaveBeenCalledTimes(2)
   })
 
   it('is refused on the blog, which keeps no table', async () => {

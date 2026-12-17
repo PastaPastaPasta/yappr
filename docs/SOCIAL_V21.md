@@ -166,14 +166,17 @@ v20's except `tagsCanBeBanned()` (`lib/contract-topology.ts`), read off the file
   contract judges it. A ban that lands in between gets the 10422 copy
   (`lib/error-utils.ts`). The refusal is not retried.
 - **Trending.** `hashtagService.getTrendingHashtags` leaves banned tags out of
-  the ranking it shows, on web and mobile. The tag page itself is not blocked:
-  it still lists the posts written before the ban.
+  the ranking it shows, on web and mobile. The ranking is cached for five
+  minutes: the session that places or lifts a ban drops its cache at once, and
+  every other session shows the change when its own cache expires. The tag
+  page itself is not blocked: it still lists the posts written before the ban.
 - **Moderators.** `moderationService.banTag` creates the row, or flips a lifted
   one back, and takes over a row another moderator created first (40105).
   `liftTagBan` flips it to 2. The social moderation settings show a "Banned
   tags" panel (`components/moderation/banned-tags-panel.tsx`) to seated
   members: a tag, a public reason, the charter reason, and the bans in force
-  with a Lift button each.
+  with a Lift button each, a hundred at a time with "Show more banned tags"
+  for the rest.
 
 ## Tooling
 

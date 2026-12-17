@@ -92,6 +92,25 @@ describe('readBannedTag and listBannedTags', () => {
     expect(sdk.documents.query).toHaveBeenLastCalledWith(expect.objectContaining({ where: [['state', '==', 1], ['tag', '>', 'spam']] }))
   })
 
+  it('reads as many pages as the list holds, each after the last row of the one before', async () => {
+    const { listBannedTagPages, BANNED_TAGS_PAGE } = await serviceOn('v21')
+    const page = (prefix: string, rows: number) => Array.from({ length: rows }, (_, index) => row(`${prefix}${String(index).padStart(3, '0')}`, 1))
+    sdk.documents.query.mockResolvedValueOnce(page('a', BANNED_TAGS_PAGE)).mockResolvedValueOnce(page('b', BANNED_TAGS_PAGE)).mockResolvedValueOnce(page('c', 3))
+    // Two pages shown: two reads, and more follow.
+    const two = await listBannedTagPages(2)
+    expect([two.banned.length, two.more]).toEqual([2 * BANNED_TAGS_PAGE, true])
+    expect(sdk.documents.query).toHaveBeenCalledTimes(2)
+    expect(sdk.documents.query.mock.calls[0][0].where).toEqual([['state', '==', 1]])
+    expect(sdk.documents.query.mock.calls[1][0].where).toEqual([['state', '==', 1], ['tag', '>', 'a099']])
+  })
+
+  it('stops at the end of the table however many pages were asked for', async () => {
+    const { listBannedTagPages } = await serviceOn('v21')
+    sdk.documents.query.mockResolvedValue([row('scam', 1), row('spam', 1)])
+    expect(await listBannedTagPages(5)).toMatchObject({ banned: [{ tag: 'scam' }, { tag: 'spam' }], more: false })
+    expect(sdk.documents.query).toHaveBeenCalledTimes(1)
+  })
+
   it('reads nothing on v20', async () => {
     const { listBannedTags, readBannedTag } = await serviceOn('v20')
     expect(await readBannedTag('spam')).toBeNull()
