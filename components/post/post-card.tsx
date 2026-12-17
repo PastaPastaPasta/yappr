@@ -63,7 +63,7 @@ import { bulkHideAvailable } from '@/lib/services/bulk-hide-service'
 import { GatedPostMedia } from './gated-media'
 import { PostActionBar, stopAndRun } from './post-action-bar'
 import { PostAuthorLine, resolveUsernameState, type UsernameState } from './post-author-line'
-import { hasRealProfile } from '@/lib/author-name'
+import { authorName, hasRealProfile } from '@/lib/author-name'
 
 /** What progressive loading has resolved so far for a card. */
 export interface ProgressiveEnrichment {
@@ -362,6 +362,7 @@ function PostCardView({
   const displayName = progressiveEnrichment?.displayName ?? post.author.displayName
   const avatarUrl = progressiveEnrichment?.avatarUrl ?? legacyEnrichment?.authorAvatarUrl ?? post.author.avatar
   const usernameState = resolveUsernameState(progressiveEnrichment?.username, post.author)
+  const shownAuthorName = authorName({ id: post.author.id, username: usernameState, displayName })
   // Callers that pass no progressive enrichment resolved the author before render.
   const profileLoaded = progressiveEnrichment?.profileLoaded ?? true
 
@@ -704,7 +705,7 @@ function PostCardView({
         {!hideAvatar && (
           <ProfileHoverCard userId={post.author.id} username={usernameState} displayName={displayName} avatarUrl={avatarUrl}>
             <Link href={`/user?id=${post.author.id}`} onClick={stopPropagation} className="h-12 w-12 rounded-full overflow-hidden bg-white dark:bg-neutral-900 block flex-shrink-0">
-              <UserAvatar userId={post.author.id} size="lg" alt={displayName} preloadedUrl={avatarUrl || undefined} />
+              <UserAvatar userId={post.author.id} size="lg" alt={shownAuthorName} preloadedUrl={avatarUrl || undefined} />
             </Link>
           </ProfileHoverCard>
         )}
