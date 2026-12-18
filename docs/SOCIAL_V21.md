@@ -140,7 +140,10 @@ the filter's keys.
 - **Cost.** One more billed count per distinct tag on a post's create: none for
   an untagged post, up to four. The offline estimate
   (`validate-contract-offline.mjs --cost`) does not count rule reads, so it
-  shows the same post fees as v20. Not measured on a network.
+  shows the same post fees as v20. Measured on testnet on 2026-12-18: tagged
+  posts cost 144–156M credits against 103M for an untagged one, on a contract
+  with few documents, so the rule's reads are not separable from the tag
+  indexes' own cost there.
 
 ## The file
 

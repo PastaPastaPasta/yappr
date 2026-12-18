@@ -274,6 +274,20 @@ each landed on its first broadcast at its planned nonce and id, between
 - **Social v21 against v20:** the signed create is 18,646 B and cost 76.19e9 credits, against 91.79e9 for v20: the token and its distribution rule are gone (−20e9), and `bannedTag` adds a type and two indexes (+4e9).
 - **Cut-over:** `.env.testnet` names this set with `STORAGE_EPOCH=testnet-release-4`, and the bundled snapshot was regenerated (`contracts:snapshot --prune`, 11 contracts). The 2026-11-12 set (group `DrNB3VwK…`) is retired from the file; its contracts and its seated teams stay on chain.
 - **Charter:** the social team is the leader and three members from the 2026-11-22 rehearsal, all throwaway test identities, with their existing bound charter keys and the SPM, ABU and ILG reasons. The leader was topped up by asset lock to 58.3e9 credits for the 0.5 DASH deposit. The filer was armed before social's create and waited out the 300 s delay; the proposal, three joins and the elected application were proved at about 20:28Z (chain time).
+- **Seating:** the leader was the sole contender, so the team seated when the 1,800 s join window closed, at about 20:59Z, with no votes. Read-only `--watch` proved phase `seated`, winner `WonByIdentity` = the leader `CcgaYFrJ…`, members `EJ4ngg7C…`, `31Q7gwik…` and `8DteaK5n…`, submitted charter `AJhjxR5B…` and elected charter `LvuTmgsX…`, equal to the filing journal.
+- **Banned tags** (`scripts/prove-v21-banned-tags.mjs`, 13/13 PASS; the first time v21 ran on a network). The author is a non-member (`FRckJALS…`):
+  - the contract carries no token;
+  - a `bannedTag` row written by the author is refused at broadcast (only moderators), unpaid;
+  - a post naming the tag lands while nothing bans it;
+  - the leader bans the tag with an ordinary create (53.5M credits, ≈3.2¢), and the row carries `state` 1 and its moderator;
+  - a second row for the same tag is refused (duplicate unique `tag`; 1.38M credits);
+  - a new post naming the tag is refused on `noBannedTags` at broadcast, unpaid, and a post naming another tag lands;
+  - the author retracts the post written before the ban;
+  - the leader lifts the ban by flipping the row to `state` 2, citing the charter's SPM reason, and a post naming the tag lands again;
+  - the leader bans it again by flipping the same row, and the tag is refused again.
+- **Token-free writes.** Every write above was paid in credits by its signer; nothing was sponsored. Posts cost 103–156M credits (≈6–9¢) once the contract had documents, the 20M moderators' fee included; the very first post on the fresh contract cost 226.9M (it pays for new index trees). A follow request cost 53.8M, an account report 32.7M, a direct reply 121.9M and a nested reply 83.1M.
+- **References and recoverable removal** (`scripts/prove-v20-references.mjs`, 16/16 PASS): a follow request and an account report naming a missing identity, and a post embedding a missing contract, are refused with 40120 (1.3M credits each); the same writes naming the maker and the pollr contract land. The leader removed a direct and a nested reply, citing SPM; each removal record keeps exactly its type's fields (`replyToReplyId` only on the nested one) with the stored document's values, and both replies are gone. `recover-deleted.mjs recover` rebuilt both to their removal hashes (2/2), and `verify` re-checked each bundle offline against the quorum snapshot digest.
+- **Not exercised here:** the app itself against this set (sign-in, composer, the Banned tags panel), likes, DMs, polls and the passkey vault, and a contested election.
 
 ### Charter preparation, filing, and masternode votes
 
