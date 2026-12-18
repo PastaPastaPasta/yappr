@@ -21,7 +21,7 @@
 
 import { logger } from '@/lib/logger';
 import { TtlMap } from '@/lib/caches/ttl-map';
-import { DOCUMENT_TYPES, YAPPR_BLOG_CONTRACT_ID, blogIsV2, blogIsV7 } from '../constants';
+import { DOCUMENT_TYPES, YAPPR_BLOG_CONTRACT_ID, blogIsAvailable, blogIsV2, blogIsV7 } from '../constants';
 import { blogTrendWindow, type BlogTrendWindow } from '../blog/blog-contract';
 import { getEvoSdk } from './evo-sdk-service';
 import { isColdBucketError, windowClause } from './ranked-likes';
@@ -63,7 +63,7 @@ class BlogStatsService {
     },
     throwOnError = false
   ): Promise<RankedBlogEntry[]> {
-    if (!blogIsV2()) return [];
+    if (!blogIsAvailable() || !blogIsV2()) return [];
     const cached = this.rankings.get(key);
     if (cached) return cached;
     try {

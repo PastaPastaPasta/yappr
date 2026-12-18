@@ -1,6 +1,6 @@
 import { logger } from '@/lib/logger';
 import type { LanePin } from '@/lib/contract-topology';
-import { STOREFRONT_DOCUMENT_TYPES, YAPPR_STOREFRONT_CONTRACT_ID, lanePinOrderBy, storefrontListingsCarryModLane, storefrontModPin } from '../constants';
+import { STOREFRONT_DOCUMENT_TYPES, YAPPR_STOREFRONT_CONTRACT_ID, lanePinOrderBy, storefrontIsAvailable, storefrontListingsCarryModLane, storefrontModPin } from '../constants';
 import type { StoreNotificationDetail, StoreNotificationType } from '../../types';
 import { isOrderStatus } from '../storefront/store-notification-copy';
 import { queryDocumentBundle } from './document-query-bundle';
@@ -174,6 +174,7 @@ class StoreNotificationService {
    * reported to `onFailure` and answers none; the rest still notify.
    */
   async getNotifications(userId: string, sinceTimestamp: number, onFailure: (error: unknown) => void): Promise<RawStoreNotification[]> {
+    if (!storefrontIsAvailable()) return [];
     const lookedUpAt = this.lookedUpAt.get(userId);
     if (lookedUpAt === undefined || Date.now() - lookedUpAt >= STORE_RECHECK_MS) await this.lookUpStore(userId, onFailure);
 

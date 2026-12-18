@@ -13,6 +13,7 @@ import {
   YAPPR_CONTRACT_ID,
   YAPPR_DM_V5_CONTRACT_ID,
   YAPPR_STOREFRONT_CONTRACT_ID,
+  contractIdIsConfigured,
   getConfiguredNetwork,
   getContractTopology,
 } from '@/lib/constants'
@@ -44,7 +45,7 @@ const BUILD_CONTRACTS = [
   { label: 'Store contract', id: YAPPR_STOREFRONT_CONTRACT_ID },
   { label: 'Blog contract', id: YAPPR_BLOG_CONTRACT_ID },
   { label: 'Polls contract', id: POLLR_CONTRACT_ID },
-].filter(({ id }) => id)
+].filter(({ id }) => contractIdIsConfigured(id))
 
 /**
  * What this build was compiled against: the network, the commit and the

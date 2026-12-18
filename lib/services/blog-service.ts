@@ -4,7 +4,7 @@ import { BaseDocumentService, type QueryOptions } from './document-service'
 import type { Blog } from '@/lib/types'
 import type { BlogThemeConfig } from '@/lib/blog/theme-types'
 import { normalizeBlogThemeConfig } from '@/lib/blog/theme-types'
-import { YAPPR_BLOG_CONTRACT_ID, blogIsV7, blogIsV9, blogModPin } from '@/lib/constants'
+import { YAPPR_BLOG_CONTRACT_ID, blogIsAvailable, blogIsV7, blogIsV9, blogModPin } from '@/lib/constants'
 import { carryModerationIntoReplace, moderationFieldOf } from './moderation-carry'
 import { withoutHiddenItems } from '@/lib/moderation-view'
 import { labelsFromStored, storedImageUrl, storedLabels } from '@/lib/blog/content-utils'
@@ -71,7 +71,7 @@ class BlogService extends BaseDocumentService<Blog> {
   // Deployments without a provisioned blog contract blank the id (see
   // .env.devnet); reads fail closed as "no blogs" instead of erroring.
   isConfigured(): boolean {
-    return Boolean(YAPPR_BLOG_CONTRACT_ID)
+    return blogIsAvailable()
   }
 
   protected extractContentFields(doc: Blog): Record<string, unknown> {
@@ -135,6 +135,7 @@ class BlogService extends BaseDocumentService<Blog> {
 
   /** Delete only the blog; its posts remain stored, but no longer have a public blog page. */
   async deleteBlog(blogId: string, ownerId: string): Promise<boolean> {
+    if (!this.isConfigured()) return false
     if (!blogIsV9()) throw new Error('Blogs cannot be deleted on this network')
     const result = await stateTransitionService.deleteDocument(this.contractId, this.documentType, blogId, ownerId)
     if (!result.success) throw new Error(result.error || 'Failed to delete blog')

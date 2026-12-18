@@ -11,7 +11,7 @@
 import { logger } from '@/lib/logger';
 import { TtlMap } from '@/lib/caches/ttl-map';
 import { moderationViewAll } from '@/lib/moderation-view';
-import { STOREFRONT_DOCUMENT_TYPES, YAPPR_STOREFRONT_CONTRACT_ID, storefrontIsV6, storefrontModPin } from '../constants';
+import { STOREFRONT_DOCUMENT_TYPES, YAPPR_STOREFRONT_CONTRACT_ID, storefrontIsAvailable, storefrontIsV6, storefrontModPin } from '../constants';
 import type { ItemRatingSummary, StoreRatingSummary } from '../types';
 import { getEvoSdk } from './evo-sdk-service';
 import { chunk, documentCount, groupedCountEntries, groupedDocumentCount, mapLimit, MAX_IN_CLAUSE_VALUES } from './pagination-utils';
@@ -161,6 +161,7 @@ class StoreStatsService {
    * a failed distribution degrades to zeros rather than losing the average.
    */
   async getStoreRatingSummary(storeId: string): Promise<StoreRatingSummary> {
+    if (!storefrontIsAvailable()) return { ...summaryFrom({ count: 0, sum: 0 }), ratingDistribution: emptyDistribution() };
     const key = viewKey(storeId);
     const cached = this.storeSummaries.get(key);
     if (cached) return cached;
@@ -186,6 +187,7 @@ class StoreStatsService {
    */
   async getStoreRatingSummaries(storeIds: string[]): Promise<Map<string, StoreRatingSummary>> {
     const result = new Map<string, StoreRatingSummary>();
+    if (!storefrontIsAvailable()) return result;
     const missing = Array.from(new Set(storeIds)).filter((id) => {
       const cached = this.storeSummaries.get(viewKey(id));
       if (cached) result.set(id, cached);
@@ -238,6 +240,7 @@ class StoreStatsService {
    * item's store pinned on v6 (which drops the per-item tree).
    */
   async getItemRatingSummary(itemId: string, storeId: string): Promise<ItemRatingSummary> {
+    if (!storefrontIsAvailable()) return summaryFrom({ count: 0, sum: 0 });
     const key = viewKey(itemId);
     const cached = this.itemSummaries.get(key);
     if (cached) return cached;
@@ -256,7 +259,7 @@ class StoreStatsService {
    * `storeItemRating` read the page also makes (see `topItemsInStore`).
    */
   async getItemReviewCounts(itemIds: string[], storeId: string): Promise<Map<string, number>> {
-    if (itemIds.length === 0) return new Map();
+    if (itemIds.length === 0 || !storefrontIsAvailable()) return new Map();
     const sdk = await getEvoSdk();
     const query = { dataContractId: YAPPR_STOREFRONT_CONTRACT_ID, documentTypeName: STOREFRONT_DOCUMENT_TYPES.ITEM_REVIEW };
     const where = storePin(storeId);
@@ -276,6 +279,7 @@ class StoreStatsService {
     },
     throwOnError = false
   ): Promise<RankedEntry[]> {
+    if (!storefrontIsAvailable()) return [];
     const cacheKey = viewKey(key);
     const cached = this.rankings.get(cacheKey) as RankedEntry[] | undefined;
     if (cached) return cached;
@@ -351,6 +355,7 @@ class StoreStatsService {
     reviews: Record<string, unknown>[];
     statuses: Record<string, unknown>[];
   } | null> {
+    if (!storefrontIsAvailable()) return null;
     try {
       const sdk = await getEvoSdk();
       const result = await sdk.documents.composite({
@@ -391,6 +396,7 @@ class StoreStatsService {
    * `storeOrders [storeId, $createdAt]` on v6 (which drops the seller index).
    */
   async countSellerOrders(sellerId: string, storeId: string): Promise<number> {
+    if (!storefrontIsAvailable()) return 0;
     const sdk = await getEvoSdk();
     return documentCount(sdk, {
       dataContractId: YAPPR_STOREFRONT_CONTRACT_ID,

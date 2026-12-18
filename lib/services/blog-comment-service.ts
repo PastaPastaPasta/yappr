@@ -150,6 +150,7 @@ class BlogCommentService extends BaseDocumentService<BlogComment> {
    * `blogPostId ==` pin is its prefix total; same query). A cursor scan on v1.
    */
   async countCommentsByPost(blogPostId: string): Promise<number> {
+    if (!this.isConfigured()) return 0;
     try {
       const sdk = await getEvoSdk()
       if (blogIsV2()) {
@@ -179,6 +180,7 @@ class BlogCommentService extends BaseDocumentService<BlogComment> {
    */
   async countCommentsByPostBatch(postIds: string[]): Promise<Map<string, number>> {
     const ids = Array.from(new Set(postIds))
+    if (!this.isConfigured()) return new Map(ids.map((id) => [id, 0]))
     if (blogIsV2()) {
       const sdk = await getEvoSdk()
       return groupedDocumentCount(

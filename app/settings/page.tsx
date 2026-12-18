@@ -61,6 +61,7 @@ import { LINK_PREVIEW_SERVICES } from '@/lib/link-preview/fetch'
 import { UsernameModal } from '@/components/dpns/username-modal'
 import { LegalLinks } from '@/components/layout/legal-links'
 import { SOURCE_URL } from '@/lib/legal'
+import { blogIsAvailable, storefrontIsAvailable } from '@/lib/constants'
 
 type SettingsSection = 'main' | 'account' | 'contacts' | 'notifications' | 'privacy' | 'privateFeed' | 'storage' | 'appearance' | 'developer' | 'about' | 'moderation'
 const VALID_SECTIONS: SettingsSection[] = ['main', 'account', 'contacts', 'notifications', 'privacy', 'privateFeed', 'storage', 'appearance', 'developer', 'about', 'moderation']
@@ -145,6 +146,9 @@ function SettingsPage() {
   const sendReadReceipts = useSettingsStore((s) => s.sendReadReceipts)
   const setSendReadReceipts = useSettingsStore((s) => s.setSendReadReceipts)
   const notificationSettings = useSettingsStore((s) => s.notificationSettings)
+  const notificationKeys = NOTIFICATION_KEYS.filter((key) =>
+    (key !== 'blogPosts' || blogIsAvailable()) && (key !== 'store' || storefrontIsAvailable())
+  )
   const setNotificationSettings = useSettingsStore((s) => s.setNotificationSettings)
   const potatoMode = useSettingsStore((s) => s.potatoMode)
   const setPotatoMode = useSettingsStore((s) => s.setPotatoMode)
@@ -378,7 +382,7 @@ function SettingsPage() {
       <div>
         <h3 className="font-semibold mb-4">In-app notifications</h3>
         <div className="space-y-4">
-          {NOTIFICATION_KEYS.map((key) => (
+          {notificationKeys.map((key) => (
             <div key={key} className="flex items-center justify-between">
               <div>
                 <label htmlFor={`notification-${key}`} className="block font-medium cursor-pointer">{NOTIFICATION_LABELS[key] || key}</label>
@@ -537,7 +541,7 @@ function SettingsPage() {
 
       {/* Saved Addresses Section */}
       <div className="border-t border-gray-200 dark:border-gray-800 pt-6">
-        <SavedAddressesSettings encryptionKeyVersion={encryptionKeyVersion} />
+        {storefrontIsAvailable() && <SavedAddressesSettings encryptionKeyVersion={encryptionKeyVersion} />}
       </div>
     </div>
   )
@@ -828,8 +832,8 @@ function SettingsPage() {
           {activeSection === 'main' && (
             <div className="px-4 pt-4">
               <OwnWarningsNotice />
-              <OwnWarningsNotice contract="storefront" />
-              <OwnWarningsNotice contract="blog" />
+              {storefrontIsAvailable() && <OwnWarningsNotice contract="storefront" />}
+              {blogIsAvailable() && <OwnWarningsNotice contract="blog" />}
             </div>
           )}
           {renderSection()}

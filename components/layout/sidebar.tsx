@@ -51,6 +51,7 @@ import { directMessageService } from '@/lib/services/direct-message-service'
 import { useDmV5Badge } from '@/components/messages/use-dm-engine'
 import { startVisibilityPolling } from '@/lib/poll-scheduling'
 import { dmIsV5 } from '@/lib/constants'
+import { productIsAvailable } from '@/lib/feature-flags'
 import { useLoginModal } from '@/hooks/use-login-modal'
 import { InlineLegalLinks, LegalLinksMenu } from './legal-links'
 import { ModeratorViewMenuItems } from '@/components/moderation/moderator-view'
@@ -63,7 +64,7 @@ const getNavigation = (isLoggedIn: boolean, userId?: string) => {
       { name: 'Explore', href: '/explore', icon: HashtagIcon, activeIcon: HashtagIconSolid },
       { name: 'Store', href: '/store', icon: BuildingStorefrontIcon, activeIcon: BuildingStorefrontIconSolid, beta: 'store' as const },
       { name: 'Blog', href: '/blog', icon: BookOpenIcon, activeIcon: BookOpenIconSolid, beta: 'blog' as const },
-    ]
+    ].filter((item) => !item.beta || productIsAvailable(item.beta))
   }
 
   return [
@@ -77,7 +78,7 @@ const getNavigation = (isLoggedIn: boolean, userId?: string) => {
     { name: 'Messages', href: '/messages', icon: EnvelopeIcon, activeIcon: EnvelopeIconSolid },
     { name: 'Bookmarks', href: '/bookmarks', icon: BookmarkIcon, activeIcon: BookmarkIconSolid },
     { name: 'Profile', href: `/user?id=${userId}`, icon: UserIcon, activeIcon: UserIconSolid },
-  ]
+  ].filter((item) => !item.beta || productIsAvailable(item.beta))
 }
 
 const NOTIFICATION_POLL_INTERVAL = 30000 // 30 seconds

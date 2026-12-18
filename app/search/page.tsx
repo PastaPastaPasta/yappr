@@ -21,6 +21,7 @@ import type { UnifiedProfileDocument } from '@/lib/services/unified-profile-serv
 import type { BlogPostWithAuthor } from '@/lib/types'
 import { enrichBlogPostsWithAuthors, getBlogPostUrl } from '@/lib/blog/content-utils'
 import { MIN_QUERY_LENGTH, isSearchable } from '@/lib/search-query'
+import { blogIsAvailable } from '@/lib/constants'
 
 interface UserResult {
   id: string
@@ -115,6 +116,7 @@ async function searchHashtags(searchQuery: string): Promise<HashtagResult[]> {
 }
 
 async function searchBlogPosts(searchQuery: string): Promise<BlogPostWithAuthor[]> {
+  if (!blogIsAvailable()) return []
   const { blogService, blogPostService } = await import('@/lib/services')
 
   const { blogs: allBlogs } = await blogService.getNewestBlogs()
@@ -258,7 +260,7 @@ function SearchPageContent() {
               <MagnifyingGlassIcon className="h-16 w-16 text-gray-300 mx-auto mb-4" />
               <h2 className="text-xl font-semibold mb-2">Search Yappr</h2>
               <p className="text-gray-500">
-                Find people by username, hashtags and blog posts
+                Find people by username, hashtags{blogIsAvailable() ? ' and blog posts' : ''}
               </p>
             </div>
       </PageShell>
@@ -370,7 +372,7 @@ function SearchPageContent() {
               </section>
 
               {/* Blog Posts Section */}
-              <section>
+              {blogIsAvailable() && <section>
                 <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950">
                   <h2 className="font-semibold flex items-center gap-2">
                     <DocumentTextIcon className="h-5 w-5" />
@@ -386,7 +388,7 @@ function SearchPageContent() {
                 ) : (
                   <SectionEmpty failed={failed.has('blogPosts')} emptyText="No blog posts found" onRetry={retry} />
                 )}
-              </section>
+              </section>}
             </div>
           )}
     </PageShell>
