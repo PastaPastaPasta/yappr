@@ -785,6 +785,35 @@ for (const [newFile, baseFile] of [
   for (const table of [DECLARED_RULES, CONSTRAINT_CASES, DECLARED_DELETE_RULES, DELETE_CASES]) table[newFile] = table[baseFile];
 }
 
+// Social v21 (docs/SOCIAL_V21.md) is v20 with a table of banned tags only the moderators write:
+//   - `bannedTag.moderatorsOnly`: a row carries `state` and `reason`, the two fields only a
+//     moderator may write (41124 for anyone else who sets one), so nobody else can add a row;
+//   - `post.noBannedTags`: none of the post's `tags` is the `tag` of a row in force (`state` 1), a
+//     tombstone excepted. It reads a total, which a client does not hold, so the SDK skips it here
+//     and only the node judges it (as v18's `restrictedLane`).
+const V20_FILE = 'yappr-social-contract-v20.json';
+const V21_FILE = 'yappr-social-contract-v21.json';
+const bannedTagCases = () => [
+  ['bannedTag: in force with its reason', 'bannedTag', { tag: 'spam', state: 1, reason: 'A spam wave' }, null],
+  ['bannedTag: lifted', 'bannedTag', { tag: 'spam', state: 2, reason: 'The wave passed' }, null],
+  ['bannedTag: no state or reason (what a non-moderator could write)', 'bannedTag', { tag: 'spam' }, 'moderatorsOnly'],
+  ['bannedTag: no reason', 'bannedTag', { tag: 'spam', state: 1 }, 'moderatorsOnly'],
+  ['bannedTag: no state', 'bannedTag', { tag: 'spam', reason: 'A spam wave' }, 'moderatorsOnly'],
+];
+DECLARED_RULES[V21_FILE] = {
+  ...DECLARED_RULES[V20_FILE],
+  post: [...DECLARED_RULES[V20_FILE].post, 'noBannedTags'],
+  bannedTag: ['moderatorsOnly'],
+};
+CONSTRAINT_CASES[V21_FILE] = [
+  ...CONSTRAINT_CASES[V20_FILE],
+  ['post: tagged, judged for banned tags only by the node (the rule reads a total)', 'post', { ...v13Post(), tags: ['dash', 'yappr'] }, null],
+  ['post: a tombstone keeping its tags (noBannedTags never judges one)', 'post', { deleted: true, tags: ['dash'] }, null],
+  ...bannedTagCases(),
+];
+DECLARED_DELETE_RULES[V21_FILE] = DECLARED_DELETE_RULES[V20_FILE];
+DELETE_CASES[V21_FILE] = DELETE_CASES[V20_FILE];
+
 /**
  * The 40147 refusal of an owner's delete breaking the `deleteConstraints` rule
  * `rule`: Drive's DocumentDeleteConstraintViolatedError Display, naming the

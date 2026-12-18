@@ -16,13 +16,21 @@ const permanent: Array<[string, string]> = [
   ['40132 no action fee agreement', 'consensus error: the transition carries no action fee agreement, code=40132'],
   ['40133 mismatched agreement', 'consensus error code=40133'],
   ['40134 multiplier not tolerated', 'consensus error code=40134'],
-  ['40129 gas payer not offered', 'consensus error code=40129'],
-  ['40222 sponsor short of credits', 'consensus error code=40222'],
   ['41107 banned', 'consensus error code=41107'],
   ['41108 suspended', 'consensus error code=41108'],
 ]
 
 describe('retryPostCreation', () => {
+  it('does not retry the composer\'s refusal of a banned tag, whatever the tag spells', async () => {
+    // The real refusal (lib/services/banned-tag-service.ts) names the tag: "#network" would match the retry allowlist.
+    const refusal = Object.assign(new Error('The moderators have banned the tag #network. Remove it to post.'), { name: 'BannedTagsError' })
+    const operation = vi.fn().mockRejectedValue(refusal)
+    const result = await retryPostCreation(operation, { initialDelayMs: 1 })
+    expect(result.success).toBe(false)
+    expect(result.error).toBe(refusal)
+    expect(operation).toHaveBeenCalledTimes(1)
+  })
+
   it.each(permanent)('does not retry %s', async (_label, message) => {
     const operation = vi.fn().mockRejectedValue(new Error(message))
     const result = await retryPostCreation(operation)

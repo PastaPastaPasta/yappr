@@ -211,8 +211,11 @@ export function createBattery({ handle, contractId, socialId, agreementFor = und
   let socialContractPromise = null;
   const socialContract = () => (socialContractPromise ??= readback(() => sdk.contracts.fetch(socialId)));
   let mintDisabledPromise = null;
-  const mintDisabled = () => (mintDisabledPromise ??= socialContract().then(contract =>
-    contract.toJSON(PlatformVersion.current()).tokens['0'].manualMintingRules?.authorizedToMakeChange?.$type === 'noOne'));
+  // Social v21 has no token at all: nothing to mint.
+  const mintDisabled = () => (mintDisabledPromise ??= socialContract().then(contract => {
+    const yapp = contract.toJSON(PlatformVersion.current()).tokens?.['0'];
+    return !yapp || yapp.manualMintingRules?.authorizedToMakeChange?.$type === 'noOne';
+  }));
   /**
    * The devnet maker (seed index 9), who mints YAPP as the social contract's
    * owner. Says so loudly when the maker does NOT own the contract: every mint

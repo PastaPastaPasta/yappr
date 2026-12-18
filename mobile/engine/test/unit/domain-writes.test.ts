@@ -813,10 +813,10 @@ describe('profiles.update', () => {
 
 describe('posts.publish and posts.delete', () => {
   /** createPost/createReply stubs that number what they create. */
-  const OUT_OF_YAPP = 'Identity 9t2e does not have enough token balance, code=40700'
+  const OUT_OF_CREDITS = 'Insufficient identity 9t2eWkcBMVbMsZvyNbFMPHcWxVzXWEhQZ3RqQXmaFSZz balance 1200 required 91300000'
   const FEE_CHANGED = 'Document create of type post agreed to an action fee priced with a fee multiplier of 1000 permille and at most 10% more, but the fee multiplier is 1500 permille'
 
-  function creating(failAt?: number, message = OUT_OF_YAPP) {
+  function creating(failAt?: number, message = OUT_OF_CREDITS) {
     let n = 0
     const next = (kind: 'post' | 'reply') => {
       if (n === failAt) {
@@ -852,7 +852,7 @@ describe('posts.publish and posts.delete', () => {
     const ticket = await outcome(posts.publish(draft))
     expect(ticket).toMatchObject({
       state: 'failed',
-      error: { code: 'INSUFFICIENT_YAPP' },
+      error: { code: 'INSUFFICIENT_CREDITS' },
       progress: { done: 2, total: 3 },
       documents: [
         { type: 'post', id: id('post0'), part: 0, confirmed: true },
@@ -862,7 +862,7 @@ describe('posts.publish and posts.delete', () => {
     expect(m.postService.createPost).toHaveBeenCalledWith(VIEWER, 'one', expect.objectContaining({ sensitive: true }))
     expect(m.replyService.createReply).toHaveBeenCalledWith(VIEWER, 'two', { rootPostId: id('post0'), replyToReplyId: undefined, parentOwnerId: VIEWER }, expect.anything())
     expect(emitted.some(e => e.event === 'content.created')).toBe(true)
-    // Not retryable (out of YAPP): the host resumes by publishing again with the posted ids.
+    // Not retryable (out of credits): the host resumes by publishing again with the posted ids.
     await expect(tickets.retry(ticket.id)).rejects.toMatchObject({ code: 'NOT_RETRYABLE' })
     creating()
     m.replyService.createReply.mockClear()

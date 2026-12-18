@@ -6,13 +6,7 @@ import { InfoPage, InfoSection, Prose, BulletList, NetworkNotice, testNetwork } 
 import { SupportEmailLink } from '@/components/layout/legal-links'
 import { LEGAL_UPDATED, MINIMUM_AGE } from '@/lib/legal'
 import { moderationHidesOnly } from '@/lib/moderated-contracts'
-import {
-  declaredActionFee,
-  starterGrantAmount,
-  tokenCostFor,
-  yappIsLocked,
-  yappIsTransferable,
-} from '@/lib/contract-topology'
+import { declaredActionFee } from '@/lib/contract-topology'
 
 const COMMUNITY_RULES = [
   { title: 'Nothing illegal', body: 'Don’t post, sell or link to anything that is illegal where you or the people you share it with live.' },
@@ -32,23 +26,6 @@ const COMMUNITY_RULES = [
   },
   { title: 'Respect other people’s rights', body: 'Only post what you have the right to share, including other people’s photos, writing and trademarks.' },
 ]
-
-/** What YAPP costs and is, as the configured contract declares it. */
-function yappCostCopy(): string {
-  const cost = tokenCostFor('post')
-  if (!cost) return ''
-  const sentences = [
-    cost.optional
-      ? 'Posting, replying and liking can be paid in YAPP, Yappr’s in-app token.'
-      : 'Posting, replying and liking are paid in YAPP, Yappr’s in-app token.',
-  ]
-  if (starterGrantAmount() !== null) sentences.push('New accounts get a starter amount.')
-  if (cost.gasFeesPaidBy !== 0) sentences.push('While you pay in YAPP, the network fee is usually covered for you.')
-  if (cost.optional) sentences.push('Once your YAPP runs out, or if you choose, you pay in credits.')
-  if (yappIsLocked()) sentences.push('YAPP has no monetary value, and Yappr never sells it.')
-  if (!yappIsTransferable()) sentences.push('YAPP can’t be sent to other people.')
-  return ` ${sentences.join(' ')}`
-}
 
 /** What the elected teams can do, on a build whose moderators only hide (the v18 model). */
 function HideModeration() {
@@ -254,7 +231,7 @@ export default function TermsPage() {
             )}
           </BulletList>
           <p>
-            Tips go straight to the person: credits or YAPP, where offered, move from your identity to theirs, and other
+            Tips go straight to the person: credits, where offered, move from your identity to theirs, and other
             cryptocurrencies go from your own wallet to the address they list. Yappr never holds them.
           </p>
         </Prose>
@@ -264,7 +241,6 @@ export default function TermsPage() {
         <Prose>
           Writing to Dash Platform costs credits, paid from your identity&apos;s balance.
           {declaredActionFee('post', 'create') && ' Some actions also carry a small moderation fee that goes to the elected moderators.'}
-          {yappCostCopy()}
           {network && ` On ${network}, credits are free.`}
         </Prose>
       </InfoSection>

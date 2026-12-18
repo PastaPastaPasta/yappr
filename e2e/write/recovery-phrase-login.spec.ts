@@ -39,10 +39,7 @@ test.beforeEach(() => {
 /** A fresh browser (its own storage) signed in with the phrase as `username`. */
 async function signInWithPhrase(browser: Browser, username: string): Promise<Page> {
   const page = await (await browser.newContext()).newPage()
-  // DMs need no YAPP, and this test adds no passkey: decline both offers whenever they show.
-  const claim = page.getByRole('dialog', { name: 'Claim your starter YAPP' })
-  // Either may sit under the other, so the click goes to the button itself rather than to what is on top.
-  await page.addLocatorHandler(claim, () => claim.getByRole('button', { name: 'Not now' }).dispatchEvent('click'))
+  // This test adds no passkey: decline the offer whenever it shows, clicking the button itself in case something sits on top.
   const offer = page.getByRole('dialog', { name: 'Sign in faster with a passkey' })
   await page.addLocatorHandler(offer, () => offer.getByRole('button', { name: 'Not now' }).dispatchEvent('click'))
   await page.goto(appUrl('/login/'))

@@ -1,4 +1,4 @@
-import { useSettingsStore, type NotificationSettings, type PayWith, type SensitiveContentMode } from '@/lib/store'
+import { useSettingsStore, type NotificationSettings, type SensitiveContentMode } from '@/lib/store'
 import { RpcError } from '../protocol/envelope'
 
 /**
@@ -13,17 +13,15 @@ export interface SettingsDTO {
   sendReadReceipts: boolean
   sensitiveContentMode: SensitiveContentMode
   notificationSettings: NotificationSettings
-  payWith: PayWith
   feedLanguage: string
 }
 
 export type SettingsPatch = Partial<Omit<SettingsDTO, 'notificationSettings'> & { notificationSettings: Partial<NotificationSettings> }>
 
 const FIELDS = [
-  'linkPreviewsEnabled', 'gateMediaFromNonFollowed', 'sendReadReceipts', 'sensitiveContentMode', 'notificationSettings', 'payWith', 'feedLanguage',
+  'linkPreviewsEnabled', 'gateMediaFromNonFollowed', 'sendReadReceipts', 'sensitiveContentMode', 'notificationSettings', 'feedLanguage',
 ] as const satisfies readonly (keyof SettingsDTO)[]
 const SENSITIVE_MODES: readonly SensitiveContentMode[] = ['blur', 'show', 'hide']
-const PAY_WITH: readonly PayWith[] = ['yapp', 'credits']
 const NOTIFICATION_KEYS: readonly (keyof NotificationSettings)[] = ['likes', 'reposts', 'replies', 'follows', 'mentions', 'messages', 'blogPosts', 'store']
 /** BCP 47-ish language tag, as web's feed-language select produces (`en`, `pt`, `zh`). */
 const LANGUAGE_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/
@@ -36,7 +34,6 @@ function read(): SettingsDTO {
     sendReadReceipts: state.sendReadReceipts,
     sensitiveContentMode: state.sensitiveContentMode,
     notificationSettings: { ...state.notificationSettings },
-    payWith: state.payWith,
     feedLanguage: state.feedLanguage,
   }
 }
@@ -57,7 +54,6 @@ function validate(patch: SettingsPatch): void {
     if (patch[key] !== undefined) assertBoolean(key, patch[key])
   }
   if (patch.sensitiveContentMode !== undefined && !SENSITIVE_MODES.includes(patch.sensitiveContentMode)) invalid('sensitiveContentMode')
-  if (patch.payWith !== undefined && !PAY_WITH.includes(patch.payWith)) invalid('payWith')
   if (patch.feedLanguage !== undefined && (typeof patch.feedLanguage !== 'string' || !LANGUAGE_TAG.test(patch.feedLanguage))) invalid('feedLanguage')
   if (patch.notificationSettings !== undefined) {
     const notifications = patch.notificationSettings
@@ -83,7 +79,6 @@ export const settings = {
     if (patch.sendReadReceipts !== undefined) store.setSendReadReceipts(patch.sendReadReceipts)
     if (patch.sensitiveContentMode !== undefined) store.setSensitiveContentMode(patch.sensitiveContentMode)
     if (patch.notificationSettings !== undefined) store.setNotificationSettings(patch.notificationSettings)
-    if (patch.payWith !== undefined) store.setPayWith(patch.payWith)
     if (patch.feedLanguage !== undefined) store.setFeedLanguage(patch.feedLanguage)
     return read()
   },

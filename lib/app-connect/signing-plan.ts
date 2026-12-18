@@ -66,10 +66,6 @@ export function maxActionFee(
   return (total * knownMultiplierPermille * BigInt(100 + tolerancePercent)) / 100_000n
 }
 
-export function tokenSigningRequest(contractId: string, tokenPosition: number): SigningRequest {
-  return { transition: 'batch', members: [{ contractId, tokenPosition, estimatedCost: APP_CONNECT_WRITE_COST_ESTIMATE }] }
-}
-
 /**
  * Why no key could sign: `renew` when a key would cover the write but is
  * expired or out of allowance (a new grant fixes it), `wallet` when nothing

@@ -577,6 +577,10 @@ async function phaseYapp(handle, ledger, only, yappTarget, yappSource, parallel)
   const sdk = handle.sdk;
   const contractId = socialContractId();
   const deployed = (await readback(handle, () => sdk.contracts.fetch(contractId))).toJSON(PlatformVersion.current());
+  if (!deployed.tokens?.['0']) {
+    console.log('  (the social contract has no YAPP token: every write pays credits, nothing to provision)');
+    return;
+  }
   const mintDisabled = deployed.tokens['0'].manualMintingRules?.authorizedToMakeChange?.$type === 'noOne';
   const starterGrant = BigInt(deployed.tokens['0'].distributionRules.oncePerIdentityDistribution.amount);
   // Release YAPP cannot be minted. Provision the available grant; corpus writes beyond it pay credits.

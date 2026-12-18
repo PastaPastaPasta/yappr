@@ -5,39 +5,25 @@ import { signerService } from './signer-service';
 import { matchIdentityKey } from '@/lib/crypto/keys';
 import { KeyPurpose } from '@/lib/crypto/identity-keys';
 import type { IdentityPublicKey as WasmIdentityPublicKey } from '@dashevo/wasm-sdk/compressed';
-import { CREDITS_PER_DASH, keyNetwork, MIN_YAPP_TIP } from '@/lib/constants'
-import { encodeTipNote, type TipTargetKind } from '@/lib/tip-note'
-import { yappIsLocked } from '@/lib/contract-topology'
+import { CREDITS_PER_DASH, keyNetwork } from '@/lib/constants'
 import { extractErrorMessage, sentWriteOutcomeUnknown } from '@/lib/error-utils'
-import { tokenService } from './token-service'
-import { tipHistoryService, type SentTipMatch } from './tip-history-service'
 
 export interface TipResult {
   success: boolean;
   error?: string;
   errorCode?:
     | 'INSUFFICIENT_BALANCE'
-    | 'INSUFFICIENT_CREDITS'
     | 'SELF_TIP'
     | 'NETWORK_ERROR'
-    | 'NOT_AUTHORIZED'
     | 'INVALID_AMOUNT'
     | 'INVALID_KEY'
-    | 'BELOW_MINIMUM'
-    | 'ALREADY_CLAIMED'
-    | 'NEEDS_CRITICAL_KEY'
-    /** The user closed the sheet asking for the highest-security key: nothing was sent. */
-    | 'CANCELLED'
     /**
-     * The transfer was broadcast, the confirmation wait failed (a timeout, or
-     * a result proof that could not be checked during a quorum rotation), and
-     * the chain did not show it within the confirmation window. The tip may
-     * still land — the UI must offer "check again", never a blind retry, or the
-     * user sends their money twice.
+     * The transfer was broadcast and no verdict came back (a timeout, or a
+     * result proof that could not be checked during a quorum rotation). The
+     * tip may still land — the UI must never offer a blind retry, or the user
+     * sends their money twice.
      */
     | 'UNCONFIRMED';
-  /** With an earlier-payment notice: the requests it is about, forgotten once it is shown (#950). */
-  heldNonces?: bigint[];
 }
 
 /**
@@ -85,8 +71,7 @@ class TipService {
    * A credit transfer leaves no readable document behind — the SDK returns no
    * transition id and nothing on chain says who was tipped for what — so this
    * path is unprovable by construction and is kept only as the plain
-   * "send someone DASH" option. Nothing is announced on the user's behalf; a
-   * tip that Yappr can display is a YAPP tip (`sendYappTipLocal`).
+   * "send someone DASH" option. Nothing is announced on the user's behalf.
    *
    * @param senderId - The sender's identity ID
    * @param recipientId - The recipient's identity ID
@@ -104,6 +89,10 @@ class TipService {
     // Validation: prevent self-tipping
     if (senderId === recipientId) {
       return { success: false, error: 'Cannot tip yourself', errorCode: 'SELF_TIP' };
+    }
+
+    if (!Number.isSafeInteger(amountCredits)) {
+      return { success: false, error: 'Enter a smaller amount', errorCode: 'INVALID_AMOUNT' };
     }
 
     // Validation: minimum amount
@@ -240,131 +229,6 @@ class TipService {
         errorCode: 'NETWORK_ERROR'
       };
     }
-  }
-
-  /**
-   * Send a **YAPP** tip, signing locally with a CRITICAL key.
-   *
-   * This is the provable path: Platform records the transfer in the system
-   * token-history contract with the exact amount, the sender and the
-   * recipient, plus the `publicNote` this builds — so the badge Yappr renders
-   * is read back off chain rather than taken on the tipper's word.
-   *
-   * Every batch carrying a token transition needs a CRITICAL authentication
-   * key: a tab that holds none asks for it (lib/auth/critical-key.ts; closing
-   * that sheet answers CANCELLED), or the caller hands
-   * `buildUnsignedYappTipTransition` to the user's wallet instead.
-   *
-   * @param senderId - The tipper
-   * @param recipientId - The tipped author
-   * @param amount - Whole YAPP tokens
-   * @param target - The tipped post/reply the note should name, if any
-   * @param message - Optional text signed with the transfer
-   */
-  async sendYappTipLocal(
-    senderId: string,
-    recipientId: string,
-    amount: bigint,
-    target?: { kind: TipTargetKind; id: string },
-    message?: string
-  ): Promise<TipResult> {
-    const invalid = this.validateYappTip(senderId, recipientId, amount);
-    if (invalid) return invalid;
-
-    const result = await tokenService.transfer(senderId, recipientId, amount, this.tipNoteFor(target, message));
-    if (!result.success) {
-      // Sent, and no verdict came back (a timeout, a proof that could not be
-      // checked, a transport failure, "already in mempool"): never a failure to
-      // retry, and never confirmed from history on its own, which cannot tell
-      // this transfer from an identical earlier one. The user checks ("Check
-      // again"). Any other failure was a verdict, or happened before the send
-      // (`tokenService.transfer`), so nothing went out.
-      if (result.errorCode === 'UNCONFIRMED') {
-        return { success: false, error: result.error, errorCode: 'UNCONFIRMED' };
-      }
-      return {
-        success: false,
-        error: result.error ?? 'Tip failed',
-        errorCode: result.errorCode ?? 'NETWORK_ERROR',
-        ...(result.heldNonces ? { heldNonces: result.heldNonces } : {}),
-      };
-    }
-
-    // The transfer document appears a block or two later; drop the cached
-    // pages so the next read can pick it up instead of serving a stale page.
-    tipHistoryService.clearCache();
-    return { success: true };
-  }
-
-  /**
-   * What the tip just sent should look like on chain. Shared by the local
-   * path's confirmation and the wallet path's landing check so the two can
-   * never disagree about which transfer counts as "this tip".
-   */
-  tipMatch(
-    recipientId: string,
-    amount: bigint,
-    target?: { kind: TipTargetKind; id: string },
-    message?: string,
-    since?: number
-  ): SentTipMatch {
-    return {
-      to: recipientId,
-      amount,
-      postId: target?.id,
-      // A profile tip's note is the bare message, which never parses as a tip
-      // note, so the proved row carries no message to compare against.
-      message: target ? message?.trim() || undefined : undefined,
-      since,
-    };
-  }
-
-  /**
-   * Look for the proof of a tip whose broadcast could not be confirmed.
-   * Success only when the transfer document is actually found.
-   */
-  async confirmYappTip(senderId: string, match: SentTipMatch): Promise<TipResult> {
-    const landed = await tipHistoryService.awaitSentTip(senderId, match);
-    tipHistoryService.clearCache();
-    if (landed) return { success: true };
-    return {
-      success: false,
-      error: "Your tip was sent but we couldn't confirm it landed. Check again before sending another — it may still be settling.",
-      errorCode: 'UNCONFIRMED',
-    };
-  }
-
-  /**
-   * The `publicNote` for a tip: the encoded target when one is known, the bare
-   * message when the tip is aimed at a profile rather than a post, and nothing
-   * at all when there is neither.
-   */
-  tipNoteFor(target?: { kind: TipTargetKind; id: string }, message?: string): string | undefined {
-    if (target) return encodeTipNote(target.kind, target.id, message);
-    const trimmed = message?.trim();
-    return trimmed ? trimmed : undefined;
-  }
-
-  /**
-   * Shared pre-flight for both YAPP tip paths (local signing and wallet
-   * signing). Where YAPP is locked (v10) nothing can be transferred, so every
-   * YAPP tip is refused here and tips go out as credit transfers.
-   */
-  validateYappTip(senderId: string, recipientId: string, amount: bigint): TipResult | null {
-    if (yappIsLocked()) {
-      return { success: false, error: 'YAPP can\'t be sent as a tip. Tip in DASH instead.', errorCode: 'NOT_AUTHORIZED' };
-    }
-    if (senderId === recipientId) {
-      return { success: false, error: 'Cannot tip yourself', errorCode: 'SELF_TIP' };
-    }
-    if (amount < MIN_YAPP_TIP) {
-      return {
-        success: false,
-        error: `Minimum tip is ${MIN_YAPP_TIP} YAPP`,
-        errorCode: 'INVALID_AMOUNT',
-      };
-    }
-    return null;
   }
 
   /**

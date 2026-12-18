@@ -43,7 +43,6 @@ vi.mock('./signer-service', () => ({ signerService: { createSignerFromWasmKey: a
 vi.mock('@/lib/crypto/keys', () => ({ matchIdentityKey: () => ({ ok: true, key: { keyId: 1, securityLevel: 1 }, match: { keyId: 1, securityLevel: 1 } }) }))
 vi.mock('../secure-storage', () => ({ getPrivateKey: () => 'wif', hasPrivateKey: () => true }))
 vi.mock('../auth-utils', () => ({ promptForAuthKey: () => undefined }))
-vi.mock('./token-service', () => ({ tokenService: {} }))
 // A replace or delete takes the nonce the coordinator chose (#604): its builder sends through the mocked SDK call.
 vi.mock('./chosen-nonce-writes', () => ({
   chosenNonceWrites: (client: typeof sdk, _owner: string, _nonce: bigint, _wif: string, _key: unknown, _assertLive: unknown, sending?: () => void) => ({
@@ -67,8 +66,6 @@ vi.stubGlobal('window', {})
 import { UNCONFIRMED_WRITE_MESSAGE, categorizeError } from '@/lib/error-utils'
 import { stateTransitionService } from './state-transition-service'
 import { tipService } from './tip-service'
-import { tokenService } from './token-service'
-import { tipHistoryService } from './tip-history-service'
 
 const OWNER = 'owner'
 const CONTRACT = 'not-the-social-contract'
@@ -189,31 +186,5 @@ describe('a credit tip whose result proof could not be verified', () => {
 
     expect(result.success).toBe(false)
     expect(result.errorCode).not.toBe('UNCONFIRMED')
-  })
-})
-
-describe('a YAPP tip sent without a verdict', () => {
-  it('stays unconfirmed and is never matched against history, which an identical earlier tip would satisfy', async () => {
-    const transfer = vi.fn(async () => ({ success: false, error: 'may have gone through', errorCode: 'UNCONFIRMED' as const }))
-    Object.assign(tokenService, { transfer })
-    const awaitSentTip = vi.spyOn(tipHistoryService, 'awaitSentTip').mockResolvedValue({} as Awaited<ReturnType<typeof tipHistoryService.awaitSentTip>>)
-
-    const result = await tipService.sendYappTipLocal('sender', 'recipient', BigInt(10), { kind: 'post', id: '11111111111111111111111111111111' })
-
-    expect(transfer).toHaveBeenCalledTimes(1)
-    expect(awaitSentTip).not.toHaveBeenCalled()
-    expect(result).toMatchObject({ success: false, errorCode: 'UNCONFIRMED' })
-  })
-
-  it('reports a failure before the send as a failure, never matched against an earlier identical tip', async () => {
-    // A quorum gap on the nonce read under the write lock: nothing was sent.
-    const transfer = vi.fn(async () => ({ success: false, error: `Transfer failed: ${qku().message}`, errorCode: 'NETWORK_ERROR' as const }))
-    Object.assign(tokenService, { transfer })
-    const awaitSentTip = vi.spyOn(tipHistoryService, 'awaitSentTip').mockResolvedValue({} as Awaited<ReturnType<typeof tipHistoryService.awaitSentTip>>)
-
-    const result = await tipService.sendYappTipLocal('sender', 'recipient', BigInt(10), { kind: 'post', id: '11111111111111111111111111111111' })
-
-    expect(awaitSentTip).not.toHaveBeenCalled()
-    expect(result).toMatchObject({ success: false, errorCode: 'NETWORK_ERROR' })
   })
 })

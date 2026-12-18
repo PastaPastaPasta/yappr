@@ -123,7 +123,7 @@ describe('criticalKeyFor', () => {
   })
 
   it('answers the marker where no sheet is mounted (the mobile engine), asking nobody', async () => {
-    await expect(criticalKeyFor(A, KEYS, 'token', HIGH, 0)).rejects.toThrow(CRITICAL_KEY_REQUIRED)
+    await expect(criticalKeyFor(A, KEYS, 'moderation', HIGH, 0)).rejects.toThrow(CRITICAL_KEY_REQUIRED)
     expect(currentCriticalKeyRequest()).toBeNull()
   })
 
@@ -151,18 +151,18 @@ describe('criticalKeyFor', () => {
     expect(availableCriticalKey(A, KEYS, 'moderation', null)).toBeNull()
   })
 
-  it('a passkey\'s CRITICAL key moderates but never signs a token transition', async () => {
+  it('a passkey\'s CRITICAL key moderates', async () => {
     holdCriticalKey(A, CRITICAL, 'passkey')
     expect(availableCriticalKey(A, KEYS, 'moderation', null)?.wif).toBe(CRITICAL)
-    expect(availableCriticalKey(A, KEYS, 'token', null)).toBeNull()
+    forgetCriticalKey(A)
     mount(() => ({ wif: CRITICAL, source: 'passkey', keep: true }))
-    await expect(criticalKeyFor(A, KEYS, 'token', null, 0)).rejects.toThrow(CRITICAL_KEY_REQUIRED)
+    expect((await criticalKeyFor(A, KEYS, 'moderation', null, 0)).wif).toBe(CRITICAL)
   })
 
-  it('a recovery phrase\'s CRITICAL key, held at sign-in, signs a claim without asking', async () => {
+  it('a recovery phrase\'s CRITICAL key, held at sign-in, moderates without asking', async () => {
     holdCriticalKey(A, CRITICAL, 'phrase')
     const { asked } = mount(() => null)
-    expect((await criticalKeyFor(A, KEYS, 'token', HIGH, 0)).wif).toBe(CRITICAL)
+    expect((await criticalKeyFor(A, KEYS, 'moderation', HIGH, 0)).wif).toBe(CRITICAL)
     expect(asked).toEqual([])
   })
 
@@ -185,7 +185,6 @@ describe('criticalKeyFor', () => {
     expect(criticalKeyRefusal('charter', CRITICAL, bound)).toMatch(/only signs for another app/)
     expect(criticalKeyRefusal('charter', CRITICAL, KEYS)).toBeNull()
     expect(criticalKeyRefusal('moderation', CRITICAL, bound)).toBeNull()
-    expect(criticalKeyRefusal('token', CRITICAL, bound)).toBeNull()
   })
 
   it('a passkey\'s CRITICAL key signs a charters document, as it moderates', () => {
@@ -247,11 +246,11 @@ describe('criticalKeyFor', () => {
     let epoch = 1
     const unbindSession = bindCriticalKeySession(() => epoch)
     holdCriticalKey(A, CRITICAL, 'phrase')
-    expect(availableCriticalKey(A, KEYS, 'token', null)?.wif).toBe(CRITICAL)
+    expect(availableCriticalKey(A, KEYS, 'moderation', null)?.wif).toBe(CRITICAL)
     epoch = 2
-    expect(availableCriticalKey(A, KEYS, 'token', null)).toBeNull()
+    expect(availableCriticalKey(A, KEYS, 'moderation', null)).toBeNull()
     epoch = 1
-    expect(availableCriticalKey(A, KEYS, 'token', null)).toBeNull()
+    expect(availableCriticalKey(A, KEYS, 'moderation', null)).toBeNull()
     unbindSession()
   })
 
@@ -259,11 +258,11 @@ describe('criticalKeyFor', () => {
     const stop = subscribeCriticalKeyRequests(() => {})
     const first = criticalKeyFor(A, KEYS, 'moderation', null, 0)
     const shown = currentCriticalKeyRequest()
-    // A token action replaces it while the first sheet is still checking its key.
-    const second = criticalKeyFor(A, KEYS, 'token', null, 0)
+    // A charter action replaces it while the first sheet is still checking its key.
+    const second = criticalKeyFor(A, KEYS, 'charter', null, 0)
     await expect(first).rejects.toBeInstanceOf(CriticalKeyCancelledError)
     if (shown) answerCriticalKeyRequest(shown, { wif: CRITICAL, source: 'typed', keep: true })
-    expect(currentCriticalKeyRequest()).toMatchObject({ identityId: A, use: 'token' })
+    expect(currentCriticalKeyRequest()).toMatchObject({ identityId: A, use: 'charter' })
     const open = currentCriticalKeyRequest()
     if (open) cancelCriticalKeyRequest(open)
     await expect(second).rejects.toBeInstanceOf(CriticalKeyCancelledError)
@@ -308,7 +307,7 @@ describe('forgetCriticalKeysOnIdentityChange', () => {
     holdCriticalKey(B, OTHER_CRITICAL, 'phrase')
     emit({ user: { identityId: B } })
     expect(availableCriticalKey(A, KEYS, 'moderation', null)).toBeNull()
-    expect(availableCriticalKey(B, B_KEYS, 'token', null)?.wif).toBe(OTHER_CRITICAL)
+    expect(availableCriticalKey(B, B_KEYS, 'moderation', null)?.wif).toBe(OTHER_CRITICAL)
   })
 
   it('keeps the key while the same identity stays signed in (balance and username refreshes)', () => {

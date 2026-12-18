@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { selectSigningKey, type AppConnectSessionKey } from 'platform-auth'
-import { APP_CONNECT_WRITE_COST_ESTIMATE, NONCE_VOID_COST_ESTIMATE, documentSigningRequest, explainNoCoveringKey, maxActionFee, nonceVoidSigningRequest, rawSessionKey, tokenSigningRequest } from './signing-plan'
+import { APP_CONNECT_WRITE_COST_ESTIMATE, NONCE_VOID_COST_ESTIMATE, documentSigningRequest, explainNoCoveringKey, maxActionFee, nonceVoidSigningRequest, rawSessionKey } from './signing-plan'
 
 const NOW = 1_000_000_000
 const ctx = { now: NOW, groups: [{ groupId: 'group', members: [{ kind: 'contract' as const, contractId: 'social' }] }] }
@@ -18,11 +18,6 @@ describe('the web signing requests', () => {
     expect(selectSigningKey(keys, documentSigningRequest('dashpay', 'profile'), ctx)).toMatchObject({ ok: true, key: { keyId: 6 } })
     expect(selectSigningKey(keys, documentSigningRequest('social', 'post'), ctx)).toMatchObject({ ok: true, key: { keyId: 5 } })
     expect(selectSigningKey(keys, documentSigningRequest('elsewhere', 'post'), ctx)).toMatchObject({ ok: false })
-  })
-
-  it('needs a CRITICAL key for a token transition', () => {
-    expect(selectSigningKey([groupKey()], tokenSigningRequest('social', 0), ctx)).toMatchObject({ ok: false })
-    expect(selectSigningKey([groupKey({ securityLevel: 1 })], tokenSigningRequest('social', 0), ctx)).toMatchObject({ ok: true })
   })
 })
 
@@ -68,7 +63,6 @@ describe('explainNoCoveringKey', () => {
   it('sends to the wallet when nothing covers the write, or the covering key was revoked', () => {
     expect(explainNoCoveringKey([groupKey()], documentSigningRequest('elsewhere', 'post'), ctx)).toBe('wallet')
     expect(explainNoCoveringKey([groupKey({ disabled: true })], documentSigningRequest('social', 'post'), ctx)).toBe('wallet')
-    expect(explainNoCoveringKey([groupKey()], tokenSigningRequest('social', 0), ctx)).toBe('wallet')
   })
 })
 

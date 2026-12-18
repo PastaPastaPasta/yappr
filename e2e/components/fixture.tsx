@@ -10,7 +10,7 @@ import { PasskeyEnrolFixture } from './passkey-enrol-fixture'
 import { PasskeyOrchestrationFixture } from './passkey-orchestration-fixture'
 import { EncryptionKeyModalFixture, signInWithLoginKey } from './encryption-key-modal-fixture'
 import { SetUpMessagingFixture } from './set-up-messaging-fixture'
-import { PaymentModalFixture } from './payment-modal-fixture'
+import { TipModalFixture } from './tip-modal-fixture'
 
 declare global {
   interface Window {
@@ -25,10 +25,9 @@ if (!root) throw new Error('Component fixture root is missing')
 const fixture = new URLSearchParams(window.location.search).get('fixture')
 if (fixture === 'encryption-key-modal' || fixture === 'set-up-messaging') signInWithLoginKey()
 const threadState = fixture?.startsWith('thread-') ? fixture.slice('thread-'.length) : null
-const params = new URLSearchParams(window.location.search)
 createRoot(root).render(
-  fixture === 'buy-yapp' || fixture === 'tip' ? (
-    <PaymentModalFixture modal={fixture === 'tip' ? 'tip' : 'buy'} signing={params.get('signing') === 'local' ? 'local' : 'wallet'} />
+  fixture === 'tip' ? (
+    <TipModalFixture />
   ) : fixture === 'passkey-enrol' ? (
     <PasskeyEnrolFixture />
   ) : fixture === 'passkey-orchestration' ? (

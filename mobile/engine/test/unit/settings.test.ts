@@ -15,7 +15,6 @@ describe('settings', () => {
       sendReadReceipts: true,
       sensitiveContentMode: 'hide',
       notificationSettings: { likes: true, reposts: true, replies: true, follows: true, mentions: true, messages: true, blogPosts: true, store: true },
-      payWith: 'yapp',
       feedLanguage: 'de',
     })
   })
@@ -35,6 +34,7 @@ describe('settings', () => {
     [{ notificationSettings: { potato: true } }],
     [{ feedLanguage: '<script>' }],
     [{ potatoMode: true }],
+    [{ payWith: 'yapp' }],
   ])('refuses %j and changes nothing', async (patch) => {
     const before = await settings.get()
     await expect(settings.set({ sendReadReceipts: false, ...(patch as object) } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' })

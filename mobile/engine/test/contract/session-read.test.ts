@@ -58,6 +58,6 @@ describe('session reads on testnet', () => {
   })
 
   it('serves the settings lib reads', async () => {
-    expect(await engine.settings.get()).toMatchObject({ sensitiveContentMode: 'blur', feedLanguage: 'en', payWith: 'yapp' })
+    expect(await engine.settings.get()).toMatchObject({ sensitiveContentMode: 'blur', feedLanguage: 'en' })
   })
 })

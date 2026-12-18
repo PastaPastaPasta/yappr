@@ -84,11 +84,8 @@ beforeEach(async () => {
 
 afterEach(() => vi.unstubAllGlobals())
 
-/** Lets the pending sign-in reach its commit. */
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
-
 describe('a superseded passkey CRITICAL sign-in', () => {
-  it('leaves a winning passkey sign-in\'s tagged key exactly as it stored it', async () => {
+  it('leaves a winning passkey sign-in\'s key exactly as it stored it', async () => {
     const reads = heldReads()
     const controller = controllerOver(storage, reads.read)
 
@@ -96,60 +93,10 @@ describe('a superseded passkey CRITICAL sign-in', () => {
     const winner = controller.loginWithAuthKey(IDENTITY, SECOND, { since: controller.sessionEpoch(), ...await passkeyHooks(SECOND) })
     reads.release(1)
     await winner
-    expect(storage.getPrivateKeyRecord(IDENTITY)).toEqual({ wif: SECOND, fromPasskey: true })
+    expect(storage.getPrivateKey(IDENTITY)).toBe(SECOND)
 
     reads.release(0)
     await expect(loser).rejects.toBeInstanceOf(SupersededSignInError)
-    expect(storage.getPrivateKeyRecord(IDENTITY)).toEqual({ wif: SECOND, fromPasskey: true })
-  })
-
-  it('never tags a winning sign-in that typed in the same key, then or later', async () => {
-    const reads = heldReads()
-    const controller = controllerOver(storage, reads.read)
-
-    const loser = controller.loginWithAuthKey(IDENTITY, FIRST, { since: controller.sessionEpoch(), ...await passkeyHooks(FIRST) })
-    // The same CRITICAL key typed in by hand (no passkey) wins the race.
-    const winner = controller.loginWithAuthKey(IDENTITY, FIRST, { since: controller.sessionEpoch() })
-    reads.release(1)
-    await winner
-    reads.release(0)
-    await expect(loser).rejects.toBeInstanceOf(SupersededSignInError)
-    expect(storage.getPrivateKeyRecord(IDENTITY)).toEqual({ wif: FIRST, fromPasskey: false })
-
-    // Nothing the loser expected is left over to tag the next store of that key.
-    const again = heldReads()
-    const next = controllerOver(storage, again.read).loginWithAuthKey(IDENTITY, FIRST)
-    await flush()
-    again.release(0)
-    await next
-    expect(storage.getPrivateKeyRecord(IDENTITY)).toEqual({ wif: FIRST, fromPasskey: false })
-  })
-
-  it('is tagged when it is the one that wins', async () => {
-    const reads = heldReads()
-    const controller = controllerOver(storage, reads.read)
-
-    const winner = controller.loginWithAuthKey(IDENTITY, FIRST, { since: controller.sessionEpoch(), ...await passkeyHooks(FIRST) })
-    await flush()
-    reads.release(0)
-    await winner
-    expect(storage.getPrivateKeyRecord(IDENTITY)).toEqual({ wif: FIRST, fromPasskey: true })
-  })
-})
-
-describe('a passkey CRITICAL sign-in whose key store fails', () => {
-  it('leaves nothing expected to tag the same key typed in next', async () => {
-    const reads = heldReads()
-    const failing = controllerOver(storage, reads.read, true).loginWithAuthKey(IDENTITY, FIRST, { since: 0, ...await passkeyHooks(FIRST) })
-    await flush()
-    reads.release(0)
-    await expect(failing).rejects.toThrow('could not yield to the raw key')
-
-    const again = heldReads()
-    const typed = controllerOver(storage, again.read).loginWithAuthKey(IDENTITY, FIRST)
-    await flush()
-    again.release(0)
-    await typed
-    expect(storage.getPrivateKeyRecord(IDENTITY)).toEqual({ wif: FIRST, fromPasskey: false })
+    expect(storage.getPrivateKey(IDENTITY)).toBe(SECOND)
   })
 })

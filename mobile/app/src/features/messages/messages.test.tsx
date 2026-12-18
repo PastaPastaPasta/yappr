@@ -1691,7 +1691,7 @@ describe('Conversation (DM-03, DM-04)', () => {
     await act(async () => {
       fakeEngine.emit(
         'write.status',
-        advance(sent, { state: 'failed', retryable: false, error: { code: 'FEE_UNPAYABLE', userMessage: 'No credits.' } as never }),
+        advance(sent, { state: 'failed', retryable: false, error: { code: 'INSUFFICIENT_CREDITS', userMessage: 'No credits.' } as never }),
       );
     });
     await act(async () => {});

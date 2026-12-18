@@ -9,13 +9,9 @@ import { documentBuilderService } from './document-builder-service';
 import type { IdentityPublicKey as WasmIdentityPublicKey } from '@dashevo/wasm-sdk/compressed';
 import { reportSigningFailure, reportSigningSuccess, resolveSigningKey, type SigningKey } from '@/lib/auth/signing-keys';
 import { documentSigningRequest, maxActionFee } from '@/lib/app-connect/signing-plan';
-import { BLOG_YAPP_TOKEN_COSTS, STOREFRONT_YAPP_TOKEN_COSTS, YAPPR_BLOG_CONTRACT_ID, YAPPR_CONTRACT_ID, YAPPR_STOREFRONT_CONTRACT_ID, YAPP_TOKEN_POSITION, blogCommentsCostYapp, storefrontReviewsCostYapp } from '../constants';
-import { tokenCostFor, yappIsPausedForGood, type DocumentAction } from '../contract-topology';
-import { planPayment } from '../payment-preference';
-import { DEFAULT_FEE_MULTIPLIER_PERMILLE, FEE_MULTIPLIER_TOLERANCE_PERCENT, actionFeeAgreementOptions, declaredActionFeeFor, tokenPaymentOptions } from '../transition-agreements';
+import { type DocumentAction } from '../contract-topology';
+import { DEFAULT_FEE_MULTIPLIER_PERMILLE, FEE_MULTIPLIER_TOLERANCE_PERCENT, actionFeeAgreementOptions, declaredActionFeeFor } from '../transition-agreements';
 import { CREATE_NOT_RECORDED_ERROR, PENDING_WRITE_ERROR, extractErrorMessage, messageWithConsensusCode, isConsensusRefusal, isTimeoutError, isAlreadyExistsError, isNonFatalWaitError, isFeeMultiplierNotToleratedError, isIdentityNonceConflictError, isNonceSpentRefusal, isNotFoundAnswer, isOutcomeUnknownError, sentWriteOutcomeUnknown } from '../error-utils';
-import { useSettingsStore } from '../store';
-import { tokenService } from './token-service';
 import { identityService } from './identity-service';
 import { documentToPlainObject } from './sdk-helpers';
 import { base64ToBytes, bytesToBase64 } from '@/lib/bytes';
@@ -31,9 +27,7 @@ import {
   PrivateKey,
   PrefundedVotingBalance,
   Identifier,
-  TokenPaymentInfo,
 } from '@dashevo/wasm-sdk';
-import type { TokenPaymentInfoOptions } from '@dashevo/wasm-sdk';
 
 
 /**
@@ -345,68 +339,6 @@ class StateTransitionService {
   }
 
   /**
-   * The `$tokenPaymentInfo` a create of `documentType` should carry, or
-   * undefined when it pays credits (an unpriced type, or an `optional` cost the
-   * viewer chose not to pay in YAPP). Three contracts declare a `tokenCost`:
-   * the social contract charges its own YAPP, while storefront v2–v5 and blog
-   * v2–v6 charge the SOCIAL contract's YAPP (storefront v6 and blog v7 charge
-   * an action fee instead) — a cross-contract cost, so those
-   * agreements name that contract explicitly and stay required (neither
-   * contract declares `optional`).
-   *
-   * On the social contract the bag follows the viewer's payment plan: on v2
-   * the cost is required and this is the historical position-and-cap bag; on
-   * v9 the `payWith` setting and the YAPP balance decide, a `yapp` plan adds
-   * the contract's gas offer (PreferContractOwner) and a `credits` plan sends
-   * nothing at all.
-   *
-   * A balance read that FAILS plans credits, so an unknown balance can never
-   * become a 40700. A read that succeeds but is STALE still can — Platform
-   * reads lag writes, two tabs plan against the same balance, and the cached-ST
-   * replay re-sends a payment the YAPP may since have left. Those surface as
-   * insufficient-YAPP, which on an optional cost tells the user they can switch
-   * to credits rather than only offering to sell them more.
-   */
-  private async resolveTokenPayment(
-    contractId: string,
-    documentType: string,
-    ownerId: string
-  ): Promise<TokenPaymentInfoOptions | undefined> {
-    if (contractId === YAPPR_CONTRACT_ID) {
-      const cost = tokenCostFor(documentType);
-      if (!cost) return undefined;
-      // The balance only matters when it can change the answer: paying in YAPP
-      // on an optional cost, where too little means planning credits instead. A
-      // user who chose credits, or a required cost consensus gives no choice
-      // about, must not pay a balance round-trip on every like.
-      // YAPP paused for good is never spent, so its balance never matters.
-      const payWith = useSettingsStore.getState().payWith;
-      const balance = cost.optional && payWith === 'yapp' && !yappIsPausedForGood() ? await this.yappBalanceOrNull(ownerId) : null;
-      const plan = planPayment(documentType, 'create', balance, payWith);
-      if (plan.fallbackReason) logger.debug(`Paying ${documentType} in ${plan.payWith} (${plan.fallbackReason})`);
-      return tokenPaymentOptions(plan, YAPP_TOKEN_POSITION);
-    }
-    const crossContract = (amount: number | undefined): TokenPaymentInfoOptions | undefined =>
-      amount ? { paymentTokenContractId: YAPPR_CONTRACT_ID, tokenContractPosition: YAPP_TOKEN_POSITION, maximumTokenCost: BigInt(amount) } : undefined;
-    if (contractId === YAPPR_STOREFRONT_CONTRACT_ID && storefrontReviewsCostYapp()) {
-      return crossContract((STOREFRONT_YAPP_TOKEN_COSTS as Record<string, number>)[documentType]);
-    }
-    if (contractId === YAPPR_BLOG_CONTRACT_ID && blogCommentsCostYapp()) {
-      return crossContract((BLOG_YAPP_TOKEN_COSTS as Record<string, number>)[documentType]);
-    }
-    return undefined;
-  }
-
-  private async yappBalanceOrNull(ownerId: string): Promise<bigint | null> {
-    try {
-      return await tokenService.getBalance(ownerId);
-    } catch (error) {
-      logger.warn('YAPP balance unavailable; paying in credits:', extractErrorMessage(error));
-      return null;
-    }
-  }
-
-  /**
    * The `$actionFeeAgreement` a transition on `documentType`/`action` must
    * carry, or undefined when the contract charges nothing for it (every action
    * on social v2; every action but `post`/`reply` create on v9; every blog
@@ -574,18 +506,6 @@ class StateTransitionService {
     ownerId: string,
     documentData: Record<string, unknown> | ((documentId: string) => Promise<Record<string, unknown>> | Record<string, unknown>),
     options?: {
-      /**
-       * An explicit token payment agreement, overriding the one resolved from
-       * the contract's declarations and the viewer's payment plan.
-       * `maximumTokenCost` is the cap the user agrees to spend. Token position
-       * defaults to 0 (the YAPP token).
-       */
-      tokenPayment?: {
-        tokenContractPosition?: number;
-        /** The contract defining the token when it is not `contractId` (cross-contract tokenCost). */
-        paymentTokenContractId?: string;
-        maximumTokenCost: number;
-      };
       /**
        * How to confirm the transition. `'strict'` (default) is the historical
        * path: `waitForResponse` plus get-by-id existence probes and ST-byte
@@ -799,22 +719,9 @@ class StateTransitionService {
 
       // --- Build the StateTransition manually ---
 
-      // What the write pays and agrees to: the token payment (or none, for a
-      // credits write on an optional cost) and the action fee agreement the
-      // type demands. Both are part of the signed bytes cached below, so the
-      // rebroadcast path above replays them verbatim — correct, since the
-      // amounts are fixed at type creation.
-      const paymentOptions: TokenPaymentInfoOptions | undefined = options?.tokenPayment
-        ? {
-            ...(options.tokenPayment.paymentTokenContractId ? { paymentTokenContractId: options.tokenPayment.paymentTokenContractId } : {}),
-            tokenContractPosition: options.tokenPayment.tokenContractPosition ?? YAPP_TOKEN_POSITION,
-            maximumTokenCost: BigInt(options.tokenPayment.maximumTokenCost),
-          }
-        : await this.resolveTokenPayment(contractId, documentType, ownerId);
-      const tokenPaymentInfo = paymentOptions ? new TokenPaymentInfo(paymentOptions) : undefined;
-      if (paymentOptions) {
-        logger.debug(`Attaching tokenPaymentInfo for ${documentType}: maxCost=${paymentOptions.maximumTokenCost} gasFeesPaidBy=${paymentOptions.gasFeesPaidBy ?? 0}`);
-      }
+      // The action fee agreement the type demands. It is part of the signed
+      // bytes cached below, so the rebroadcast path above replays it verbatim —
+      // correct, since the amounts are fixed at type creation.
       const actionFeeAgreement = this.resolveActionFeeAgreement(contractId, documentType, 'create', feeMultiplier);
 
       // The transition re-derives the id from the document's entropy and this
@@ -824,7 +731,6 @@ class StateTransitionService {
         document,
         ownerId,
         identityContractNonce: newNonce,
-        tokenPaymentInfo,
         actionFeeAgreement,
         ...(options?.prefundedVotingBalance ? { prefundedVotingBalance: new PrefundedVotingBalance(options.prefundedVotingBalance) } : {}),
         privateKey: PrivateKey.fromWIF(signingKey.wif),

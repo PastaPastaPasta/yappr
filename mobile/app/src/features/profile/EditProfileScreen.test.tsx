@@ -987,7 +987,7 @@ describe('BookmarksScreen', () => {
     fakeEngine
       .method('engage.unbookmark')
       .mockImplementationOnce(unbookmarkThen({ state: 'unconfirmed' }))
-      .mockRejectedValue(Object.assign(new Error('Not enough credits'), { code: 'FEE_UNPAYABLE' }));
+      .mockRejectedValue(Object.assign(new Error('Not enough credits'), { code: 'INSUFFICIENT_CREDITS' }));
     renderScreen(<BookmarksScreen />);
     await flush();
 

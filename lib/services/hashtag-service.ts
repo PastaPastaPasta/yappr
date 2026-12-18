@@ -4,7 +4,7 @@ import { BaseDocumentService } from './document-service';
 import { stateTransitionService } from './state-transition-service';
 import { identifierStringToDocumentBytes, identifierToBase58, normalizeSDKResponse, RequestDeduplicator } from './sdk-helpers';
 import { documentCount, paginateFetchAll } from './pagination-utils';
-import { hashtagsAreInline, prefixRankingsAvailable } from '../contract-topology';
+import { hashtagsAreInline, prefixRankingsAvailable, tagsCanBeBanned } from '../contract-topology';
 
 export interface PostHashtagDocument {
   $id: string;
@@ -292,11 +292,15 @@ class HashtagService extends BaseDocumentService<PostHashtagDocument> {
     const cached = this.trendingCacheByWindow.get(window);
     if (cached && cached.limit >= limit) return cached.hashtags.slice(0, limit);
 
-    // The sidebar and the explore page ask together on first load: one read.
-    return this.trendingReads.dedupe(`${window}:${limit}:${minPosts}:${timeWindowHours}`, () =>
+    // The sidebar and the explore page ask together on first load: one read. A read begun
+    // before the rankings were forgotten is not shared with a request made after.
+    return this.trendingReads.dedupe(`${this.trendingGeneration}:${window}:${limit}:${minPosts}:${timeWindowHours}`, () =>
       this.readTrendingHashtags({ timeWindowHours, minPosts, limit, window })
     );
   }
+
+  /** Counts {@link forgetTrending} calls: a read caches its ranking only while this is what it was when the read began. */
+  private trendingGeneration = 0;
 
   private trendingReads = new RequestDeduplicator<string, TrendingHashtag[]>(0);
 
@@ -314,14 +318,19 @@ class HashtagService extends BaseDocumentService<PostHashtagDocument> {
     // tag usage. It rides the TrendingHashtag shape unchanged; consumers that
     // print a unit label gate on `prefixRankingsAvailable()`. Fail-soft: on
     // any error trending degrades to empty.
+    const generation = this.trendingGeneration;
     if (prefixRankingsAvailable()) {
       try {
         const { topHashtagsByLikes } = await import('./ranked-likes');
         const ranked = await topHashtagsByLikes(limit, window);
+        // v21: a ban refuses new posts only, so a banned tag keeps the likes it had and stays in
+        // the ranking; it is left out here. A failed read of the table lists the ranking as it is.
+        const banned = await this.bannedAmongRanked(ranked.map((entry) => entry.key));
         const trending: TrendingHashtag[] = ranked
-          .filter((entry) => entry.count >= minPosts)
+          .filter((entry) => entry.count >= minPosts && !banned.has(entry.key))
           .map((entry) => ({ hashtag: entry.key, postCount: entry.count }));
-        this.trendingCacheByWindow.set(window, { limit, hashtags: trending });
+        // Forgotten while this read was under way: its bans may predate the change, so it is not kept.
+        if (generation === this.trendingGeneration) this.trendingCacheByWindow.set(window, { limit, hashtags: trending });
         return trending.slice(0, limit);
       } catch (error) {
         logger.error('Error fetching proved trending hashtags:', error);
@@ -358,6 +367,30 @@ class HashtagService extends BaseDocumentService<PostHashtagDocument> {
     } catch (error) {
       logger.error('Error calculating trending hashtags:', error);
       return [];
+    }
+  }
+
+  /**
+   * Forgets the cached rankings, so the next read applies the bans as they now
+   * stand: a ranking cached before a ban would otherwise list the tag until it
+   * expires, and a read still under way is not cached when it finishes.
+   * Called in the session that placed or lifted the ban; every other session
+   * catches up when its own cache expires, within five minutes.
+   */
+  forgetTrending(): void {
+    this.trendingGeneration += 1;
+    this.trendingCacheByWindow.clear();
+  }
+
+  /** The tags of a ranking the moderators have banned (social v21); empty where no table is kept or it cannot be read. */
+  private async bannedAmongRanked(tags: string[]): Promise<ReadonlySet<string>> {
+    if (!tagsCanBeBanned() || tags.length === 0) return new Set();
+    try {
+      const { bannedAmong } = await import('./banned-tag-service');
+      return new Set((await bannedAmong(tags)).map((row) => row.tag));
+    } catch (error) {
+      logger.warn('Could not read the banned tags; trending is listed unfiltered', error);
+      return new Set();
     }
   }
 

@@ -88,7 +88,7 @@ describe('write tickets', () => {
     const { store } = setup()
     const errors: Record<string, unknown> = {
       like: new Error('wait_for_state_transition_result timed out'),
-      unlike: new Error('Identity 9t2e does not have enough token balance, code=40700'),
+      unlike: new Error('Insufficient identity 9t2eWkcBMVbMsZvyNbFMPHcWxVzXWEhQZ3RqQXmaFSZz balance 1200 required 91300000'),
       follow: new Error('Identity X is trying to set an invalid identity nonce. The current identity nonce is 1, we are setting 1, error is nonce already present at tip'),
     }
     for (const [op, error] of Object.entries(errors)) {
@@ -97,7 +97,7 @@ describe('write tickets', () => {
     }
     await settle()
     expect(store.get('t1')).toMatchObject({ state: 'unconfirmed', retryable: false, error: { code: 'TIMEOUT', outcome: 'unknown' } })
-    expect(store.get('t2')).toMatchObject({ state: 'failed', retryable: false, error: { code: 'INSUFFICIENT_YAPP', outcome: 'refused' } })
+    expect(store.get('t2')).toMatchObject({ state: 'failed', retryable: false, error: { code: 'INSUFFICIENT_CREDITS', outcome: 'refused' } })
     // A nonce refusal may be this very write landing first: check, never retry blind.
     expect(store.get('t3')).toMatchObject({ state: 'unconfirmed', retryable: false, error: { code: 'NONCE_CONFLICT', outcome: 'unknown' } })
   })

@@ -54,4 +54,50 @@ describe('recoverable removal contract cuts', () => {
     expect(reply.required).not.toContain('replyToReplyId');
     expect(reply.immutable).toContain('replyToReplyId');
   });
+
+  it('social v21 is social v20 with no token, the moderators\' table of banned tags and the post rule that reads it', () => {
+    const v20 = read('yappr-social-contract-v20.json');
+    // The file registered on testnet on 2026-11-20 stays byte-identical.
+    expect(createHash('sha256').update(v20).digest('hex')).toBe('40614b818a9acfb75a2323981f3edf5dc1adfa74db28eff2157e18b759662e98');
+    const expected = JSON.parse(v20);
+    expect(expected.documentSchemas.bannedTag).toBeUndefined();
+    const tag = expected.documentSchemas.post.properties.tags.items;
+    expected.documentSchemas.bannedTag = {
+      type: 'object',
+      documentsMutable: false,
+      canBeDeleted: false,
+      indices: [
+        { name: 'byTag', properties: [{ tag: 'asc' }], unique: true },
+        { name: 'byState', properties: [{ state: 'asc' }, { tag: 'asc' }], countable: 'countable' },
+      ],
+      required: ['$createdAt', 'tag'],
+      properties: {
+        // A banned tag is spelled as a post's tag is.
+        tag: { ...tag, position: 0 },
+        state: { type: 'integer', minimum: 1, maximum: 2, position: 1 },
+        reason: { type: 'string', minLength: 1, maxLength: 200, position: 2, maxBytes: 600 },
+      },
+      moderatorAbilities: { changeFields: ['state', 'reason'] },
+      propertyConstraints: { moderatorsOnly: { allOf: [{ present: 'state' }, { present: 'reason' }] } },
+      additionalProperties: false,
+    };
+    // A tombstone keeps its tags (they are immutable), so it is never judged: a tag banned later must not keep its author from retracting.
+    expected.documentSchemas.post.propertyConstraints.noBannedTags = {
+      anyOf: [{ present: 'deleted' }, { equal: [{ countOf: ['bannedTag', { state: 1, tag: { in: 'tags' } }] }, 0] }],
+    };
+    expected.config.moderation.moderators.moderatedDocumentTypes.bannedTag = ['changeDocumentFields'];
+    // No YAPP: no token, and nothing priced in one.
+    delete expected.tokens;
+    for (const schema of Object.values(expected.documentSchemas)) delete schema.tokenCost;
+    const v21 = JSON.parse(read('yappr-social-contract-v21.json'));
+    expect(v21).toEqual(expected);
+    // The rule's one total reads as many counts as a post may hold tags: the whole of a type's four.
+    expect(v21.documentSchemas.post.properties.tags.maxItems).toBe(4);
+    expect(JSON.stringify(v21.documentSchemas.post.propertyConstraints).match(/countOf|sumOf/g)).toHaveLength(1);
+    // The count is answered by an index over exactly the filter's keys.
+    expect(v21.documentSchemas.bannedTag.indices[1].properties.map((property) => Object.keys(property)[0])).toEqual(['state', 'tag']);
+    // Likes still copy a post's tags and are not judged against the table.
+    expect(v21.documentSchemas.like).toEqual(expected.documentSchemas.like);
+    expect(v21.documentSchemas.like.propertyConstraints).toBeUndefined();
+  });
 });

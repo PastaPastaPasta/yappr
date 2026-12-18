@@ -6,7 +6,7 @@ import { networkPlatformVersion } from '@/lib/platform-version.mjs';
 import type { EvoSDK, Identity, IdentityPublicKey, IdentitySigner } from '@dashevo/evo-sdk';
 import { nextIdentityContractNonce } from '@/lib/document-id';
 import type { ContractModerationReason, ContractModerationStatus, ContractTeamActionEntry, ContractTeamActionStatus, ContractWarning } from '@dashevo/wasm-sdk';
-import { authorDeletesLeaveHoles, moderatorsCannotDelete, settledDeletionFor, type ElectedModerationDeclaration, type SettledDeletionRule } from '@/lib/contract-topology';
+import { authorDeletesLeaveHoles, moderatorsCannotDelete, settledDeletionFor, tagsCanBeBanned, type ElectedModerationDeclaration, type SettledDeletionRule } from '@/lib/contract-topology';
 import { registeredDeleteWindow, registeredOr, registeredOwnerProtected, registeredSettledRule, rememberRegisteredContract } from '@/lib/registered-contracts';
 import { documentNoun, moderatedContract, type ModeratedContract, type ModeratedContractKey } from '@/lib/moderated-contracts';
 import { storedTags } from '@/lib/post-helpers';
@@ -19,6 +19,7 @@ import { ChosenWriteNotSentError, withSdkSignedWrite } from './identity-nonce';
 import { identifierStringToDocumentBytes, identifierToBase58, normalizeSDKResponse } from './sdk-helpers';
 import { moderationMarksOf, type ModerationMarks } from '@/lib/moderation-view';
 import { restrictionServiceFor, type Restriction, type RestrictionContract } from './restriction-service';
+import { readBannedTag, type BannedTag } from './banned-tag-service';
 import { signerService } from './signer-service';
 
 /**
@@ -82,7 +83,7 @@ import { signerService } from './signer-service';
  *   what it was;
  * - **settled documents** (`deleteWithin` + `deleteSettled`): one moderator
  *   deletes a post or reply alone for its window after it was written (a
- *   day on v17, v19 and v20 since D39, a week on v11–v16; 41116 past that); after that
+ *   day on v17 and v19 to v21 since D39, a week on v11–v16; 41116 past that); after that
  *   only the seated team does, together: a member
  *   proposes (`moderatorDeleteSettledDocument`, its own approval) and the
  *   others approve (`moderatorApproveTeamAction`) until the leader and enough
@@ -117,7 +118,7 @@ export interface ModerationResult {
    */
   /** `CANCELLED`: the moderator closed the sheet asking for the CRITICAL key; nothing was signed (say nothing). */
   errorCode?: 'CANCELLED' | 'NEEDS_CRITICAL_KEY' | 'INVALID_KEY' | 'ALREADY_CLAIMED' | 'NOTHING_TO_CLAIM' | 'NO_SNAPSHOT' | 'MAYBE_APPLIED' | 'NETWORK_ERROR' | 'DOCUMENT_GONE'
-    | 'INVALID_LABEL' | 'ALREADY_RESTRICTED' | 'NOT_RESTRICTED' | 'WRITE_PENDING' | 'PRECONDITION_FAILED' | 'INSUFFICIENT_CREDITS' | ModerationErrorKind;
+    | 'INVALID_LABEL' | 'ALREADY_RESTRICTED' | 'NOT_RESTRICTED' | 'INVALID_TAG' | 'TAG_ALREADY_BANNED' | 'TAG_NOT_BANNED' | 'WRITE_PENDING' | 'PRECONDITION_FAILED' | 'INSUFFICIENT_CREDITS' | ModerationErrorKind;
 }
 
 /**
@@ -541,6 +542,22 @@ export function restrictionCreateFields(identityId: string, reason: number): { t
   return { target: identifierStringToDocumentBytes(identityId), state: 1, reason };
 }
 
+/** A banned tag as the contract stores one: lowercase ASCII letters, digits and `_`, at most 61 (a post's `tags` item). */
+const STORED_TAG = /^[a-z0-9_]{1,61}$/;
+/** `bannedTag.reason`: 1 to 200 characters, at most 600 bytes. */
+const TAG_BAN_REASON_MAX = 200;
+const TAG_BAN_REASON_MAX_BYTES = 600;
+
+/** Why a tag ban's `tag` or public `reason` cannot be written, or null. */
+export function tagBanProblem(tag: string, reason: string): string | null {
+  if (!STORED_TAG.test(tag)) return 'A tag is lowercase letters, digits and _, at most 61 characters';
+  if (!reason) return 'Say why the tag is banned: the reason is public';
+  if (Array.from(reason).length > TAG_BAN_REASON_MAX || new TextEncoder().encode(reason).length > TAG_BAN_REASON_MAX_BYTES) {
+    return `Keep the reason to ${TAG_BAN_REASON_MAX} characters`;
+  }
+  return null;
+}
+
 type ModerationWriter = EvoSDK | ReturnType<typeof chosenNonceWrites>;
 /** Sends one transition under the write lock (see `withSdkSignedWrite`). */
 type ModerationSend = <R>(write: (context: { writer: ModerationWriter; nonce?: bigint; sending?: () => void }) => R, scope?: string, precondition?: () => Promise<boolean>) => Promise<Awaited<R>>;
@@ -872,6 +889,11 @@ class ModerationService {
   /** True when the moderators restrict accounts with a `restriction` document (social v18, blog v10). */
   canRestrict(): boolean {
     return this.contract.restrictsAuthors();
+  }
+
+  /** True when the moderators keep a table of banned tags (social v21's `bannedTag`). */
+  canBanTags(): boolean {
+    return this.contract.key === 'social' && this.contract.moderated() && tagsCanBeBanned();
   }
 
   /** True when the contract keeps a banlist (none on a "hide, don't delete" cut). */
@@ -1403,6 +1425,68 @@ class ModerationService {
   }
 
   /**
+   * Bans a tag (social v21): from now on the contract refuses a new post naming
+   * it (`noBannedTags`). The first ban of a tag is a `bannedTag` document the
+   * moderator creates (`state` 1, the public reason); a later one flips that
+   * same document back to `state` 1, since `byTag` is unique (40105 on a second
+   * create). `tag` is in storage form. Posts written before the ban keep the tag.
+   */
+  async banTag(moderatorId: string, tag: string, reason: string, transitionReason?: string | ModerationReasonInput): Promise<ModerationResult> {
+    if (!this.canBanTags()) return NO_TAG_BANS;
+    const why = reason.trim();
+    const problem = tagBanProblem(tag, why);
+    if (problem) return { success: false, error: problem, errorCode: 'INVALID_TAG' };
+    let existing: BannedTag | null;
+    try {
+      existing = await readBannedTag(tag);
+    } catch (error) {
+      return this.toResult(error);
+    }
+    if (existing?.state === 1) return TAG_ALREADY_BANNED;
+    const flip = (row: BannedTag) => this.changeFields(moderatorId, 'bannedTag', row.id, { state: 1, reason: why }, transitionReason);
+    let result = existing ? await flip(existing) : await this.createAsModerator(moderatorId, 'bannedTag', { tag, state: 1, reason: why }, this.documentScope('bannedTag', tag));
+    if (!existing && result.errorCode === 'UNIQUE_VALUE_TAKEN') {
+      // Another moderator banned it first (or an earlier attempt landed): flip that one.
+      const raced = await readBannedTag(tag).catch(() => null);
+      result = raced?.state === 1 ? TAG_ALREADY_BANNED : raced ? await flip(raced) : result;
+    }
+    await this.tagBansChanged(result);
+    if (result.errorCode === 'MAYBE_APPLIED') {
+      return { ...result, error: 'The network did not confirm in time: the tag may already be banned. Check again before retrying.' };
+    }
+    return result;
+  }
+
+  /** Lifts a tag's ban: flips its document to `state` 2, so new posts may name the tag again. */
+  async liftTagBan(moderatorId: string, tag: string, transitionReason?: string | ModerationReasonInput): Promise<ModerationResult> {
+    if (!this.canBanTags()) return NO_TAG_BANS;
+    let existing: BannedTag | null;
+    try {
+      existing = await readBannedTag(tag);
+    } catch (error) {
+      return this.toResult(error);
+    }
+    if (existing?.state !== 1) return { success: false, error: 'This tag is not banned', errorCode: 'TAG_NOT_BANNED' };
+    const result = await this.changeFields(moderatorId, 'bannedTag', existing.id, { state: 2 }, transitionReason);
+    await this.tagBansChanged(result);
+    if (result.errorCode === 'MAYBE_APPLIED') {
+      return { ...result, error: 'The network did not confirm in time: the ban may already be lifted. Check again before retrying.' };
+    }
+    return result;
+  }
+
+  /** After a ban or lift that landed, or may have: this session's cached trending lists predate it. */
+  private async tagBansChanged(result: ModerationResult): Promise<void> {
+    if (!result.success && result.errorCode !== 'MAYBE_APPLIED') return;
+    try {
+      const { hashtagService } = await import('./hashtag-service');
+      hashtagService.forgetTrending();
+    } catch (error) {
+      logger.warn('moderationService: could not forget the cached trending tags', error);
+    }
+  }
+
+  /**
    * An identity's profile extension (`yapprProfile`, social v18) as a hide
    * targets it: its document id and moderator marks, or null when it has none
    * or the cut does not hide profiles. Read fresh, by `$ownerId`. Rejects when
@@ -1481,14 +1565,21 @@ class ModerationService {
     return { ...result, document: changed, ...(moderatedAt !== undefined ? { moderatedAt } : {}) };
   }
 
-  /**
-   * Creates the identity's `restriction` document, signed by the moderator's
-   * CRITICAL key under its contract nonce: an ordinary document create, which
-   * only a moderator may make (`state` is a moderator field, 41124 for anyone
-   * else). The id is derived from the nonce (protocol 14), so it is built by
-   * hand like every other create (lib/manual-batch.ts).
-   */
+  /** Creates the identity's `restriction` document ({@link createAsModerator}). */
   private createRestriction(moderatorId: string, identityId: string, reason: number): Promise<ModerationResult> {
+    return this.createAsModerator(moderatorId, 'restriction', restrictionCreateFields(identityId, reason), undefined, identityId);
+  }
+
+  /**
+   * Creates a document only a moderator may create (a `restriction`, a
+   * `bannedTag`), signed by the moderator's CRITICAL key under its contract
+   * nonce: an ordinary document create, refused for anyone else because it
+   * sets a moderator field (41124). The id is derived from the nonce (protocol
+   * 14), so it is built by hand like every other create (lib/manual-batch.ts).
+   * `moderatedIdentityId` is the identity the document is about, when there is
+   * one; `scope` orders the write when there is none.
+   */
+  private createAsModerator(moderatorId: string, docType: string, fields: Record<string, unknown>, scope?: string, moderatedIdentityId?: string): Promise<ModerationResult> {
     return this.moderate(moderatorId, async ({ sdk, auth, send }) => {
       if (!auth.wif || !auth.identityKey) throw new Error(CRITICAL_KEY_REQUIRED);
       const { wif, identityKey } = auth;
@@ -1504,9 +1595,9 @@ class ModerationService {
           const entropy = crypto.getRandomValues(new Uint8Array(32));
           const document = await documentBuilderService.buildDocumentForCreate(
             this.contract.contractId,
-            'restriction',
+            docType,
             moderatorId,
-            restrictionCreateFields(identityId, reason),
+            fields,
             { entropy, identityContractNonce: nonce }
           );
           // The nonce read and the build awaited: the session must still be the one signed in before the key signs.
@@ -1526,8 +1617,8 @@ class ModerationService {
           if (chosenNonce !== undefined && !broadcastStarted) throw new ChosenWriteNotSentError(error);
           throw error;
         }
-      });
-    }, identityId);
+      }, scope);
+    }, moderatedIdentityId);
   }
 
   /**
@@ -2028,6 +2119,8 @@ class ModerationService {
 const NO_BANLIST: ModerationResult = { success: false, error: 'This contract keeps no ban list: restrict the account instead', errorCode: 'NOT_MODERATED' };
 const NO_SUSPENSIONS: ModerationResult = { success: false, error: 'This contract keeps no suspension list: restrict the account instead', errorCode: 'NOT_MODERATED' };
 const NO_RESTRICTIONS: ModerationResult = { success: false, error: 'Accounts cannot be restricted on this contract', errorCode: 'NOT_MODERATED' };
+const NO_TAG_BANS: ModerationResult = { success: false, error: 'Tags cannot be banned on this contract', errorCode: 'NOT_MODERATED' };
+const TAG_ALREADY_BANNED: ModerationResult = { success: false, error: 'This tag is already banned', errorCode: 'TAG_ALREADY_BANNED' };
 
 /** Refusals that prove the cached standing of their target stale, or may have changed it. */
 const STANDING_STALE = new Set<ModerationResult['errorCode']>(['ALREADY_BANNED', 'NOT_BANNED', 'NOT_SUSPENDED', 'MAYBE_APPLIED']);

@@ -6,9 +6,8 @@ import { reportBarredWrite } from '@/components/moderation/barred-writer-notice'
 import { logger } from '@/lib/logger'
 import type { Post } from '@/lib/types'
 import { canBookmark, canRepost, repostsAreQuotes, type TargetKind } from '@/lib/contract-topology'
-import { categorizeError, isDuplicateUniqueIndexError, isFrozenBalanceError, isTokenPausedError } from '@/lib/error-utils'
+import { isDuplicateUniqueIndexError } from '@/lib/error-utils'
 import type { OwnQuote } from '@/lib/feed/quote-reposts'
-import { handleInsufficientYapp } from '@/hooks/use-buy-yapp-modal'
 import { isUnconfirmed, settleUnconfirmed } from '@/lib/unconfirmed-writes'
 import { readScoped, writeScoped } from '@/lib/storage-scope'
 import { sessionGeneration } from '@/lib/auth/session-generation'
@@ -26,11 +25,8 @@ export interface EngagementSnapshot {
 /** Marks known for one viewer and one target (or some of them: see SomeMarks). */
 type KnownMarks = SomeMarks & { targetId: string }
 
-/** Frozen accounts and a paused token cannot spend at all, so say that instead of offering YAPP. */
-function reportSpendError(error: unknown, viewerId: string | undefined, buyReason: string, fallback: string) {
-  if (reportBarredWrite(error, viewerId)) return
-  if (isFrozenBalanceError(error) || isTokenPausedError(error)) toast.error(categorizeError(error))
-  else if (!handleInsufficientYapp(error, buyReason)) toast.error(fallback)
+function reportSpendError(error: unknown, viewerId: string | undefined, fallback: string) {
+  if (!reportBarredWrite(error, viewerId)) toast.error(fallback)
 }
 
 const BOOKMARKS_PUBLIC_NOTED_KEY = 'yappr_bookmarks_public_noted'
@@ -251,7 +247,7 @@ export function usePostEngagement(post: Post, viewerId: string | undefined, init
         patchMarks(before, { liked: wasLiked })
         setLikes((count) => count + (wasLiked ? 1 : -1))
         logger.error('Like error:', error)
-        reportSpendError(error, viewerId, 'You need YAPP to like posts. Buy some to continue.', 'Failed to update like. Please try again.')
+        reportSpendError(error, viewerId, 'Failed to update like. Please try again.')
       }
     } finally {
       writesRef.current -= 1
@@ -396,7 +392,7 @@ export function usePostEngagement(post: Post, viewerId: string | undefined, init
         toast.error('You have already quoted this.')
         return null
       }
-      reportSpendError(error, viewerId, 'You need YAPP to repost. Buy some to continue.', 'Failed to update repost. Please try again.')
+      reportSpendError(error, viewerId, 'Failed to update repost. Please try again.')
     } finally {
       writesRef.current -= 1
       setRepostLoading(false)

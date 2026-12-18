@@ -219,16 +219,6 @@ interface SettingsState {
   sensitiveContentMode: SensitiveContentMode
   setSensitiveContentMode: (mode: SensitiveContentMode) => void
   /**
-   * How YAPP-priced writes are paid on a contract whose token cost is
-   * OPTIONAL (v9): in YAPP (the contract owner then sponsors the gas when
-   * able) or in credits (no token, no sponsorship). `yapp` is the default and
-   * falls back to credits when the balance does not cover the cost. Where
-   * YAPP is paused for good (v10–v13) this setting is ignored and every
-   * write pays credits; v14's YAPP pays again — see lib/payment-preference.ts.
-   */
-  payWith: PayWith
-  setPayWith: (payWith: PayWith) => void
-  /**
    * Leave out other people's private posts this viewer cannot read (no
    * access, pending, revoked, or from before they joined). Decided per card
    * from the decryption every private card already attempts: no extra reads.
@@ -236,9 +226,6 @@ interface SettingsState {
   hideUnreadablePrivatePosts: boolean
   setHideUnreadablePrivatePosts: (enabled: boolean) => void
 }
-
-/** Which currency a YAPP-priced write spends when the contract lets the user choose. */
-export type PayWith = 'yapp' | 'credits'
 
 export const useSettingsStore = create<SettingsState>()(
   persist(
@@ -269,8 +256,6 @@ export const useSettingsStore = create<SettingsState>()(
       setFeedLanguage: (language) => set({ feedLanguage: language }),
       sensitiveContentMode: 'blur' as SensitiveContentMode,
       setSensitiveContentMode: (mode) => set({ sensitiveContentMode: mode }),
-      payWith: 'yapp' as PayWith,
-      setPayWith: (payWith) => set({ payWith }),
       hideUnreadablePrivatePosts: false,
       setHideUnreadablePrivatePosts: (enabled) => set({ hideUnreadablePrivatePosts: enabled }),
     }),

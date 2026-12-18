@@ -134,20 +134,6 @@
       }
     },
     {
-      "name": "once-per-identity grant already claimed (40722)",
-      "error": {
-        "message": "Token claim error: identity '9t2e' already claimed the once-per-identity distribution of token 'AwyQ' at 1790000000000"
-      },
-      "expect": {
-        "code": "ALREADY_CLAIMED",
-        "consensusCode": null,
-        "outcome": "refused",
-        "retryable": false,
-        "state": "failed",
-        "userMessage": "You've already claimed this — it can only be claimed once per account."
-      }
-    },
-    {
       "name": "referenced document too young (40142, module-private predicate)",
       "error": {
         "message": "referenced document 8Xv3 for path offer.commitmentId does not meet the reference's requirement minimumAgeBlocks 10"
@@ -175,34 +161,6 @@
         "retryable": true,
         "state": "failed",
         "userMessage": "What this depends on was only just published. Wait a minute and try again."
-      }
-    },
-    {
-      "name": "gas sponsor short (40222)",
-      "error": {
-        "message": "The contract owner 9t2e sponsoring the gas has balance 1200, but 38000 is required"
-      },
-      "expect": {
-        "code": "FEE_UNPAYABLE",
-        "consensusCode": null,
-        "outcome": "refused",
-        "retryable": false,
-        "state": "failed",
-        "userMessage": "Yappr couldn't cover the network fee for this right now. Try again, or switch to paying in credits."
-      }
-    },
-    {
-      "name": "gas payer not allowed (40129)",
-      "error": {
-        "message": "Document create of type post asks for gas fees paid by contract owner, but the document type only offers document owner"
-      },
-      "expect": {
-        "code": "FEE_UNPAYABLE",
-        "consensusCode": null,
-        "outcome": "refused",
-        "retryable": false,
-        "state": "failed",
-        "userMessage": "This action can't be paid for right now. Nothing was charged — try again later."
       }
     },
     {
@@ -499,50 +457,6 @@
         "retryable": false,
         "state": "failed",
         "userMessage": "This is out of date — reload the page and try again."
-      }
-    },
-    {
-      "name": "token account frozen (40702)",
-      "error": {
-        "message": "Identity 9t2e account is frozen for token AwyQ. Action attempted: Document create token payment"
-      },
-      "expect": {
-        "code": "FROZEN",
-        "consensusCode": null,
-        "outcome": "refused",
-        "retryable": false,
-        "state": "failed",
-        "userMessage": "Your account is suspended (frozen) and can't spend YAPP right now. Contact a moderator to be reinstated."
-      }
-    },
-    {
-      "name": "token paused, document token payment (40711, beta.3; the unit topology's required cost)",
-      "error": {
-        "message": "Token AwyQ4ZyWbx3Lr7Zx8K9vvBsF9dtePxP4Xj2u6pJ7sZ8E is paused.",
-        "name": "Protocol",
-        "code": 40711
-      },
-      "expect": {
-        "code": "FROZEN",
-        "consensusCode": 40711,
-        "outcome": "refused",
-        "retryable": false,
-        "state": "failed",
-        "userMessage": "YAPP payments are paused right now, so this can't go through. Try again later."
-      }
-    },
-    {
-      "name": "insufficient YAPP (40700)",
-      "error": {
-        "message": "Identity 9t2e does not have enough token balance, code=40700"
-      },
-      "expect": {
-        "code": "INSUFFICIENT_YAPP",
-        "consensusCode": null,
-        "outcome": "refused",
-        "retryable": false,
-        "state": "failed",
-        "userMessage": "You don't have enough YAPP. Buy more to keep posting."
       }
     },
     {

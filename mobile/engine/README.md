@@ -72,7 +72,7 @@ CI: `.github/workflows/mobile-engine.yml` (read-only token) runs typecheck, lint
 | --- | --- | --- |
 | `react`, `react/jsx-runtime`, `use-sync-external-store` | `vendor/platform-auth/dist` (via `lib/secure-storage`), `zustand` | Library code only; nothing renders |
 | `zustand` (+ `persist`) | `lib/store.ts`, `lib/modal-store.ts`, `lib/query-inspector/store.ts` | Vanilla stores; `persist` reads the shimmed localStorage |
-| `hooks/use-login-modal.ts` | `lib/auth-utils.ts` ← `token-service` ← `state-transition-service` | A zustand store, not a component |
+| `hooks/use-login-modal.ts` | `lib/auth-utils.ts` ← `lib/auth/signing-keys.ts` ← `state-transition-service` | A zustand store, not a component |
 
 No `next/*` module is reached. If a future lib change pulls in something browser-bound that breaks headless, swap it in `build.mjs` with esbuild's `alias` (ADR E2). Never edit `lib/`.
 
@@ -214,11 +214,11 @@ Events: `session.changed {session, reason, reload?}` (`restored`, `signed-in`, `
 - `check(id)`, for an `unconfirmed` ticket: proves each named document present (create) or absent (delete) with proved `documents.get` reads (a disagreement, a create still absent or a delete still present, needs a second read 2 s later to count: one node can lag), or runs the handler's `probe`. Applied → `confirmed`; proved not applied → still `unconfirmed`, now `retryable`; unprovable → unchanged, with the probe's error. An answer a retry overtook is dropped.
 - `retry(id)`: only a `failed` ticket whose error is retryable (refused retryably, or never sent), or an `unconfirmed` one a check proved not applied, and never while an earlier attempt's call still runs. Otherwise `NOT_RETRYABLE`. The earlier attempt's unproven documents are dropped (a fresh nonce gives fresh ids). Nothing is ever retried automatically.
 - `get`, `check`, `retry` and `dismiss` act only on the active account's tickets (a retry signs with the active account's key), and the restart replay reports only the active account's reconciled tickets.
-- **Deviation from ENGINE.md §7.3 row 12:** `NONCE_CONFLICT` (40204) is outcome `unknown` and `unconfirmed`, not "refused, retryable": the refusal can be this very transition executing before an SDK re-broadcast, and lib itself never rebuilds it (`state-transition-service.ts` `nonceRefused`). `NETWORK` and `NO_KEY` substring matches apply only to errors without a consensus code.
+- **Deviation from ENGINE.md §7.3 row 10:** `NONCE_CONFLICT` (40204) is outcome `unknown` and `unconfirmed`, not "refused, retryable": the refusal can be this very transition executing before an SDK re-broadcast, and lib itself never rebuilds it (`state-transition-service.ts` `nonceRefused`). `NETWORK` and `NO_KEY` substring matches apply only to errors without a consensus code.
 - `classify(err)` (`src/writes/classify.ts`) walks `categorizeError`'s predicates in its order, then the cases it leaves generic (duplicate, already exists, rate limit, timeout, network, missing key). `userMessage` is always `categorizeError`'s text. lib's three module-private predicates are recognised by the string `categorizeError` produces for them. `test/fixtures/error-vectors.json` pins 53 real messages (code, outcome, retryable, ticket state, user message; the state is `ticketStateFor`'s, for an error that ends a `run()` that may have broadcast); add one with every new web predicate.
 - `tickets.observe(fn)` reports every ticket transition to engine-side caches a write makes stale (`safety.blocked`'s held list drops on a block or unblock that confirms or may have landed).
 
-**`settings.get()` / `settings.set(patch)`** (`src/api/settings.ts`): link previews, media gate, read receipts, NSFW mode, notification toggles, `payWith` and feed language, through lib's own `useSettingsStore` setters (persisted by its `persist`). A patch is validated whole before any of it applies (`BAD_REQUEST`).
+**`settings.get()` / `settings.set(patch)`** (`src/api/settings.ts`): link previews, media gate, read receipts, NSFW mode, notification toggles and feed language, through lib's own `useSettingsStore` setters (persisted by its `persist`). A patch is validated whole before any of it applies (`BAD_REQUEST`).
 
 ## Domain writes, notifications and safety (M7b)
 

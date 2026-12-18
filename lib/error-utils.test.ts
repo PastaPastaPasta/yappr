@@ -42,14 +42,11 @@ import {
   referencedPathFromError,
   isBarredFromContractError,
   isFeeMultiplierNotToleratedError,
-  isGasPayerError,
-  isGasSponsorShortError,
   isIdentityNonceConflictError,
   isStaleIdentityBaseRefusal,
   isImmutablePropertyChangedError,
   isInvalidDocumentIdError,
   isModerationBarredError,
-  isOncePerIdentityAlreadyClaimedError,
   isPermanentProtocol14Error,
   isPropertyAgreementError,
   isReferencedTypeNotDeletableError,
@@ -57,10 +54,6 @@ import {
   contestFundNeededFromError,
   isContestFullError,
   isContestFundError,
-  isFrozenBalanceError,
-  isInsufficientTokenError,
-  isTokenPausedError,
-  isTokenNotTransferableError,
   isContestedDocumentsNotYetAllowedError,
   isDocumentExpiredError,
   isTimeoutError,
@@ -162,7 +155,7 @@ describe('propertyAgreement rejections (40127)', () => {
 // Protocol 14 (Platform 4.2.0-beta.3) rejections the app can hit against the
 // live social contract. Each message is quoted from its `#[error(...)]` format in
 // rs-dpp so the matchers pin what Drive renders, and each is asserted permanent
-// (never retried, never categorised as a network or YAPP problem).
+// (never retried, never categorised as a network problem).
 describe('protocol-14 rejections', () => {
   const cases: Array<[string, (error: unknown) => boolean, string, RegExp]> = [
     // basic 10405 — invalid_document_transition_id_error.rs
@@ -177,14 +170,6 @@ describe('protocol-14 rejections', () => {
     ['ContractModerationCounterpartyBarredError', isModerationBarredError,
       'Identity 9t2e is banned or suspended on contract 8Xv3 and can not be the recipient of a document', /banned or suspended/i],
     ['41108 by labelled code', isModerationBarredError, '{"code":41108,"identityId":"9t2e"}', /banned or suspended/i],
-    // state 40129 / 40130 / 40222 — gas payer
-    ['GasFeesPaidByNotAllowedError', isGasPayerError,
-      'Document create of type post asks for gas fees paid by contract owner, but the document type only offers document owner', /try again later/i],
-    ['InconsistentGasFeesPaidByInBatchError', isGasPayerError,
-      'The gas of a batch is paid by one identity: it cannot be paid by the document owner for one transition and by the contract owner for another', /try again later/i],
-    ['GasSponsorInsufficientBalanceError', isGasPayerError,
-      'The contract owner 9t2e sponsoring the gas has balance 1200, but 38000 is required', /couldn't cover the network fee/i],
-    ['40222 by labelled code', isGasPayerError, 'consensus error code=40222', /couldn't cover the network fee/i],
     // state 40132 / 40133 / 40134 — action fee agreement
     ['DocumentActionFeeAgreementNotSetError', isActionFeeAgreementError,
       'Document create of type post charges an action fee of 1000 credits to the owner and 500 credits to the moderators (fixed pricing), and the transition carries no action fee agreement', /out of date/i],
@@ -196,10 +181,6 @@ describe('protocol-14 rejections', () => {
     // state 40131 — referenced_document_type_not_deletable_error.rs
     ['ReferencedDocumentTypeNotDeletableError', isReferencedTypeNotDeletableError,
       'documents of referenced document type post in contract 8Xv3 can not be deleted; a deletableDocument reference at path postId requires a document type whose documents can be deleted, and a permanentDocument reference is the one for a document type with canBeDeleted: false', /report this/i],
-    // state 40722 — token_once_per_identity_distribution_already_claimed_error.rs
-    ['TokenOncePerIdentityDistributionAlreadyClaimedError', isOncePerIdentityAlreadyClaimedError,
-      "Token claim error: identity '9t2e' already claimed the once-per-identity distribution of token 'AwyQ' at 1790000000000", /already claimed/i],
-    ['40722 by labelled code', isOncePerIdentityAlreadyClaimedError, '{"code":40722}', /already claimed/i],
   ]
 
   it.each(cases)('%s is recognised, permanent and given its own message', (_label, matcher, message, expected) => {
@@ -226,16 +207,6 @@ describe('protocol-14 rejections', () => {
     expect(isPermanentProtocol14Error(new Error(message))).toBe(false)
   })
 
-  it('splits the two gas-payer situations: a short sponsor is not the client asking for the wrong payer', () => {
-    const sponsorShort = new Error('The contract owner 9t2e sponsoring the gas has balance 1200, but 38000 is required')
-    const wrongPayer = new Error('Document create of type post asks for gas fees paid by contract owner, but the document type only offers document owner')
-    // Both stay in the gas-payer family (and permanent), but only one is the sponsor.
-    expect([isGasPayerError(sponsorShort), isGasPayerError(wrongPayer)]).toEqual([true, true])
-    expect([isGasSponsorShortError(sponsorShort), isGasSponsorShortError(wrongPayer)]).toEqual([true, false])
-    // The sponsor case is the only one a user can route around (pay in credits).
-    expect(categorizeError(sponsorShort)).toMatch(/credits/i)
-  })
-
   it('splits 40134 from the stale-client members of the fee-agreement family', () => {
     const multiplier = new Error('Document create of type post agreed to an action fee priced with a fee multiplier of 1000 permille and at most 10% more, but the fee multiplier is 1500 permille')
     const notSet = new Error('Document create of type post charges an action fee of 1000 credits to the owner and 500 credits to the moderators (fixed pricing), and the transition carries no action fee agreement')
@@ -258,105 +229,6 @@ describe('protocol-14 rejections', () => {
     expect(isBarredFromContractError(new Error('Identity 9t2e account is frozen for token AwyQ'))).toBe(false)
   })
 
-  it('offers the credits way out of an insufficient balance only where the contract has one', async () => {
-    const shortOfYapp = new Error('Identity 9t2e does not have enough token balance, code=40700')
-    // v9 prices post/reply/like optionally, so credits are a real alternative.
-    vi.resetModules()
-    vi.stubEnv('NEXT_PUBLIC_CONTRACT_TOPOLOGY', 'v9')
-    const v9 = await import('./error-utils')
-    expect(v9.categorizeError(shortOfYapp)).toMatch(/credits/i)
-    // v2's costs are required: naming credits there would be advice that cannot work.
-    vi.resetModules()
-    vi.stubEnv('NEXT_PUBLIC_CONTRACT_TOPOLOGY', 'v2')
-    const v2 = await import('./error-utils')
-    expect(v2.categorizeError(shortOfYapp)).not.toMatch(/credits/i)
-    expect(v2.categorizeError(shortOfYapp)).toMatch(/enough YAPP/i)
-    expect(v2.categorizeError(shortOfYapp)).toMatch(/buy more/i)
-    expect(v9.categorizeError(shortOfYapp)).toMatch(/buy more/i)
-    // v10's YAPP is locked: it cannot be bought, so credits are the only way out.
-    vi.resetModules()
-    vi.stubEnv('NEXT_PUBLIC_CONTRACT_TOPOLOGY', 'v10')
-    const v10 = await import('./error-utils')
-    expect(v10.categorizeError(shortOfYapp)).toMatch(/credits/i)
-    expect(v10.categorizeError(shortOfYapp)).not.toMatch(/buy/i)
-  })
-
-  describe('40711 TokenIsPausedError (a paused token paying a tokenCost, beta.3)', () => {
-    // rs-dpp token_is_paused_error.rs: #[error("Token {} is paused.", token_id)]
-    const paused = [
-      'Token AwyQ4ZyWbx3Lr7Zx8K9vvBsF9dtePxP4Xj2u6pJ7sZ8E is paused.',
-      'TokenIsPausedError: Token AwyQ is paused.',
-      'state transition rejected, code=40711',
-      'Consensus error code: 40711',
-    ]
-
-    it.each(paused)('recognises %s', (message) => {
-      expect(isTokenPausedError(new Error(message))).toBe(true)
-      expect(isPermanentProtocol14Error(new Error(message))).toBe(true)
-    })
-
-    it('names the way out each cut offers, with no error code and no "buy" or "frozen" advice', async () => {
-      const copies: Record<string, string> = {
-        // Paused for good: every write already plans credits.
-        v13: 'YAPP can\'t be spent right now. Try again to pay with credits instead.',
-        // The owner paused it; the cost is optional, so credits are a setting away.
-        v9: 'YAPP payments are paused right now. Switch to paying in credits in Settings.',
-        // The owner paused it; the cost is required, so there is no other way.
-        v2: 'YAPP payments are paused right now, so this can\'t go through. Try again later.',
-      }
-      for (const [topology, expected] of Object.entries(copies)) {
-        vi.resetModules()
-        vi.stubEnv('NEXT_PUBLIC_CONTRACT_TOPOLOGY', topology)
-        const scoped = await import('./error-utils')
-        for (const message of paused) {
-          const copy = scoped.categorizeError(new Error(message))
-          expect(copy, topology).toBe(expected)
-          expect(copy).not.toMatch(/40711|buy|frozen/i)
-        }
-      }
-    })
-
-    it.each([
-      // A paused STORE is a storefront status, not a token.
-      'Store is paused and cannot take orders',
-      'Identity 9t2e account is frozen for token AwyQ. Action attempted: Document create token payment',
-      'Identity 9t2e does not have enough token balance, code=40700',
-      'state transition rejected, code=40712',
-    ])('does not claim %s', (message) => {
-      expect(isTokenPausedError(new Error(message))).toBe(false)
-    })
-  })
-
-  describe('40726 TokenNotTransferableError (a non-transferable YAPP moved, beta.4)', () => {
-    // rs-dpp token_not_transferable_error.rs: #[error("Token {token_id} is not transferable, so {action} is refused")]
-    const refused = [
-      'Token AwyQ4ZyWbx3Lr7Zx8K9vvBsF9dtePxP4Xj2u6pJ7sZ8E is not transferable, so a transfer is refused',
-      'TokenNotTransferableError: Token AwyQ is not transferable, so a document payment is refused',
-      'state transition rejected, code=40726',
-    ]
-
-    it.each(refused)('recognises %s', (message) => {
-      expect(isTokenNotTransferableError(new Error(message))).toBe(true)
-      expect(isPermanentProtocol14Error(new Error(message))).toBe(true)
-      const copy = categorizeError(new Error(message))
-      expect(copy).toBe('YAPP can\'t be sent to other accounts or spent outside Yappr.')
-      expect(copy).not.toMatch(/40726|buy|frozen|paused/i)
-    })
-
-    it.each([
-      // 10280 is the registration refusal of a cost paying the owner, not a transfer.
-      'Token at position 0 is not transferable, so the create token cost must burn it instead of paying the contract owner',
-      'Token AwyQ is paused.',
-      'Identity 9t2e does not have enough token balance, code=40700',
-    ])('does not claim %s', (message) => {
-      expect(isTokenNotTransferableError(new Error(message))).toBe(false)
-    })
-  })
-
-  it('keeps the frozen-account message for a frozen token account, not the moderation one', () => {
-    expect(categorizeError(new Error('Identity 9t2e account is frozen for token AwyQ. Action attempted: Document create token payment')))
-      .toMatch(/suspended \(frozen\)/i)
-  })
 })
 
 describe('4.2.0-beta.4 rejections', () => {
@@ -724,13 +596,10 @@ describe('4.2.0-beta.6: consensus errors reach JS with their numeric code (platf
     [10405, isInvalidDocumentIdError],
     [41107, isBarredFromContractError],
     [41114, isModerationBarredError],
-    [40129, isGasPayerError],
-    [40222, isGasSponsorShortError],
     [40132, isActionFeeAgreementError],
     [40134, isFeeMultiplierNotToleratedError],
     [40139, isModeratorsShareMismatchError],
     [40131, isReferencedTypeNotDeletableError],
-    [40722, isOncePerIdentityAlreadyClaimedError],
     [10421, isPropertyMaxBytesError],
     [10422, isDocumentPropertyRuleError],
     [40147, isDeleteConstraintError],
@@ -745,9 +614,6 @@ describe('4.2.0-beta.6: consensus errors reach JS with their numeric code (platf
     [40120, isReferenceNotFoundError],
     [40127, isPropertyAgreementError],
     [40128, isImmutablePropertyChangedError],
-    [40700, isInsufficientTokenError],
-    [40702, isFrozenBalanceError],
-    [40726, isTokenNotTransferableError],
   ]
 
   it.each(byCode)('%i is recognised by its numeric code', (code, matcher) => {
@@ -807,7 +673,6 @@ describe('4.2.0-beta.6: consensus errors reach JS with their numeric code (platf
 
   it('does not let one numeric code claim a neighbour', () => {
     const banned = sdkError(41107, OPAQUE)
-    expect(isGasPayerError(banned)).toBe(false)
     expect(isDocumentExpiredError(banned)).toBe(false)
     expect(isImmutablePropertyChangedError(sdkError(40127, OPAQUE))).toBe(false)
     expect(isPropertyAgreementError(sdkError(40128, OPAQUE))).toBe(false)
@@ -819,34 +684,29 @@ describe('every consensus code against every matcher', () => {
 
   const matchers: Record<string, (error: unknown) => boolean> = {
     isTimeoutError, isAlreadyExistsError, isNonFatalWaitError,
-    isInsufficientTokenError, isFrozenBalanceError, isReferenceNotFoundError, isPropertyAgreementError,
+    isReferenceNotFoundError, isPropertyAgreementError,
     isWriteGateError, isImmutablePropertyChangedError, isInvalidDocumentIdError, isModerationBarredError,
-    isBarredFromContractError, isGasPayerError, isActionFeeAgreementError, isModeratorsShareMismatchError,
-    isFeeMultiplierNotToleratedError, isGasSponsorShortError, isReferencedTypeNotDeletableError,
-    isOncePerIdentityAlreadyClaimedError, isPropertyMaxBytesError, isDocumentPropertyRuleError, isDeleteConstraintError,
+    isBarredFromContractError, isActionFeeAgreementError, isModeratorsShareMismatchError,
+    isFeeMultiplierNotToleratedError, isReferencedTypeNotDeletableError,
+    isPropertyMaxBytesError, isDocumentPropertyRuleError, isDeleteConstraintError,
     isReferencedDocumentPrecededError, isReferencedRuleReadInvalidError,
     isReferenceRequirementError, isModerationNotYetSeatedError, isDocumentExpiredError, isContestFundError,
     isContestNotJoinableError, isContestFullError, isTrailingBytesError, isContestedDocumentsNotYetAllowedError,
-    isTokenNotTransferableError,
   }
 
   // The matchers each code may claim. The only overlaps are supersets by design:
-  // isModerationBarredError ⊃ 41107/41108, isGasPayerError ⊃ 40222,
+  // isModerationBarredError ⊃ 41107/41108,
   // isActionFeeAgreementError ⊃ 40134/40139, isContestFundError ⊃ 40141.
   const intended: Record<number, string[]> = {
     10405: ['isInvalidDocumentIdError'],
     41107: ['isBarredFromContractError', 'isModerationBarredError'],
     41108: ['isBarredFromContractError', 'isModerationBarredError'],
     41114: ['isModerationBarredError'],
-    40129: ['isGasPayerError'],
-    40130: ['isGasPayerError'],
-    40222: ['isGasSponsorShortError', 'isGasPayerError'],
     40132: ['isActionFeeAgreementError'],
     40133: ['isActionFeeAgreementError'],
     40134: ['isFeeMultiplierNotToleratedError', 'isActionFeeAgreementError'],
     40139: ['isModeratorsShareMismatchError', 'isActionFeeAgreementError'],
     40131: ['isReferencedTypeNotDeletableError'],
-    40722: ['isOncePerIdentityAlreadyClaimedError'],
     10421: ['isPropertyMaxBytesError'],
     10419: ['isDocumentPropertyRuleError'],
     10422: ['isDocumentPropertyRuleError'],
@@ -871,15 +731,13 @@ describe('every consensus code against every matcher', () => {
     40125: ['isReferenceNotFoundError'],
     40127: ['isPropertyAgreementError'],
     40128: ['isImmutablePropertyChangedError'],
-    40700: ['isInsufficientTokenError'],
-    40702: ['isFrozenBalanceError'],
-    40726: ['isTokenNotTransferableError'],
     // Matched only by private helpers or by classifyModerationError, or by nothing:
     // key expiry, vote choice, moderation-only codes, already-present, nonce,
     // generatedFrom, and the generic broadcast codes.
     20016: [], 40219: [], 40307: [], 41101: [], 41111: [], 41112: [], 41123: [], 41124: [], 10905: [],
     41204: [], 41205: [], 41206: [], 41207: [], 41208: [], 41209: [], 41210: [], 41211: [],
     40100: [], 40204: [], 10424: [], 10002: [], 20000: [], 1: [],
+    40129: [], 40130: [], 40222: [], 40700: [], 40702: [], 40711: [], 40722: [], 40726: [],
   }
 
   it.each(Object.entries(intended))('code %s claims exactly its matchers', (code, expected) => {
@@ -1122,6 +980,7 @@ describe('v13 propertyConstraints rules', () => {
     ['oneTarget', /exactly one post, reply or profile/],
     ['boxOnContent', /profile report/],
     ['otherNote', /Say what is wrong/],
+    ['noBannedTags', /moderators have banned one of this post's tags/],
   ])('explains the v13 rule %s', (rule, copy) => {
     expect(categorizeError(broken(rule))).toMatch(copy)
   })

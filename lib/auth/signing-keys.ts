@@ -51,8 +51,8 @@ export interface SigningKey {
 
 export interface ResolveSigningKeyOptions {
   /**
-   * Only a raw key the user entered may sign this (moderation, YAPP
-   * transfers): an App Connect session hands it to the wallet instead.
+   * Only a raw key the user entered may sign this (moderation): an App
+   * Connect session hands it to the wallet instead.
    */
   rawOnly?: boolean
   /** Raw path: the levels the stored key may match (default CRITICAL or HIGH). */

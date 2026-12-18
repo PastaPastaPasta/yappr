@@ -1,9 +1,7 @@
 import type { EngineErrorData, WriteState, WriteTicket } from '@engine/api';
-import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 
-import { config } from '~/config';
 import { engine } from '~/engine';
 import { appendLog, errorMessage } from '~/engine/logs';
 import { queryClient } from '~/state/query-client';
@@ -327,7 +325,6 @@ export const OFFLINE_MESSAGE = "You're offline. Try again when you're connected.
  */
 const FAILURE_COPY: Partial<Record<EngineErrorData['code'], string>> = {
   INSUFFICIENT_CREDITS: "You don't have enough credits for this. Top up from your Dash wallet.",
-  INSUFFICIENT_YAPP: 'You need YAPP for this.',
   NOT_OWNER: "You can't do this from this account.",
   MODERATION_BARRED: "You can't do this from this account.",
   MODERATOR_ONLY: "You can't do this from this account.",
@@ -358,16 +355,6 @@ function logFailure(ticket: WriteTicket): void {
   const consensus = error.consensusCode === null ? '' : ` ${error.consensusCode}`;
   appendLog('warn', 'host', `Write ${ticket.op} ${ticket.id} ${ticket.state}: ${error.code}${consensus}: ${error.userMessage}`);
 }
-
-/** "Get YAPP" (PRD G-5): where YAPP is bought, for this variant's network. */
-const openYapprWeb: ToastAction = {
-  label: 'Get YAPP',
-  onPress: () => {
-    WebBrowser.openBrowserAsync(config.webBaseUrl).catch((error: unknown) =>
-      appendLog('warn', 'host', `Opening yap.pr failed: ${errorMessage(error)}`),
-    );
-  },
-};
 
 function isLatest(id: string, entry: Tracked): boolean {
   return !entry.key || latestByKey.get(entry.key) === id;
@@ -405,8 +392,6 @@ function settleTicket(ticket: WriteTicket): void {
   const { spec } = entry;
   const latest = isLatest(ticket.id, entry);
   const retry = latest && ticket.retryable ? { label: 'Retry', onPress: () => retryWrite(ticket.id) } : undefined;
-  // Short of YAPP, nothing but getting more helps (PRD G-5); never a retry.
-  const action = ticket.error?.code === 'INSUFFICIENT_YAPP' ? openYapprWeb : retry;
 
   switch (ticket.state) {
     case 'pending':
@@ -438,7 +423,7 @@ function settleTicket(ticket: WriteTicket): void {
         }
         const text = spec.failureText?.(ticket, entry.vars) ?? writeFailureText(ticket.error, failureSentence(spec, entry.vars));
         if (spec.failureNeutral?.(ticket, entry.vars)) toast(text);
-        else fail(text, spec.failureAction?.(ticket, entry.vars) ?? action);
+        else fail(text, spec.failureAction?.(ticket, entry.vars) ?? retry);
       };
       if (isContested(entry)) {
         readChain(ticket, entry, say);

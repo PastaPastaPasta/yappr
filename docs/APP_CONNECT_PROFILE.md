@@ -379,7 +379,7 @@ The anchor's requirement is `2`, so a wallet can rotate the messaging key. Yappr
 
 The group has no admins. Its members are the anchor and the release contracts (social, blocks, DM v5, blog, pollr, storefront and the passkey vault); [APP_CONNECT_CONTRACTS.md](APP_CONNECT_CONTRACTS.md) has the pinned list and versions. The legacy key exchange, password vault, key backup and DM v4 contracts stay out of it. 0.5 DASH is roughly 300 posts or 3,000 likes at current fees.
 
-**Why CRITICAL.** Platform requires CRITICAL for any batch that contains a token transition, and Yappr's 100-YAPP starter claim is one. Bound to the group, a CRITICAL key adds only token operations on the group's tokens: YAPP cannot be transferred and the user holds no token authority, so in practice that is claiming and spending the user's own YAPP. The app still signs every other write with the narrowest key, and accepts a HIGH group key (the claim is then unavailable in the app).
+**Why CRITICAL.** It was asked for so the group key could sign Yappr's 100-YAPP starter claim: Platform requires CRITICAL for any batch that contains a token transition. Yappr has dropped YAPP (social v21, [SOCIAL_V21.md](SOCIAL_V21.md)), so no write the app signs with the group key needs more than HIGH now. Whether the request asks for HIGH instead is an open decision: it changes the wallet's consent sheet and passkey rule V3b. The app still signs every write with the narrowest key, and accepts a HIGH group key.
 
 **Still outside App Connect:** credit tips (TRANSFER), DPNS registration, revoking keys and raising limits, and contract moderation. Where these need the wallet, today they use `dash-st:` links or a typed key. The planned `dashpay://sign` replaces the `dash-st:` ones.
 

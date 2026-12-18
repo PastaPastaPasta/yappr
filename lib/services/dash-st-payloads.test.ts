@@ -11,8 +11,6 @@ import { buildYapprStateTransitionUri, parseYapprStateTransitionUri } from 'plat
 import { getPublicKey } from '@/lib/crypto/keys'
 
 const OWNER = bs58.encode(new Uint8Array(32).fill(7))
-const RECIPIENT = bs58.encode(new Uint8Array(32).fill(8))
-const TOKEN = bs58.encode(new Uint8Array(32).fill(9))
 const ANCHOR = bs58.encode(new Uint8Array(32).fill(1))
 
 vi.mock('./evo-sdk-service', () => ({
@@ -23,11 +21,6 @@ vi.mock('./evo-sdk-service', () => ({
       contractNonce: async () => BigInt(100),
     },
   }),
-}))
-vi.mock('./token-service', () => ({ tokenService: { getTokenId: async () => TOKEN } }))
-vi.mock('../contract-topology', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../contract-topology')>(),
-  yappIsTransferable: () => true,
 }))
 
 const storage = new Map<string, string>()
@@ -68,14 +61,6 @@ const payloads: Array<[string, string, () => Promise<Uint8Array>]> = [
       contractId: ANCHOR,
     })
     return transitionBytes
-  }],
-  ['YAPP purchase', 'DocumentsBatch([TokenDirectPurchase])', async () => {
-    const { buildUnsignedDirectPurchaseTransition } = await import('./token-purchase-builder')
-    return (await buildUnsignedDirectPurchaseTransition(OWNER, BigInt(5), BigInt(1_000_000))).bytes
-  }],
-  ['YAPP tip', 'DocumentsBatch([TokenTransfer])', async () => {
-    const { buildUnsignedYappTipTransition } = await import('./token-transfer-builder')
-    return (await buildUnsignedYappTipTransition(OWNER, RECIPIENT, BigInt(1), 'thanks')).bytes
   }],
 ]
 

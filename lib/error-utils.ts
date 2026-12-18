@@ -1,8 +1,7 @@
 /**
  * Utility functions for error handling and message extraction.
  */
-import { paymentIsChoosable } from '@/lib/payment-preference'
-import { authorDeletesLeaveHoles, yappIsLocked, yappIsPausedForGood } from '@/lib/contract-topology'
+import { authorDeletesLeaveHoles } from '@/lib/contract-topology'
 import { MAX_ERROR_DEPTH, extractErrorMessage } from '@/lib/error-message'
 import { isQuorumKeyUnavailableError } from '@/lib/quorum-gap'
 
@@ -120,7 +119,7 @@ export function isOutcomeUnknownError(error: unknown): boolean {
  * may come after the broadcast went out, and a nonce refusal may be this very
  * transition having executed before an SDK re-broadcast of it. What the SDK
  * raises before it broadcasts (`NOT_SENT_KINDS`: its own protocol validation,
- * "Protocol error: …", such as a starter grant already claimed; a bad
+ * "Protocol error: …"; a bad
  * argument; a nonce it could not get) is a verdict too. For writes that move money, where a second send is the
  * worst outcome, and for readbacks before a failure is reported.
  */
@@ -276,49 +275,6 @@ export const CREATE_NOT_RECORDED_ERROR = 'This was not saved: the network used i
 export const PENDING_WRITE_ERROR = 'We couldn’t confirm an earlier change. This change hasn’t been sent. Check your recent activity before trying again.'
 
 /**
- * A payment held back: a wallet payment request shown earlier may still go
- * through, and a second could pay twice. The payment modals offer to cancel it
- * (`components/token/open-payment-request.tsx`).
- */
-export const PAYMENT_PENDING_ERROR = 'A payment request you started earlier is still open. If you approved it in your wallet, give it a moment. Otherwise, cancel it to continue.'
-
-/**
- * A payment held back once: a wallet payment request shown earlier, whose QR
- * was closed, went through after all (#950). The next attempt goes ahead.
- */
-export const EARLIER_PAYMENT_PAID_ERROR = 'Your earlier payment request went through. Check your balance before paying again.'
-
-/**
- * A payment held back: whether a wallet payment request shown earlier went
- * through can't be read right now (#950).
- */
-export const EARLIER_PAYMENT_UNCHECKED_ERROR = 'We couldn’t check yet whether your earlier payment request went through. Try again in a moment.'
-
-/**
- * A payment held back once: a wallet payment request shown earlier can no
- * longer pay, and whether it did has stayed unreadable (#950).
- */
-export const EARLIER_PAYMENT_UNREADABLE_ERROR = 'Your earlier payment request may have gone through. Check your balance before paying again.'
-
-/**
- * {@link EARLIER_PAYMENT_PAID_ERROR} or {@link EARLIER_PAYMENT_UNREADABLE_ERROR},
- * carrying the requests it is about: once a modal shows it, exactly those stop
- * holding payments back, never one another attempt found since (#950).
- */
-export class EarlierPaymentNoticeError extends Error {
-  constructor(message: string, readonly nonces: bigint[]) {
-    super(message)
-    this.name = 'EarlierPaymentNoticeError'
-  }
-}
-
-/** Shown once per earlier request, then it stops holding payments back (`wallet-receipts.ts`). */
-export const EARLIER_PAYMENT_NOTICES: readonly string[] = [EARLIER_PAYMENT_PAID_ERROR, EARLIER_PAYMENT_UNREADABLE_ERROR]
-
-/** Why a payment was held back without anything being sent, each shown to the user as it stands. */
-export const HELD_PAYMENT_ERRORS: readonly string[] = [PAYMENT_PENDING_ERROR, EARLIER_PAYMENT_UNCHECKED_ERROR, ...EARLIER_PAYMENT_NOTICES]
-
-/**
  * Why a write was not sent at all: this browser's storage would not record
  * its nonce as pending, so the next write (in this tab or another) could not
  * see it and might sign the same one (QA D-01, `lib/services/identity-nonce.ts`).
@@ -344,82 +300,6 @@ export function isNonFatalWaitError(error: unknown): boolean {
   // Do NOT broadly match "document verification" or "drive error" —
   // those can indicate permanent rejections (wrong schema, bad signature, etc.).
   return msg.includes('unknown contract')
-}
-
-/**
- * Checks if an error indicates the signer lacks enough YAPP tokens to pay a
- * document's tokenCost (post/reply/like/repost). When true, the UI should
- * prompt the user to buy YAPP rather than show a generic failure.
- */
-export function isInsufficientTokenError(error: unknown): boolean {
-  const msg = extractErrorMessage(error).toLowerCase()
-  return (
-    msg.includes('identitydoesnothaveenoughtokenbalance') ||
-    msg.includes('not have enough token') ||
-    msg.includes('enough token balance') ||
-    // Drive phrasing: "Identity X does not have enough balance for token Y:
-    // required 10, actual 0, action: Document create token payment"
-    msg.includes('enough balance for token') ||
-    msg.includes('insufficient token') ||
-    hasConsensusCode(error, [40700])
-  )
-}
-
-/**
- * Checks if an error is Platform refusing a token payment because the token is
- * paused: `TokenIsPausedError`, state code **40711**. From 5.0.0-beta.3
- * (dashpay/platform#5325) this covers a document `tokenCost` too, refused as a
- * PAID error. Where YAPP is paused for good ({@link yappIsPausedForGood}) the
- * client plans credits, so a retry pays credits; elsewhere the token's owner
- * paused it, and the way out depends on whether the cost is optional.
- *
- * Drive phrasing (rs-dpp token_is_paused_error.rs): "Token X is paused."
- */
-export function isTokenPausedError(error: unknown): boolean {
-  const msg = extractErrorMessage(error).toLowerCase()
-  return (
-    msg.includes('tokenispaused') ||
-    /\btoken \S+ is paused\b/.test(msg) ||
-    hasConsensusCode(error, [40711])
-  )
-}
-
-/**
- * Checks if an error is `TokenNotTransferableError`, state code **40726**
- * (5.0.0-beta.4): a transfer of a `transferable: false` token (v15's YAPP) was
- * refused (by the mempool, so unpaid), or a contract charging it was refused
- * registration.
- *
- * Drive phrasing (rs-dpp token_not_transferable_error.rs): "Token X is not
- * transferable, so <action> is refused".
- */
-export function isTokenNotTransferableError(error: unknown): boolean {
-  const msg = extractErrorMessage(error).toLowerCase()
-  return (
-    msg.includes('tokennottransferable') ||
-    /\btoken \S+ is not transferable, so\b/.test(msg) ||
-    hasConsensusCode(error, [40726])
-  )
-}
-
-/**
- * Checks if an error indicates the signer's token account is frozen (suspended
- * by a token authority via a freeze action). Frozen accounts cannot spend YAPP,
- * so token payments fail — but buying more YAPP will NOT help. The UI should
- * explain the account is suspended rather than prompt a purchase.
- *
- * Drive phrasing: "Identity X account is frozen for token Y. Action attempted: Z"
- */
-export function isFrozenBalanceError(error: unknown): boolean {
-  const msg = extractErrorMessage(error).toLowerCase()
-  // Match the frozen failure but NOT the "is not frozen for token" error that
-  // destroyFrozen raises when the target account was never frozen.
-  return (
-    msg.includes('is frozen for token') ||
-    msg.includes('identitytokenaccountfrozen') ||
-    msg.includes('account frozen') ||
-    hasConsensusCode(error, [40702])
-  )
 }
 
 /**
@@ -517,8 +397,7 @@ export function referencedPathFromError(error: unknown): string | null {
  *   the identity the referenced document says may write this. Retrying never
  *   works, so {@link isWriteGateError} splits it out.
  *
- * Both are permanent for the transition as submitted and neither charges the
- * document's token cost.
+ * Both are permanent for the transition as submitted.
  *
  * The numeric code is matched on word boundaries (as `isDuplicateVoteError`
  * does for 40105): an unbounded substring would also fire on a document id or a
@@ -633,8 +512,7 @@ export function isInvalidDocumentIdError(error: unknown): boolean {
  *   <role> of a document" (e.g. a transfer or purchase whose recipient is banned).
  *
  * Permanent for the signer (a suspension lifts on its own, but not by
- * retrying), and distinct from a frozen token account: buying YAPP does not
- * help and the message must not suggest it.
+ * retrying).
  */
 export function isModerationBarredError(error: unknown): boolean {
   const msg = extractErrorMessage(error)
@@ -659,31 +537,6 @@ export function isBarredFromContractError(error: unknown): boolean {
     /is (banned|suspended) (from|on) (this|the )?contract/i.test(msg) ||
     /is (banned|suspended) on contract .* and can not act on its documents/i.test(msg) ||
     hasConsensusCode(error, [41107, 41108])
-  )
-}
-
-/**
- * Checks if Platform refused a write over WHO PAYS THE GAS — the contract-owner
- * sponsorship of token-paid document actions, new in protocol 14
- * (platform#4826):
- *
- * - **40129** `GasFeesPaidByNotAllowedError` — the transition asked for a payer
- *   the document type does not offer;
- * - **40130** `InconsistentGasFeesPaidByInBatchError` — one batch, two payers;
- * - **40222** `GasSponsorInsufficientBalanceError` — the sponsoring contract
- *   owner cannot cover the fee right now.
- *
- * The first two are client bugs; the third is a state the user cannot fix and
- * that a retry will not change on its own. All permanent for the transition.
- */
-export function isGasPayerError(error: unknown): boolean {
-  const msg = extractErrorMessage(error)
-  return (
-    /gasfeespaidbynotallowed|inconsistentgasfeespaidbyinbatch|gassponsorinsufficientbalance/i.test(msg) ||
-    /asks for gas fees paid by .* but the document type only offers/i.test(msg) ||
-    /the gas of a batch is paid by one identity/i.test(msg) ||
-    /sponsoring the gas has balance .* is required/i.test(msg) ||
-    hasConsensusCode(error, [40129, 40130, 40222])
   )
 }
 
@@ -753,22 +606,6 @@ export function isFeeMultiplierNotToleratedError(error: unknown): boolean {
 }
 
 /**
- * 40222 on its own: the contract owner the transition PREFERRED as gas
- * sponsor is short of credits. Under `preferContractOwner` (the only offer
- * Yappr asks for) the network falls back to the signer instead of raising
- * this, so seeing it means the signer's own credits could not cover the write
- * either, or the transition insisted (`contractOwner`), which Yappr never does.
- */
-export function isGasSponsorShortError(error: unknown): boolean {
-  const msg = extractErrorMessage(error)
-  return (
-    /gassponsorinsufficientbalance/i.test(msg) ||
-    /sponsoring the gas has balance .* is required/i.test(msg) ||
-    hasConsensusCode(error, [40222])
-  )
-}
-
-/**
  * `ReferencedDocumentTypeNotDeletableError`, state code **40131** (protocol 14,
  * platform#4860): a `refersTo: deletableDocument` declaration points at a
  * document type whose documents cannot be deleted. Purely a contract-authoring
@@ -782,23 +619,6 @@ export function isReferencedTypeNotDeletableError(error: unknown): boolean {
     /referenceddocumenttypenotdeletable/i.test(msg) ||
     /a deletabledocument reference at path .* requires a document type whose documents can be deleted/i.test(msg) ||
     hasConsensusCode(error, [40131])
-  )
-}
-
-/**
- * `TokenOncePerIdentityDistributionAlreadyClaimedError`, state code **40722**
- * (protocol 14, platform#4827): the identity already took a once-per-identity
- * token grant. Reached when a YAPP faucet-style grant is claimed twice; the
- * second claim is refused for good, and the user simply already has the tokens.
- * Message: "Token claim error: identity '<i>' already claimed the
- * once-per-identity distribution of token '<t>' at <ms>".
- */
-export function isOncePerIdentityAlreadyClaimedError(error: unknown): boolean {
-  const msg = extractErrorMessage(error)
-  return (
-    /tokenonceperidentitydistributionalreadyclaimed/i.test(msg) ||
-    /already claimed the once-per-identity distribution/i.test(msg) ||
-    hasConsensusCode(error, [40722])
   )
 }
 
@@ -907,6 +727,8 @@ const PROPERTY_RULE_COPY: ReadonlyMap<string, string> = new Map([
   ['boxOnContent', 'A profile report can\'t carry private content.'],
   ['otherNote', OTHER_NEEDS_NOTE],
   ['otherHasNote', OTHER_NEEDS_NOTE],
+  // v21: the composer asks first (lib/services/banned-tag-service.ts); this is the ban that landed in between.
+  ['noBannedTags', 'The moderators have banned one of this post\'s tags. Remove it to post.'],
 ])
 
 /** The 10419 (`distinctFrom`) member of {@link isDocumentPropertyRuleError}. */
@@ -1370,12 +1192,8 @@ export function isPermanentProtocol14Error(error: unknown): boolean {
   return (
     isInvalidDocumentIdError(error) ||
     isModerationBarredError(error) ||
-    isTokenPausedError(error) ||
-    isTokenNotTransferableError(error) ||
-    isGasPayerError(error) ||
     isActionFeeAgreementError(error) ||
     isReferencedTypeNotDeletableError(error) ||
-    isOncePerIdentityAlreadyClaimedError(error) ||
     isPropertyMaxBytesError(error) ||
     isDocumentPropertyRuleError(error) ||
     isDeleteConstraintError(error) ||
@@ -1398,8 +1216,8 @@ export function isPermanentProtocol14Error(error: unknown): boolean {
  */
 export function categorizeError(error: unknown, action = 'create post'): string {
   // Protocol-14 rejections, all permanent for the transition as built. Ordered
-  // most-specific first; none may fall through to the "buy YAPP" or "network"
-  // messages below, which would send the user chasing the wrong fix.
+  // most-specific first; none may fall through to the "network" messages below,
+  // which would send the user chasing the wrong fix.
   if (isModerationBarredError(error)) {
     return 'Your account has been banned or suspended here by a moderator, so this action isn\'t allowed right now.'
   }
@@ -1429,20 +1247,8 @@ export function categorizeError(error: unknown, action = 'create post'): string 
   if (isReferencedRuleReadInvalidError(error)) {
     return 'This isn\'t available right now. Try again later.'
   }
-  if (isOncePerIdentityAlreadyClaimedError(error)) {
-    return 'You\'ve already claimed this — it can only be claimed once per account.'
-  }
   if (isReferencedDocumentTooYoungError(error)) {
     return 'What this depends on was only just published. Wait a minute and try again.'
-  }
-  if (isGasSponsorShortError(error)) {
-    // Only reachable for a transition that INSISTS on the contract owner; Yappr
-    // always prefers, which falls back to the signer instead of raising this.
-    // Kept so it never reads as "buy more YAPP" if that ever changes.
-    return 'Yappr couldn\'t cover the network fee for this right now. Try again, or switch to paying in credits.'
-  }
-  if (isGasPayerError(error)) {
-    return 'This action can\'t be paid for right now. Nothing was charged — try again later.'
   }
   if (isModeratorsShareMismatchError(error)) {
     // Not a stale client, so not "reload": the discounted moderators share did
@@ -1486,13 +1292,13 @@ export function categorizeError(error: unknown, action = 'create post'): string 
   }
 
   // Permanent and specific, like the reference family below: no amount of
-  // YAPP, retrying or reconnecting changes the outcome.
+  // retrying or reconnecting changes the outcome.
   if (isImmutablePropertyChangedError(error)) {
     return 'Part of this post can no longer be changed once it has been published.'
   }
 
   // A reference rejection is permanent and specific: say what is actually wrong
-  // rather than offering YAPP or a retry.
+  // rather than offering a retry.
   if (isReferenceNotFoundError(error)) {
     // A document target names its type: "referenced deletable document (own
     // contract, document type post) <id> not found for path quotedPostId".
@@ -1516,42 +1322,6 @@ export function categorizeError(error: unknown, action = 'create post'): string 
 
   if (isPropertyAgreementError(error)) {
     return 'This is out of date — reload the page and try again.'
-  }
-
-  // A paused token can't pay at all, whatever the balance. Where it is paused
-  // for good every write already plans credits, so trying again pays credits;
-  // where its owner paused it, credits are the way out only on an optional cost.
-  if (isTokenPausedError(error)) {
-    if (yappIsPausedForGood()) return 'YAPP can\'t be spent right now. Try again to pay with credits instead.'
-    return paymentIsChoosable('post')
-      ? 'YAPP payments are paused right now. Switch to paying in credits in Settings.'
-      : 'YAPP payments are paused right now, so this can\'t go through. Try again later.'
-  }
-
-  // Before the balance checks: no balance lets a non-transferable YAPP move.
-  if (isTokenNotTransferableError(error)) {
-    return 'YAPP can\'t be sent to other accounts or spent outside Yappr.'
-  }
-
-  // Check frozen before insufficient-balance: a frozen account can't spend even
-  // with a positive balance, and buying more YAPP won't unfreeze it.
-  if (isFrozenBalanceError(error)) {
-    return 'Your account is suspended (frozen) and can\'t spend YAPP right now. Contact a moderator to be reinstated.'
-  }
-
-  if (isInsufficientTokenError(error)) {
-    // Where the contract prices actions OPTIONALLY (v9), YAPP is not the only
-    // way to act, and a balance that went stale between planning and signing
-    // lands here: offering only to sell more would hide the free option. The
-    // way out is read through the topology, so the advice never names one the
-    // contract does not offer. Where YAPP is locked (v10 onwards) it cannot be
-    // bought. Trying again pays credits: on v10–v13 (paused for good) YAPP is
-    // never planned for a social write, and on v14 a balance below the cost
-    // plans credits.
-    if (yappIsLocked()) return 'You don\'t have enough YAPP. Try again to pay with credits instead.'
-    return paymentIsChoosable('post')
-      ? 'You don\'t have enough YAPP. Buy more, or switch to paying in credits in Settings.'
-      : 'You don\'t have enough YAPP. Buy more to keep posting.'
   }
 
   const errorMessage = extractErrorMessage(error)

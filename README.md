@@ -14,17 +14,18 @@ Live at [yap.pr](https://yap.pr). A second copy at [yap.pr/testing](https://yap.
 - **Blogs (Beta for the release)**: long-form posts with a block editor, chunked on chain, embeddable in the feed.
 - **Polls**: native polls on the Pollr contract, embedded in posts.
 - **Storefront (Beta for the release)**: stores, items with variants, cart, checkout with shipping zones, encrypted orders, order status, reviews, encrypted saved addresses.
-- **Payments**: payment-URI tips for Dash and other coins. Release YAPP is a non-transferable starter grant for sponsored social writes, not a purchasable currency.
+- **Payments**: Dash credit tips and payment-URI tips for Dash and other coins. Yappr has no token: every write pays its own credits.
 - **Identity**: self-custodied keys and DPNS usernames. The release signs in through App Connect ([the protocol profile](docs/APP_CONNECT_PROFILE.md)), the wallet's recovery phrase (not on mainnet) or a private key; a passkey can sign a session back in ([passkey vault](docs/PASSKEY_VAULT.md)). Password backup and legacy wallet key exchange are retired at cut-over.
 
 ## Getting started
 
 ```bash
 npm install
-npm run dev          # http://localhost:3000
+cp .env.testnet .env.local   # the release set on testnet
+npm run dev                  # http://localhost:3000
 ```
 
-Everything the app needs is in the browser; there is nothing else to run. Contract ids and the network live in `lib/constants.ts` and can be overridden with `NEXT_PUBLIC_*` variables.
+Everything the app needs is in the browser; there is nothing else to run. Contract ids and the network live in `lib/constants.ts` and can be overridden with `NEXT_PUBLIC_*` variables. Without an env file the built-in defaults name the legacy v2 contract, whose posts, replies and likes cost a token Yappr no longer pays, so use `.env.testnet` (or another `.env.*`).
 
 | Command | What it does |
 |---------|--------------|

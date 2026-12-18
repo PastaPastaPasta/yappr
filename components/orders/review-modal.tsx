@@ -12,8 +12,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { StarRatingInput } from '@/components/store/star-rating-input'
 import { storeReviewService } from '@/lib/services/store-review-service'
 import { itemReviewService } from '@/lib/services/item-review-service'
-import { handleInsufficientYapp } from '@/hooks/use-buy-yapp-modal'
-import { STOREFRONT_YAPP_TOKEN_COSTS, storefrontIsV2 } from '@/lib/constants'
+import { storefrontIsV2 } from '@/lib/constants'
 import { storefrontCreateFeeCredits } from '@/lib/storefront/storefront-contract'
 import { formatCreditsAsDash } from '@/lib/services/dpns-service'
 import toast from 'react-hot-toast'
@@ -37,14 +36,13 @@ interface ReviewModalProps {
 const RATING_LABELS = ['Tap a star to rate', 'Poor', 'Fair', 'Good', 'Very Good', 'Excellent']
 
 /**
- * What a store review plus `itemCount` item reviews cost: YAPP on v2–v5, the
- * v6 action fees in DASH (at a 1.0x fee multiplier, so "about").
+ * What a store review plus `itemCount` item reviews cost in action fees (v6
+ * onwards), in DASH at a 1.0x fee multiplier, so "about"; null when reviews
+ * charge none.
  */
-function reviewCostLabel(itemCount: number): string {
+function reviewCostLabel(itemCount: number): string | null {
   const storeFee = storefrontCreateFeeCredits('storeReview')
-  if (storeFee === null) {
-    return `${STOREFRONT_YAPP_TOKEN_COSTS.storeReview + itemCount * STOREFRONT_YAPP_TOKEN_COSTS.itemReview} YAPP`
-  }
+  if (storeFee === null) return null
   const itemFee = storefrontCreateFeeCredits('itemReview') ?? 0n
   return `about ${formatCreditsAsDash(storeFee + BigInt(itemCount) * itemFee)} DASH in fees`
 }
@@ -105,10 +103,9 @@ export function ReviewModal({
           })
         } catch (error) {
           logger.error(`Failed to submit item review for ${itemId}:`, error)
-          // Out of YAPP, or refused by the storefront's moderation (closed, or the buyer
-          // barred): every later rating would fail the same way, and a refusal is paid.
+          // Refused by the storefront's moderation (closed, or the buyer barred): every
+          // later rating would fail the same way, and a refusal is paid.
           const stop = reportModerationRefusal(error, order.buyerId, 'storefront')
-            || handleInsufficientYapp(error, 'You ran out of YAPP before every item review was posted.')
           if (stop) {
             // Nothing after this one was attempted either.
             failedItems.push(...ratedItems.slice(index).map(([id]) => id))
@@ -127,8 +124,7 @@ export function ReviewModal({
       onSuccess()
     } catch (error) {
       logger.error('Failed to submit review:', error)
-      // Only a v2–v5 review pays YAPP, so on v6 this is never an insufficient-YAPP refusal.
-      if (!reportModerationRefusal(error, order.buyerId, 'storefront') && !handleInsufficientYapp(error, `A review costs ${costLabel}.`)) {
+      if (!reportModerationRefusal(error, order.buyerId, 'storefront')) {
         toast.error('Failed to submit review. Please try again.')
       }
     } finally {
@@ -261,7 +257,7 @@ export function ReviewModal({
                             <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                             Submitting...
                           </span>
-                        ) : storefrontIsV2() ? (
+                        ) : storefrontIsV2() && costLabel ? (
                           `Submit Review (${costLabel})`
                         ) : (
                           'Submit Review'

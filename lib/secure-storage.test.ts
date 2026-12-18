@@ -64,69 +64,54 @@ describe('stored encryption key', () => {
   })
 })
 
-describe('a passkey\'s CRITICAL key', () => {
+describe('a tab-only sign-in key', () => {
   const CRITICAL_WIF = privateKeyToWif(keyOf('passkey CRITICAL key'), 'testnet', true)
   const TYPED_WIF = privateKeyToWif(keyOf('typed CRITICAL key'), 'testnet', true)
 
-  it('is stored as one tagged record: the key reads back as is, and it is known to come from a passkey', async () => {
+  it('reads back as is, and survives a reload of the tab', async () => {
     const s = await load()
-    s.expectPasskeyCriticalKey(IDENTITY, CRITICAL_WIF)
     s.storeSessionOnlyPrivateKey(IDENTITY, CRITICAL_WIF)
-    s.settlePasskeyCriticalKey(IDENTITY)
     expect(s.getPrivateKey(IDENTITY)).toBe(CRITICAL_WIF)
-    expect(s.getPrivateKeyRecord(IDENTITY)).toEqual({ wif: CRITICAL_WIF, fromPasskey: true })
-    // A reload of the tab keeps the record, and its provenance with it.
     const reloaded = await load()
-    expect(reloaded.getPrivateKeyRecord(IDENTITY)).toEqual({ wif: CRITICAL_WIF, fromPasskey: true })
+    expect(reloaded.getPrivateKey(IDENTITY)).toBe(CRITICAL_WIF)
   })
 
-  it('tags only the exact key the commit expected', async () => {
+  it('reads a passkey sign-in an earlier build tagged in this tab', async () => {
     const s = await load()
-    s.expectPasskeyCriticalKey(IDENTITY, CRITICAL_WIF)
+    s.storeSessionOnlyPrivateKey(IDENTITY, CRITICAL_WIF)
+    const key = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)).find((name) => name?.endsWith(IDENTITY))
+    if (!key) throw new Error('no tab-only record was stored')
+    sessionStorage.setItem(key, `passkey:${CRITICAL_WIF}`)
+    expect(s.getPrivateKey(IDENTITY)).toBe(CRITICAL_WIF)
+  })
+
+  it('never leaves the earlier record in charge when the new one cannot be written', async () => {
+    const s = await load()
     s.storeSessionOnlyPrivateKey(IDENTITY, TYPED_WIF)
-    expect(s.getPrivateKeyRecord(IDENTITY)?.fromPasskey).toBe(false)
-    // The expectation was spent by that store: a later store of the passkey key is not tagged either.
+    sessionStorage.setItem = () => { throw new Error('QuotaExceededError') }
     s.storeSessionOnlyPrivateKey(IDENTITY, CRITICAL_WIF)
-    expect(s.getPrivateKeyRecord(IDENTITY)?.fromPasskey).toBe(false)
-  })
-
-  it('never leaves an untagged record of the same key in charge when the tagged one cannot be written', async () => {
-    const s = await load()
-    // A typed CRITICAL-key sign-in left the key untagged in this tab.
-    s.storeSessionOnlyPrivateKey(IDENTITY, CRITICAL_WIF)
-    // The longer tagged record does not fit.
-    const setItem = sessionStorage.setItem.bind(sessionStorage)
-    sessionStorage.setItem = (key: string, value: string) => {
-      if (value.startsWith('passkey:')) throw new Error('QuotaExceededError')
-      setItem(key, value)
-    }
-    s.expectPasskeyCriticalKey(IDENTITY, CRITICAL_WIF)
-    s.storeSessionOnlyPrivateKey(IDENTITY, CRITICAL_WIF)
-    expect(s.getPrivateKeyRecord(IDENTITY)).toEqual({ wif: CRITICAL_WIF, fromPasskey: true })
-    // A reload does not bring the untagged record back: the key is simply gone.
+    expect(s.getPrivateKey(IDENTITY)).toBe(CRITICAL_WIF)
+    // A reload does not bring the earlier record back: the key is simply gone.
     const reloaded = await load()
-    expect(reloaded.getPrivateKeyRecord(IDENTITY)).toBeNull()
+    expect(reloaded.getPrivateKey(IDENTITY)).toBeNull()
   })
 
   it('fails the store when the old record can be neither replaced nor removed', async () => {
     const s = await load()
-    s.storeSessionOnlyPrivateKey(IDENTITY, CRITICAL_WIF)
+    s.storeSessionOnlyPrivateKey(IDENTITY, TYPED_WIF)
     sessionStorage.setItem = () => { throw new Error('QuotaExceededError') }
     sessionStorage.removeItem = () => { throw new Error('SecurityError') }
-    s.expectPasskeyCriticalKey(IDENTITY, CRITICAL_WIF)
     expect(() => s.storeSessionOnlyPrivateKey(IDENTITY, CRITICAL_WIF)).toThrow()
   })
 
-  it('does not hold back a persisted key that took over, and comes back with its tag if that one goes', async () => {
+  it('does not hold back a persisted key that took over, and comes back if that one goes', async () => {
     const s = await load()
-    s.expectPasskeyCriticalKey(IDENTITY, CRITICAL_WIF)
     s.storeSessionOnlyPrivateKey(IDENTITY, CRITICAL_WIF)
     s.storePrivateKey(IDENTITY, LOGIN_WIF)
-    // The key and its provenance come from the same record: the persisted key, unrestricted.
-    expect(s.getPrivateKeyRecord(IDENTITY)).toEqual({ wif: LOGIN_WIF, fromPasskey: false })
-    // Another tab signs out and removes the shared persisted key: the passkey key is still restricted.
+    expect(s.getPrivateKey(IDENTITY)).toBe(LOGIN_WIF)
+    // Another tab signs out and removes the shared persisted key: this tab's key is still there.
     localStorage.clear()
-    expect(s.getPrivateKeyRecord(IDENTITY)).toEqual({ wif: CRITICAL_WIF, fromPasskey: true })
+    expect(s.getPrivateKey(IDENTITY)).toBe(CRITICAL_WIF)
   })
 })
 

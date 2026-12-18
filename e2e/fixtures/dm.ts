@@ -60,7 +60,7 @@ export const DM_V5_CONTRACT_ID = envValue('NEXT_PUBLIC_YAPPR_DM_V5_CONTRACT_ID')
 export const LEGACY_DM_CONTRACT_ID = envValue('NEXT_PUBLIC_YAPPR_DM_CONTRACT_ID')
 const PROFILE_CONTRACT_ID = envValue('NEXT_PUBLIC_YAPPR_PROFILE_CONTRACT_ID')
 /** v10 onwards: the DashPay `profile` (a system contract) plus the social `yapprProfile` extension. */
-const PROFILE_IS_V10 = ['v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'v19', 'v20'].includes(envValue('NEXT_PUBLIC_CONTRACT_TOPOLOGY') ?? '')
+const PROFILE_IS_V10 = ['v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'v19', 'v20', 'v21'].includes(envValue('NEXT_PUBLIC_CONTRACT_TOPOLOGY') ?? '')
 const DASHPAY_CONTRACT_ID = 'Bwr4WHCPz5rFVAD87RqTs3izo4zpzwsEdKPWUT1NS1C7'
 const SOCIAL_CONTRACT_ID = envValue('NEXT_PUBLIC_YAPPR_CONTRACT_ID')
 export const DM_V5_BUILD = envValue('NEXT_PUBLIC_DM_TOPOLOGY') === 'v5' && DM_V5_CONTRACT_ID !== ''
@@ -167,8 +167,7 @@ export async function openDevice(
   if (messaging && APP_CONNECT_ANCHOR_ID) await requireAnchorKey(bot)
   const context = await browser.newContext()
   await seedContext(context, { index: bot.index, identityId: bot.identityId, wif: bot.authWif })
-  // DMs need no YAPP: keep the starter-grant prompt (a modal) out of the way.
-  const entries: Array<[string, string]> = [[scopedKey('yappr_starter_grant_settled'), JSON.stringify([bot.identityId])]]
+  const entries: Array<[string, string]> = []
   if (messaging) {
     // The secure store JSON-encodes its values.
     entries.push([scopedKey(`yappr_secure_ek_${bot.identityId}`), JSON.stringify(bot.encWif)])

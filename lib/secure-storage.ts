@@ -68,43 +68,18 @@ const SESSION_ONLY_KEY_PREFIX = scopedKey('yappr_session_pk_')
 /** Where sessionStorage is blocked the key is kept in memory instead, so it still signs until the tab closes. */
 const sessionOnlyMemory = new Map<string, string>()
 
-/**
- * A moderator's CRITICAL key a passkey gave (docs/PASSKEY_VAULT.md) is kept
- * in the same session-only record, tagged: the key and its provenance are one
- * write, so neither can be stored, lost or restored without the other. Such a
- * key moderates but never signs token transitions (owner decision V2).
- * (WIF is base58, so it never contains the tag's colon.)
- */
-const PASSKEY_TAG = 'passkey:'
-
-/** The passkey CRITICAL key the commit under way is about to store, by identity (normalized WIF). */
-const expectedPasskeyKeys = new Map<string, string>()
-
 function normalizeWif(wif: string): string {
   return privateKeyToWif(parsePrivateKey(wif).privateKey, keyNetwork(), true)
 }
 
-/** Inside a sign-in commit, right before it stores `wif`: that store is a passkey's CRITICAL key, and is tagged. */
-export function expectPasskeyCriticalKey(identityId: string, wif: string): void {
-  expectedPasskeyKeys.set(identityId, normalizeWif(wif))
-}
-
-/** After that store (or if it never came): nothing further is expected. */
-export function settlePasskeyCriticalKey(identityId: string): void {
-  expectedPasskeyKeys.delete(identityId)
-}
-
 export function storeSessionOnlyPrivateKey(identityId: string, wif: string): void {
   if (typeof window === 'undefined') return
-  const normalized = normalizeWif(wif)
-  const fromPasskey = expectedPasskeyKeys.get(identityId) === normalized
-  expectedPasskeyKeys.delete(identityId)
-  const record = fromPasskey ? PASSKEY_TAG + normalized : normalized
+  const record = normalizeWif(wif)
   try {
     sessionStorage.setItem(SESSION_ONLY_KEY_PREFIX + identityId, record)
     sessionOnlyMemory.delete(identityId)
   } catch {
-    // The record already there (another key, or this key untagged) would outrank the in-memory copy and
+    // The record already there (another key) would outrank the in-memory copy and
     // outlive a reload: it goes first, or nothing is stored and the sign-in fails.
     try {
       sessionStorage.removeItem(SESSION_ONLY_KEY_PREFIX + identityId)
@@ -136,30 +111,11 @@ function getSessionOnlyRecord(identityId: string): string | null {
   return sessionStorageRecord(identityId) ?? sessionOnlyMemory.get(identityId) ?? null
 }
 
-function getSessionOnlyPrivateKey(identityId: string): string | null {
-  const record = getSessionOnlyRecord(identityId)
-  return record?.startsWith(PASSKEY_TAG) ? record.slice(PASSKEY_TAG.length) : record
-}
-
-/**
- * The key {@link getPrivateKey} returns for `identityId`, and whether it is a
- * moderator's CRITICAL key from a passkey (token transitions ask for the key
- * typed in instead), both from the one record it was read from: another tab
- * changing the stored keys between two reads can never pair one key with
- * another's provenance.
- */
-export function getPrivateKeyRecord(identityId: string): { wif: string; fromPasskey: boolean } | null {
-  const persisted = browserSecretStore.getPrivateKey(identityId)
-  if (persisted !== null) return { wif: persisted, fromPasskey: false }
-  const record = getSessionOnlyRecord(identityId)
-  if (record === null) return null
-  return record.startsWith(PASSKEY_TAG)
-    ? { wif: record.slice(PASSKEY_TAG.length), fromPasskey: true }
-    : { wif: record, fromPasskey: false }
-}
 
 export function getPrivateKey(identityId: string): string | null {
-  return browserSecretStore.getPrivateKey(identityId) ?? getSessionOnlyPrivateKey(identityId)
+  const record = getSessionOnlyRecord(identityId)
+  // A tab signed in through a passkey before the tag was dropped keeps `passkey:<wif>` until it closes.
+  return browserSecretStore.getPrivateKey(identityId) ?? (record?.startsWith('passkey:') ? record.slice('passkey:'.length) : record)
 }
 
 export function hasPrivateKey(identityId: string): boolean {
@@ -183,7 +139,6 @@ function dropSessionOnlyRecord(identityId: string): void {
 export function clearTabSecrets(identityId: string): void {
   dropSessionOnlyRecord(identityId)
   forgetCriticalKey(identityId)
-  expectedPasskeyKeys.delete(identityId)
   for (const kind of ['pk', 'ek', 'ek_type', 'tk', 'lk']) removeSessionItem(`${SECRET_PREFIX}${kind}_${identityId}`)
 }
 

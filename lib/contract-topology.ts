@@ -38,6 +38,7 @@ import socialContractV17 from '@/contracts/yappr-social-contract-v17.json'
 import socialContractV18 from '@/contracts/yappr-social-contract-v18.json'
 import socialContractV19 from '@/contracts/yappr-social-contract-v19.json'
 import socialContractV20 from '@/contracts/yappr-social-contract-v20.json'
+import socialContractV21 from '@/contracts/yappr-social-contract-v21.json'
 import blocksContract from '@/contracts/yappr-blocks-contract.json'
 import { storedTags } from './post-helpers'
 import { indexLeadsOf, registeredActionFee, registeredIndexLead, registeredOr, settledRuleOf } from './registered-contracts'
@@ -517,9 +518,7 @@ const V13_DESCRIPTOR: ContractTopologyDescriptor = {
  *   root post's owner, and `parentOwnerRecent [$createdAt,
  *   replyToReplyId.$ownerId]` (skipping top-level replies) every nested reply
  *   under its parent reply's owner ({@link notificationWindowFor}).
- * - Reports withdrawable only while unresolved ({@link reportsWithdrawOnlyWhilePending})
- *   and an unpaused YAPP that pays token costs again ({@link yappIsPausedForGood}
- *   is false; {@link yappIsLocked} stays true: no buying, no transfers offered),
+ * - Reports withdrawable only while unresolved ({@link reportsWithdrawOnlyWhilePending}),
  *   outside this descriptor.
  */
 const V14_DESCRIPTOR: ContractTopologyDescriptor = {
@@ -531,12 +530,9 @@ const V14_DESCRIPTOR: ContractTopologyDescriptor = {
 /**
  * v15 — `contracts/yappr-social-contract-v15.json`, the 5.0.0-beta.4 re-cut,
  * re-cut again in place for 5.0.0-beta.5 (docs/archive/SOCIAL_V15.md,
- * docs/archive/PLATFORM_V5_BETA5_UPGRADE.md). Every v14 surface but two, outside this descriptor:
- * YAPP cannot be transferred ({@link yappIsTransferable} is false), so it is
- * locked ({@link yappIsLocked}), and a post, reply or like paid in YAPP burns
- * it instead of paying the contract owner; and a post or reply mentions up to
- * eight identities in the typed array `mentionedUserIds`
- * ({@link inlineMentions}).
+ * docs/archive/PLATFORM_V5_BETA5_UPGRADE.md). Every v14 surface but one, outside this descriptor:
+ * a post or reply mentions up to eight identities in the typed array
+ * `mentionedUserIds` ({@link inlineMentions}).
  */
 const V15_DESCRIPTOR: ContractTopologyDescriptor = {
   ...V14_DESCRIPTOR,
@@ -572,8 +568,7 @@ const V16_DESCRIPTOR: ContractTopologyDescriptor = {
  * marker ({@link postListingsCarryLiveMarker}), replies carry one too and
  * their author and thread indexes are keyed on it ({@link repliesCarryLiveMarker},
  * {@link replyThreadsCarryLiveMarker}), a like
- * of one's own post or reply is refused (`ownerDistinctProperties('like')`),
- * YAPP has no authority actions ({@link yappCanBeFrozen}), and private feeds
+ * of one's own post or reply is refused (`ownerDistinctProperties('like')`), and private feeds
  * are several write-once `privateFeed` documents per identity
  * ({@link privateFeedsAreMultiple}).
  */
@@ -616,6 +611,9 @@ const V19_DESCRIPTOR: ContractTopologyDescriptor = { ...V17_DESCRIPTOR, topology
 /** v20 is v19 whose reply removal record also keeps `replyToReplyId` ({@link removedRepliesKeepTheirParent}). */
 const V20_DESCRIPTOR: ContractTopologyDescriptor = { ...V19_DESCRIPTOR, topology: 'v20' }
 
+/** v21 is v20 with the moderators' table of banned tags ({@link tagsCanBeBanned}). */
+const V21_DESCRIPTOR: ContractTopologyDescriptor = { ...V20_DESCRIPTOR, topology: 'v21' }
+
 /** Recursively freezes a plain-object descriptor. */
 function deepFreeze<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -639,6 +637,7 @@ const DESCRIPTORS: Readonly<Record<ContractTopology, ContractTopologyDescriptor>
   v18: V18_DESCRIPTOR,
   v19: V19_DESCRIPTOR,
   v20: V20_DESCRIPTOR,
+  v21: V21_DESCRIPTOR,
 }
 
 let resolved: ContractTopologyDescriptor | null = null
@@ -655,7 +654,7 @@ function isHideModerationCut(): boolean {
 
 /**
  * True on `cut` and on every cut after it, in {@link CONTRACT_TOPOLOGIES}
- * order (v2 < v9 < … < v17 < v18 < v19 < v20). Each later cut keeps what the
+ * order (v2 < v9 < … < v17 < v18 < v19 < v20 < v21). Each later cut keeps what the
  * earlier ones introduced unless a predicate says otherwise.
  */
 function isAtLeast(cut: ContractTopology): boolean {
@@ -676,8 +675,7 @@ function isDevnetCut(): boolean {
  * True on the 4.2.0-beta.7 cut (v10) and on its 5.0 successors (v11, v12),
  * which keep every v10 surface: real deletes, no `beat`, no
  * `post.language`, `keyGeneration` for the private feed, media hashes,
- * moderator-resolved reports, the DashPay-based profile and a paused,
- * unpriced YAPP. What v11 changes on top asks {@link isV11}.
+ * moderator-resolved reports and the DashPay-based profile. What v11 changes on top asks {@link isV11}.
  */
 export function isV10(): boolean {
   return isAtLeast('v10')
@@ -767,7 +765,7 @@ export function postListingsCarryLiveMarker(): boolean {
 
 /**
  * The `where` clauses every read of `post.timeline` and `post.tagAndTime`
- * starts with: `live == true` on v17, v19 and v20, the listed lane on v18, nothing elsewhere. Only in `where`: on
+ * starts with: `live == true` on v17 and v19 to v21, the listed lane on v18, nothing elsewhere. Only in `where`: on
  * `tagAndTime` the tag sits between `live` and `$createdAt`, so the order
  * names `$createdAt` alone (an orderBy over an index must be a contiguous run
  * of its properties).
@@ -822,7 +820,7 @@ export function replyThreadIndexPrefix(): LanePin[] {
   return listedLane(replyThreadsCarryLiveMarker())
 }
 
-/** The `where` clauses every read of `reply.ownerAndTime` starts with: `live == true` on v17, v19 and v20, the listed lane on v18. Paired with {@link replyOwnerIndexOrderPrefix}. */
+/** The `where` clauses every read of `reply.ownerAndTime` starts with: `live == true` on v17 and v19 to v21, the listed lane on v18. Paired with {@link replyOwnerIndexOrderPrefix}. */
 export function replyOwnerIndexPrefix(): LanePin[] {
   return listedLane(repliesCarryLiveMarker())
 }
@@ -872,7 +870,7 @@ export function authorsCanBeRestricted(): boolean {
 }
 
 /**
- * One equality pin on a listing's lane property: `live == true` (v13–v17, v19 and v20),
+ * One equality pin on a listing's lane property: `live == true` (v13–v17 and v19 to v21),
  * or v18's `live == 1` / `mod == null`. Reads put these
  * first (`mentionedUserAndTime` after its `contains`), in this order.
  */
@@ -909,7 +907,7 @@ export function modLanePin(): LanePin[] {
 /**
  * The `live` a new post or reply is written with: v18's lane (2 while the
  * author has a restriction in force, 1 otherwise; the contract refuses the
- * other), `true` on v13–v17, v19 and v20's marker, and `undefined` where there is none.
+ * other), `true` on v13–v17 and v19 to v21's marker, and `undefined` where there is none.
  */
 export function liveValueFor(kind: TargetKind, restricted: boolean): true | 1 | 2 | undefined {
   const carries = kind === 'post' ? postsCarryLiveMarker() : repliesCarryLiveMarker()
@@ -918,7 +916,7 @@ export function liveValueFor(kind: TargetKind, restricted: boolean): true | 1 | 
   return true
 }
 
-/** Whether a stored document is live (not an author's tombstone): `live` is `true` (v13–v17, v19 and v20) or a v18 lane (1 or 2). */
+/** Whether a stored document is live (not an author's tombstone): `live` is `true` (v13–v17 and v19 to v21) or a v18 lane (1 or 2). */
 export function isLiveMarker(value: unknown): boolean {
   return value === true || value === 1 || value === 2
 }
@@ -1818,37 +1816,13 @@ export function groupByInteractionSurface(targets: readonly KindedTarget[]): Sur
 }
 
 // ---------------------------------------------------------------------------
-// Moderation, token costs, action fees and the starter grant, read off the
-// committed contract JSON of the configured devnet cut (v9 or v10; v2 reads
-// v9's token amounts, which match its own) so that the numbers the client
-// shows and agrees to are the numbers consensus enforces.
+// Moderation and action fees, read off the committed contract JSON of the
+// configured devnet cut so that the numbers the client shows and agrees to are
+// the numbers consensus enforces.
 // `lib/contract-topology.test.ts` pins them.
 
 /** The six document actions a contract may price. */
 export type DocumentAction = 'create' | 'replace' | 'delete' | 'transfer' | 'update_price' | 'purchase'
-
-/**
- * Who the contract owner offers to have pay the gas of a TOKEN-PAID action, as
- * the contract declares it: 0 = the document owner (the default: no
- * sponsorship), 1 = the contract owner always, 2 = the contract owner when
- * their balance covers it. Only a create that carries `$tokenPaymentInfo` can
- * be sponsored; one paid in credits never is.
- */
-export type GasFeesPaidBy = 0 | 1 | 2
-
-/** What a document type's `tokenCost.create` declares. */
-export interface TokenCostDeclaration {
-  /** Tokens charged, at token position 0 (YAPP). */
-  readonly amount: number
-  /**
-   * True when a create may leave `$tokenPaymentInfo` out and pay credits
-   * instead (no fallback the other way: payment info present + insufficient
-   * tokens is a 40700 rejection).
-   */
-  readonly optional: boolean
-  /** The gas offer the payment info may ask for. */
-  readonly gasFeesPaidBy: GasFeesPaidBy
-}
 
 /** What a document type's `actionFees` declares for one action. */
 export interface ActionFeeDeclaration {
@@ -1900,17 +1874,17 @@ interface SocialDocumentSchema {
     pattern?: string
   }>
   indices?: Array<{ name: string }>
-  tokenCost?: { create?: { amount: number; optional?: boolean; gasFeesPaidBy?: number } }
   actionFees?: { pricing?: string } & Partial<Record<DocumentAction, { owner?: number; moderators?: number }>>
   /** 5.0.0-beta.3 (v14): rules the stored document must meet for its owner to delete it (40147). */
   deleteConstraints?: Record<string, unknown>
 }
 
-type SocialContractJson = typeof socialContractV9 | typeof socialContractV10 | typeof socialContractV11 | typeof socialContractV12 | typeof socialContractV13 | typeof socialContractV14 | typeof socialContractV15 | typeof socialContractV16 | typeof socialContractV17 | typeof socialContractV18 | typeof socialContractV19 | typeof socialContractV20
+type SocialContractJson = typeof socialContractV9 | typeof socialContractV10 | typeof socialContractV11 | typeof socialContractV12 | typeof socialContractV13 | typeof socialContractV14 | typeof socialContractV15 | typeof socialContractV16 | typeof socialContractV17 | typeof socialContractV18 | typeof socialContractV19 | typeof socialContractV20 | typeof socialContractV21
 
 /** The committed JSON of the configured devnet cut; v2 reads v9's (see above). */
 function devnetContract(): SocialContractJson {
   switch (topologyDescriptor().topology) {
+    case 'v21': return socialContractV21
     case 'v20': return socialContractV20
     case 'v19': return socialContractV19
     case 'v18': return socialContractV18
@@ -1942,11 +1916,6 @@ const BLOCK_TYPES: ReadonlySet<string> = new Set(Object.keys(blocksContract))
 function schemaOf(docType: string): SocialDocumentSchema | undefined {
   if (isAtLeast('v13') && BLOCK_TYPES.has(docType)) return (blocksContract as unknown as Record<string, SocialDocumentSchema>)[docType]
   return devnetSchemas()[docType]
-}
-
-function starterGrant(): { amount: number } | undefined {
-  return (devnetContract().tokens['0'].distributionRules as { oncePerIdentityDistribution?: { amount: number } })
-    .oncePerIdentityDistribution
 }
 
 /** True when moderators may delete documents of `schema`, in either grammar. */
@@ -2072,6 +2041,17 @@ export function removedRepliesKeepTheirParent(): boolean {
   return removalKeptFieldsFor('reply').includes('replyToReplyId')
 }
 
+/**
+ * True when the moderators keep a table of banned tags (v21's `bannedTag`
+ * type): a post naming a tag banned in it is refused on create (`noBannedTags`,
+ * 10422), and nobody but a moderator can add or change a row. Read off the
+ * file, as the kept fields are. A ban is judged when a post is written, so
+ * posts written before it keep the tag (lib/services/banned-tag-service.ts).
+ */
+export function tagsCanBeBanned(): boolean {
+  return devnetSchemas().bannedTag !== undefined
+}
+
 /** How a settled document of one type is deleted (v11's `deleteWithin` + `deleteSettled`). */
 export interface SettledDeletionRule {
   /** Seconds after the document's last change during which any one moderator deletes it. */
@@ -2085,7 +2065,7 @@ export interface SettledDeletionRule {
 /**
  * The settled-deletion rule of `docType` as the committed file declares it
  * (post and reply: a week, then the leader plus two members on v11–v16; a
- * day (D39), then the leader plus one (D41) on v17, v19 and v20). A registered contract
+ * day (D39), then the leader plus one (D41) on v17 and v19 to v21). A registered contract
  * may differ, so the moderation service reads the rule it judges by from the
  * chain. Null when moderators may delete it at any
  * age (no `deleteWithin`) or nobody may delete it once settled (no
@@ -2105,24 +2085,6 @@ export function settledDeletionFor(docType: string): SettledDeletionRule | null 
  */
 export function moderatorDeleteWindowSeconds(docType: string): number | null {
   return moderatorAbilitiesFor(docType)?.deleteWithin ?? null
-}
-
-/**
- * The YAPP cost a create of `docType` declares on the configured contract, or
- * null when the type is unpriced. On v2 the cost is required and the document
- * owner pays the gas, which is what `optional: false` and `gasFeesPaidBy: 0`
- * say; the amounts are the same on both contracts (pinned by
- * `lib/contract-topology.test.ts`).
- */
-export function tokenCostFor(docType: string): TokenCostDeclaration | null {
-  const create = devnetSchemas()[docType]?.tokenCost?.create
-  if (!create) return null
-  if (!isDevnetCut()) return { amount: create.amount, optional: false, gasFeesPaidBy: 0 }
-  return {
-    amount: create.amount,
-    optional: create.optional === true,
-    gasFeesPaidBy: (create.gasFeesPaidBy ?? 0) as GasFeesPaidBy,
-  }
 }
 
 /**
@@ -2151,110 +2113,6 @@ export function actionFeeOf(fees: SocialDocumentSchema['actionFees'], action: Do
     moderators: BigInt(fee.moderators ?? 0),
     pricing: fees.pricing === 'fixed' ? 'fixed' : 'feeMultiplier',
   }
-}
-
-/**
- * The YAPP every identity may claim exactly once from the configured contract
- * (v9: 100), or null when the token declares no once-per-identity grant. A
- * second claim is refused with 40722.
- */
-export function starterGrantAmount(): bigint | null {
-  const grant = starterGrant()
-  if (!isDevnetCut() || !grant) return null
-  return BigInt(grant.amount)
-}
-
-interface YappTokenRules {
-  startAsPaused?: boolean
-  freezeRules: { authorizedToMakeChange: { $type: string } }
-  /** 5.0.0-beta.4 (token configuration v1, v15): false when no balance can ever leave its holder. */
-  transferable?: boolean
-  emergencyActionRules: { authorizedToMakeChange: { $type: string } }
-  distributionRules: { changeDirectPurchasePricingRules: { authorizedToMakeChange: { $type: string } } }
-  keepsHistory?: { keepsTransferHistory?: boolean; keepsDirectPurchaseHistory?: boolean }
-}
-
-/**
- * True when Platform writes a token-history document for every YAPP `kind`
- * (`keepsHistory`), whose id commits to the transition's nonce, so a wallet
- * payment request can be proved paid or not from its nonce
- * (`lib/services/wallet-payment-outcome.ts`). A rule left out keeps history,
- * as Platform defaults it (`TokenKeepsHistoryRulesV0::default`). The legacy v2
- * contract (`9oDC6xdg…`) keeps all of it, read from testnet on 2026-11-30.
- */
-export function yappKeepsHistory(kind: 'transfer' | 'directPurchase'): boolean {
-  if (!isDevnetCut()) return true
-  const rules = yappToken().keepsHistory
-  return (kind === 'transfer' ? rules?.keepsTransferHistory : rules?.keepsDirectPurchaseHistory) !== false
-}
-
-/** The configured contract's YAPP (token position 0), as its committed JSON declares it. */
-function yappToken(): YappTokenRules {
-  return devnetContract().tokens['0'] as YappTokenRules
-}
-
-/**
- * True when the configured contract's YAPP is paused for good (v10–v13): it
- * starts paused and no one may ever unpause it (`emergencyActionRules` is
- * `noOne`). From Platform 5.0.0-beta.3 (dashpay/platform#5325) a document
- * `tokenCost` paid with a paused token is refused 40711 as a PAID error, so
- * posts, replies and likes must pay credits (`planPayment` in
- * lib/payment-preference.ts). A cut whose YAPP starts unpaused (v2, v9, and
- * v14, cut for beta.3 to keep YAPP spendable) pays YAPP exactly as before.
- *
- * Read off the configured contract's committed JSON rather than the chain: a
- * pause no one can lift never changes, so the two can't disagree, and every
- * write plans its payment synchronously from this.
- */
-export function yappIsPausedForGood(): boolean {
-  if (!isDevnetCut()) return false
-  const token = yappToken()
-  return token.startAsPaused === true && token.emergencyActionRules.authorizedToMakeChange.$type === 'noOne'
-}
-
-/**
- * True when the configured contract's YAPP can move between identities. False
- * on v15 (`transferable: false`, Platform 5.0.0-beta.4): a transfer of it is
- * refused with 40726, and so is registering another contract that charges it,
- * so YAPP can only be granted, minted by the contract owner, and burned by
- * Yappr's own token costs. Every earlier cut predates the flag and answers true.
- */
-export function yappIsTransferable(): boolean {
-  return yappToken().transferable !== false
-}
-
-/**
- * True when YAPP is an in-app token that Yappr never sells and never sends
- * (v10 onwards): no one can ever set a direct-purchase price, and its pause
- * state is fixed for good (`emergencyActionRules` is `noOne`), or it cannot be
- * transferred at all ({@link yappIsTransferable}, v15). Buying, YAPP tips and
- * other transfers are not offered; tips are credit tips; the starter grant
- * still pays out and the contract owner still mints.
- *
- * On v10–v13 the token is also {@link yappIsPausedForGood}, so YAPP cannot
- * move at all. v14's starts unpaused so that it can pay token costs under
- * beta.3. Its token config is format 0, which is always transferable, so a
- * transfer would land on chain, and Yappr deliberately offers none. v15's is
- * format 1 and `transferable: false`, so the chain refuses a transfer too.
- * Whether YAPP can pay for a post is {@link yappIsPausedForGood}'s question,
- * not this one's.
- */
-export function yappIsLocked(): boolean {
-  if (!isDevnetCut()) return false
-  const token = yappToken()
-  return token.transferable === false || (token.emergencyActionRules.authorizedToMakeChange.$type === 'noOne'
-    && token.distributionRules.changeDirectPurchasePricingRules.authorizedToMakeChange.$type === 'noOne')
-}
-
-/**
- * True when someone may freeze, unfreeze or slash a YAPP balance (the token's
- * `freezeRules`): the contract owner on v2 to v16. False on v17, v19 and v20, whose manual
- * mint, burn, freeze, unfreeze and destroy-frozen rules all name `noOne`, so
- * the owner's YAPP moderation tools have nothing to sign and stay hidden.
- */
-export function yappCanBeFrozen(): boolean {
-  if (!isDevnetCut()) return true
-  return yappToken().freezeRules.authorizedToMakeChange.$type !== 'noOne'
 }
 
 // ---------------------------------------------------------------------------
@@ -2372,7 +2230,7 @@ export function privateFeedsAreMultiple(): boolean {
 /**
  * True when this build's private-feed client can read and write the
  * configured cut's feeds: the multi-feed client (crypto v2,
- * lib/private-feed/crypto.ts) speaks the v17/v19/v20 shape, so earlier cuts offer
+ * lib/private-feed/crypto.ts) speaks the v17/v19/v20/v21 shape, so earlier cuts offer
  * no private feed at all.
  */
 export function privateFeedClientSupported(): boolean {

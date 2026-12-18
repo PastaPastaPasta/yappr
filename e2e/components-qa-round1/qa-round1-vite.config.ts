@@ -7,7 +7,7 @@ const boundaries = [
   '@/lib/feed/load-for-you-feed', '@/lib/feed/enrich-posts',
   '@/hooks/use-post-enrichment', '@/lib/services/reply-service',
   '@/lib/services/social-stats-service', '@/hooks/use-profile-tabs', '@/hooks/use-block', '@/hooks/use-moderated-type-open',
-  '@/components/profile/profile-tabs', '@/components/profile/yapp-flow', '@/components/dpns/username-modal',
+  '@/components/profile/profile-tabs', '@/components/dpns/username-modal',
   '@/components/ui/payment-qr-dialog', '@/components/settings/avatar-customization', '@/components/settings/banner-customization',
   'next/navigation', '@/contexts/auth-context', '@/contexts/sdk-context', '@/components/layout/sidebar',
   '@/components/layout/right-sidebar', '@/components/layout/page-shell', '@/components/messages/messages-v5', '@/components/messages/legacy-messages',
@@ -18,7 +18,7 @@ const boundaries = [
   '@/lib/services/unified-profile-service', '@/lib/services', '@/lib/crypto/encryption-key-lookup',
   '@/lib/utils/resolve-user-details', '@/hooks/use-post-detail', '@/hooks/use-progressive-enrichment',
   '@/hooks/use-can-reply-to-private', '@/hooks/use-infinite-scroll', '@/components/post/post-card',
-  '@/components/post/post-tips', '@/components/post/reply-thread', '@/components/ui/payment-qr-code',
+  '@/components/post/reply-thread', '@/components/ui/payment-qr-code',
   '@/components/profile/private-feed-access-button', '@/components/dpns/username-dropdown',
   '@/components/moderation/barred-writer-notice', '@/components/messages/use-user-search', '@/components/moderation/contract-report-button', '@/components/moderation/moderator-content-menu',
 ]

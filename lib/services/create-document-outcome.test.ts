@@ -36,7 +36,6 @@ vi.mock('./document-builder-service', () => ({ documentBuilderService: { buildDo
 vi.mock('@/lib/crypto/keys', () => ({ matchIdentityKey: () => ({ ok: true, key: { keyId: 1, securityLevel: 1 }, match: { keyId: 1, securityLevel: 1 } }) }))
 vi.mock('../secure-storage', () => ({ getPrivateKey: () => 'wif', hasPrivateKey: () => true }))
 vi.mock('../auth-utils', () => ({ promptForAuthKey: () => undefined }))
-vi.mock('./token-service', () => ({ tokenService: {} }))
 vi.mock('./identity-service', () => ({ identityService: {} }))
 
 const storage = new Map<string, string>()
