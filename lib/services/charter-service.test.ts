@@ -11,9 +11,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const sdk = vi.hoisted(() => ({
   identities: { fetch: vi.fn(), update: vi.fn() },
   stateTransitions: { broadcastAndWait: vi.fn() },
-  documents: { delete: vi.fn() },
+  documents: { delete: vi.fn(), get: vi.fn() },
 }))
-const builders = vi.hoisted(() => ({ sign: vi.fn(), exists: vi.fn(), consumed: vi.fn(), keyInCreation: vi.fn(() => ({})) }))
+const builders = vi.hoisted(() => ({
+  sign: vi.fn(), build: vi.fn(), buildDelete: vi.fn(() => new Uint8Array([0xd0, 1])), signStored: vi.fn(), exists: vi.fn(), consumed: vi.fn(), keyInCreation: vi.fn(() => ({})), unsignedKeyUpdate: vi.fn(),
+}))
+/** App Connect: whether this is such a build, its anchor, the session's messaging key and the anchor's current key. */
+const appc = vi.hoisted(() => ({ build: false, anchor: null as string | null, messaging: null as Uint8Array | null, current: null as Uint8Array | null }))
 const storage = vi.hoisted(() => {
   const items = new Map<string, string>()
   const local = {
@@ -50,6 +54,9 @@ vi.mock('@dashevo/wasm-sdk', () => ({
 }))
 vi.mock('@/lib/moderation-charters/transitions.mjs', () => ({
   signCharterCreate: builders.sign,
+  buildCharterCreate: builders.build,
+  buildCharterDelete: builders.buildDelete,
+  signCharterTransition: builders.signStored,
   charterStepExists: builders.exists,
   charterNonceConsumed: builders.consumed,
   charterIdBytes: () => new Uint8Array(32),
@@ -87,7 +94,7 @@ vi.mock('./identity-nonce', () => ({
     }
   },
 }))
-vi.mock('@/lib/crypto/keys', () => ({ matchIdentityKey: keys.match }))
+vi.mock('@/lib/crypto/keys', async (original: () => Promise<Record<string, unknown>>) => ({ ...(await original()), matchIdentityKey: keys.match }))
 // The shared step-up: its session lifecycle is real; the sheet's prompt is answered by keys.stepUp.
 vi.mock('@/lib/auth/critical-key', async (original: () => Promise<Record<string, unknown>>) => ({
   ...(await original()),
@@ -95,7 +102,14 @@ vi.mock('@/lib/auth/critical-key', async (original: () => Promise<Record<string,
 }))
 const auth = vi.hoisted(() => ({ identity: 'owner1' as string | null, epoch: 1 }))
 vi.mock('@/lib/auth/active-identity', () => ({ currentIdentityId: () => auth.identity }))
-vi.mock('@/lib/secure-storage', () => ({ getPrivateKey: () => 'wif' }))
+vi.mock('@/lib/secure-storage', () => ({ getPrivateKey: () => 'wif', getEncryptionKeyBytes: () => appc.messaging?.slice() ?? null }))
+vi.mock('@/lib/app-connect/config', () => ({
+  isAppConnectBuild: () => appc.build,
+  messagingAnchorId: () => appc.anchor,
+  appConnectPins: () => (appc.anchor ? { appId: appc.anchor } : null),
+}))
+vi.mock('@/lib/crypto/encryption-key-lookup', () => ({ resolveEncryptionPublicKey: async () => appc.current }))
+vi.mock('./identity-update-builder', () => ({ buildUnsignedDocumentTypeKeyTransition: builders.unsignedKeyUpdate }))
 const wallet = vi.hoisted(() => ({ appConnect: false }))
 vi.mock('@/lib/auth/signing-keys', () => ({ hasAppConnectSession: () => wallet.appConnect }))
 vi.mock('@/lib/retry-utils', () => ({ sleep: async () => undefined }))
@@ -107,6 +121,10 @@ const sharedKeys = await import('@/lib/auth/critical-key')
 const { noteProvedIdentityRevision } = await import('./identity-service')
 const { getConfiguredNetwork } = await import('@/lib/constants')
 sharedKeys.bindCriticalKeySession(() => auth.epoch)
+const walletSign = await import('@/lib/app-connect/wallet-sign')
+const { parseSignUri } = await import('platform-auth')
+const { deriveCharterKeyV2 } = await import('@/lib/moderation-charters/charter-keys')
+const secp256k1 = await import('@noble/secp256k1')
 
 /** The app-wide CRITICAL-key sheet, mounted: records each request and answers it as told (null closes it). */
 function mountSheet(answer: () => { wif: string; source: 'typed'; keep: boolean } | null) {
@@ -142,6 +160,10 @@ const stored = (type: string, slot: string) => {
 }
 
 beforeEach(() => {
+  appc.build = false
+  appc.anchor = null
+  appc.messaging = null
+  appc.current = null
   webLocks.available = true
   wallet.appConnect = false
   sharedKeys.forgetCriticalKey(OWNER)
@@ -874,10 +896,10 @@ describe('the charter key', () => {
     })
     await expect(charterService.charterKey(OWNER, 'leader', { create: false })).resolves.toEqual(charter)
     charterService.forgetKeys()
-    // The enabled replacement MASTER made no charter key: the prompt says which MASTER key to use.
+    // The enabled replacement MASTER made no charter key: it unlocks nothing.
     keys.match.mockReturnValue({ ok: true, key: { keyId: 9 }, match: { keyId: 9 } })
     keys.stepUp.mockImplementationOnce(async ({ check }: { check: (typed: string) => Promise<string | null> }) => {
-      await expect(check(replacementHex)).resolves.toContain('a replaced one still works')
+      await expect(check(replacementHex)).resolves.toBe("That doesn't unlock this account's charter key.")
       return replacementHex
     })
     await expect(charterService.charterKey(OWNER, 'leader', { create: false })).rejects.toThrow("doesn't fit")
@@ -1349,5 +1371,220 @@ describe('a charter key added from two tabs at once', () => {
     keys.stepUp.mockImplementationOnce(async () => masterHex)
     await expect(charterService.charterKey(OWNER, 'leader', { create: true })).rejects.toMatchObject({ outcome: 'refused' })
     expect(sdk.identities.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('a wallet session on an App Connect build', () => {
+  const ANCHOR = '8mjmcXmfLyFAX6BkawQbiuWUaNXyN3T7cSKTdTXhpDVU'
+
+  /** The app-wide wallet sheet, mounted: each request's URI is read, then the request is settled as `answer` says. */
+  function mountWalletSheet(answer: (uri: string, check: () => Promise<string>) => Promise<'landed' | 'dead' | 'fallback' | 'closed'>) {
+    const uris: string[] = []
+    const unsubscribe = walletSign.subscribeWalletSignRequests(() => {
+      const request = walletSign.currentWalletSignRequest()
+      if (!request) return
+      queueMicrotask(async () => {
+        const uri = await request.prompt.uri()
+        uris.push(uri)
+        walletSign.settleWalletSignRequest(request, await answer(uri, request.prompt.check))
+      })
+    })
+    return { uris, unsubscribe }
+  }
+
+  beforeEach(() => {
+    appc.build = true
+    appc.anchor = ANCHOR
+    wallet.appConnect = true
+    builders.build.mockImplementation(async (_w: unknown, _sdk: unknown, { type, ownerId, nonce }: { type: string; ownerId: string; nonce: bigint }) => (
+      { id: `doc-${nonce}`, type, owner: ownerId, nonce: String(nonce), bytes: new Uint8Array([0xa0, Number(nonce)]) }))
+    builders.signStored.mockImplementation((_w: unknown, bytes: Uint8Array) => ({ bytes: new Uint8Array([...bytes, 0x51]), hash: 'signed' }))
+  })
+
+  it('hands a reason to the wallet unsigned, never broadcasts it, and reports it filed once it shows on chain', async () => {
+    builders.exists.mockResolvedValue(false)
+    const sheet = mountWalletSheet(async (_uri, check) => {
+      builders.exists.mockResolvedValue(true)
+      return await check() === 'landed' ? 'landed' : 'closed'
+    })
+    try {
+      await expect(charterService.fileReason(OWNER, { code: 'SPM', label: 'Spam' })).resolves.toBe('doc-1')
+    } finally {
+      sheet.unsubscribe()
+    }
+    expect(builders.sign).not.toHaveBeenCalled()
+    expect(sdk.stateTransitions.broadcastAndWait).not.toHaveBeenCalled()
+    const parsed = parseSignUri(sheet.uris[0])
+    expect(parsed.transition).toEqual(new Uint8Array([0xa0, 1]))
+    expect(parsed.appId).toBe(ANCHOR)
+    expect(stored('reason', 'SPM')).toMatchObject({ landed: 'doc-1' })
+    expect(nonces.release).toHaveBeenCalledWith(OWNER, expect.any(String), expect.objectContaining({ id: 'r1' }), 1n)
+  })
+
+  it('shows the same request again after the sheet was closed, never a second create under a new nonce', async () => {
+    builders.exists.mockResolvedValue(false)
+    settle.mockResolvedValue(null)
+    const sheet = mountWalletSheet(async () => 'closed')
+    try {
+      await expect(charterService.submitProposal(OWNER, TERMS)).rejects.toMatchObject({ outcome: 'uncertain' })
+      await expect(charterService.submitProposal(OWNER, TERMS)).rejects.toMatchObject({ outcome: 'uncertain' })
+    } finally {
+      sheet.unsubscribe()
+    }
+    expect(builders.build).toHaveBeenCalledTimes(1)
+    expect(sheet.uris.map((uri) => parseSignUri(uri).transition)).toEqual([new Uint8Array([0xa0, 1]), new Uint8Array([0xa0, 1])])
+    // The stored request is never rebroadcast by this browser while it settles.
+    expect(settle).toHaveBeenCalled()
+    for (const [, options] of settle.mock.calls) expect(options.mayResend()).toBe(false)
+    expect(sdk.stateTransitions.broadcastAndWait).not.toHaveBeenCalled()
+    expect(stored('submittedCharter', TERMS.targetContractId)).toMatchObject({ unsigned: true, signed: { nonce: '1' } })
+  })
+
+  it('signs those same bytes with the CRITICAL key typed in instead, and sends them', async () => {
+    builders.exists.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true)
+    sdk.stateTransitions.broadcastAndWait.mockResolvedValue(undefined)
+    const sheet = mountWalletSheet(async () => 'fallback')
+    const stepUp = mountSheet(() => ({ wif: 'critical-wif', source: 'typed', keep: false }))
+    try {
+      await expect(charterService.fileReason(OWNER, { code: 'ABU', label: 'Abuse' })).resolves.toBe('doc-1')
+    } finally {
+      sheet.unsubscribe()
+      stepUp.unsubscribe()
+    }
+    expect(stepUp.asked()).toBe(1)
+    expect(builders.build).toHaveBeenCalledTimes(1)
+    expect(builders.signStored).toHaveBeenCalledWith(expect.anything(), new Uint8Array([0xa0, 1]), expect.anything(), expect.anything())
+    expect(sdk.stateTransitions.broadcastAndWait).toHaveBeenCalledTimes(1)
+  })
+
+  it('resends what another tab signed for the same request instead of signing a second copy, and never marks it unsigned again', async () => {
+    builders.exists.mockResolvedValue(false)
+    sdk.stateTransitions.broadcastAndWait.mockResolvedValue(undefined)
+    const sheet = mountWalletSheet(async () => {
+      // Meanwhile another tab typed a key in and stored these same bytes, signed.
+      const raw = JSON.parse(storage.getItem(slotKey('reason', 'OTH')) as string)
+      const { unsigned: _unsigned, walletUntil: _until, ...rest } = raw
+      storage.setItem(slotKey('reason', 'OTH'), JSON.stringify({ ...rest, signed: { ...raw.signed, bytes: Buffer.from([0xa0, 1, 0x51]).toString('base64'), hash: 'other-tab' } }))
+      return 'fallback'
+    })
+    const stepUp = mountSheet(() => ({ wif: 'critical-wif', source: 'typed', keep: false }))
+    try {
+      await expect(charterService.fileReason(OWNER, { code: 'OTH', label: 'Other' })).rejects.toBeTruthy()
+    } finally {
+      sheet.unsubscribe()
+      stepUp.unsubscribe()
+    }
+    expect(builders.signStored).not.toHaveBeenCalled()
+    expect(sdk.stateTransitions.broadcastAndWait).toHaveBeenCalledTimes(1)
+    expect(stored('reason', 'OTH')).not.toHaveProperty('unsigned')
+  })
+
+  it('lets go of a reason whose request expired long ago and is not on chain, and hands a new one to the wallet', async () => {
+    builders.exists.mockResolvedValue(false)
+    settle.mockResolvedValue(null)
+    const closed = mountWalletSheet(async () => 'closed')
+    try {
+      await expect(charterService.fileReason(OWNER, { code: 'ILG', label: 'Illegal' })).rejects.toMatchObject({ outcome: 'uncertain' })
+    } finally {
+      closed.unsubscribe()
+    }
+    const entry = JSON.parse(storage.getItem(slotKey('reason', 'ILG')) as string)
+    storage.setItem(slotKey('reason', 'ILG'), JSON.stringify({ ...entry, walletUntil: Math.floor(Date.now() / 1000) - 3600 }))
+    const landed = mountWalletSheet(async () => {
+      builders.exists.mockResolvedValue(true)
+      return 'landed'
+    })
+    try {
+      await expect(charterService.fileReason(OWNER, { code: 'ILG', label: 'Illegal, edited' })).resolves.toBe('doc-2')
+    } finally {
+      landed.unsubscribe()
+    }
+    // Let go unsigned: its nonce is not counted as spent.
+    expect(nonces.release).toHaveBeenCalledWith(OWNER, expect.any(String), expect.objectContaining({ id: 'r1' }), undefined)
+  })
+
+  it('hands the delete of a team change to the wallet unsigned and settles it once the document is gone', async () => {
+    sdk.documents.get.mockResolvedValue({ id: 'change' })
+    const sheet = mountWalletSheet(async (_uri, check) => {
+      sdk.documents.get.mockResolvedValue(undefined)
+      return await check() === 'landed' ? 'landed' : 'closed'
+    })
+    try {
+      await charterService.undoTeamChange(OWNER, 'addedModerator', { documentId: 'change', electedCharterId: 'seat', memberId: 'm1' })
+    } finally {
+      sheet.unsubscribe()
+    }
+    expect(parseSignUri(sheet.uris[0]).transition).toEqual(new Uint8Array([0xd0, 1]))
+    expect(sdk.documents.delete).not.toHaveBeenCalled()
+    expect(chosen.delete).not.toHaveBeenCalled()
+    expect(nonces.reserve).toHaveBeenCalledWith(OWNER, CHARTERS_CONTRACT_ID, 1n, 0n, 'wallet:addedModerator:change')
+    expect(nonces.release).toHaveBeenCalledWith(OWNER, CHARTERS_CONTRACT_ID, expect.objectContaining({ id: 'r1' }), 1n)
+  })
+
+  it('counts a closed wallet undo\'s nonce as spent instead of holding later writes back', async () => {
+    sdk.documents.get.mockResolvedValue({ id: 'change' })
+    const sheet = mountWalletSheet(async () => 'closed')
+    try {
+      await expect(charterService.undoTeamChange(OWNER, 'removedModerator', { documentId: 'change', electedCharterId: 'seat', memberId: 'm1' }))
+        .rejects.toMatchObject({ outcome: 'uncertain' })
+    } finally {
+      sheet.unsubscribe()
+    }
+    expect(nonces.release).toHaveBeenCalledWith(OWNER, CHARTERS_CONTRACT_ID, expect.objectContaining({ id: 'r1' }), 1n)
+  })
+
+  describe('the charter key', () => {
+    const ME = '8dLEE3uH5S81Y3CL4zQdDGeXuyo8icn6YiJUPkpFo4GV'
+    beforeEach(() => { auth.identity = ME })
+    const messaging = new Uint8Array(32).fill(9)
+    const charterKeyOnChain = (keyId: number, data: Uint8Array) => ({
+      keyId, purpose: 'DECRYPTION', securityLevel: 'MEDIUM', keyType: 'ECDSA_SECP256K1', data,
+      contractBounds: { toJSON: () => ({ $type: 'documentType', id: CHARTERS_CONTRACT_ID, documentTypeName: 'submittedCharter' }) },
+    })
+
+    it('is unlocked from the session\'s messaging key with no prompt (v2)', async () => {
+      appc.messaging = messaging
+      const key = deriveCharterKeyV2(messaging, ME, ANCHOR, 'leader')
+      sdk.identities.fetch.mockResolvedValue({ publicKeys: [charterKeyOnChain(6, secp256k1.getPublicKey(key, true))] })
+      await expect(charterService.charterKey(ME, 'leader', { create: false })).resolves.toEqual(key)
+      expect(keys.stepUp).not.toHaveBeenCalled()
+    })
+
+    it('is added through the wallet from the current messaging key, with its own proof, and no key typed', async () => {
+      appc.messaging = messaging
+      appc.current = secp256k1.getPublicKey(messaging, true)
+      const key = deriveCharterKeyV2(messaging, ME, ANCHOR, 'leader')
+      const before = { publicKeys: [{ keyId: 5 }], revision: 0 }
+      sdk.identities.fetch.mockResolvedValue(before)
+      builders.unsignedKeyUpdate.mockResolvedValue({ transitionBytes: new Uint8Array([5, 6]), keyId: 6, identityRevision: 1n })
+      const sheet = mountWalletSheet(async (_uri, check) => {
+        sdk.identities.fetch.mockResolvedValue({ publicKeys: [{ keyId: 5 }, charterKeyOnChain(6, secp256k1.getPublicKey(key, true))], revision: 1 })
+        return await check() === 'landed' ? 'landed' : 'closed'
+      })
+      try {
+        await expect(charterService.charterKey(ME, 'leader', { create: true })).resolves.toEqual(key)
+      } finally {
+        sheet.unsubscribe()
+      }
+      expect(builders.unsignedKeyUpdate).toHaveBeenCalledWith(expect.objectContaining({ privateKey: key, purpose: 'decryption', documentType: 'submittedCharter' }))
+      expect(parseSignUri(sheet.uris[0]).transition).toEqual(new Uint8Array([5, 6]))
+      expect(keys.stepUp).not.toHaveBeenCalled()
+      expect(sdk.identities.update).not.toHaveBeenCalled()
+    })
+
+    it('is not made from a messaging key that is not the current anchor key: the MASTER key is asked for instead (v1)', async () => {
+      appc.messaging = messaging
+      appc.current = new Uint8Array(33).fill(2)
+      sdk.identities.fetch.mockResolvedValue({ publicKeys: [{ keyId: 5 }] })
+      keys.stepUp.mockRejectedValueOnce(new sharedKeys.CriticalKeyCancelledError())
+      const sheet = mountWalletSheet(async () => 'landed')
+      try {
+        await expect(charterService.charterKey(ME, 'leader', { create: true })).rejects.toBeTruthy()
+      } finally {
+        sheet.unsubscribe()
+      }
+      expect(sheet.uris).toHaveLength(0)
+      expect(keys.stepUp).toHaveBeenCalledWith(expect.objectContaining({ label: 'MASTER key' }))
+    })
   })
 })

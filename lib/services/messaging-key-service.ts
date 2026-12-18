@@ -11,8 +11,8 @@
  * `singleContract(anchor)`; the anchor stores the latest such key as current
  * (`requiresIdentityEncryptionBoundedKey: 2`), so once Platform accepts the
  * IdentityUpdate it is what peers encrypt to. The update needs a MASTER
- * signature: the wallet's (a `dash-st:` hand-off) or a MASTER key the user
- * holds.
+ * signature: the wallet's (a `dashpay://sign` hand-off) or a MASTER key the
+ * user holds.
  */
 
 import { messagingAnchorId } from '@/lib/app-connect/config'
@@ -111,19 +111,26 @@ export async function addMessagingKeyWithLoginKey(draft: MessagingKeyDraft, canc
   await addMessagingKeyWithMasterKey(draft, loginKey, cancelled)
 }
 
-/** A `dash-st:` link carrying the unsigned IdentityUpdate that adds the draft key, for the wallet to sign. */
-export async function messagingKeyHandOffUri(draft: MessagingKeyDraft): Promise<string> {
-  const [{ buildUnsignedBoundEncryptionKeyTransition, BoundKeyExistsError }, { buildYapprStateTransitionUri }] = await Promise.all([
-    import('./identity-update-builder'),
-    import('platform-auth'),
-  ])
+/**
+ * A link carrying the unsigned IdentityUpdate that adds the draft key, for
+ * the wallet to sign with the MASTER key and broadcast: `dashpay://sign`
+ * (signable for 55 minutes), or, for the mobile apps until their wallets take
+ * `sign`, the legacy `dash-st:`.
+ */
+export async function messagingKeyHandOffUri(draft: MessagingKeyDraft, carrier: 'sign' | 'dash-st' = 'sign'): Promise<string> {
+  const { buildUnsignedBoundEncryptionKeyTransition, BoundKeyExistsError } = await import('./identity-update-builder')
   try {
     const { transitionBytes } = await buildUnsignedBoundEncryptionKeyTransition({
       identityId: draft.identityId,
       encryptionPrivateKey: draft.privateKey,
       contractId: draft.anchorId,
     })
-    return buildYapprStateTransitionUri(transitionBytes, getConfiguredNetwork())
+    if (carrier === 'dash-st') {
+      const { buildYapprStateTransitionUri } = await import('platform-auth')
+      return buildYapprStateTransitionUri(transitionBytes, getConfiguredNetwork())
+    }
+    const { walletSignExpiry, walletSignUri } = await import('@/lib/app-connect/wallet-sign')
+    return walletSignUri(transitionBytes, walletSignExpiry())
   } catch (error) {
     throw error instanceof BoundKeyExistsError ? new MessagingAlreadySetUpError() : error
   }

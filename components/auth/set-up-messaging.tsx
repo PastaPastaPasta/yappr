@@ -76,7 +76,7 @@ function masterKeyFailure(error: unknown): string {
  * "Set up messaging" for a raw-key sign-in on an App Connect build whose
  * identity has no messaging key yet (lib/services/messaging-key-service.ts).
  * The one IdentityUpdate needs a MASTER signature: when the login key is the
- * MASTER key it signs here; otherwise the wallet approves a `dash-st:`
+ * MASTER key it signs here; otherwise the wallet approves a `dashpay://sign`
  * hand-off, or the user enters their master key. `onDone` gets the identity
  * and the adopted key's WIF once Platform shows it as the current key.
  * `onAlreadySetUp` runs instead when the account has another messaging key

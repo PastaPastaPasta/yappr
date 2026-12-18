@@ -6,8 +6,11 @@ import { ClipboardIcon, CheckIcon, ArrowTopRightOnSquareIcon } from '@heroicons/
 import { buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
+/** The most bytes a QR code holds at error correction M (version 40); a longer link is offered without one. */
+const QR_MAX_BYTES = 2331
+
 interface KeyExchangeQRProps {
-  /** The dashpay://connect, dash-key: or dash-st: URI to display */
+  /** The dashpay://connect, dashpay://sign, dash-key: or dash-st: URI to display */
   uri: string
   /** Size of the QR code in pixels (default: 200) */
   size?: number
@@ -31,6 +34,7 @@ interface KeyExchangeQRProps {
  * Callers render their own "check again" state when the request expires.
  */
 export function KeyExchangeQR({ uri, size = 200 }: KeyExchangeQRProps) {
+  const scannable = new TextEncoder().encode(uri).length <= QR_MAX_BYTES
   const [copied, setCopied] = useState(false)
   const [isTouchDevice, setIsTouchDevice] = useState<boolean | null>(null)
   const [launchAttempted, setLaunchAttempted] = useState(false)
@@ -70,23 +74,27 @@ export function KeyExchangeQR({ uri, size = 200 }: KeyExchangeQRProps) {
       </a>
 
       {/* QR tile */}
-      <div className="p-4 bg-white rounded-2xl ring-1 ring-gray-200 dark:ring-neutral-700 shadow-sm">
-        <QRCodeSVG
-          value={uri}
-          title="QR code to scan with your Dash wallet"
-          size={size}
-          level="M"
-          includeMargin={false}
-          fgColor="#000000"
-          bgColor="#FFFFFF"
-        />
-      </div>
+      {scannable && (
+        <div className="p-4 bg-white rounded-2xl ring-1 ring-gray-200 dark:ring-neutral-700 shadow-sm">
+          <QRCodeSVG
+            value={uri}
+            title="QR code to scan with your Dash wallet"
+            size={size}
+            level="M"
+            includeMargin={false}
+            fgColor="#000000"
+            bgColor="#FFFFFF"
+          />
+        </div>
+      )}
 
       {/* Instructions */}
-      <p className="text-sm text-center text-gray-600 dark:text-gray-400 max-w-xs">
-        {isTouchDevice
-          ? 'Open in a wallet on this device, or scan with a wallet on another device'
-          : 'Open your wallet on this computer, or scan with your phone'}
+      <p data-testid="key-exchange-instructions" className="text-sm text-center text-gray-600 dark:text-gray-400 max-w-xs">
+        {!scannable
+          ? 'This request is too large for a QR code. Open it in a wallet on this device, or copy the link into your wallet.'
+          : isTouchDevice
+            ? 'Open in a wallet on this device, or scan with a wallet on another device'
+            : 'Open your wallet on this computer, or scan with your phone'}
       </p>
 
       <button
