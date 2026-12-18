@@ -15,8 +15,8 @@ const template = read('.env.mainnet.template')
 const otherFiles = ['.env.testnet', '.env.testnet-e2e', '.env.beta', '.env.staging-old', '.env.testing', '.env.devnet']
 const systemKeys = ['NEXT_PUBLIC_YAPPR_PROFILE_CONTRACT_ID', 'NEXT_PUBLIC_DPNS_CONTRACT_ID', 'NEXT_PUBLIC_TOKEN_HISTORY_CONTRACT_ID']
 const memberKeys = APP_CONNECT_ENTRIES.map(entry => entry.envKey)
-const idKeys = [...memberKeys, ...['APP_CONNECT_GROUP_ID', 'APP_CONNECT_GROUP_OWNER', 'YAPP_TOKEN_ID', 'YAPP_TOKEN_AUTHORITY_ID']
-  .map(name => `NEXT_PUBLIC_${name}`)]
+const idKeys = [...memberKeys, ...['APP_CONNECT_GROUP_ID', 'APP_CONNECT_GROUP_OWNER'].map(name => `NEXT_PUBLIC_${name}`)]
+const storeAndBlogKeys = ['NEXT_PUBLIC_YAPPR_STOREFRONT_CONTRACT_ID', 'NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID']
 const plan = planAppConnectSet({
   makerId: bs58.encode(new Uint8Array(32).fill(100)), startNonce: 1n,
   generateId: (_owner, nonce) => bs58.encode(new Uint8Array(32).fill(100 + Number(nonce))),
@@ -24,9 +24,7 @@ const plan = planAppConnectSet({
 const plannedEnv = parseEnv(appConnectEnvLines(plan).join('\n'))
 
 function completeMainnet() {
-  const env = { ...template, ...plannedEnv, NEXT_PUBLIC_MASTERNODE_VOTE_URL: 'https://vote.example.org/#/m/{contract}',
-    NEXT_PUBLIC_YAPP_TOKEN_AUTHORITY_ID: plan.groupOwner,
-    NEXT_PUBLIC_YAPP_TOKEN_ID: bs58.encode(new Uint8Array(32).fill(120)) }
+  const env = { ...template, ...plannedEnv, NEXT_PUBLIC_MASTERNODE_VOTE_URL: 'https://vote.example.org/#/m/{contract}' }
   env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS = plannedEnv.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS.split(',').map(id => `${id}:1`).join(',')
   return env
 }
@@ -39,10 +37,14 @@ describe('mainnet release', () => {
   it('accepts the registrar mainnet release plan with explicit versions, refusing missing or reordered members', () => {
     const env = completeMainnet()
     expect(env.NEXT_PUBLIC_NETWORK).toBe('mainnet')
-    expect(env.NEXT_PUBLIC_CONTRACT_TOPOLOGY).toBe('v20')
-    expect(env.NEXT_PUBLIC_BLOG_TOPOLOGY).toBe('v11')
-    expect(env.NEXT_PUBLIC_STOREFRONT_TOPOLOGY).toBe('v12')
+    expect(env.NEXT_PUBLIC_CONTRACT_TOPOLOGY).toBe('v21')
+    expect(memberKeys).toHaveLength(6)
+    for (const key of storeAndBlogKeys) expect(env[key], key).toBe('')
     expect(() => releaseConfig.assertReleaseConfig(env)).not.toThrow()
+    // The release set registers no store and no blog: naming one is refused, on mainnet and on a fresh testnet set.
+    for (const key of storeAndBlogKeys) {
+      expect(() => releaseConfig.assertReleaseConfig({ ...env, [key]: bs58.encode(new Uint8Array(32).fill(121)) })).toThrow(`${key} must be explicitly empty`)
+    }
     // Registrar output needs the explicit versions read back after registration.
     expect(() => releaseConfig.assertReleaseConfig({ ...env,
       NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS: plannedEnv.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS })).toThrow('id:version pins')

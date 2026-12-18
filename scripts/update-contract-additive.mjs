@@ -26,7 +26,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { DataContract, PlatformVersion, ensureInitialized } from '@dashevo/evo-sdk';
-import { APP_CONNECT_ENTRIES, contractFilePath, fileSha256, sameSchemas } from './app-connect-set.mjs';
+import { APP_CONNECT_ENTRIES, EIGHT_MEMBER_ENTRIES, contractFilePath, fileSha256, sameSchemas } from './app-connect-set.mjs';
 import { describeErr, signerFor } from './owner-keys.mjs';
 import { contractSource, registrationJson, withInterim } from './register-lib.mjs';
 import { envValue, network } from './sdk-env.mjs';
@@ -94,9 +94,11 @@ const args = (() => {
 
 try {
   if (network() !== 'devnet') throw new Error(`devnet only (NETWORK is ${network()})`);
-  const entry = APP_CONNECT_ENTRIES.find((candidate) => candidate.name === args.entry);
-  if (!entry) throw new Error(`no App Connect entry named ${args.entry} (${APP_CONNECT_ENTRIES.map((e) => e.name).join(', ')})`);
-  const cut = { social: ['CONTRACT', 'v20'], blog: ['BLOG', 'v11'], storefront: ['STOREFRONT', 'v12'] }[entry.name];
+  // The release set's members, then the blog and storefront only the eight-member groups hold.
+  const entries = [...APP_CONNECT_ENTRIES, ...EIGHT_MEMBER_ENTRIES.filter((member) => !APP_CONNECT_ENTRIES.some((release) => release.name === member.name))];
+  const entry = entries.find((candidate) => candidate.name === args.entry);
+  if (!entry) throw new Error(`no App Connect entry named ${args.entry} (${entries.map((e) => e.name).join(', ')})`);
+  const cut = { social: ['CONTRACT', 'v21'], blog: ['BLOG', 'v11'], storefront: ['STOREFRONT', 'v12'] }[entry.name];
   if (cut) {
     const topologyKey = `NEXT_PUBLIC_${cut[0]}_TOPOLOGY`;
     const topology = envValue(topologyKey);

@@ -73,7 +73,7 @@ export function charterLeaders(network, contractId, env = process.env) {
 
 export function thresholds(env = process.env) {
   const configured = JSON.parse(env.MONITOR_THRESHOLDS || '{}');
-  const defaults = { MAKER_MIN_CREDITS: 200e9, POT_MIN_CREDITS: 0, POT_MAX_CREDITS: 1e12, WINDOW_MINUTES: 30, POST_MAX: 1000, REPORT_MAX: 100, NODE_SAMPLE: 3, NODE_MIN: 2, MIN_PROTOCOL: 14, MAX_PROOF_AGE_SECONDS: 600 };
+  const defaults = { MAKER_MIN_CREDITS: 0, POT_MIN_CREDITS: 0, POT_MAX_CREDITS: 1e12, WINDOW_MINUTES: 30, POST_MAX: 1000, REPORT_MAX: 100, NODE_SAMPLE: 3, NODE_MIN: 2, MIN_PROTOCOL: 14, MAX_PROOF_AGE_SECONDS: 600 };
   const values = Object.fromEntries(Object.entries(defaults).map(([key, fallback]) => {
     const value = Number(env[`MONITOR_${key}`] || (configured[key] ?? fallback));
     if (!Number.isSafeInteger(value) || value < 0) throw new Error(`Invalid MONITOR_${key}`);

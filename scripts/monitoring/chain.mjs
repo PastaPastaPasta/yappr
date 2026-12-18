@@ -259,12 +259,12 @@ async function main() {
       await record(`rate/${pin.id}/${type}`, () => countActivity(sdk, pin.id, type, schema, Date.now() - limits.WINDOW_MINUTES * 60000, type === 'post' ? limits.POST_MAX : limits.REPORT_MAX));
     }
   }
-  // Contract owners are the sponsors. Check all owners, including non-group contracts.
+  // Every contract owner must exist, and hold the configured minimum (0 by default: no owner sponsors gas). Non-group contracts too.
   const pinnedMaker = env.NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER || env.TESTNET_MAKER_IDENTITY_ID;
   if (pinnedMaker) owners.add(pinnedMaker);
   for (const owner of owners) await record(`maker/${owner}`, async () => {
     const credits = await sdk.identities.balance(owner);
-    if (credits === undefined || credits < BigInt(limits.MAKER_MIN_CREDITS)) throw new Error(`Maker ${owner}: ${credits ?? 'missing'} credits; minimum ${limits.MAKER_MIN_CREDITS} (~2 tDASH at default)`);
+    if (credits === undefined || credits < BigInt(limits.MAKER_MIN_CREDITS)) throw new Error(`Maker ${owner}: ${credits ?? 'missing'} credits; minimum ${limits.MAKER_MIN_CREDITS}`);
     return `${credits} credits (minimum ${limits.MAKER_MIN_CREDITS})`;
   });
 }

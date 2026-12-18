@@ -8,7 +8,7 @@ const connected = vi.hoisted(() => ({ document: vi.fn(), connect: vi.fn(), decod
 vi.mock('./sdk-env.mjs', () => ({ connectSdk: connected.connect, keyNetwork: () => 'testnet', devnetName: () => 'sakura' }));
 vi.mock('@dashevo/evo-sdk', async (original) => { const actual = await original(); return { ...actual, Document: { fromBytes: connected.document, fromObject: actual.Document.fromObject }, StateTransition: { fromBytes: connected.decoded } }; });
 import { assertRegistered, electionOpensAtMs, existsStep, importNonceFloors, nextNonce, manifestHash, balancesFor, charterOptions, commitStep, main, validateManifest, watchContract, writeCheckpoint } from './file-release-charters.mjs';
-import { APP_CONNECT_ENTRIES, contractFilePath } from './app-connect-set.mjs';
+import { APP_CONNECT_ENTRIES, EIGHT_MEMBER_ENTRIES, contractFilePath } from './app-connect-set.mjs';
 import { DEFAULT_MODERATORS_SHARE, DEFAULT_REWARD_SPLIT, charterTermsProblems } from '../lib/moderation-charters/rules.mjs';
 import { charterStepExists } from '../lib/moderation-charters/transitions.mjs';
 
@@ -54,10 +54,11 @@ describe('charter release safety policy', () => {
     const docs = readFileSync(new URL('../docs/TESTNET_RELEASE.md', import.meta.url), 'utf8');
     const lists = docs.match(/social uses ([^;]+); blog uses ([^;]+); storefront uses ([^.]+)\./);
     expect(lists).not.toBeNull();
-    // Each charter targets the release member its contract variable names.
+    // The social charter targets the release member; blog and storefront are not in the release set
+    // (they join later), so theirs are read from the cuts the eight-member groups registered.
     const envKeys = ['NEXT_PUBLIC_YAPPR_CONTRACT_ID', 'NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID', 'NEXT_PUBLIC_YAPPR_STOREFRONT_CONTRACT_ID'];
     for (const [i, envKey] of envKeys.entries()) {
-      const entry = APP_CONNECT_ENTRIES.find((e) => e.envKey === envKey);
+      const entry = APP_CONNECT_ENTRIES.find((e) => e.envKey === envKey) ?? EIGHT_MEMBER_ENTRIES.find((e) => e.envKey === envKey);
       const template = JSON.parse(readFileSync(contractFilePath(entry.file), 'utf8'));
       const documented = [...lists[i + 1].matchAll(/`([^`]+)`/g)].map((match) => match[1]);
       expect(documented.sort()).toEqual(Object.keys(template.config.moderation.moderators.moderatedDocumentTypes).sort());

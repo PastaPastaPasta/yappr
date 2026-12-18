@@ -23,10 +23,10 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import bs58 from 'bs58';
-import appConnectEntries from './app-connect-entries.cjs';
+import { APP_CONNECT_ENTRIES, EIGHT_MEMBER_ENTRIES } from './app-connect-entries.cjs';
 import { REPO_ROOT } from './derive-identities.mjs';
 
-export const { APP_CONNECT_ENTRIES } = appConnectEntries;
+export { APP_CONNECT_ENTRIES, EIGHT_MEMBER_ENTRIES };
 
 /** The group the anchor registers: a single owner (the maker), no admins. */
 export const APP_CONNECT_GROUP = {
@@ -41,7 +41,7 @@ export const HISTORICAL_RELEASE_CUTS = {
 };
 const REHEARSAL_REPLACEMENTS = { social: 'socialV18', blog: 'blogV10', storefront: 'storefrontV11' };
 const REHEARSAL_ENTRIES = [
-  ...APP_CONNECT_ENTRIES.map((entry) => {
+  ...EIGHT_MEMBER_ENTRIES.map((entry) => {
     const historical = { ...entry, ...HISTORICAL_RELEASE_CUTS[entry.name] };
     return REHEARSAL_REPLACEMENTS[entry.name]
       ? { ...historical, envKey: null, replacedBy: REHEARSAL_REPLACEMENTS[entry.name] }
@@ -115,18 +115,17 @@ export const TESTNET_RELEASE_SET = {
   groupId: 'DrNB3VwKSv2zz1E7beNKFVMzyavhD2Nn1L6Lhz3K9ivR',
   registeredSocial: { file: 'yappr-social-contract-v19.json', sha256: 'bae9bd60f16b917f39309a8ca2dcc495687ec35174fa9caa08a8b0311e318971' },
 };
-const RELEASE_SOCIAL = APP_CONNECT_ENTRIES.find((entry) => entry.name === 'social');
+const SOCIAL_V20 = EIGHT_MEMBER_ENTRIES.find((entry) => entry.name === 'social');
 const TESTNET_RELEASE_ENTRIES = [
-  ...APP_CONNECT_ENTRIES.map((entry) => (entry === RELEASE_SOCIAL
+  ...EIGHT_MEMBER_ENTRIES.map((entry) => (entry === SOCIAL_V20
     ? { ...entry, ...TESTNET_RELEASE_SET.registeredSocial, envKey: null, replacedBy: 'socialV20' }
     : entry)),
-  { ...RELEASE_SOCIAL, name: 'socialV20' },
+  { ...SOCIAL_V20, name: 'socialV20' },
 ];
 
 /**
  * The 2026-11-12 testnet release group's nine-entry plan: its eight members
- * as registered (social v19 marked replaced), then the release social cut
- * appended. Throws unless `startNonce` is that anchor's and the derived group
+ * as registered (social v19 marked replaced), then social v20 appended. Throws unless `startNonce` is that anchor's and the derived group
  * is that group.
  */
 export function planTestnetReleaseSet({ startNonce, generateId }) {
