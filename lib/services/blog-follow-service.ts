@@ -37,6 +37,7 @@ class BlogFollowService extends BaseDocumentService<BlogFollowDocument> {
   }
 
   async followBlog(userId: string, blogId: string): Promise<{ success: boolean; error?: string }> {
+    if (!this.isConfigured()) return { success: false, error: 'Blog is not available' };
     try {
       const existing = await this.getFollow(userId, blogId);
       if (existing) {
@@ -65,6 +66,7 @@ class BlogFollowService extends BaseDocumentService<BlogFollowDocument> {
   }
 
   async unfollowBlog(userId: string, blogId: string): Promise<{ success: boolean; error?: string }> {
+    if (!this.isConfigured()) return { success: false, error: 'Blog is not available' };
     try {
       const follow = await this.getFollow(userId, blogId);
       if (!follow) {
@@ -122,6 +124,7 @@ class BlogFollowService extends BaseDocumentService<BlogFollowDocument> {
    * unique index every cut keeps, in blog id order (callers want the set).
    */
   async getFollowedBlogs(userId: string): Promise<BlogFollow[]> {
+    if (!this.isConfigured()) return [];
     const sdk = await getEvoSdk();
     const index = blogIsV7()
       ? { where: [['$ownerId', '==', userId]], orderBy: [['$ownerId', 'asc'], ['blogId', 'asc']] }
@@ -146,6 +149,7 @@ class BlogFollowService extends BaseDocumentService<BlogFollowDocument> {
   }
 
   async getBlogFollowers(blogId: string): Promise<BlogFollow[]> {
+    if (!this.isConfigured()) return [];
     try {
       const sdk = await getEvoSdk();
 
@@ -176,6 +180,7 @@ class BlogFollowService extends BaseDocumentService<BlogFollowDocument> {
    * pin is its prefix total; same query). A cursor scan on v1.
    */
   async countBlogFollowers(blogId: string): Promise<number> {
+    if (!this.isConfigured()) return 0;
     return this.countFollowersDeduplicator.dedupe(blogId, async () => {
       try {
         const sdk = await getEvoSdk();

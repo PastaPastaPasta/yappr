@@ -21,7 +21,7 @@ Live at [yap.pr](https://yap.pr). A second copy at [yap.pr/testing](https://yap.
 
 ```bash
 npm install
-cp .env.testnet .env.local   # the release set on testnet
+cp -n .env.testnet .env.local   # the release set on testnet; keeps an existing .env.local
 npm run dev                  # http://localhost:3000
 ```
 

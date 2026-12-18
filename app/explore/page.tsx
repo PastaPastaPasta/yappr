@@ -28,7 +28,7 @@ import { TopCreators } from '@/components/explore/top-creators'
 import type { Post, Blog, BlogPostWithAuthor } from '@/lib/types'
 import Link from 'next/link'
 import { BLOG_POSTS_DISCOVERY_URL, boundedPostListState, enrichBlogPostsWithAuthors, enrichBlogPostsWithBlogNames, getBlogPostUrl } from '@/lib/blog/content-utils'
-import { blogIsV7 } from '@/lib/constants'
+import { blogIsAvailable, blogIsV7 } from '@/lib/constants'
 import { isSearchable } from '@/lib/search-query'
 
 type ExploreTab = 'hashtags' | 'top' | 'creators' | 'blogs'
@@ -92,7 +92,7 @@ export default function ExplorePage() {
     const available: ExploreTab[] = [
       ...(likesAreIndexOnly() ? (['top'] as const) : []),
       ...(prefixRankingsAvailable() ? (['creators'] as const) : []),
-      'blogs',
+      ...(blogIsAvailable() ? (['blogs'] as const) : []),
     ]
     const match = available.find((tab) => tab === requested)
     if (match) selectTab(match)
@@ -149,6 +149,10 @@ export default function ExplorePage() {
     if (activeTab !== 'blogs' || blogsLoadedRef.current) return
     blogsLoadedRef.current = true
     const loadRecentBlogPosts = async () => {
+      if (!blogIsAvailable()) {
+        setIsLoadingBlogs(false)
+        return
+      }
       try {
         setIsLoadingBlogs(true)
         const { blogService, blogPostService } = await import('@/lib/services')
@@ -225,6 +229,7 @@ export default function ExplorePage() {
         setSearchResults(results)
 
         // Search blog posts — reuse cached blog data from mount when available
+        if (!blogIsAvailable()) return
         const { blogPostService } = await import('@/lib/services')
 
         let cached = blogCacheRef.current
@@ -307,7 +312,7 @@ export default function ExplorePage() {
                   // The creator leaderboard needs the v9 prefix ranked axes
                   // (byAuthorPost / v10 byAuthorPostTime at-form) — no earlier contract can serve it.
                   ...(prefixRankingsAvailable() ? [{ key: 'creators' as const, label: 'Creators', testId: 'explore-creators-tab' }] : []),
-                  { key: 'blogs' as const, label: 'Blogs' },
+                  ...(blogIsAvailable() ? [{ key: 'blogs' as const, label: 'Blogs' }] : []),
                 ]}
               />
             )}
@@ -432,7 +437,7 @@ export default function ExplorePage() {
                 <TopCreators window={creatorsWindow} onLoadingChange={setCreatorsLoading} />
             </KeptPanel>
 
-            <KeptPanel active={activeTab === 'blogs'}>
+            {blogIsAvailable() && <KeptPanel active={activeTab === 'blogs'}>
                 {isLoadingBlogs ? (
                   <BlogPostCardSkeleton count={10} />
                 ) : boundedPostListState(recentBlogPosts.length, moreBlogPostsAfter) === 'filtered' ? (
@@ -469,7 +474,7 @@ export default function ExplorePage() {
                     )}
                   </div>
                 )}
-            </KeptPanel>
+            </KeptPanel>}
           </div>
     </PageShell>
   )

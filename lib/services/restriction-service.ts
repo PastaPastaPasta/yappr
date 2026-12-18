@@ -1,4 +1,4 @@
-import { YAPPR_BLOG_CONTRACT_ID, YAPPR_CONTRACT_ID, blogAuthorsCanBeRestricted } from '@/lib/constants'
+import { YAPPR_BLOG_CONTRACT_ID, YAPPR_CONTRACT_ID, blogAuthorsCanBeRestricted, blogIsAvailable } from '@/lib/constants'
 import { authorsCanBeRestricted } from '@/lib/contract-topology'
 import { logger } from '@/lib/logger'
 import { getEvoSdk } from './evo-sdk-service'
@@ -72,7 +72,7 @@ class RestrictionService {
 
   /** The identity's restriction document (in force or lifted), or null when there is none. Read through `restriction.byTarget`. */
   async read(identityId: string): Promise<Restriction | null> {
-    if (!this.supported() || !identityId) return null
+    if (!this.supported() || !identityId || (this.contract === 'blog' && !blogIsAvailable())) return null
     const sdk = await getEvoSdk()
     const response = await sdk.documents.query({
       dataContractId: this.contractId(),

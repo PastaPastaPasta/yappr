@@ -3,7 +3,7 @@ import { queryDocumentBundle } from './document-query-bundle';
 import { getEvoSdk } from './evo-sdk-service';
 import { loadIdentityBatch } from './identity-batch';
 import { identifierToBase58, queryDocuments, QueryDocumentsOptions } from './sdk-helpers';
-import { YAPPR_CONTRACT_ID, blogIsV2, storefrontIsV6 } from '../constants';
+import { YAPPR_CONTRACT_ID, blogIsAvailable, blogIsV2, storefrontIsAvailable, storefrontIsV6 } from '../constants';
 import { Notification, User, Post, StoreNotificationDetail, StoreNotificationType } from '../../types';
 import { truncateId } from '../utils';
 import { isBlogPostTombstone, isPublishedBlogPost } from '../blog/content-utils';
@@ -629,6 +629,7 @@ class NotificationService {
    * `onBlogReadFailure`; the rest still notify.
    */
   async getBlogPostNotifications(userId: string, sinceTimestamp: number, onBlogReadFailure?: (error: unknown) => void): Promise<RawNotification[]> {
+    if (!blogIsAvailable()) return [];
     const { blogFollowService } = await import('./blog-follow-service');
     const { blogPostService } = await import('./blog-post-service');
 
@@ -653,7 +654,7 @@ class NotificationService {
    * source is empty.
    */
   async getBlogCommentNotifications(userId: string, sinceTimestamp: number): Promise<RawNotification[]> {
-    if (!blogIsV2()) return [];
+    if (!blogIsAvailable() || !blogIsV2()) return [];
     const { blogCommentService } = await import('./blog-comment-service');
     const { blogPostService } = await import('./blog-post-service');
 
@@ -689,7 +690,7 @@ class NotificationService {
    */
   async getStoreNotifications(userId: string, sinceTimestamp: number, onFailure: (error: unknown) => void): Promise<RawNotification[]> {
     // Before v6 there is no buyer feed: nothing to read, and no reason to load the storefront services.
-    if (!storefrontIsV6()) return [];
+    if (!storefrontIsAvailable() || !storefrontIsV6()) return [];
     const { storeNotificationService } = await import('./store-notification-service');
     return storeNotificationService.getNotifications(userId, sinceTimestamp, onFailure);
   }

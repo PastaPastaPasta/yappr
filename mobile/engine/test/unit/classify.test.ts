@@ -66,6 +66,15 @@ describe('classify() against the error vectors', () => {
 })
 
 describe('classify() for engine errors', () => {
+  it('ends a post with a banned tag as refused before anything was signed, whatever the tag spells', () => {
+    for (const tag of ['spam', 'timeout', 'connection']) {
+      const refusal = Object.assign(new Error(`The moderators have banned the tag #${tag}. Remove it to post.`), { name: 'BannedTagsError' })
+      const data = classify(refusal)
+      expect(data).toEqual({ code: 'RULE_VIOLATION', consensusCode: null, outcome: 'local', retryable: false, userMessage: refusal.message })
+      expect(ticketStateFor(data)).toBe('failed')
+    }
+  })
+
   it('passes the engine\'s own codes through as local, with their own message', () => {
     expect(classify(new RpcError('The post you replied to is not confirmed yet', 'PARENT_UNCONFIRMED'))).toEqual({
       code: 'PARENT_UNCONFIRMED',

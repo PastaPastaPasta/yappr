@@ -193,6 +193,7 @@ class BlogPostService extends BaseDocumentService<BlogPost> {
   }
 
   async createPost(ownerId: string, data: CreateBlogPostData): Promise<BlogPost> {
+    if (!this.isConfigured()) throw new Error('Blog is not available')
     const compressed = compressContent(data.content)
     if (compressed.byteLength > BLOG_POST_SIZE_LIMIT) {
       throw new Error(`This post is too long. Shorten it and try again.`)
@@ -326,6 +327,7 @@ class BlogPostService extends BaseDocumentService<BlogPost> {
    * bar the network reports for anything else.
    */
   async deletePost(postId: string, ownerId: string): Promise<boolean> {
+    if (!this.isConfigured()) return false
     if (!blogIsV7()) throw new Error('Posts cannot be deleted on this network')
     const deleted = await tombstoneDocument({
       contractId: this.contractId,

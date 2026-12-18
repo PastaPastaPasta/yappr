@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { useSdk } from '@/contexts/sdk-context'
 import { blogPostService } from '@/lib/services'
+import { blogIsAvailable } from '@/lib/constants'
 import { dpnsService } from '@/lib/services/dpns-service'
 import type { BlogPost } from '@/lib/types'
 import { EMBED_STYLES } from '@/lib/embed/embed-styles'
@@ -39,6 +40,12 @@ function EmbedPageContent() {
     let cancelled = false
 
     const load = async () => {
+      if (!blogIsAvailable()) {
+        if (!cancelled) {
+          setState({ post: null, author: 'unknown', loading: false, error: 'Blog posts are not available here.' })
+        }
+        return
+      }
       if (!postId) {
         if (!cancelled) {
           setState({ post: null, author: 'unknown', loading: false, error: 'Missing post id.' })

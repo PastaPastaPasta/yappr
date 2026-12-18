@@ -3,6 +3,7 @@ import {
   YAPPR_BLOG_CONTRACT_ID,
   YAPPR_CONTRACT_ID,
   YAPPR_STOREFRONT_CONTRACT_ID,
+  contractIdIsConfigured,
   blogListingsCarryModLane,
   storefrontListingsCarryModLane,
 } from '@/lib/constants'
@@ -97,7 +98,7 @@ export function logContractId(contract: LogContract): string {
 
 /** True when this build talks to a cut of the contract that has the moderation log (social v18, blog v10, storefront v11). */
 export function logAvailable(contract: LogContract): boolean {
-  if (!logContractId(contract)) return false
+  if (!contractIdIsConfigured(logContractId(contract))) return false
   switch (contract) {
     case 'social': return moderatorsCannotDelete()
     case 'blog': return blogListingsCarryModLane()

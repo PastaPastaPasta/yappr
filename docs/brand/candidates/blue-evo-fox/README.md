@@ -1,18 +1,17 @@
 # blue-evo-fox
 
-A cobalt-blue fox keeps the Yappr mascot legible in the dark social UI while a
-restrained Evo-violet shadow gives the mark a distinctive second color. The cream
-muzzle preserves the friendly profile from the selected direction and the pale
-cream app tile matches the chosen icon treatment.
+A crisp cobalt-blue and white Yappr fox using the existing fox trace and lowercase
+wordmark geometry.
 
-Colors: cobalt `#2563EB`, deep blue `#1D4ED8`, Evo violet `#7347FF`, indigo
-`#172554`, cream `#FFF4E4`, and pale blue `#DCE7FF`.
+Palette:
+- Primary fur: cobalt blue `#2563EB`
+- Contour and lower fur shading: deep blue `#1D4ED8`
+- Inner ear highlight: sky blue `#60A5FA`
+- Muzzle, chest fur, and nose highlight: white `#FFFFFF`
+- Muzzle and chest shadow accents: pale ice blue `#DCE7FF`
+- Facial features (nose, eye, mouth): deep navy `#172554`
 
-The main fox geometry remains the established Yappr fox. The first lower shadow
-shape is violet, which keeps purple visible at app-icon size without competing
-with the cobalt silhouette. Wordmarks use cobalt on light surfaces and sky blue
-on dark surfaces.
-
-The app icon uses the cream tile shown in the approved direction. The favicon
-keeps the compact pixel-safe drawing and the monochrome mark remains one color
-for platform-tinted icon modes.
+Light surfaces use the cobalt `#2563EB` wordmark; dark surfaces use pale sky-white
+`#DCE7FF`. The full app-icon tile is opaque white `#FFFFFF`, with the fox subject
+centered as required by the brand asset pipeline. Web and mobile outputs are generated
+from this folder with `npm run brand -- --use blue-evo-fox`.

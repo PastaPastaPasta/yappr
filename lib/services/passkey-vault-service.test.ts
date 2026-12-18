@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const { deleteDocument, query } = vi.hoisted(() => ({ deleteDocument: vi.fn(), query: vi.fn() }))
+const { deleteDocument, query } = vi.hoisted(() => {
+  // A deployment without a vault contract reads nothing: these tests need one configured.
+  process.env.NEXT_PUBLIC_YAPPR_PASSKEY_VAULT_CONTRACT_ID = 'vault-contract'
+  return { deleteDocument: vi.fn(), query: vi.fn() }
+})
 vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => ({ documents: { query } }) }))
 vi.mock('./state-transition-service', () => ({ stateTransitionService: { deleteDocument } }))
 

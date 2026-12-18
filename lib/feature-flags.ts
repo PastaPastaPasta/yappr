@@ -1,4 +1,5 @@
 import { isAppConnectBuild } from '@/lib/app-connect/config'
+import { blogIsAvailable, storefrontIsAvailable } from '@/lib/constants'
 
 /**
  * Build-time product switches (`NEXT_PUBLIC_FEATURE_*`).
@@ -11,6 +12,11 @@ import { isAppConnectBuild } from '@/lib/app-connect/config'
 
 /** Products that launch with a Beta label until they are switched to `ga`. */
 export type BetaProduct = 'store' | 'blog'
+
+/** A product is offered only when its data contract is provisioned. */
+export function productIsAvailable(product: BetaProduct): boolean {
+  return product === 'store' ? storefrontIsAvailable() : blogIsAvailable()
+}
 
 function featureValue(product: BetaProduct): string | undefined {
   return product === 'store' ? process.env.NEXT_PUBLIC_FEATURE_STORE : process.env.NEXT_PUBLIC_FEATURE_BLOG

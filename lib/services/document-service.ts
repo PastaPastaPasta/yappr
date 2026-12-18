@@ -3,7 +3,7 @@ import { TtlMap } from '@/lib/caches/ttl-map';
 import { getEvoSdk } from './evo-sdk-service';
 import { stateTransitionService } from './state-transition-service';
 import { createOutcomeOf, type CreateOutcome } from './create-outcome';
-import { YAPPR_CONTRACT_ID } from '../constants';
+import { contractIdIsConfigured, YAPPR_CONTRACT_ID } from '../constants';
 import { postListingWherePrefix, postOwnerIndexOrderPrefix, postOwnerIndexPrefix, postsHaveLanguage } from '@/lib/contract-topology';
 import { documentToPlainObject, queryDocuments, type QueryDocumentsOptions, type DocumentWhereClause, type DocumentOrderByClause } from './sdk-helpers';
 import { chunk, mapLimit, MAX_IN_CLAUSE_VALUES, paginateFetchAll, type PaginateFetchResult } from './pagination-utils';
@@ -27,6 +27,7 @@ export interface DocumentResult<T> {
  * This keeps the raw `sdk.documents.query(...)` behavior centralized in one layer.
  */
 export async function queryRawDocuments(options: QueryDocumentsOptions): Promise<Record<string, unknown>[]> {
+  if (!contractIdIsConfigured(options.dataContractId)) return [];
   const sdk = await getEvoSdk();
   return queryDocuments(sdk, options);
 }
@@ -247,11 +248,17 @@ export abstract class BaseDocumentService<T> {
     this.documentType = documentType;
   }
 
+  /** Optional product services use an empty contract id to mean unavailable. */
+  isConfigured(): boolean {
+    return contractIdIsConfigured(this.contractId);
+  }
+
   /**
    * Query documents through the raw query path.
    * `where` operands must already use the correct query encoding for each field.
    */
   async query(options: QueryOptions = {}): Promise<DocumentResult<T>> {
+    if (!this.isConfigured()) return { documents: [] };
     try {
       const sdk = await getEvoSdk();
 
@@ -310,6 +317,7 @@ export abstract class BaseDocumentService<T> {
     options: Pick<QueryOptions, 'where' | 'orderBy'>,
     maxResults = Infinity
   ): Promise<PaginateFetchResult<T>> {
+    if (!this.isConfigured()) return { documents: [], reachedLimit: false };
     const sdk = await getEvoSdk();
     return paginateFetchAll(
       sdk,
@@ -341,6 +349,7 @@ export abstract class BaseDocumentService<T> {
    * does not exist, and a failed read throws.
    */
   async getOrThrow(documentId: string): Promise<T | null> {
+    if (!this.isConfigured()) return null;
     const cached = this.cache.get(documentId);
     if (cached !== undefined) return cached;
 
@@ -450,6 +459,7 @@ export abstract class BaseDocumentService<T> {
    * `throwOnError` propagates failed reads instead of returning partial results.
    */
   async getMany(documentIds: string[], { throwOnError = false } = {}): Promise<T[]> {
+    if (!this.isConfigured()) return [];
     const uniqueIds = Array.from(new Set(documentIds.filter(Boolean)));
     if (uniqueIds.length === 0) return [];
 
@@ -567,6 +577,7 @@ export abstract class BaseDocumentService<T> {
     data: Parameters<typeof stateTransitionService.createDocument>[3],
     options?: Parameters<typeof stateTransitionService.createDocument>[4]
   ): Promise<CreateOutcome<T>> {
+    if (!this.isConfigured()) return { status: 'failed', error: `${this.documentType} is not available` };
     logger.debug(`Creating ${this.documentType} document`);
     const startedAt = Date.now();
     const result = await stateTransitionService.createDocument(this.contractId, this.documentType, ownerId, data, options);
@@ -608,6 +619,7 @@ export abstract class BaseDocumentService<T> {
    * after this read makes Platform refuse it too.
    */
   async update(documentId: string, ownerId: string, data: Record<string, unknown>, expectedRevision?: number): Promise<T> {
+    if (!this.isConfigured()) throw new Error(`${this.documentType} is not available`);
     try {
       logger.debug(`Updating ${this.documentType} document ${documentId}:`, data);
 
@@ -659,6 +671,7 @@ export abstract class BaseDocumentService<T> {
    * Delete a document
    */
   async delete(documentId: string, ownerId: string): Promise<boolean> {
+    if (!this.isConfigured()) return false;
     try {
       logger.debug(`Deleting ${this.documentType} document ${documentId}`);
 

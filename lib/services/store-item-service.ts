@@ -251,6 +251,7 @@ class StoreItemService extends BaseDocumentService<StoreItem> {
    * will be: the broadcast may still execute.
    */
   async isOnChain(itemId: string, attempts = 3): Promise<boolean> {
+    if (!this.isConfigured()) return false;
     return stateTransitionService.waitForDocument(this.contractId, this.documentType, itemId, { attempts });
   }
 

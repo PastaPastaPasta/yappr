@@ -74,6 +74,9 @@ export const dmIsV5 = () => DM_TOPOLOGY === 'v5' && YAPPR_DM_V5_CONTRACT_ID !== 
 // different DPNS registration, and `/devnet` must not preload a missing id.
 export const DPNS_CONTRACT_ID = process.env.NEXT_PUBLIC_DPNS_CONTRACT_ID || 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec'
 export const YAPPR_STOREFRONT_CONTRACT_ID = process.env.NEXT_PUBLIC_YAPPR_STOREFRONT_CONTRACT_ID ?? '2AUBj86MGTsXP7A3ekD62YoTeDwtJe5b9MxwkWwdg6Ba' // Testnet - legacy storefront (v1 topology, with savedAddress)
+/** Optional product contracts are available only when their id is non-blank. */
+export const contractIdIsConfigured = (contractId: string): boolean => contractId.trim().length > 0
+export const storefrontIsAvailable = (): boolean => contractIdIsConfigured(YAPPR_STOREFRONT_CONTRACT_ID)
 // Storefront contract topology. `v1` is the testnet contract: plain indexes,
 // no reference integrity, no itemReview, no token cost — aggregates are
 // client-side scans, and nothing stops a stranger writing a status update or a
@@ -178,6 +181,7 @@ export const storefrontStatusIsSealed = () => storefrontIsV10()
 export const DASHPAY_CONTRACT_ID = 'Bwr4WHCPz5rFVAD87RqTs3izo4zpzwsEdKPWUT1NS1C7' // Dash Pay contacts contract
 export const KEY_EXCHANGE_CONTRACT_ID = process.env.NEXT_PUBLIC_KEY_EXCHANGE_CONTRACT_ID ?? '7UaqHGBJBbRLJ4fUWS45cnud8PPUugJWoGTt1SKwHJ2P' // Key exchange protocol contract
 export const YAPPR_BLOG_CONTRACT_ID = process.env.NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID ?? '9jfarXPwRoKXK4v2JBDaiFg3j78diQuLnHMyVqBZfZNc' // Testnet - Blog contract v4 (BlockNote 0.47 upgrade)
+export const blogIsAvailable = (): boolean => contractIdIsConfigured(YAPPR_BLOG_CONTRACT_ID)
 // ---- blog v2 topology — owned by the blog work, edit here only ----
 // `v1` is the testnet contract: plain indexes, no reference integrity, no token
 // cost — comment counts and follower counts are client-side page scans, and a

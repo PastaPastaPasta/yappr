@@ -495,7 +495,7 @@ Map of react-hot-toast in `app/layout.tsx`:
 - Position top-center, below the status bar and the navigation bar (safe area + 8).
 - `toast` colors in both themes, `radius.lg`, padding 12 × 16, `subhead` text (web 14 px), max width screen − 32, `shadow-lg`.
 - Leading icon 18: success `CheckCircleIcon` green-500, error `XCircleIcon` red-500, info none.
-- Duration 3000 ms; 6000 ms for messages over 80 characters and for toasts with an action. One optional trailing action ("Retry", "Edit", "Get YAPP", "Open in browser", "View") in `#7dd3fc` (yappr-300, 8.6:1 on the toast).
+- Duration 3000 ms; 6000 ms for messages over 80 characters and for toasts with an action. One optional trailing action ("Retry", "Edit", "Open in browser", "View") in `#7dd3fc` (yappr-300, 8.6:1 on the toast).
 - In: fade + slide down 10 pt, `duration.base`. Out: fade, `duration.fast`. Swipe up dismisses. A new toast replaces the current one.
 - a11y: announced with `AccessibilityInfo.announceForAccessibility` (iOS) / a polite live region (Android). Android uses this same component, not a Snackbar, so the two platforms match.
 
@@ -1636,7 +1636,6 @@ A failed write toasts one sentence: the mobile copy for its engine code when the
 | Engine code | String |
 | --- | --- |
 | `INSUFFICIENT_CREDITS` | You don't have enough credits for this. Top up from your Dash wallet. |
-| `INSUFFICIENT_YAPP` | You need YAPP for this. (action: Get YAPP, opens yap.pr; never Retry) |
 | `NOT_OWNER`, `MODERATION_BARRED` | You can't do this from this account. |
 | `TARGET_GONE` | This post no longer exists. |
 | `APP_OUTDATED`, `STALE` | Update Yappr and try again. |
