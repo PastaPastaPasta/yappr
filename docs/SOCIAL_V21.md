@@ -27,7 +27,7 @@ registered on testnet that day, with `keepsHistory` true, as
 `7JpeR4wEqjstDmmS1WivkvT6gnwWS7EqAQrqEEiyghLu` without history and
 `DnTyhDJGeFQ5nJAfpofwUfReeiPyAYfcqxhz8xKZgVh6` in a set whose anchor kept
 history too, are retired;
-[TESTNET_RELEASE.md](TESTNET_RELEASE.md#registration-record-the-six-member-social-v21-set-2026-12-18)).
+[TESTNET_RELEASE.md](TESTNET_RELEASE.md#registration-record-keepshistory-on-the-six-member-set-2026-12-18)).
 Not registered on mainnet. v21 needs protocol version 15 (Platform 5.1): the
 rule's filter form does not exist before it. Mainnet has run protocol 15 since
 2026-12-15.

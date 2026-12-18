@@ -33,7 +33,7 @@ Once a contract is registered, the shape of its existing document types cannot c
 
 - **D1, moderation interim and election windows.** Social, blog and storefront register with the interim set to `notYetUsable`, the same mechanics as mainnet. Nobody can post or claim the moderation pot until an elected team is seated.
   - Testnet uses its own election windows: join 86400 s and vote 86400 s. The first charter also waits **86400 s after the contract creation block** (`electionDelay`), so posting opens about two days after registration for an uncontested team, or about three days if contested.
-  - Mainnet uses `electionDelay: 259200` (three days, owner decision 2026-12-18; seven days from 2026-11-04 until then, three before) with one-week join and vote windows and a 60-day challenge cool-down. `scripts/registration-policy.mjs` refuses any other mainnet delay.
+  - Mainnet uses `electionDelay: 259200` (three days, owner decision 2026-12-18; seven days from 2026-11-04 until then, three before) with one-week join and vote windows, a 60-day challenge cool-down and `maxAddedModerators` 8 (the files and every testnet set carry 10). `scripts/registration-policy.mjs` refuses any other mainnet delay or cap.
 - **D3, YAPP authorities.** Manual mint, manual burn, freeze, unfreeze and destroy-frozen-funds are all set to `noOne`. YAPP supply comes only from the 100-YAPP once-per-identity claim. YAPP is non-transferable and bans already stop spending, so the owner needs none of these powers. The "Mainnet TODO" line at `lib/constants.ts:24` is removed if it concerns this.
 - **D4, sponsorship.** Unchanged: post, reply, like and like-reply cost 10, 3, 1 and 1 YAPP with gas paid by the contract owner, and no size changes are made for this purpose. Storage refunds going to the document owner is by design in rc.3. Exposure is bounded at roughly 74 to 132¢ per identity because the 100-YAPP grant cannot be topped up. The maker balance is monitored.
 - **D5, settled deletion.** Post and reply kept `leader: true, approvals: 3`; D41 lowers it to 2. The owner extended the same window and settled rule to blog posts and comments on 2026-10-17; storefront stays unchanged. Yappr's charters always elect the leader plus at least two members, so three approvals is reachable.
@@ -246,6 +246,11 @@ Social v20 ([SOCIAL_V20.md](SOCIAL_V20.md)) joined the 2026-11-12 group as its n
 
 ### Registration record: the six-member social v21 set (2026-12-18)
 
+> Superseded the same day for `.env.testnet` by the set in
+> [the next section](#registration-record-keepshistory-on-the-six-member-set-2026-12-18),
+> which registers the contracts' `keepsHistory` as mainnet will. This section
+> stays as the record of v21's first run on a network.
+
 The release ships social only (owner decision 2026-12-18): no blog and no
 storefront, and social v21, which has no YAPP token. A fresh six-member set
 was registered from branch `feat/release-set-social-v21` (#1158) by a **new
@@ -288,6 +293,55 @@ each landed on its first broadcast at its planned nonce and id, between
 - **Token-free writes.** Every write above was paid in credits by its signer; nothing was sponsored. Posts cost 103–156M credits (≈6–9¢) once the contract had documents, the 20M moderators' fee included; the very first post on the fresh contract cost 226.9M (it pays for new index trees). A follow request cost 53.8M, an account report 32.7M, a direct reply 121.9M and a nested reply 83.1M.
 - **References and recoverable removal** (`scripts/prove-v20-references.mjs`, 16/16 PASS): a follow request and an account report naming a missing identity, and a post embedding a missing contract, are refused with 40120 (1.3M credits each); the same writes naming the maker and the pollr contract land. The leader removed a direct and a nested reply, citing SPM; each removal record keeps exactly its type's fields (`replyToReplyId` only on the nested one) with the stored document's values, and both replies are gone. `recover-deleted.mjs recover` rebuilt both to their removal hashes (2/2), and `verify` re-checked each bundle offline against the quorum snapshot digest.
 - **Not exercised here:** the app itself against this set (sign-in, composer, the Banned tags panel), likes, DMs, polls and the passkey vault, and a contested election.
+
+### Registration record: keepsHistory on the six-member set (2026-12-18)
+
+`keepsHistory` can never change once a contract is registered. The owners
+decided on 2026-12-18 that mainnet registers the five members with it true and
+the App Connect anchor with false (the anchor is the contract wallets read at
+sign-in). The set above was registered with false everywhere, so the six
+contracts were registered twice more that day from branch
+`feat/release-keeps-history` (#1161), with the registrar's `--keeps-history`
+and the committed files unchanged. Both sets use a **new maker**,
+`94SYnjpDys2wGGfE8bZxbfPU3JEb5bs6kPqM5fwTJaNk` (asset lock from faucet funds,
+signing key id 1), policy
+`--interim notYetUsable --election-windows 600,600 --election-delay 120 --challenge-cool-down 1209600`,
+protocol 15 and SDK 5.1.2. In both, `--plan`, `--dry-run` and
+`--signed-dry-run` gave the same ids, and every create landed on its first
+broadcast at its planned nonce and id.
+
+**1. History on all six** (`--keeps-history all`, nonces 1–6, 21:34Z–21:35Z,
+group `3NXXynSqAi8kKg7gFxE1YiEdS8pPiCoMpb3B7Tn1j9r9`). Retired; it exists to
+exercise contracts that keep history, the anchor included.
+
+- Ids: anchor `2h2DfYYP9eEsyhmNosxbiawuTCER6Cy23Y9Lk844wQpp`, social `DnTyhDJGeFQ5nJAfpofwUfReeiPyAYfcqxhz8xKZgVh6`, blocks `GG5bKoJ5g8CcMbT4JgiHve1v6EAugD8361HBQRSnscVH`, DM v5 `Fg2ws1XV3CwgYGbHBc7dpmo7Zjy6A8EtryjKNU2D4KoN`, pollr `6ffs7bQmhxT9SF9SLLmFAKKvdPRu7Xy54wQL1EdjnRzJ`, passkey vault `GBjny8cj2XTPKAiLdgkb3MCmpe9p542ALvWsoe9LBff9`.
+- **Cost:** 161,021,480,060 credits (≈9,661¢), 45.8M credits (≈2.7¢) more than the same six without history: 7.4M to 7.8M credits (≈0.45¢) per contract.
+- **Readback:** each contract read with proofs carries `keepsHistory` true, `readonly` false and version 1, and `contracts.getHistory` answers its one entry. `verify-appconnect --only g1,g2,g3,a1` passed and `read-contract-indexes` answered 51/51.
+- **Team:** the leader and members of the set above, filed 120 s after social's create; the sole contender seated when the 600 s join window closed, at about 21:50Z.
+- **Writes on a contract that keeps history:** `prove-v21-banned-tags.mjs` 13/13 PASS and `prove-v20-references.mjs` 16/16 PASS against the social contract, with the same checks and fees as in the section above. `recover-deleted.mjs recover` rebuilt both moderator-deleted replies (2/2 hash-verified), and `verify` returned VERIFIED for both from the saved bundles.
+- **The site** built from this set loaded `/`, `/feed/`, `/explore/`, `/store/`, `/blog/`, `/moderation-teams/` and `/about/` at 1280 and 390 px with no console error.
+
+**2. Mainnet's shape** (`--keeps-history social,blocks,dmV5,pollr,passkeyVault`,
+nonces 7–12, 21:55Z–21:56Z). This is the set `.env.testnet` names.
+
+| Nonce | Entry | keepsHistory | Contract id | Fee, credits (≈¢) |
+| ---: | --- | --- | --- | ---: |
+| 7 | app anchor | false | `46AZN1C5V3XU2k2FWEXa7ceBSxfarC8wmVAZ2voLshFA` | 13,105,898,960 (≈786¢) |
+| 8 | social v21 | true | `BtrwNwQRLVBbyQpYMr4VzxHyhUyx9Ek5A5hzDhZMeUvs` | 76,193,435,810 (≈4,572¢) |
+| 9 | blocks | true | `J7bUb3YKJuPb696S8HKsE9CVUQenU6Ee4siHRszCf6rg` | 19,149,565,910 (≈1,149¢) |
+| 10 | DM v5 | true | `6hBXQ71NFVG8MRpLmfXpGjncYTsxhD1h2t2FBD38JLiK` | 22,233,656,020 (≈1,334¢) |
+| 11 | pollr v8 | true | `5CwxgTUpi1hsR6QrtK4QmcgSMWdqA6hEPLEzqa7kL2Ja` | 17,213,248,320 (≈1,033¢) |
+| 12 | passkey vault | true | `HZ6kEpXJyMG6emNK8FXDykHk1WDAPm8iM5ACFo1tUkFy` | 13,115,624,380 (≈787¢) |
+| | **Total** | | | **161,011,429,400 (≈1.61 DASH, ≈9,661¢)** |
+
+- **Group:** `3CugQ3hn8MH1dQah7GJiRAR9Q4uhpAJUZK5q6QJyqY7d`, owner the maker, no admins, exactly these six members at version 1. The maker owns the retired group `3NXXynSq…` too; a group is fixed by its anchor's nonce, not by its owner.
+- **Verification:** `verify-appconnect.mjs --only g1,g2,g3,a1 --history <the five member ids>` passed 34/0; its new case g3f proves each member's registered `keepsHistory` (the anchor false, the five true). `read-contract-indexes.mjs --journal` answered 51/51.
+- **Cut-over:** `.env.testnet` names this set with `STORAGE_EPOCH=testnet-release-5`; the bundled snapshot holds its six contracts in place of the earlier sets'.
+- **Team:** the same leader and members, filed 120 s after social's create (application proved at about 22:00Z); the sole contender seated when the 600 s join window closed, at about 22:11Z.
+- **Banned tags** (`prove-v21-banned-tags.mjs`): 13/13 PASS on this set's social contract, the same checks as in the section above.
+- **References and recoverable removal** (`prove-v20-references.mjs`): 16/16 PASS on this set, and `recover-deleted.mjs` rebuilt both moderator-deleted replies (2/2 hash-verified; `verify` returned VERIFIED for both). Two earlier runs stopped on a write that got no answer within 30 s: Platform testnet produced no block between 22:16:31Z (height 810878) and 22:27:13Z (810879), where the validator quorum changed (`000000483bb8…` to `0000005832d7…`). The writes left waiting were processed normally in block 810879.
+- **Multisig:** the exported proposals for both shapes were rebuilt with dash-threshold-identity's own builder to the same signable hashes. The owners' 2-of-3 testnet group (`JpQztcng…`) registered its anchor with `keepsHistory` false through multisig.dashhq.org the same evening, at the id and group the registrar planned.
+- **Not exercised here:** a signed-in browser session and wallet sign-in against this set, likes, DMs, polls and the passkey vault, and a contract update on a contract that keeps history.
 
 ### Charter preparation, filing, and masternode votes
 
