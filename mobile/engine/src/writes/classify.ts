@@ -140,6 +140,9 @@ const exactly = (text: string) => (_error: unknown, message: string) => message 
  * refusals. Stage 2 splits the cases `categorizeError` leaves generic.
  */
 const RULES: readonly Rule[] = [
+  // The composer's refusal of a banned tag (social v21): nothing was signed, and its message names the tag,
+  // which may itself spell a NETWORK or TIMEOUT marker below.
+  ['RULE_VIOLATION', 'local', false, error => error instanceof Error && error.name === 'BannedTagsError'],
   // Stage 1
   ['MODERATION_BARRED', 'refused', false, isModerationBarredError],
   ['MODERATION_NOT_SEATED', 'refused', false, isModerationNotYetSeatedError],

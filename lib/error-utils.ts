@@ -1215,6 +1215,9 @@ export function isPermanentProtocol14Error(error: unknown): boolean {
  * so a message that could not be sent is not reported as a post.
  */
 export function categorizeError(error: unknown, action = 'create post'): string {
+  // The composer's own refusal of a banned tag (lib/services/banned-tag-service.ts) says what to do; a tag
+  // such as #timeout must not read as a network error below.
+  if (error instanceof Error && error.name === 'BannedTagsError') return error.message
   // Protocol-14 rejections, all permanent for the transition as built. Ordered
   // most-specific first; none may fall through to the "network" messages below,
   // which would send the user chasing the wrong fix.
