@@ -38,7 +38,7 @@ describe('release configuration', () => {
     expect(config.pins).toHaveLength(config.env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS.split(',').length + 3);
     const snapshot = JSON.parse(readFileSync(new URL('../../lib/contracts/bundled/testnet.json', import.meta.url), 'utf8'));
     expect(config.pins.every(pin => snapshot.contracts[pin.id] && !pin.error && pin.schemaHash)).toBe(true);
-    expect(config.env.NEXT_PUBLIC_APP_CONNECT_APP_ID).toBe('Cobn6wYTy8rHSgxJe5KTXtqXxWYSEDbQZ885oTYbWvW6');
+    expect(config.env.NEXT_PUBLIC_APP_CONNECT_APP_ID).toBe('2h2DfYYP9eEsyhmNosxbiawuTCER6Cy23Y9Lk844wQpp');
   });
   it('hashes schema values independently of object key order', () => {
     expect(schemaHash({ b: { z: 1, a: 2 }, a: [1, 2] })).toBe(schemaHash({ a: [1, 2], b: { a: 2, z: 1 } }));
