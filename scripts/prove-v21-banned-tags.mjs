@@ -30,13 +30,14 @@ import { describeErr, resolveKeyFileOwner, signerFor } from './owner-keys.mjs';
 import { describeValue, feeAgreement, manualCreate, settle } from './social-battery-lib.mjs';
 import { actionFeeOf, socialShapes } from './social-shapes.mjs';
 import { attemptReplace, connectNetworkSdk, readback } from './verify-lib.mjs';
+import { CHARTERS_CONTRACT_ID } from '../lib/moderation-charters/rules.mjs';
 
 const AUTHOR_KEY_ID = 2;
 const MODERATOR_KEY_ID = 1;
 const REQUIRED = ['contract', 'author', 'moderator', 'reason-doc', 'out'];
 const BANNED = /\bcode"?\s*[=:]\s*10422\b|noBannedTags/i;
 const DUPLICATE = /\bcode"?\s*[=:]\s*40105\b|duplicate unique/i;
-const NOT_A_MODERATOR = /\bcode"?\s*[=:]\s*(41124|10422)\b|moderatorsOnly|moderator/i;
+const NOT_A_MODERATOR = /\bcode"?\s*[=:]\s*41124\b|moderatorsOnly/i;
 
 const { values } = parseArgs({ options: Object.fromEntries(REQUIRED.map((name) => [name, { type: 'string' }])) });
 if (network() === 'mainnet') throw new Error('prove-v21-banned-tags writes; it never runs on mainnet');
@@ -87,8 +88,15 @@ if (!team) throw new Error(`${values.contract} has no seated moderation team; a 
 try {
   if (!team.contains(moderator.ownerId)) throw new Error(`--moderator ${moderator.ownerId} is not on ${values.contract}'s seated team`);
   if (team.contains(author.ownerId)) throw new Error(`--author ${author.ownerId} is on the seated team; pick a non-member`);
+  evidence.seatedCharter = { elected: team.electedCharterId.toBase58(), submitted: team.submittedCharterId.toBase58() };
 } finally {
   team.free();
+}
+// Before any write: a ban row can never be deleted, so a reason the lift could not cite must stop the run here.
+await readback(() => sdk.contracts.fetch(CHARTERS_CONTRACT_ID));
+const charter = await readback(() => sdk.documents.get(CHARTERS_CONTRACT_ID, 'submittedCharter', evidence.seatedCharter.submitted));
+if (!(charter?.toJSON().reasons ?? []).map(String).includes(values['reason-doc'])) {
+  throw new Error(`--reason-doc ${values['reason-doc']} is not a reason of the seated charter ${evidence.seatedCharter.submitted}`);
 }
 save();
 
@@ -130,9 +138,11 @@ async function flip(state) {
   } catch (e) {
     error = describeErr(e);
   }
-  await settle();
-  await settle();
-  const after = await row();
+  let after = null;
+  for (let attempt = 0; attempt < 6 && after?.state !== state; attempt++) {
+    await settle();
+    after = await row();
+  }
   evidence.writes.push({ key: `flip-${state}`, docType: 'bannedTag', signer: moderator.ownerId, ok: after?.state === state, error });
   save();
   return { after, error };
@@ -152,11 +162,17 @@ refused('a second row for the same tag is refused', await create('twice', modera
 refused(`a new post naming #${tag} is refused on noBannedTags`, await create('refused', author, 'post', postNaming(['dash', tag], 'v21 proof: banned')), BANNED);
 landed('a post naming another tag lands', await create('other', author, 'post', postNaming(['dash'], 'v21 proof: another tag')));
 
-const stored = await readback(() => sdk.documents.get(values.contract, 'post', before.id));
-const tombstone = await attemptReplace(sdk, author, { contractId: values.contract, docType: 'post', id: before.id,
-  data: { deleted: true, tags: [tag] }, revision: BigInt(stored.revision) }).catch((e) => ({ ok: false, error: describeErr(e) }));
-verdict('the author retracts the post written before the ban', tombstone.ok !== false && !tombstone.error, describeValue(tombstone).slice(0, 400));
+if (before.ok) {
+  const stored = await readback(() => sdk.documents.get(values.contract, 'post', before.id));
+  const tombstone = await attemptReplace(sdk, author, { contractId: values.contract, docType: 'post', id: before.id,
+    data: { deleted: true, tags: [tag] }, revision: BigInt(stored.revision) }).catch((e) => ({ ok: false, error: describeErr(e) }));
+  const retracted = (await readback(() => sdk.documents.get(values.contract, 'post', before.id)))?.toJSON();
+  verdict('the author retracts the post written before the ban', retracted?.deleted === true, describeValue({ tombstone, retracted }).slice(0, 400));
+} else {
+  verdict('the author retracts the post written before the ban', false, 'the post before the ban did not land');
+}
 
+if (!banned) throw new Error(`#${tag} has no ban row to lift; the ban did not land`);
 const lifted = await flip(2);
 verdict('the moderator lifts the ban (state 2), citing the charter reason', lifted.after?.state === 2, lifted.error ?? describeValue(lifted.after));
 landed(`a post naming #${tag} lands again once the ban is lifted`, await create('after', author, 'post', postNaming([tag], 'v21 proof: after the lift')));

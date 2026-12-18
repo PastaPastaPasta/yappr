@@ -4,8 +4,8 @@
  * fresh registrations on every network, mainnet included (owner decision
  * 2026-12-18: the release ships social only). Blog and the storefront are not
  * registered with it: group membership is append-only, so they join later as
- * new members (`--append-after passkeyVault`). Every member has its deployment
- * env key.
+ * new members, appended to this list after the passkey vault and created with
+ * `--append-after passkeyVault`. Every member has its deployment env key.
  */
 const APP_CONNECT_ENTRIES = [
   { name: 'app', file: 'yappr-app-contract.json', envKey: 'NEXT_PUBLIC_APP_CONNECT_APP_ID', sha256: 'd3acd888168f6ee074d2eb7f73442917b255aa0be3b6417698d637844ce41f41' },

@@ -53,12 +53,12 @@ including the anchor and passkey vault. Every member must spell out `id:version`
 contract roles fail. Retired DM v3/v4, key exchange, password vault, old vault
 and key backup IDs, plus all devnet endpoint overrides, must be explicitly
 blank. Release mode also requires a non-empty storage epoch and the D23 product
-flags (Store/Blog `beta`, credit tips `off`). `NEXT_PUBLIC_YAPP_TOKEN_ID` is a
-release audit pin: runtime YAPP remains derived from the social ID at token
-position 0. Compare the pin with the SDK's `tokens.calculateId(socialId, 0)`
-readback during registration verification. The build gate validates syntax and
-configuration consistency, not on-chain ownership, schemas or token derivation;
-`verify-appconnect` and registration readback remain mandatory.
+flags (Store/Blog `beta`, credit tips `off`). Since 2026-12-18 the release set
+is six members with social v21: the store and blog contract ids must be
+explicitly blank, and there is no YAPP token id to pin (v21 has no token). The
+build gate validates syntax and configuration consistency, not on-chain
+ownership or schemas; `verify-appconnect` and registration readback remain
+mandatory.
 
 There is deliberately no `.env.production`: Next would load it into `/testing`
 and the other env-file builds for any key those files omit. Keep their
@@ -78,8 +78,8 @@ template covers public application configuration; `BASE_PATH`, Git metadata and
 
 1. Complete the registration and election gates in [TESTNET_RELEASE.md](TESTNET_RELEASE.md).
    Export **only public values** from the production registration journal into
-   `.env.testnet`. Fill the profile ID, system IDs, maker identity, YAPP token ID,
-   anchor/group/owner and all eight exact member `id:version` pins. Leave retired
+   `.env.testnet`. Fill the profile ID, system IDs, anchor/group/owner and all
+   six exact member `id:version` pins. Leave retired
    IDs explicitly blank. Set `NEXT_PUBLIC_RELEASE=1` and
    `STORAGE_EPOCH=testnet-release-1`. Prove the elected teams are seated and
    `verify-appconnect` g1–g3/a1 passes before permitting writes.

@@ -517,7 +517,7 @@ What this changes in the sections above:
 | 1 | eight members, ≈275.6e9 credits | six members: anchor, social v21, blocks, DM v5, pollr, passkey vault. Testnet cost on 2026-12-18: **160,975,643,560 credits** (≈1.61 DASH, ≈9,659¢): app 13.11e9, social 76.19e9, blocks 19.14e9, DM v5 22.23e9, pollr 17.21e9, passkey vault 13.11e9 |
 | 2 | moderated types of social, blog, storefront | social only: `post`, `reply`, `report`, `yapprProfile`, `bannedTag` |
 | 3 | maker with a CRITICAL key in a 0600 file; a sponsorship float; three charter leaders | a multisig maker funded with at least 2 DASH; **no float** (v21 has no token, so the owner pays nobody's gas); one charter leader with ≥ 0.51 DASH |
-| 5 | `--signed-dry-run` and `--live` from the maker's key file | `--plan` and `--dry-run` with `--export-proposals <dir>`, then the multisig group approves and executes the six proposals in nonce order with nothing in between (below) |
+| 5 | `--signed-dry-run` and `--live` from the maker's key file | `--plan`, then `--dry-run --export-proposals <dir>`; the multisig group approves and executes the six proposals in nonce order with nothing in between (below) |
 | 6 | three charters | one, for social |
 | 7 | eight `id:1` pins, YAPP ids, topology v20 | six `id:1` pins, no YAPP ids, topology v21, blog and storefront ids blank |
 | 10, 11 | sponsorship float; payment nonce handling (#929) | both moot: no token and no owner-paid gas |
@@ -545,7 +545,26 @@ transition from the maker in between shifts every later id. After the sixth,
 verify with the journal-free check from section 5, step 5 (six `id:1` members),
 then continue at section 7.
 
-Open at the time of writing: the multisig tool's support for registering and
-joining a contract group was being added and had not run on a network.
+`--export-proposals` is refused with `--plan`: an offline plan builds at the
+newest protocol the SDK knows and proves nothing about the maker or the ids.
+
+The multisig tool takes these files as they are (dash-threshold-identity #18,
+live on multisig.dashhq.org since 2026-12-18): **Proposals → New proposal →
+Register a data contract**, paste the file, propose. It refuses a file whose
+network, owner, next nonce or protocol version differ from the chain's, or
+whose rebuilt contract id, group id or signable hash differ from `expected`.
+Each signer checks the group notice, the new contract id and that the
+SHA-256 of the bytes their share signs equals `expected.signableSha256`: the
+hosted page shows the hash but does not compare it to the file. CLI signers
+can use `dti approve PROPOSAL --plan FILE --accept-contract-groups`, which
+compares every field.
+
+Rehearsed on testnet on 2026-12-18 with a 2-of-3 group through the CLI: the
+six exported files landed at their planned ids (maker `2oYXBQz2…`, nonces 3–8,
+group `H7JU9YfV…`), the group and every membership were read back with proofs,
+and the creates cost 160.97e9 credits. The signable bytes equal the
+registrar's own. Not rehearsed: proposing through the hosted page after its
+deploy, and anything on mainnet.
+
 `read-contract-indexes.mjs` reads a registrar journal, which a multisig
 registration does not produce.

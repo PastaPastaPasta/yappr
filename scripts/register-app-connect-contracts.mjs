@@ -161,7 +161,8 @@ function parseArgs(argv) {
   if (args.mode === 'live' && !args.journal) throw new Error('--live needs --journal <file> (it keeps the signed bytes of every create)');
   if (args.mode !== 'live' && (args.journal || args.upto || args.retryRefused)) throw new Error('--journal, --upto and --retry-refused belong to --live');
   if (args.mode === 'plan' && args.startNonce === null) throw new Error('--plan needs --start-nonce <n> (the anchor\'s identity nonce)');
-  if (args.exportProposals !== null && !['plan', 'dry-run'].includes(args.mode)) throw new Error('--export-proposals belongs to --plan or --dry-run: it writes the unsigned creates for a maker that signs elsewhere');
+  // Not with --plan: an offline plan builds at the newest protocol the SDK knows, and proves neither the maker's nonce nor that the ids are free.
+  if (args.exportProposals !== null && args.mode !== 'dry-run') throw new Error('--export-proposals belongs to --dry-run: the proposals are built at the network\'s proved protocol version, after the maker\'s nonce and balance and the planned ids are checked');
   if (args.appendAfter !== null && args.mode !== 'live' && args.startNonce === null) throw new Error('--append-after needs --start-nonce <n>, the registered anchor\'s identity nonce');
   return args;
 }
