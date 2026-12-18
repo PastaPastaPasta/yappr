@@ -69,6 +69,10 @@ violates them.
 - [x] **Challenge cool-down:** `--challenge-cool-down 5184000`: 60 days (owner
       decision 2026-12-18; the range is 1,209,600 to 94,608,000 s). Protocol 15
       does not implement challenges, so this is inert today but frozen.
+- [x] **Added moderators:** `--max-added-moderators 8`: a seated leader may
+      add up to eight members who asked to join its charter (owner decision
+      2026-12-18; the social file and every testnet set say ten). Mainnet
+      requires exactly this (`MAINNET_MAX_ADDED_MODERATORS`).
 - [ ] **Moderated types** come from the files: social `post`, `reply`,
       `report`, `yapprProfile`; blog `blog`, `blogPost`, `blogComment`,
       `report`; storefront `store`, `storeItem`, `storeReview`, `itemReview`,
@@ -171,7 +175,7 @@ All commands take `NETWORK=mainnet`. Keep the journal and key files in a 0700
 operator directory; key files 0600. Never pass keys on the command line.
 
 ```sh
-POLICY='--interim notYetUsable --election-windows 604800,604800 --election-delay 259200 --challenge-cool-down 5184000'
+POLICY='--interim notYetUsable --election-windows 604800,604800 --election-delay 259200 --challenge-cool-down 5184000 --max-added-moderators 8'
 NETWORK=mainnet node scripts/register-app-connect-contracts.mjs --plan --maker <MAKER> --start-nonce <N> $POLICY
 NETWORK=mainnet node scripts/register-app-connect-contracts.mjs --dry-run --maker <MAKER> --start-nonce <N> $POLICY
 NETWORK=mainnet node scripts/register-app-connect-contracts.mjs --signed-dry-run --maker <MAKER> --start-nonce <N> $POLICY \
@@ -484,8 +488,9 @@ and mainnet are unaffected.
   335.43e9 credits, a little over 3.35 DASH, and spent ≈2.76 DASH), plus the
   sponsorship float on top. Choose the funding route (asset lock or credit transfer).
 - **The frozen policy** is decided (section 2): seven-day join and vote
-  windows, a three-day delay and a 60-day challenge cool-down, so posting
-  opens no earlier than 10 days after registration.
+  windows, a three-day delay, a 60-day challenge cool-down and up to eight
+  added moderators, so posting opens no earlier than 10 days after
+  registration.
 - **Three charter teams of real people:** leaders with **≥ 0.51 DASH** each per
   application (≥ 1.53 DASH in all), at least two members each (three
   recommended), and the reasons, moderators' share and reward split.
@@ -542,7 +547,7 @@ What this changes in the sections above:
 ### Registering from a multisig maker
 
 ```sh
-POLICY='--interim notYetUsable --election-windows 604800,604800 --election-delay 259200 --challenge-cool-down 5184000 --keeps-history social,blocks,dmV5,pollr,passkeyVault'
+POLICY='--interim notYetUsable --election-windows 604800,604800 --election-delay 259200 --challenge-cool-down 5184000 --max-added-moderators 8 --keeps-history social,blocks,dmV5,pollr,passkeyVault'
 NETWORK=mainnet node scripts/register-app-connect-contracts.mjs --dry-run --maker <MULTISIG_ID> --start-nonce <N> $POLICY \
   --export-proposals <a new private directory>
 ```

@@ -12,10 +12,10 @@ export const REGISTERED_TESTNET_MAKER = 'hbGEcFcXKJ2W9Di24ekiozTWfFszrjqkxbjfEep
 export const RELEASE_TESTNET_MAKER = TESTNET_RELEASE_SET.makerId;
 
 /** What a journal records of the rendering, compared on resume (an older journal without it rendered the files' own values). */
-export const journalPolicy = (policy) => ({ interim: policy.interim, electionWindows: policy.electionWindows, electionDelay: policy.electionDelay, challengeCoolDown: policy.challengeCoolDown, keepsHistory: policy.keepsHistory ?? null });
+export const journalPolicy = (policy) => ({ interim: policy.interim, electionWindows: policy.electionWindows, electionDelay: policy.electionDelay, challengeCoolDown: policy.challengeCoolDown, keepsHistory: policy.keepsHistory ?? null, maxAddedModerators: policy.maxAddedModerators ?? null });
 
 /** A recorded rendering, as compared: a key the record lacks reads as null (the file's own value). */
-export const policyKey = (recorded) => JSON.stringify({ interim: recorded.interim ?? null, electionWindows: recorded.electionWindows ?? null, electionDelay: recorded.electionDelay ?? null, challengeCoolDown: recorded.challengeCoolDown ?? null, keepsHistory: recorded.keepsHistory ?? null });
+export const policyKey = (recorded) => JSON.stringify({ interim: recorded.interim ?? null, electionWindows: recorded.electionWindows ?? null, electionDelay: recorded.electionDelay ?? null, challengeCoolDown: recorded.challengeCoolDown ?? null, keepsHistory: recorded.keepsHistory ?? null, maxAddedModerators: recorded.maxAddedModerators ?? null });
 
 /**
  * Fresh release registrations use a new maker and group (D46). The

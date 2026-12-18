@@ -74,6 +74,22 @@ export function withChallengeCoolDown(config, seconds) {
   return { ...config, moderation: { ...config.moderation, moderators: { ...config.moderation.moderators, challengeCoolDown: seconds } } };
 }
 
+/** How many members a seated leader may add on mainnet: eight (owner decision 2026-12-18; the social file says ten). */
+export const MAINNET_MAX_ADDED_MODERATORS = 8;
+
+/** A cap on added moderators within Platform's limit of 15, or null. */
+export function parseMaxAddedModerators(text) {
+  if (!/^\s*\d+\s*$/.test(text ?? '')) return null;
+  const value = Number(text);
+  return value <= 15 ? value : null;
+}
+
+/** An elected declaration's config with its `maxAddedModerators` replaced by `count`; any other config, or no `count`, comes back untouched. */
+export function withMaxAddedModerators(config, count) {
+  if (count === null || count === undefined || !isElected(config)) return config;
+  return { ...config, moderation: { ...config.moderation, moderators: { ...config.moderation.moderators, maxAddedModerators: count } } };
+}
+
 export function parseElectionDelay(text) {
   if (!/^\s*\d+\s*$/.test(text ?? '')) return null;
   const value = Number(text);
@@ -100,12 +116,14 @@ export function keepsHistoryOf(policy, name) {
  * moderation it renders: `{ interim, electionWindows }`, each null when the
  * committed file's value stands (allowed on a devnet only), and `keepsHistory`:
  * `all`, `none` or the names of the entries that keep their history (null:
- * each file's own, never on mainnet). Read it with `keepsHistoryOf`.
+ * each file's own, never on mainnet). Read it with `keepsHistoryOf`. And
+ * `maxAddedModerators` for every elected contract (null: the file's own, never
+ * on mainnet).
  *
  * `options`: `{ network, mode, maker, interim, electionWindows (the raw flag), production, keyFile, keyId (the raw flag) }`.
  */
 export function registrationPolicy(options) {
-  const { network, mode, maker, interim = null, electionWindows: rawWindows = null, electionDelay: rawDelay = null, challengeCoolDown: rawCoolDown = null, keepsHistory: rawKeepsHistory = null, production = false, keyFile = null, keyId = null } = options;
+  const { network, mode, maker, interim = null, electionWindows: rawWindows = null, electionDelay: rawDelay = null, challengeCoolDown: rawCoolDown = null, keepsHistory: rawKeepsHistory = null, maxAddedModerators: rawMaxAdded = null, production = false, keyFile = null, keyId = null } = options;
   const devnet = network === 'devnet';
   const problems = [];
   if (interim !== null && !INTERIM_KINDS.includes(interim)) problems.push(`--interim must be one of ${INTERIM_KINDS.join(', ')} (got "${interim}")`);
@@ -120,6 +138,10 @@ export function registrationPolicy(options) {
   const keepsHistory = rawKeepsHistory === null ? null : parseKeepsHistory(rawKeepsHistory);
   if (rawKeepsHistory !== null && keepsHistory === null) problems.push(`--keeps-history takes all, none or the entry names that keep their history (got "${rawKeepsHistory}")`);
   if (network === 'mainnet' && rawKeepsHistory === null) problems.push('--keeps-history <all|none|entry,entry,…> is required on mainnet: it is frozen into every contract and can never change');
+  const maxAddedModerators = rawMaxAdded === null ? null : parseMaxAddedModerators(rawMaxAdded);
+  if (rawMaxAdded !== null && maxAddedModerators === null) problems.push(`--max-added-moderators takes 0 to 15 (got "${rawMaxAdded}")`);
+  if (network === 'mainnet' && rawMaxAdded === null) problems.push('--max-added-moderators <n> is required on mainnet: it is frozen into every elected contract');
+  else if (network === 'mainnet' && maxAddedModerators !== null && maxAddedModerators !== MAINNET_MAX_ADDED_MODERATORS) problems.push(`--max-added-moderators on mainnet is ${MAINNET_MAX_ADDED_MODERATORS} (got ${maxAddedModerators})`);
   if ((keyFile === null) !== (keyId === null)) problems.push('--maker-key-file and --maker-key-id go together');
   if (keyId !== null && !/^\d+$/.test(keyId)) problems.push(`--maker-key-id takes a key id (got "${keyId}")`);
   if (devnet) {
@@ -135,7 +157,7 @@ export function registrationPolicy(options) {
     if (mode === 'live' && !production) problems.push(`--live on ${network} broadcasts to a production network: add --production`);
   }
   if (problems.length > 0) throw new Error(problems.join('\n  '));
-  return { interim, electionWindows, electionDelay, challengeCoolDown, keepsHistory, keyId: keyId === null ? null : Number(keyId) };
+  return { interim, electionWindows, electionDelay, challengeCoolDown, keepsHistory, maxAddedModerators, keyId: keyId === null ? null : Number(keyId) };
 }
 
 /**

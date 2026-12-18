@@ -46,6 +46,8 @@
  *   --interim <kind>                 the moderation interim (contractOwner | notYetUsable | noModeration)
  *   --election-windows <join>,<vote> the election windows, in seconds (mainnet: at least 86400 each)
  *   --election-delay <seconds>       delay after contract creation before the first charter
+ *   --max-added-moderators <n>       how many members a seated leader may add (0 to 15); required on
+ *                                    mainnet, else the file's value
  * On a devnet both are optional and default to the committed file's values.
  * On testnet and mainnet (production networks) they are REQUIRED, never a
  * default, since both are frozen into the contracts for good; and:
@@ -115,7 +117,7 @@ import { APP_CONNECT_GROUP, TESTNET_RELEASE_SET, appConnectEnvLines, contractFil
 import { STATE_TRANSITION_CAP, auditNodeRules, metaSchemaProblems } from './contract-probes.mjs';
 import { describeErr, resolveKeyFileOwner, signerFor } from './owner-keys.mjs';
 import { auditModeration, contractSource, registrationJson, withInterim } from './register-lib.mjs';
-import { balanceGate, createCostEstimate, directoryProblem, formatCredits, isElected, keepsHistoryOf, registrationPolicy, withChallengeCoolDown, withElectionDelay, withElectionWindows } from './registration-policy.mjs';
+import { balanceGate, createCostEstimate, directoryProblem, formatCredits, isElected, keepsHistoryOf, registrationPolicy, withChallengeCoolDown, withElectionDelay, withElectionWindows, withMaxAddedModerators } from './registration-policy.mjs';
 import { envValue, keyNetwork, network } from './sdk-env.mjs';
 import { NONCE_SEQUENCE_MASK, createSdkHandle, readback, sleep } from './seed/seed-lib.mjs';
 import { resolveMakerOwner } from './social-battery-lib.mjs';
@@ -129,7 +131,7 @@ const big = (_key, value) => (typeof value === 'bigint' ? String(value) : value)
 function parseArgs(argv) {
   const args = {
     mode: null, maker: null, startNonce: null, journal: null, upto: null, retryRefused: false, appendAfter: null,
-    interim: null, electionWindows: null, electionDelay: null, challengeCoolDown: null, keepsHistory: null, production: false, keyFile: null, keyId: null,
+    interim: null, electionWindows: null, electionDelay: null, challengeCoolDown: null, keepsHistory: null, maxAddedModerators: null, production: false, keyFile: null, keyId: null,
     testnetSet: null, exportProposals: null,
   };
   const value = (i, flag) => {
@@ -156,6 +158,7 @@ function parseArgs(argv) {
       case '--election-delay': args.electionDelay = value(++i, arg); break;
       case '--challenge-cool-down': args.challengeCoolDown = value(++i, arg); break;
       case '--keeps-history': args.keepsHistory = value(++i, arg); break;
+      case '--max-added-moderators': args.maxAddedModerators = value(++i, arg); break;
       case '--production': args.production = true; break;
       case '--testnet-set': args.testnetSet = value(++i, arg); break;
       case '--maker-key-file': args.keyFile = value(++i, arg); break;
@@ -190,7 +193,7 @@ function makerFor(args) {
  */
 function renderConfig(config, policy, name) {
   const moderated = isElected(config)
-    ? withChallengeCoolDown(withElectionDelay(withElectionWindows(withInterim(config, { network: network(), interim: policy.interim ?? undefined }), policy.electionWindows), policy.electionDelay), policy.challengeCoolDown)
+    ? withMaxAddedModerators(withChallengeCoolDown(withElectionDelay(withElectionWindows(withInterim(config, { network: network(), interim: policy.interim ?? undefined }), policy.electionWindows), policy.electionDelay), policy.challengeCoolDown), policy.maxAddedModerators)
     : config;
   const keepsHistory = keepsHistoryOf(policy, name);
   return keepsHistory === null ? moderated : { ...moderated, keepsHistory };
@@ -318,7 +321,7 @@ function exportProposals(dir, created, prepared, { plan, platformVersion }) {
 function describePolicy(policy) {
   const windows = policy.electionWindows ? `join ${policy.electionWindows.joinWindow} s, vote ${policy.electionWindows.voteWindow} s` : "the files' own";
   const delay = policy.electionDelay === null ? "the files' own" : `${policy.electionDelay} s`;
-  return `interim ${policy.interim ?? "the files' own"}; election windows ${windows}; election delay ${delay}; challenge cool-down ${policy.challengeCoolDown === null ? "the files' own" : `${policy.challengeCoolDown} s`}; keepsHistory ${policy.keepsHistory === null ? "the files' own" : Array.isArray(policy.keepsHistory) ? `${policy.keepsHistory.join(', ')} only` : policy.keepsHistory}`;
+  return `interim ${policy.interim ?? "the files' own"}; election windows ${windows}; election delay ${delay}; challenge cool-down ${policy.challengeCoolDown === null ? "the files' own" : `${policy.challengeCoolDown} s`}; added moderators up to ${policy.maxAddedModerators ?? "the files' own"}; keepsHistory ${policy.keepsHistory === null ? "the files' own" : Array.isArray(policy.keepsHistory) ? `${policy.keepsHistory.join(', ')} only` : policy.keepsHistory}`;
 }
 
 function printPlan(plan, makerSource, policy, created) {
