@@ -55,7 +55,7 @@ import { NONCE_STORE_ERROR, extractErrorMessage, isAlreadyExistsError, isIdentit
 import { sleep } from '@/lib/retry-utils'
 import { CHARTERS_CONTRACT_ID, CHARTER_KEYS, isCharterKey, type RewardSplit } from '@/lib/moderation-charters/rules.mjs'
 import {
-  buildCharterCreate, charterIdBytes, charterKeyInCreation, charterNonceConsumed, charterStepExists, signCharterCreate, signCharterTransition,
+  buildCharterCreate, buildCharterDelete, charterIdBytes, charterKeyInCreation, charterNonceConsumed, charterStepExists, signCharterCreate, signCharterTransition,
   type CharterDocumentType, type SignedCharterCreate,
 } from '@/lib/moderation-charters/transitions.mjs'
 import { IDENTITY_UPDATE_UNLOCKED, crossTabLocks, withIdentityUpdateLock, withIdentityWriteLock } from '@/lib/identity-write-lock'
@@ -1485,6 +1485,73 @@ class CharterService {
   }
 
   /**
+   * {@link undoTeamChange} through the wallet: the delete is built once under
+   * a nonce reserved for good, its signature empty, and handed to the wallet
+   * (`dashpay://sign`); the write is done once the document is gone. "Enter a
+   * key instead" signs those same bytes. `shown` runs once the wallet may see
+   * the request (from then on the delete may go through).
+   */
+  private async undoInWallet(ownerId: string, type: 'addedModerator' | 'removedModerator', documentId: string, generation: CharterSession, shown: () => void): Promise<void> {
+    const sdk = await getEvoSdk()
+    const w = await wasmModule()
+    const gone = async () => !(await sdk.documents.get(CHARTERS_CONTRACT_ID, type, documentId))
+    const built = await withIdentityWriteLock(ownerId, CHARTERS_CONTRACT_ID, async () => {
+      this.assertSameSession(generation, ownerId)
+      const { current: tip, value: nonce } = await awaitNonce(ownerId, CHARTERS_CONTRACT_ID, allocateNonce)
+      this.assertSameSession(generation, ownerId)
+      const bytes = buildCharterDelete(w, sdk, { type, ownerId, documentId, nonce })
+      // Reserved for good as soon as the wallet may see it: a wallet may sign it until its request expires.
+      return { bytes, nonce, reservation: reserveNonce(ownerId, CHARTERS_CONTRACT_ID, nonce, tip, `${type}:${documentId}`) }
+    })
+    shown()
+    const prompt: WalletSignPrompt = {
+      title: WALLET_TITLES['undo-team-change'],
+      why: walletWhy('undo-team-change'),
+      uri: async () => walletSignUri(built.bytes, walletSignExpiry()),
+      check: async () => (await gone() ? 'landed' : 'pending'),
+      fallback: 'Enter a key instead',
+    }
+    this.openWalletPrompt = prompt
+    let outcome: Awaited<ReturnType<typeof askWallet>>
+    try {
+      outcome = await askWallet(ownerId, prompt, generation.epoch)
+    } finally {
+      if (this.openWalletPrompt === prompt) this.openWalletPrompt = null
+    }
+    if (outcome === 'landed') {
+      releaseNonce(ownerId, CHARTERS_CONTRACT_ID, built.reservation, built.nonce)
+      return
+    }
+    if (outcome !== 'fallback') throw new CharterActionError(WALLET_MAY_STILL_SIGN, 'uncertain')
+    const signing = await this.signingKey(ownerId, generation)
+    await withIdentityWriteLock(ownerId, CHARTERS_CONTRACT_ID, async () => {
+      this.assertSameSession(generation, ownerId)
+      if (await gone()) return
+      const privateKey = w.PrivateKey.fromWIF(signing.wif)
+      let signed: Uint8Array
+      try {
+        signed = signCharterTransition(w, built.bytes, privateKey, signing.identityKey).bytes
+      } finally {
+        privateKey.free()
+      }
+      try {
+        await sdk.stateTransitions.broadcastAndWait(w.StateTransition.fromBytes(signed))
+      } catch (error) {
+        // The wallet's copy may have taken the nonce first; only the document's absence answers.
+        if (!isAlreadyExistsError(error) && !isIdentityNonceConflictError(error) && !sentWriteOutcomeUnknown(error)) throw error
+      }
+    })
+    for (let attempt = 0; attempt < PROOF_ATTEMPTS; attempt++) {
+      if (await gone().catch(() => false)) {
+        releaseNonce(ownerId, CHARTERS_CONTRACT_ID, built.reservation, built.nonce)
+        return
+      }
+      await sleep(PROOF_PAUSE_MS)
+    }
+    throw new CharterActionError(CHARTER_UNCERTAIN_MESSAGE, 'uncertain')
+  }
+
+  /**
    * Deletes a team change: an addition (takes that member off) or a removal
    * (puts that elected member back). Its slot's landed marker goes with it,
    * so the same change made again is signed, not answered from the marker.
@@ -1495,7 +1562,12 @@ class CharterService {
     const generation = this.session()
     let sent = false
     try {
-      const { wif, identityKey } = await this.signingKey(ownerId, generation)
+      const local = await this.localSigningKey(ownerId, generation)
+      if (!local) {
+        await this.undoInWallet(ownerId, type, documentId, generation, () => { sent = true })
+        return
+      }
+      const { wif, identityKey } = local
       const sdk = await getEvoSdk()
       const w = await wasmModule()
       // Past the precondition the coordinator has reserved a nonce: a session that ended since (while it

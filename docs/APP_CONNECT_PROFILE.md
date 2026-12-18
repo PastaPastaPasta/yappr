@@ -390,12 +390,12 @@ Yappr hands a write to the wallet only when the session holds no key that may si
 | Write | Transition | The wallet signs with | Typed fallback |
 | --- | --- | --- | --- |
 | A charter key (see below) | IdentityUpdate adding a MEDIUM key bound to one charters document type, with its ownership proof | MASTER | MASTER key |
-| Reasons, the proposal, join requests, the application (with its 0.5 DASH `prefundedVotingBalance`), adding and taking off members | a one-document charters batch | the lowest unbound CRITICAL or HIGH key | CRITICAL key, signing the same bytes |
+| Reasons, the proposal, join requests, the application (with its 0.5 DASH `prefundedVotingBalance`), adding and taking off members (and undoing either) | a one-document charters batch (a create, or the delete of a team change) | the lowest unbound CRITICAL or HIGH key | CRITICAL key, signing the same bytes |
 | Messaging setup for a typed-key session | IdentityUpdate adding the anchor-bound ENCRYPTION key | MASTER | MASTER key |
 
 A charters create is built once under a nonce reserved for good (`identity-nonce.ts`, like any create this browser signs) and stored unsigned before the wallet sees it. Trying again shows the wallet the same bytes, never a second create; a key typed in instead signs those same bytes, so the wallet's copy and the typed one can't both land. Once the request has long expired, a reason, join request or team change the chain does not show is let go (a late copy would be refused as a duplicate); a proposal or application stays until the leader clears it.
 
-Not sent to the wallet: deleting a team change (`undoTeamChange`, signed by the SDK) and contract moderation keep the step-up, because a moderator acts many times a session and a passkey already covers it.
+Not sent to the wallet: contract moderation keeps the step-up (a typed CRITICAL key, the recovery phrase or a passkey), because a moderator acts many times a session and a passkey already covers it.
 
 **Charter keys.** A charter key is derived, so the same secret gives back the same key on any device and nothing is stored (`lib/moderation-charters/charter-keys.ts`):
 

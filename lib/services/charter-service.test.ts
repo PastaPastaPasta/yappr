@@ -11,10 +11,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const sdk = vi.hoisted(() => ({
   identities: { fetch: vi.fn(), update: vi.fn() },
   stateTransitions: { broadcastAndWait: vi.fn() },
-  documents: { delete: vi.fn() },
+  documents: { delete: vi.fn(), get: vi.fn() },
 }))
 const builders = vi.hoisted(() => ({
-  sign: vi.fn(), build: vi.fn(), signStored: vi.fn(), exists: vi.fn(), consumed: vi.fn(), keyInCreation: vi.fn(() => ({})), unsignedKeyUpdate: vi.fn(),
+  sign: vi.fn(), build: vi.fn(), buildDelete: vi.fn(() => new Uint8Array([0xd0, 1])), signStored: vi.fn(), exists: vi.fn(), consumed: vi.fn(), keyInCreation: vi.fn(() => ({})), unsignedKeyUpdate: vi.fn(),
 }))
 /** App Connect: whether this is such a build, its anchor, the session's messaging key and the anchor's current key. */
 const appc = vi.hoisted(() => ({ build: false, anchor: null as string | null, messaging: null as Uint8Array | null, current: null as Uint8Array | null }))
@@ -55,6 +55,7 @@ vi.mock('@dashevo/wasm-sdk', () => ({
 vi.mock('@/lib/moderation-charters/transitions.mjs', () => ({
   signCharterCreate: builders.sign,
   buildCharterCreate: builders.build,
+  buildCharterDelete: builders.buildDelete,
   signCharterTransition: builders.signStored,
   charterStepExists: builders.exists,
   charterNonceConsumed: builders.consumed,
@@ -1500,6 +1501,24 @@ describe('a wallet session on an App Connect build', () => {
     }
     // Let go unsigned: its nonce is not counted as spent.
     expect(nonces.release).toHaveBeenCalledWith(OWNER, expect.any(String), expect.objectContaining({ id: 'r1' }), undefined)
+  })
+
+  it('hands the delete of a team change to the wallet unsigned and settles it once the document is gone', async () => {
+    sdk.documents.get.mockResolvedValue({ id: 'change' })
+    const sheet = mountWalletSheet(async (_uri, check) => {
+      sdk.documents.get.mockResolvedValue(undefined)
+      return await check() === 'landed' ? 'landed' : 'closed'
+    })
+    try {
+      await charterService.undoTeamChange(OWNER, 'addedModerator', { documentId: 'change', electedCharterId: 'seat', memberId: 'm1' })
+    } finally {
+      sheet.unsubscribe()
+    }
+    expect(parseSignUri(sheet.uris[0]).transition).toEqual(new Uint8Array([0xd0, 1]))
+    expect(sdk.documents.delete).not.toHaveBeenCalled()
+    expect(chosen.delete).not.toHaveBeenCalled()
+    expect(nonces.reserve).toHaveBeenCalledWith(OWNER, CHARTERS_CONTRACT_ID, 1n, 0n, 'addedModerator:change')
+    expect(nonces.release).toHaveBeenCalledWith(OWNER, CHARTERS_CONTRACT_ID, expect.objectContaining({ id: 'r1' }), 1n)
   })
 
   describe('the charter key', () => {
