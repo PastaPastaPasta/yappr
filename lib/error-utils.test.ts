@@ -1048,3 +1048,10 @@ describe('41200 says which product is closed (R-M24)', () => {
     }
   })
 })
+
+describe('the composer\'s banned-tag refusal (social v21)', () => {
+  it.each(['spam', 'timeout', 'connection'])('says #%s is banned, never a network error', (tag) => {
+    const refusal = Object.assign(new Error(`The moderators have banned the tag #${tag}. Remove it to post.`), { name: 'BannedTagsError' })
+    expect(categorizeError(refusal)).toBe(refusal.message)
+  })
+})

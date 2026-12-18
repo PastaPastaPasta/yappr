@@ -1087,7 +1087,7 @@ Severity: **H** = breaks, or a key feature fails; **M** = degraded or silently w
 | `lib/services/identity-nonce.ts:91,110,153` | localStorage nonce reservations; `crypto.randomUUID` | — (one context) | H (throws `NONCE_STORE_ERROR` without storage) | `MemoryStorage` |
 | `vendor/.../browser/secret-store.ts:34-48,99-115` | local/sessionStorage; `typeof window` checks | — (shimmed) | **H** (stores nothing) | `MemoryStorage` + secure routing (§9.2) |
 | `lib/auth/platform-auth-adapters.ts:106-107,283-288`, `services/sdk-helpers.ts:243-245`, `utils/ipfs-gateway.ts:51-54` | read `yappr_session` from localStorage | — | M | `MemoryStorage` |
-| `lib/storage-scope.ts:19-35`, `starter-grant.ts`, `moderation-snapshots.ts:48-88`, `services/cart-service.ts:38-76`, `upload/providers/*/credential-storage.ts`, `services/private-feed-key-store.ts:62-131` | local/sessionStorage | — | M | `MemoryStorage` |
+| `lib/storage-scope.ts:19-35`, `moderation-snapshots.ts:48-88`, `services/cart-service.ts:38-76`, `upload/providers/*/credential-storage.ts`, `services/private-feed-key-store.ts:62-131` | local/sessionStorage | — | M | `MemoryStorage` |
 | `lib/caches/block-cache.ts:67-112`, `caches/store-view-cache.ts` | sessionStorage | — | M | session `MemoryStorage` |
 | `lib/cache-manager.ts:248,273-279` | `setInterval` from a module-scope singleton; `beforeunload` | — | L (keeps Node alive) | keep; the harness calls `cacheManager.stopCleanup()` (`cache-manager.ts:256`) in teardown |
 | `lib/services/identity-service.ts:474-477`, `dpns-service.ts:732-735` | `setInterval` when `window` exists | — | L | keep; the harness uses `--exit` / `teardown` |
