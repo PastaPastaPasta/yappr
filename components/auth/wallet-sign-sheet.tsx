@@ -44,6 +44,7 @@ function WalletSignView({ request }: { request: WalletSignRequest }) {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const started = Date.now()
+    const schedule = () => { timer = setTimeout(() => { poll().catch(() => { /* reported inside */ }) }, POLL_MS) }
     const poll = async () => {
       if (cancelled) return
       if (!sessionIsLive(identityId, session)) {
@@ -64,14 +65,14 @@ function WalletSignView({ request }: { request: WalletSignRequest }) {
         setView((current) => (current.kind === 'waiting' ? { kind: 'quiet', uri: current.uri } : current))
         return
       }
-      timer = setTimeout(() => { poll().catch(() => { /* reported inside */ }) }, POLL_MS)
+      schedule()
     }
     setView({ kind: 'building' })
     prompt.uri()
       .then((uri) => {
         if (cancelled) return
         setView({ kind: 'waiting', uri })
-        timer = setTimeout(() => { poll().catch(() => { /* reported inside */ }) }, POLL_MS)
+        schedule()
       })
       .catch((error) => {
         logger.warn('Wallet request: could not build it:', error)

@@ -32,7 +32,6 @@ export function walletSignExpiry(now = Date.now()): number {
   return Math.floor(now / 1000) + WALLET_SIGN_LIFETIME_SECONDS
 }
 
-
 /** What the poll found: the write's effect is on Platform, it can no longer land, or neither yet. */
 export type WalletSignCheck = 'landed' | 'dead' | 'pending'
 
@@ -68,12 +67,16 @@ let pending: Pending | null = null
 const listeners = new Set<() => void>()
 let requests = 0
 
+function notify(): void {
+  listeners.forEach((listener) => listener())
+}
+
 function settle(outcome: WalletSignOutcome, request?: WalletSignRequest): void {
   const settled = pending
   if (!settled || (request && settled.request !== request)) return
   pending = null
   settled.resolve(outcome)
-  listeners.forEach((listener) => listener())
+  notify()
 }
 
 /** For the sheet (useSyncExternalStore): subscribing also marks it mounted, so requests can be shown. */
@@ -109,7 +112,7 @@ export function askWallet(identityId: string, prompt: WalletSignPrompt, session:
   settle('closed')
   return new Promise<WalletSignOutcome>((resolve) => {
     pending = { request: { id: ++requests, identityId, session, prompt }, resolve }
-    listeners.forEach((listener) => listener())
+    notify()
   })
 }
 
