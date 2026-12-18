@@ -11,14 +11,14 @@
  * `singleContract(anchor)`; the anchor stores the latest such key as current
  * (`requiresIdentityEncryptionBoundedKey: 2`), so once Platform accepts the
  * IdentityUpdate it is what peers encrypt to. The update needs a MASTER
- * signature: the wallet's (a `dash-st:` hand-off) or a MASTER key the user
- * holds.
+ * signature: the wallet's (a `dashpay://sign` hand-off) or a MASTER key the
+ * user holds.
  */
 
 import { messagingAnchorId } from '@/lib/app-connect/config'
 import { rememberAnchorKey } from '@/lib/app-connect/anchor-key-mark'
 import { bytesEqual } from '@/lib/bytes'
-import { getConfiguredNetwork, keyNetwork } from '@/lib/constants'
+import { keyNetwork } from '@/lib/constants'
 import { resolveEncryptionPublicKey } from '@/lib/crypto/encryption-key-lookup'
 import { deriveEncryptionKey } from '@/lib/crypto/derive-encryption-key'
 import { getPublicKey } from '@/lib/crypto/keys'
@@ -111,11 +111,15 @@ export async function addMessagingKeyWithLoginKey(draft: MessagingKeyDraft, canc
   await addMessagingKeyWithMasterKey(draft, loginKey, cancelled)
 }
 
-/** A `dash-st:` link carrying the unsigned IdentityUpdate that adds the draft key, for the wallet to sign. */
+/**
+ * A `dashpay://sign` link carrying the unsigned IdentityUpdate that adds the
+ * draft key, for the wallet to sign with the MASTER key and broadcast; it
+ * stays signable for 55 minutes.
+ */
 export async function messagingKeyHandOffUri(draft: MessagingKeyDraft): Promise<string> {
-  const [{ buildUnsignedBoundEncryptionKeyTransition, BoundKeyExistsError }, { buildYapprStateTransitionUri }] = await Promise.all([
+  const [{ buildUnsignedBoundEncryptionKeyTransition, BoundKeyExistsError }, { walletSignExpiry, walletSignUri }] = await Promise.all([
     import('./identity-update-builder'),
-    import('platform-auth'),
+    import('@/lib/app-connect/wallet-sign'),
   ])
   try {
     const { transitionBytes } = await buildUnsignedBoundEncryptionKeyTransition({
@@ -123,7 +127,7 @@ export async function messagingKeyHandOffUri(draft: MessagingKeyDraft): Promise<
       encryptionPrivateKey: draft.privateKey,
       contractId: draft.anchorId,
     })
-    return buildYapprStateTransitionUri(transitionBytes, getConfiguredNetwork())
+    return walletSignUri(transitionBytes, walletSignExpiry())
   } catch (error) {
     throw error instanceof BoundKeyExistsError ? new MessagingAlreadySetUpError() : error
   }

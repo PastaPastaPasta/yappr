@@ -4,7 +4,7 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 /** The wasm classes the builders use: the app's `@dashevo/wasm-sdk` or the CLI's `@dashevo/evo-sdk`, which re-exports them. */
 type WasmModule = Pick<typeof Wasm,
   | 'Identifier' | 'Document' | 'PlatformVersion' | 'DocumentCreateTransition' | 'PrefundedVotingBalance'
-  | 'BatchTransition' | 'BatchedTransition' | 'IdentityPublicKeyInCreation' | 'ContractBounds'>
+  | 'BatchTransition' | 'BatchedTransition' | 'IdentityPublicKeyInCreation' | 'ContractBounds' | 'StateTransition'>
 
 
 export type CharterDocumentType =
@@ -16,18 +16,37 @@ export type CharterDocumentType =
   | 'removedModerator'
   | 'resignationRequest'
 
-/** A signed charters create, ready to broadcast (and to broadcast again, unchanged). */
-export interface SignedCharterCreate {
+/** A charters create with its signature empty, for whoever signs it. */
+export interface UnsignedCharterCreate {
   id: string
   type: CharterDocumentType
   owner: string
   nonce: string
   bytes: Uint8Array
+}
+
+/** A signed charters create, ready to broadcast (and to broadcast again, unchanged). */
+export interface SignedCharterCreate extends UnsignedCharterCreate {
   hash: string
 }
 
 export declare function nextCharterNonce(sdk: EvoSDK, ownerId: string, floor?: bigint): Promise<bigint>
 export declare function charterNonceConsumed(sdk: EvoSDK, ownerId: string, nonce: bigint | string): Promise<boolean>
+
+export declare function buildCharterCreate(w: WasmModule, sdk: EvoSDK, options: {
+  type: CharterDocumentType
+  ownerId: string
+  data: Record<string, unknown>
+  nonce: bigint
+  fund?: boolean
+}): Promise<UnsignedCharterCreate>
+
+export declare function signCharterTransition(
+  w: WasmModule,
+  bytes: Uint8Array,
+  privateKey: Wasm.PrivateKey,
+  identityKey: Wasm.IdentityPublicKey,
+): { bytes: Uint8Array; hash: string }
 
 export declare function signCharterCreate(w: WasmModule, sdk: EvoSDK, options: {
   type: CharterDocumentType

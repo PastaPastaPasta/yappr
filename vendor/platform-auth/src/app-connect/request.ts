@@ -423,7 +423,7 @@ function hex2(byte: number): string {
 }
 
 /** `cb` must be an absolute https URL without credentials. */
-function checkCallbackUrl(callbackUrl: string): void {
+export function checkCallbackUrl(callbackUrl: string): void {
   if (callbackUrl.length > APP_CONNECT_MAX_CALLBACK_LENGTH) invalid('callback URL is too long')
   let url: URL
   try {
@@ -526,7 +526,7 @@ export function parseAppConnectUri(uri: string): ParsedAppConnectUri {
 }
 
 /** Parses the query; a repeated `known` parameter makes the URI invalid, unknown ones are ignored. */
-function parseQuery(query: string, known: readonly string[]): URLSearchParams {
+export function parseQuery(query: string, known: readonly string[]): URLSearchParams {
   const params = new URLSearchParams(query)
   for (const name of known) {
     if (params.getAll(name).length > 1) invalid(`query parameter ${name} is repeated`)
@@ -534,7 +534,7 @@ function parseQuery(query: string, known: readonly string[]): URLSearchParams {
   return params
 }
 
-function readVersionAndNetwork(params: URLSearchParams): YapprKeyExchangeNetworkName {
+export function readVersionAndNetwork(params: URLSearchParams): YapprKeyExchangeNetworkName {
   const version = params.get('v')
   if (version !== String(APP_CONNECT_REQUEST_VERSION)) {
     throw new AppConnectRequestError('unsupported', `unsupported URI version ${version ?? '(none)'}`)
@@ -546,7 +546,7 @@ function readVersionAndNetwork(params: URLSearchParams): YapprKeyExchangeNetwork
   return network
 }
 
-function readCallback(params: URLSearchParams): string | undefined {
+export function readCallback(params: URLSearchParams): string | undefined {
   const callbackUrl = params.get('cb') ?? undefined
   if (callbackUrl !== undefined) checkCallbackUrl(callbackUrl)
   return callbackUrl

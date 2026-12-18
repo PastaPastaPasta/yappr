@@ -13,41 +13,54 @@
  *
  * Keys. Every charters document is an ordinary document write, signed with
  * an unbound CRITICAL or HIGH authentication key: the session's own raw key
- * when it has one, otherwise the account's CRITICAL key from the shared
- * step-up (`lib/auth/critical-key.ts`: a key held for this session, or asked
- * for with its sheet; a wallet session holds none that may
- * sign for the charters contract). The charter keys join requests are
- * encrypted between are made from the MASTER key, asked for once when the
- * key is first needed (lib/moderation-charters/charter-keys.ts). Every key
- * typed in lives in this tab's memory only: a charter key until `forgetKeys()`
- * or the end of its sign-in, a CRITICAL key "kept for this tab" in the shared
- * sheet until sign-out (the shared step-up's own rule).
+ * when it has one, or a CRITICAL key held for this session (the shared
+ * step-up, `lib/auth/critical-key.ts`). A session with neither (a wallet
+ * session holds no key that may sign for the charters contract) hands the
+ * unsigned create to the wallet (`dashpay://sign`, lib/app-connect/wallet-sign.ts)
+ * on App Connect builds, with "Enter a key instead" asking the step-up sheet
+ * for the CRITICAL key to sign those same bytes; elsewhere the sheet asks at
+ * once. The charter keys join requests are encrypted between are derived
+ * (lib/moderation-charters/charter-keys.ts): from the session's messaging key
+ * (v2), added through the wallet or a typed MASTER key, else from the MASTER
+ * key (v1). Every key typed in lives in this tab's memory only: a charter key
+ * until `forgetKeys()` or the end of its sign-in, a CRITICAL key "kept for
+ * this tab" in the shared sheet until sign-out (the shared step-up's own rule).
  *
  * Each create is signed once under a known nonce and kept until proved, so
  * "try again" after an uncertain outcome broadcasts the same bytes and can
  * never file a second proposal or pay a second deposit.
  */
 import * as secp256k1 from '@noble/secp256k1'
-import type { Document as WasmDocument, IdentityPublicKey } from '@dashevo/wasm-sdk'
+import type { Document as WasmDocument, Identity, IdentityPublicKey } from '@dashevo/wasm-sdk'
 import { logger } from '@/lib/logger'
 import { keyNetwork } from '@/lib/constants'
 import { matchIdentityKey } from '@/lib/crypto/keys'
 import { KeyPurpose, SecurityLevel } from '@/lib/crypto/identity-keys'
 import { privateKeyToWif } from '@/lib/crypto/wif'
-import { base64ToBytes, bytesToBase64, requireBytes } from '@/lib/bytes'
-import { CriticalKeyCancelledError, askForKey, cancelPrompt, criticalKeyFor, criticalKeySession, type KeyPrompt } from '@/lib/auth/critical-key'
+import { base64ToBytes, bytesEqual, bytesToBase64, requireBytes } from '@/lib/bytes'
+import { CriticalKeyCancelledError, askForKey, availableCriticalKey, cancelPrompt, criticalKeyFor, criticalKeySession, type KeyPrompt } from '@/lib/auth/critical-key'
+import { askWallet, closeWalletSign, walletSignAvailable, walletSignExpiry, walletSignUri, type WalletSignPrompt } from '@/lib/app-connect/wallet-sign'
+import { isAppConnectBuild, messagingAnchorId } from '@/lib/app-connect/config'
 import { currentIdentityId } from '@/lib/auth/active-identity'
 import { hasAppConnectSession } from '@/lib/auth/signing-keys'
-import { getPrivateKey } from '@/lib/secure-storage'
+import { getEncryptionKeyBytes, getPrivateKey } from '@/lib/secure-storage'
+import { getConfiguredNetwork } from '@/lib/constants'
+import { getPublicKey } from '@/lib/crypto/keys'
+import { resolveEncryptionPublicKey } from '@/lib/crypto/encryption-key-lookup'
+import { recoveryPhraseOffered } from '@/lib/auth/recovery-phrase'
+import { looksLikeRecoveryPhrase } from '@/lib/auth/critical-key-input'
+import { phraseCharterKey } from '@/lib/moderation-charters/phrase-charter-key'
+import { buildUnsignedDocumentTypeKeyTransition } from './identity-update-builder'
 import { NONCE_STORE_ERROR, extractErrorMessage, isAlreadyExistsError, isIdentityNonceConflictError, isStaleIdentityBaseRefusal, sentWriteOutcomeUnknown } from '@/lib/error-utils'
 import { sleep } from '@/lib/retry-utils'
 import { CHARTERS_CONTRACT_ID, CHARTER_KEYS, isCharterKey, type RewardSplit } from '@/lib/moderation-charters/rules.mjs'
 import {
-  charterIdBytes, charterKeyInCreation, charterNonceConsumed, charterStepExists, signCharterCreate, type CharterDocumentType, type SignedCharterCreate,
+  buildCharterCreate, charterIdBytes, charterKeyInCreation, charterNonceConsumed, charterStepExists, signCharterCreate, signCharterTransition,
+  type CharterDocumentType, type SignedCharterCreate,
 } from '@/lib/moderation-charters/transitions.mjs'
 import { IDENTITY_UPDATE_UNLOCKED, crossTabLocks, withIdentityUpdateLock, withIdentityWriteLock } from '@/lib/identity-write-lock'
 import {
-  deriveCharterKey, forgetCharterKeys, heldCharterKey, holdCharterKey, keyMatches, readPrivateKeyInput, type CharterRole,
+  deriveCharterKey, deriveCharterKeyV2, forgetCharterKeys, heldCharterKey, holdCharterKey, keyMatches, matchCharterKey, readPrivateKeyInput, type CharterRole,
 } from '@/lib/moderation-charters/charter-keys'
 import { CHARTER_UNCERTAIN_MESSAGE, CharterActionError, charterActionError, isStatelessRefusal, type CharterAction } from '@/lib/moderation-charters/refusals'
 import type { CreateFees } from '@/lib/moderation-charters/costs'
@@ -57,7 +70,7 @@ import { WRITE_PRECONDITION_FAILED, allocateNonce, awaitNonce, releaseNonce, res
 import { stateTransitionService } from './state-transition-service'
 import { base58ToBytes, documentToPlainObject, identifierToBase58 } from './sdk-helpers'
 import { toProposal, toReason, type CharterProposal, type CharterReason } from './moderation-election-service'
-import { STALE_IDENTITY_ERROR, identityForUpdate, noteProvedIdentityRevision } from './identity-service'
+import { STALE_IDENTITY_ERROR, identityForUpdate, identityService, noteProvedIdentityRevision } from './identity-service'
 import { networkPlatformVersion } from '@/lib/platform-version.mjs'
 
 /** A join request as the leader's list shows it (its message is read separately). */
@@ -76,6 +89,7 @@ export interface TeamRecord {
 const PROOF_ATTEMPTS = 12
 const PROOF_PAUSE_MS = 5000
 const CHARTER_KEY_TAKEN = 'A charter key was just added to this account from somewhere else. Try again to unlock it.'
+const WALLET_KEY_MAY_STILL_ADD = 'Your wallet can still add your charter key for up to an hour. Approve it there, then try again here.'
 const PAGE = 100
 /** At most this many pages of join requests or reasons are read (10,000 documents). */
 const MAX_PAGES = 100
@@ -107,11 +121,19 @@ async function fetchIdentity(identityId: string) {
   return identity
 }
 
-/** A signed create that may still land, with the nonce reservation that keeps others off its nonce. */
+/**
+ * A create that may still land, with the nonce reservation that keeps others
+ * off its nonce. `unsigned`: handed to the wallet (`dashpay://sign`) with its
+ * signature empty, so this browser never broadcasts it; the wallet may sign
+ * it, or a key typed in later signs these same bytes.
+ */
 interface PendingCreate {
   signed: SignedCharterCreate
   fingerprint: string
   reservation: PendingTransition
+  unsigned?: true
+  /** With `unsigned`: when the last request shown for it stops being signable (Unix seconds). */
+  walletUntil?: number
 }
 
 /**
@@ -128,15 +150,72 @@ const MAY_STILL_LAND = 'Your last try may still go through. Check again in a min
 const APPLICATION_MAY_STILL_LAND = 'Your application may still go through. Check the election on this page before applying again.'
 const EARLIER_VERSION_FILED = 'An earlier version of this was filed, not the one you just sent. Refresh to see it.'
 const STILL_SENDING = 'Your last try is still being sent. Wait for it before changing anything.'
+const WALLET_MAY_STILL_SIGN = 'Your wallet can still approve this for up to an hour. Approve it there, or try again here to show the request again.'
+const WALLET_APPLICATION_MAY_STILL_SIGN = 'Your wallet can still approve this application for up to an hour. Approve it there, or check the election here before applying again.'
+
+/** Documents an owner holds at most one of per slot: a late copy of a wallet request let go is refused as a duplicate. */
+const UNIQUE_PER_OWNER: ReadonlySet<CharterDocumentType> = new Set(['reason', 'joinRequest', 'addedModerator', 'removedModerator'])
+/** How long after its request stopped being signable a wallet request may still land (the wallet resending what it signed). */
+const WALLET_GRACE_MS = 10 * 60_000
+
+/** Whether writes this browser can't sign go to the wallet first (App Connect builds with the wallet sheet mounted). */
+const walletOffered = () => isAppConnectBuild() && walletSignAvailable()
+
+const WALLET_TITLES: Record<CharterAction, string> = {
+  reason: 'Approve the reason in your wallet',
+  proposal: 'Approve the proposal in your wallet',
+  join: 'Approve your join request in your wallet',
+  application: 'Approve the application in your wallet',
+  'add-member': 'Approve adding the member in your wallet',
+  'remove-member': 'Approve taking the member off in your wallet',
+  'undo-team-change': 'Approve the change in your wallet',
+  'charter-key': 'Approve your charter key in your wallet',
+}
+
+/** What the wallet sheet says the wallet is asked to approve. */
+function walletWhy(action: CharterAction): string {
+  if (action === 'application') {
+    return 'Your wallet signs the application with your account\'s own key. It pays the 0.5 DASH contest deposit from your credits, which is not refunded.'
+  }
+  if (action === 'charter-key') {
+    return 'Your wallet adds your charter key to your account, signed with your MASTER key. The charter key can only encrypt or read join messages.'
+  }
+  return 'Your wallet signs this moderation team document with your account\'s own key and sends it. Nothing is typed into Yappr.'
+}
+
+/**
+ * The session's messaging private key (the caller zeroes it) when it is the
+ * identity's current anchor-bound ENCRYPTION key, read fresh: the only source
+ * a new v2 charter key is made from. Null otherwise, or when the read fails.
+ */
+async function currentMessagingKey(identityId: string): Promise<Uint8Array | null> {
+  const bytes = getEncryptionKeyBytes(identityId)
+  if (!bytes) return null
+  const current = await resolveEncryptionPublicKey(identityId, async () => null).catch(() => null)
+  if (current && bytesEqual(current, getPublicKey(bytes))) return bytes
+  bytes.fill(0)
+  return null
+}
+
+/** Records on the stored wallet request (only while storage still holds it) when the request just shown stops being signable. */
+function noteWalletExpiry(key: string, entry: PendingCreate, until: number): void {
+  entry.walletUntil = Math.max(entry.walletUntil ?? 0, until)
+  try {
+    if (storedReservationId(key) === entry.reservation.id) savePendingCreate(key, entry)
+  } catch {
+    // Unreadable: the entry stays as it was, and is let go later (or never, which only keeps the slot).
+  }
+}
 
 /** Whether the entry was stored: when it was not, nothing may be broadcast. */
 function savePendingCreate(key: string, entry: PendingCreate): boolean {
   try {
-    const { signed, fingerprint, reservation } = entry
+    const { signed, fingerprint, reservation, unsigned, walletUntil } = entry
     localStorage.setItem(PENDING_PREFIX + key, JSON.stringify({
       signed: { ...signed, bytes: bytesToBase64(signed.bytes) },
       fingerprint,
       reservation: { id: reservation.id, nonce: String(reservation.nonce), expiresAt: reservation.expiresAt, scope: reservation.scope },
+      ...(unsigned ? { unsigned, walletUntil } : {}),
     }))
     return true
   } catch (error) {
@@ -210,6 +289,8 @@ function loadSlot(key: string): StoredSlot | null {
       signed: Omit<SignedCharterCreate, 'bytes'> & { bytes: string }
       fingerprint: string
       reservation: { id: string; nonce: string; expiresAt: number | null; scope?: string }
+      unsigned?: unknown
+      walletUntil?: unknown
     } | LandedCreate
     if ('landed' in saved) {
       if (typeof saved.landed !== 'string' || typeof saved.fingerprint !== 'string' || typeof saved.at !== 'number') throw new Error('unexpected shape')
@@ -221,6 +302,8 @@ function loadSlot(key: string): StoredSlot | null {
       signed: { ...saved.signed, bytes: base64ToBytes(saved.signed.bytes) },
       fingerprint: saved.fingerprint,
       reservation: { ...saved.reservation, nonce: BigInt(saved.reservation.nonce) },
+      // Read as unsigned whatever else it says, so these bytes are never broadcast as they are.
+      ...(saved.unsigned === undefined ? {} : { unsigned: true as const, walletUntil: typeof saved.walletUntil === 'number' ? saved.walletUntil : undefined }),
     }
   } catch (error) {
     logger.warn('charters: a stored create could not be read; not signing another', extractErrorMessage(error))
@@ -302,6 +385,8 @@ class CharterService {
   private keysGeneration = 0
   /** The MASTER-key prompt this service has open on the shared sheet, so `endActions` can close it. */
   private openPrompt: KeyPrompt | null = null
+  /** The wallet request this service has open on the wallet sheet, so `endActions` can close it. */
+  private openWalletPrompt: WalletSignPrompt | null = null
 
   /**
    * The current session, to pass to each write of a multi-write action (key
@@ -340,6 +425,8 @@ class CharterService {
     // which the bump above has just ended.
     const open = this.openPrompt
     cancelPrompt((request) => (open !== null && request.prompt === open) || (!request.prompt && request.use === 'charter'))
+    const wallet = this.openWalletPrompt
+    if (wallet) closeWalletSign((prompt) => prompt === wallet)
   }
 
   /** Drops every key this tab was given for charters (on leaving the page, signing out or switching account). */
@@ -540,6 +627,92 @@ class CharterService {
     return { wif: critical.wif, identityKey: critical.key }
   }
 
+  /**
+   * The key that signs a new charters create in this browser without asking
+   * ({@link signingKey}'s first two choices), or null when the write goes to
+   * the wallet instead: a session with no such key on an App Connect build.
+   * Elsewhere (no wallet sheet, a legacy build) the shared step-up asks.
+   */
+  private async localSigningKey(identityId: string, generation: CharterSession): Promise<{ wif: string; identityKey: IdentityPublicKey } | null> {
+    if (!walletOffered()) return this.signingKey(identityId, generation)
+    const identity = await fetchIdentity(identityId)
+    this.assertSameSession(generation, identityId)
+    const raw = hasAppConnectSession(identityId) ? null : getPrivateKey(identityId)?.trim()
+    if (raw) {
+      const result = matchIdentityKey(raw, identity.publicKeys, {
+        network: keyNetwork(), purpose: KeyPurpose.AUTHENTICATION, allowedSecurityLevels: [SecurityLevel.CRITICAL, SecurityLevel.HIGH],
+      })
+      if (result.ok && signingKeyProblem(result, result.key) === null) return { wif: raw, identityKey: result.key }
+    }
+    const held = availableCriticalKey(identityId, identity.publicKeys, 'charter', null)
+    return held ? { wif: held.wif, identityKey: held.key } : null
+  }
+
+  /**
+   * Hands the unsigned create `entry` (stored under `key`) to the wallet and
+   * waits on the wallet sheet: resolves to the document id once it is proved
+   * landed, or, when a key is typed in instead, to the same transition signed
+   * with it and sent (the wallet's copy and this one share a nonce and an id,
+   * so at most one lands). Closing the sheet leaves the request signable, so
+   * the entry stays and the write is reported as one that may still go
+   * through; trying again shows the same request.
+   */
+  private async approveInWallet(
+    action: CharterAction,
+    key: string,
+    entry: PendingCreate,
+    generation: CharterSession,
+    io: {
+      lock: <T>(work: () => Promise<T>) => Promise<T>
+      exists: (signed: SignedCharterCreate) => Promise<boolean | null>
+      send: (entry: PendingCreate, fresh: boolean) => Promise<PendingCreate>
+    },
+  ): Promise<string | PendingCreate> {
+    const { owner: ownerId, type } = entry.signed
+    const prompt: WalletSignPrompt = {
+      title: WALLET_TITLES[action],
+      why: walletWhy(action),
+      uri: async () => {
+        const until = walletSignExpiry()
+        noteWalletExpiry(key, entry, until)
+        return walletSignUri(entry.signed.bytes, until)
+      },
+      check: async () => (await io.exists(entry.signed) === true ? 'landed' : 'pending'),
+      fallback: 'Enter a key instead',
+    }
+    this.openWalletPrompt = prompt
+    let outcome: Awaited<ReturnType<typeof askWallet>>
+    try {
+      outcome = await askWallet(ownerId, prompt, generation.epoch)
+    } finally {
+      if (this.openWalletPrompt === prompt) this.openWalletPrompt = null
+    }
+    if (outcome === 'landed') return io.lock(async () => this.proved(ownerId, key, entry))
+    if (outcome !== 'fallback') {
+      throw new CharterActionError(type === 'electedCharter' ? WALLET_APPLICATION_MAY_STILL_SIGN : WALLET_MAY_STILL_SIGN, 'uncertain')
+    }
+    const signing = await this.signingKey(ownerId, generation)
+    const w = await wasmModule()
+    return io.lock(async () => {
+      this.assertSameSession(generation, ownerId)
+      // Another tab may have settled or replaced the slot meanwhile; only this very request is signed here.
+      const stored = loadSlot(key)
+      if (stored && isLanded(stored) && stored.landed === entry.signed.id) return stored.landed
+      if (!stored || isLanded(stored) || stored.reservation.id !== entry.reservation.id) throw new CharterActionError(MAY_STILL_LAND, 'uncertain')
+      if (await io.exists(entry.signed) === true) return this.proved(ownerId, key, entry)
+      const privateKey = w.PrivateKey.fromWIF(signing.wif)
+      let signed: PendingCreate
+      try {
+        signed = { signed: { ...entry.signed, ...signCharterTransition(w, entry.signed.bytes, privateKey, signing.identityKey) }, fingerprint: entry.fingerprint, reservation: entry.reservation }
+      } finally {
+        privateKey.free()
+      }
+      // Stored before the broadcast: a reload resends these bytes. The wallet's request stays signable either way.
+      if (!savePendingCreate(key, signed)) throw new CharterActionError(NONCE_STORE_ERROR, 'refused')
+      return io.send(signed, true)
+    })
+  }
+
   /** The page forgot its keys, or the sign-in it began in ended (sign-out, a switch of account) meanwhile: stop. */
   private assertSameSession(generation: CharterSession, ownerId: string): void {
     if (!this.isLive(generation, ownerId)) throw new CharterActionError('Nothing was sent.', 'cancelled')
@@ -547,16 +720,25 @@ class CharterService {
 
   /**
    * The identity's charter key of `role`, as private key bytes (the caller
-   * zeroes them): held by this tab, or unlocked from the MASTER key (or the
-   * charter key itself) typed in now. With `create`, an identity without one
-   * gets it added, signed with that MASTER key.
+   * zeroes them), in this order (lib/moderation-charters/charter-keys.ts):
+   *
+   * 1. the one this tab holds for this sign-in;
+   * 2. v2 from the session's messaging key, when it is the key on chain (no prompt);
+   * 3. with `create` and none of the role on chain: v2 from the session's
+   *    messaging key once it is the identity's current anchor key, added in
+   *    an IdentityUpdate the wallet signs (`dashpay://sign`) or a MASTER key
+   *    typed in signs; without such a messaging key, v1 from the MASTER key
+   *    typed in, which also signs the update;
+   * 4. otherwise the sheet asks for what it was made from: the recovery
+   *    phrase (where this build takes one), the messaging or MASTER key, or
+   *    the charter key itself.
    */
   async charterKey(identityId: string, role: CharterRole, { create, session }: { create: boolean; session?: CharterSession }): Promise<Uint8Array> {
     const generation = session ?? this.session()
     const keysGeneration = this.keysGeneration
     this.assertSameSession(generation, identityId)
     const identity = await fetchIdentity(identityId)
-    // Cancelled while the identity was read: the old account's MASTER key is never asked for.
+    // Cancelled while the identity was read: the old account's keys are never asked for.
     this.assertSameSession(generation, identityId)
     const { purpose, documentType } = CHARTER_KEYS[role]
     const onChain = identity.publicKeys.filter((key) => isCharterKey(key, purpose, documentType)).sort((a, b) => b.keyId - a.keyId)[0] ?? null
@@ -564,53 +746,64 @@ class CharterService {
     const held = heldCharterKey(identityId, role)
     if (held && onChainData && keyMatches(held, onChainData)) return held
     held?.fill(0)
+    /** Now on the account: kept for the sign-in it was found or added in while this page lasts, even when the view that asked has moved on. */
+    const keep = (key: Uint8Array): Uint8Array => {
+      try {
+        if (this.keysGeneration === keysGeneration && this.signInHolds(generation, identityId)) holdCharterKey(identityId, role, key)
+        this.assertSameSession(generation, identityId)
+        return key
+      } catch (error) {
+        key.fill(0)
+        throw error
+      }
+    }
+    const anchorId = messagingAnchorId()
+    if (onChainData && anchorId) {
+      const messaging = getEncryptionKeyBytes(identityId)
+      if (messaging) {
+        const derived = deriveCharterKeyV2(messaging, identityId, anchorId, role)
+        messaging.fill(0)
+        if (keyMatches(derived, onChainData)) return keep(derived)
+        derived.fill(0)
+      }
+    }
     if (!onChain && !create) {
       throw new CharterActionError(role === 'leader' ? "This account has no charter key, so join messages can't be read here." : 'Set up your charter key first.', 'refused')
     }
-    if (!onChain && !crossTabLocks()) throw new CharterActionError(IDENTITY_UPDATE_UNLOCKED, 'refused')
-    const isMaster = (wif: string) => matchIdentityKey(wif, identity.publicKeys, {
-      network: keyNetwork(), purpose: KeyPurpose.AUTHENTICATION, allowedSecurityLevels: [SecurityLevel.MASTER],
-    }).ok
-    /** The charter key `typed` gives (the caller zeroes it), or null; every other copy is zeroed. */
-    const unlock = (typed: string): Uint8Array | null => {
-      const bytes = readPrivateKeyInput(typed)
-      if (onChainData && keyMatches(bytes, onChainData)) return bytes
-      try {
-        // Unlocking a key already on the account needs only the secret it was made from (a MASTER key
-        // rotated out since still makes it); adding a new one needs an enabled MASTER key.
-        if (!onChainData && !isMaster(privateKeyToWif(bytes, keyNetwork()))) return null
-        const derived = deriveCharterKey(bytes, identityId, role)
-        if (!onChainData || keyMatches(derived, onChainData)) return derived
-        derived.fill(0)
-        return null
-      } finally {
-        bytes.fill(0)
-      }
+    if (!onChain) {
+      if (!crossTabLocks()) throw new CharterActionError(IDENTITY_UPDATE_UNLOCKED, 'refused')
+      return keep(await this.createCharterKey(identityId, role, identity, generation))
     }
+    const phraseOffered = recoveryPhraseOffered(getConfiguredNetwork())
     const prompt: KeyPrompt = {
-      title: onChain ? 'Unlock your charter key' : 'Set up your charter key',
-      why: onChain
-        ? (role === 'leader' ? 'Join messages are encrypted to your charter key.' : 'Your join message is encrypted with your charter key.')
-          + ' Enter the MASTER key it was made from (Yappr makes your charter key from it) or the charter key itself. It stays in this tab only.'
-        : (role === 'leader' ? 'Members encrypt their join messages to a charter key on your account.' : 'Your join message is encrypted with a charter key on your account.')
-          + ' Yappr adds it once, signed with your MASTER key, which stays in this tab only and is never stored.',
-      label: onChain ? 'MASTER key or charter key' : 'MASTER key',
+      title: 'Unlock your charter key',
+      why: (role === 'leader' ? 'Join messages are encrypted to your charter key.' : 'Your join message is encrypted with your charter key.')
+        + (phraseOffered
+          ? " Enter your wallet's recovery phrase, the messaging key or MASTER key your charter key was made from, or the charter key itself."
+          : ' Enter the messaging key or MASTER key your charter key was made from, or the charter key itself.')
+        + ' It stays in this tab only.',
+      label: phraseOffered ? 'Recovery phrase or key' : 'Key',
       check: async (typed) => {
         try {
-          const unlocked = unlock(typed)
+          const unlocked = await this.unlockTyped(typed, identityId, role, onChainData as Uint8Array)
           if (unlocked) {
             unlocked.fill(0)
             return null
           }
-          if (onChain && isMaster(asWif(typed))) {
-            return "Your account's charter key wasn't made from this MASTER key. Enter the MASTER key you had when you set it up (a replaced one still works), or the charter key itself."
-          }
-          return onChain ? "That key doesn't unlock this account's charter key." : "That isn't this account's MASTER key."
+          return "That doesn't unlock this account's charter key."
         } catch (error) {
           return keyInputError(error)
         }
       },
     }
+    const input = await this.askWithPrompt(identityId, prompt, generation)
+    const key = await this.unlockTyped(input, identityId, role, onChainData as Uint8Array)
+    if (!key) throw new CharterActionError("That key doesn't fit this account.", 'refused')
+    return keep(key)
+  }
+
+  /** Asks the shared sheet with `prompt`, which `endActions` closes; resolves to what its check accepted. */
+  private async askWithPrompt(identityId: string, prompt: KeyPrompt, generation: CharterSession): Promise<string> {
     this.openPrompt = prompt
     let input: string
     try {
@@ -619,19 +812,133 @@ class CharterService {
       if (this.openPrompt === prompt) this.openPrompt = null
     }
     this.assertSameSession(generation, identityId)
-    const key = unlock(input)
-    if (!key) throw new CharterActionError("That key doesn't fit this account.", 'refused')
+    return input
+  }
+
+  /**
+   * The charter key matching `onChainData` that `typed` gives, or null: the
+   * charter key itself (or the CLI key file), a messaging key (v2), a MASTER
+   * key, rotated out or not (v1), or, where this build takes one, a recovery
+   * phrase (each messaging key it holds for the anchor, and its MASTER key).
+   */
+  private async unlockTyped(typed: string, identityId: string, role: CharterRole, onChainData: Uint8Array): Promise<Uint8Array | null> {
+    const anchorId = messagingAnchorId()
+    if (looksLikeRecoveryPhrase(typed)) {
+      if (!recoveryPhraseOffered(getConfiguredNetwork())) throw new Error('Paste a key instead.')
+      // Read through identityService: the candidate walk compares numeric purposes.
+      const info = await identityService.getIdentity(identityId, { fresh: true })
+      if (!info) throw new Error("Your account couldn't be read. Try again in a moment.")
+      return phraseCharterKey(typed, { identityId, anchorId, role, identityKeys: info.publicKeys, onChainData })
+    }
+    const bytes = readPrivateKeyInput(typed)
     try {
-      if (!onChain) await this.addCharterKey(identityId, role, readPrivateKeyInput(input), key, generation, identity.revision)
-      // Now on the account: kept for the sign-in it was added in while this page lasts, even when the view
-      // that asked has moved on.
-      if (this.keysGeneration === keysGeneration && this.signInHolds(generation, identityId)) holdCharterKey(identityId, role, key)
-      this.assertSameSession(generation, identityId)
+      return matchCharterKey(bytes, { identityId, anchorId, role, onChainData })
+    } finally {
+      bytes.fill(0)
+    }
+  }
+
+  /**
+   * Adds the identity's first charter key of `role` and returns its private
+   * key (step 3 of {@link charterKey}).
+   */
+  private async createCharterKey(identityId: string, role: CharterRole, identity: Identity, generation: CharterSession): Promise<Uint8Array> {
+    const anchorId = messagingAnchorId()
+    const messaging = anchorId ? await currentMessagingKey(identityId) : null
+    const isMaster = (wif: string) => matchIdentityKey(wif, identity.publicKeys, {
+      network: keyNetwork(), purpose: KeyPurpose.AUTHENTICATION, allowedSecurityLevels: [SecurityLevel.MASTER],
+    }).ok
+    const askMaster = (why: string) => this.askWithPrompt(identityId, {
+      title: 'Set up your charter key',
+      why,
+      label: 'MASTER key',
+      check: async (typed) => {
+        try {
+          return isMaster(asWif(typed)) ? null : "That isn't this account's MASTER key."
+        } catch (error) {
+          return keyInputError(error)
+        }
+      },
+    }, generation)
+    const intro = role === 'leader' ? 'Members encrypt their join messages to a charter key on your account.' : 'Your join message is encrypted with a charter key on your account.'
+    if (messaging && anchorId) {
+      const key = deriveCharterKeyV2(messaging, identityId, anchorId, role)
+      messaging.fill(0)
+      try {
+        if (walletOffered() && await this.addCharterKeyInWallet(identityId, role, key, generation) === 'added') return key
+        const typed = await askMaster(`${intro} Yappr adds it once, signed with your MASTER key, which stays in this tab only and is never stored.`)
+        await this.addCharterKey(identityId, role, readPrivateKeyInput(typed), key, generation, identity.revision)
+        return key
+      } catch (error) {
+        key.fill(0)
+        throw error
+      }
+    }
+    const typed = await askMaster(`${intro} Yappr makes it from your MASTER key and adds it once, signed with that key, which stays in this tab only and is never stored.`)
+    const master = readPrivateKeyInput(typed)
+    const key = deriveCharterKey(master, identityId, role)
+    try {
+      await this.addCharterKey(identityId, role, master, key, generation, identity.revision)
+      return key
     } catch (error) {
       key.fill(0)
       throw error
     }
-    return key
+  }
+
+  /**
+   * Hands the IdentityUpdate adding `key` as the charter key of `role` to the
+   * wallet (`dashpay://sign`, the wallet signs with the MASTER key) and waits
+   * for it on the identity. 'fallback' when a MASTER key is to be typed in
+   * instead. Closing the sheet leaves the request signable: the key is
+   * derived, so once the wallet approves, the next try finds it on the
+   * account and unlocks it with no prompt.
+   */
+  private async addCharterKeyInWallet(identityId: string, role: CharterRole, key: Uint8Array, generation: CharterSession): Promise<'added' | 'fallback'> {
+    const { purpose, documentType } = CHARTER_KEYS[role]
+    const isOurs = (candidate: IdentityPublicKey) => isCharterKey(candidate, purpose, documentType) && keyMatches(key, keyData(candidate))
+    const roleKey = (keys: IdentityPublicKey[]) => keys.filter((candidate) => isCharterKey(candidate, purpose, documentType)).sort((a, b) => b.keyId - a.keyId)[0]
+    const prompt: WalletSignPrompt = {
+      title: WALLET_TITLES['charter-key'],
+      why: walletWhy('charter-key'),
+      uri: async () => withIdentityUpdateLock(identityId, async () => {
+        this.assertSameSession(generation, identityId)
+        const identity = await identityForUpdate(identityId)
+        if (!identity) throw new Error('the identity could not be read')
+        const current = roleKey(identity.publicKeys)
+        if (current && !isOurs(current)) throw new CharterActionError(CHARTER_KEY_TAKEN, 'refused')
+        const { transitionBytes } = await buildUnsignedDocumentTypeKeyTransition({
+          identity, privateKey: key, purpose: purpose === 'DECRYPTION' ? 'decryption' : 'encryption', contractId: CHARTERS_CONTRACT_ID, documentType,
+        })
+        return walletSignUri(transitionBytes, walletSignExpiry())
+      }),
+      check: async () => {
+        const sdk = await getEvoSdk()
+        const fresh = await sdk.identities.fetch(identityId)
+        if (!fresh) return 'pending'
+        const current = roleKey(fresh.publicKeys)
+        if (current && isOurs(current)) {
+          noteProvedIdentityRevision(identityId, fresh.revision)
+          return 'landed'
+        }
+        return current ? 'dead' : 'pending'
+      },
+      fallback: 'Enter your MASTER key instead',
+    }
+    this.openWalletPrompt = prompt
+    let outcome: Awaited<ReturnType<typeof askWallet>>
+    try {
+      outcome = await askWallet(identityId, prompt, generation.epoch)
+    } finally {
+      if (this.openWalletPrompt === prompt) this.openWalletPrompt = null
+    }
+    if (outcome === 'landed') return 'added'
+    if (outcome === 'dead') throw new CharterActionError(CHARTER_KEY_TAKEN, 'refused')
+    if (outcome === 'fallback') {
+      this.assertSameSession(generation, identityId)
+      return 'fallback'
+    }
+    throw new CharterActionError(WALLET_KEY_MAY_STILL_ADD, 'uncertain')
   }
 
   private async addCharterKey(
@@ -807,13 +1114,19 @@ class CharterService {
     // True when proved there, false when proved absent, null when the read failed (which proves nothing).
     const exists = (signed: SignedCharterCreate) => charterStepExists(w, sdk, signed, targetContractId).catch(() => null)
     /** Landed, proved dead, or still unknown. An application is never proved dead here. */
-    const settle = async (signed: SignedCharterCreate): Promise<'landed' | 'dead' | null> => {
+    const settle = async (entry: PendingCreate): Promise<'landed' | 'dead' | null> => {
+      const { signed } = entry
       if (await exists(signed) === true) return 'landed'
       if (type === 'electedCharter') return null
       const outcome = await stateTransitionService.settleCreate({
         contractId: CHARTERS_CONTRACT_ID, documentType: type, ownerId, documentId: signed.id, nonce: BigInt(signed.nonce), transition: signed.bytes,
-      }, { mayResend: () => this.isLive(generation, ownerId) }) // proof only once the session is over
-      return outcome === 'landed' ? 'landed' : outcome === 'not-recorded' ? 'dead' : null
+      }, { mayResend: () => !entry.unsigned && this.isLive(generation, ownerId) }) // proof only once the session is over, and for the wallet's bytes
+      if (outcome === 'landed') return 'landed'
+      if (outcome === 'not-recorded') return 'dead'
+      // A wallet request for a document an owner holds only one of: once it has long stopped being signable and
+      // the document is not there, it is let go (a late copy would be refused as a duplicate).
+      if (entry.unsigned && UNIQUE_PER_OWNER.has(type) && (entry.walletUntil ?? 0) * 1000 + WALLET_GRACE_MS < Date.now()) return 'dead'
+      return null
     }
     const uncertain = () => new CharterActionError(type === 'electedCharter' ? APPLICATION_MAY_STILL_LAND : CHARTER_UNCERTAIN_MESSAGE, 'uncertain')
 
@@ -848,14 +1161,15 @@ class CharterService {
         // or refused must leave the earlier one's marker for its own retry.
         return { kind: 'empty' }
       }
-      const outcome = await settle(stored.signed)
+      const outcome = await settle(stored)
       if (outcome === 'landed') {
         const id = this.proved(ownerId, key, stored)
         if (stored.fingerprint !== fingerprint) throw new CharterActionError(EARLIER_VERSION_FILED, 'refused')
         return { kind: 'landed', id }
       }
       if (outcome === 'dead') {
-        this.release(ownerId, key, stored, true)
+        // A wallet request let go unsigned may have spent no nonce; the mark stays past it either way.
+        this.release(ownerId, key, stored, !stored.unsigned)
         return { kind: 'dead', entry: stored }
       }
       if (stored.fingerprint !== fingerprint) throw type === 'electedCharter' ? uncertain() : new CharterActionError(MAY_STILL_LAND, 'uncertain')
@@ -906,23 +1220,25 @@ class CharterService {
     // (The final settle below takes no lock-time check: it is proof-only once the session is forgotten,
     // through settleCreate's mayResend, and what it may rebroadcast while the session lasts, this call's
     // create or another tab's stored one, is the same signed bytes under the same nonce.)
+    /** A stored entry: the wallet's is shown to the wallet again (it is never broadcast from here), any other is resent. */
+    const resume = (entry: PendingCreate) => (entry.unsigned ? Promise.resolve(entry) : send(entry, false))
     const first = await lock(async () => {
       this.assertSameSession(generation, ownerId)
       const slot = await resolveSlot()
       if (slot.kind === 'landed') return slot.id
-      return slot.kind === 'pending' ? send(slot.entry, false) : null
+      return slot.kind === 'pending' ? resume(slot.entry) : null
     })
     if (typeof first === 'string') return first
 
     let sending = first
     if (!sending) {
-      const fresh = { data: await input.data(), signing: await this.signingKey(ownerId, generation) }
+      const fresh = { data: await input.data(), signing: await this.localSigningKey(ownerId, generation) }
       const second = await lock(async () => {
         // Storage again: another tab may have signed, proved or dropped this slot meanwhile.
         this.assertSameSession(generation, ownerId)
         const slot = await resolveSlot()
         if (slot.kind === 'landed') return slot.id
-        if (slot.kind === 'pending') return send(slot.entry, false)
+        if (slot.kind === 'pending') return resume(slot.entry)
         this.assertSameSession(generation, ownerId)
         const { current: tip, value: nonce } = await awaitNonce(ownerId, CHARTERS_CONTRACT_ID, allocateNonce)
         this.assertSameSession(generation, ownerId)
@@ -935,25 +1251,39 @@ class CharterService {
           throw new CharterActionError("Nothing was sent: the election couldn't be read. Try again in a moment.", 'refused')
         })
         this.assertSameSession(generation, ownerId)
-        const privateKey = w.PrivateKey.fromWIF(fresh.signing.wif)
+        const signing = fresh.signing
         let created: PendingCreate
-        try {
-          const signed = await signCharterCreate(w, sdk, { type, ownerId, data: fresh.data, nonce, privateKey, identityKey: fresh.signing.identityKey, fund })
-          // The builder reads the network (the contest fund): nothing signed for a forgotten session is kept or sent.
+        if (signing) {
+          const privateKey = w.PrivateKey.fromWIF(signing.wif)
+          try {
+            const signed = await signCharterCreate(w, sdk, { type, ownerId, data: fresh.data, nonce, privateKey, identityKey: signing.identityKey, fund })
+            // The builder reads the network (the contest fund): nothing signed for a forgotten session is kept or sent.
+            this.assertSameSession(generation, ownerId)
+            created = { signed, fingerprint, reservation: reserveNonce(ownerId, CHARTERS_CONTRACT_ID, nonce, tip, key) }
+          } finally {
+            privateKey.free()
+          }
+        } else {
+          const unsigned = await buildCharterCreate(w, sdk, { type, ownerId, data: fresh.data, nonce, fund })
           this.assertSameSession(generation, ownerId)
-          created = { signed, fingerprint, reservation: reserveNonce(ownerId, CHARTERS_CONTRACT_ID, nonce, tip, key) }
-        } finally {
-          privateKey.free()
+          // Reserved for good as soon as the wallet may see it: a wallet may sign it until its request expires.
+          created = { signed: { ...unsigned, hash: '' }, fingerprint, reservation: reserveNonce(ownerId, CHARTERS_CONTRACT_ID, nonce, tip, key), unsigned: true }
         }
-        // Stored before the broadcast, or not sent at all: a reload or another tab must find these bytes.
+        // Stored before the broadcast (or before the wallet sees it), or not sent at all: a reload or another tab must find these bytes.
         if (!savePendingCreate(key, created)) {
           releaseNonce(ownerId, CHARTERS_CONTRACT_ID, created.reservation)
           throw new CharterActionError(NONCE_STORE_ERROR, 'refused')
         }
-        return send(created, true)
+        return created.unsigned ? created : send(created, true)
       })
       if (typeof second === 'string') return second
       sending = second
+    }
+
+    if (sending.unsigned) {
+      const approved = await this.approveInWallet(action, key, sending, generation, { lock, exists, send })
+      if (typeof approved === 'string') return approved
+      sending = approved
     }
 
     const proving = sending

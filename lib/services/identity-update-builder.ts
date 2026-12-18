@@ -1,16 +1,16 @@
 /**
  * Identity Update Builder Service
  *
- * Builds unsigned IdentityUpdateTransition state transitions for wallet signing.
- * This service creates the transition bytes that get encoded into a dash-st: URI
- * for the wallet to sign and broadcast.
+ * Builds unsigned IdentityUpdateTransition state transitions for wallet signing:
+ * the bytes a `dashpay://sign` request (or, for the legacy sign-in, a `dash-st:`
+ * URI) carries for the wallet to sign with the MASTER key and broadcast.
  *
  * Legacy v1 key exchange (the v1 spec, YAPPR_DET_SIGNER_SPEC.md Section 11.5, is
  * not in this repo). App Connect is the current login: docs/APP_CONNECT_PROFILE.md.
  */
 
 import type { YapprRegisteredKey } from 'platform-auth'
-import type { StateTransition } from '@dashevo/wasm-sdk'
+import type { Identity, StateTransition } from '@dashevo/wasm-sdk'
 import { logger } from '@/lib/logger'
 import { getEvoSdk } from './evo-sdk-service'
 import * as secp256k1 from '@noble/secp256k1'
@@ -43,7 +43,7 @@ export interface KeyRegistrationRequest {
  * Result of building an unsigned identity update transition
  */
 export interface UnsignedTransitionResult {
-  /** Serialized StateTransition bytes, tagged (for dash-st: URI) */
+  /** Serialized StateTransition bytes, its own signature empty */
   transitionBytes: Uint8Array
   /** The keys it adds, in key id order */
   keys: YapprRegisteredKey[]
@@ -159,8 +159,8 @@ async function signWithKey(privateKey: Uint8Array, data: Uint8Array): Promise<Ui
   return result
 }
 /** One key an unsigned IdentityUpdate adds. */
-interface KeyToAdd {
-  purpose: 'authentication' | 'encryption'
+export interface KeyToAdd {
+  purpose: 'authentication' | 'encryption' | 'decryption'
   securityLevel: 'high' | 'medium'
   keyType: 'ecdsa_hash160' | 'ecdsa_secp256k1'
   /** The key data on chain: the 33-byte public key, or its hash160. */
@@ -172,6 +172,8 @@ interface KeyToAdd {
   proofPrivateKey?: Uint8Array
   /** Binds the key to this contract (`singleContract`). */
   boundToContract?: string
+  /** Binds the key to one document type of a contract (`singleContractDocumentType`). */
+  boundToDocumentType?: { contractId: string; documentType: string }
 }
 
 /** The identity already has an enabled encryption key bound to the contract: adding another would replace it. */
@@ -199,13 +201,15 @@ export class KeyRetiredError extends Error {
 async function buildUnsignedAddKeysTransition(
   identityId: string,
   select: (publicKeys: RegisteredIdentityKey[]) => KeyToAdd[],
-): Promise<UnsignedTransitionResult> {
+  /** The identity as the caller read it (at least as fresh as its last proved revision); fetched here when absent. */
+  read?: Identity,
+): Promise<{ transitionBytes: Uint8Array; keyIds: number[]; identityRevision: bigint }> {
   const sdk = await getEvoSdk()
   // getEvoSdk initialized this same glue; never compile WASM a second time.
   const wasm = await import('@dashevo/wasm-sdk')
 
   logger.debug('IdentityUpdateBuilder: Fetching identity', identityId)
-  const identity = await sdk.identities.fetch(identityId)
+  const identity = read ?? await sdk.identities.fetch(identityId)
   if (!identity) {
     throw new Error(`Identity not found: ${identityId}`)
   }
@@ -223,10 +227,31 @@ async function buildUnsignedAddKeysTransition(
   const nextNonce = currentNonce + BigInt(1)
   logger.debug('IdentityUpdateBuilder: revision', newRevision, 'nonce', nextNonce, 'key ids', keyIds)
 
+  const transitionBytes = await unsignedAddKeysTransitionBytes(wasm, { identityId, revision: newRevision, nonce: nextNonce, keys: keys.map((key, index) => ({ ...key, keyId: keyIds[index] })) })
+  logger.debug('IdentityUpdateBuilder: Final transition bytes length:', transitionBytes.length)
+  return { transitionBytes, keyIds, identityRevision: newRevision }
+}
+
+/** The wasm classes {@link unsignedAddKeysTransitionBytes} builds with (the app's wasm-sdk, or evo-sdk's re-export in tests). */
+type AddKeysWasm = Pick<typeof import('@dashevo/wasm-sdk'), 'IdentityPublicKeyInCreation' | 'IdentityUpdateTransition' | 'ContractBounds'>
+
+/**
+ * The unsigned IdentityUpdate adding `keys` (each with its id) at `revision`
+ * under the identity nonce `nonce`, as tagged StateTransition bytes. Each key
+ * with a `proofPrivateKey` signs the transition's signable bytes to prove
+ * ownership; the transition's own signature stays empty. Pure but for the
+ * wasm: the same inputs give the same bytes (the proofs are RFC 6979).
+ */
+export async function unsignedAddKeysTransitionBytes(wasm: AddKeysWasm, { identityId, revision, nonce, keys }: {
+  identityId: string
+  revision: bigint
+  nonce: bigint
+  keys: Array<KeyToAdd & { keyId: number }>
+}): Promise<Uint8Array> {
   // Each pass builds (and frees) its own wasm objects.
-  const buildTransitionBytes = (signatures: Uint8Array[], read: (stateTransition: StateTransition) => Uint8Array): Uint8Array => {
+  const build = (signatures: Uint8Array[], read: (stateTransition: StateTransition) => Uint8Array): Uint8Array => {
     const created = keys.map((key, index) => new wasm.IdentityPublicKeyInCreation({
-      keyId: keyIds[index],
+      keyId: key.keyId,
       purpose: key.purpose,
       securityLevel: key.securityLevel,
       keyType: key.keyType,
@@ -234,15 +259,12 @@ async function buildUnsignedAddKeysTransition(
       data: key.data,
       signature: signatures[index],
       ...(key.boundToContract ? { contractBounds: wasm.ContractBounds.SingleContract(key.boundToContract) } : {}),
+      ...(key.boundToDocumentType
+        ? { contractBounds: wasm.ContractBounds.SingleContractDocumentType(key.boundToDocumentType.contractId, key.boundToDocumentType.documentType) }
+        : {}),
     }))
     try {
-      const transition = new wasm.IdentityUpdateTransition({
-        identityId,
-        revision: newRevision,
-        nonce: nextNonce,
-        addPublicKeys: created,
-        disablePublicKeys: [],
-      })
+      const transition = new wasm.IdentityUpdateTransition({ identityId, revision, nonce, addPublicKeys: created, disablePublicKeys: [] })
       const stateTransition = transition.toStateTransition()
       try {
         return read(stateTransition)
@@ -254,15 +276,11 @@ async function buildUnsignedAddKeysTransition(
       for (const key of created) key.free()
     }
   }
-
   // Pass 1: the signable bytes (which exclude every signature), for the ownership proofs.
-  const signableBytes = buildTransitionBytes(keys.map(() => new Uint8Array(0)), (stateTransition) => stateTransition.getSignableBytes())
+  const signableBytes = build(keys.map(() => new Uint8Array(0)), (stateTransition) => stateTransition.getSignableBytes())
   const signatures = await Promise.all(keys.map((key) => key.proofPrivateKey ? signWithKey(key.proofPrivateKey, signableBytes) : Promise.resolve(new Uint8Array(0))))
-  // Pass 2: the same transition carrying the proofs, tagged as a StateTransition like every other `dash-st:` payload (#612).
-  const transitionBytes = buildTransitionBytes(signatures, (stateTransition) => stateTransition.toBytes())
-  logger.debug('IdentityUpdateBuilder: Final transition bytes length:', transitionBytes.length)
-  const added = keys.map((key, index): YapprRegisteredKey => ({ keyId: keyIds[index], purpose: key.purpose, securityLevel: key.securityLevel }))
-  return { transitionBytes, keys: added, identityRevision: newRevision }
+  // Pass 2: the same transition carrying the proofs, serialized as a tagged StateTransition (#612), as `dashpay://sign` and `dash-st:` both carry it.
+  return build(signatures, (stateTransition) => stateTransition.toBytes())
 }
 
 function requireKeyLength(bytes: Uint8Array, expected: number, what: string): void {
@@ -297,10 +315,15 @@ export async function buildUnsignedKeyRegistrationTransition(
   requireKeyLength(encryptionPrivateKey, 32, 'encryption private key')
   requireKeyLength(encryptionPublicKey, 33, 'encryption public key')
 
-  return buildUnsignedAddKeysTransition(identityId, () => [
+  const { transitionBytes, keyIds: [authKeyId, encryptionKeyId], identityRevision } = await buildUnsignedAddKeysTransition(identityId, () => [
     { purpose: 'authentication', securityLevel: 'high', keyType: 'ecdsa_hash160', data: hash160(authPublicKey) },
     { purpose: 'encryption', securityLevel: 'medium', keyType: 'ecdsa_secp256k1', data: encryptionPublicKey, proofPrivateKey: encryptionPrivateKey },
   ])
+  const keys: YapprRegisteredKey[] = [
+    { keyId: authKeyId, purpose: 'authentication', securityLevel: 'high' },
+    { keyId: encryptionKeyId, purpose: 'encryption', securityLevel: 'medium' },
+  ]
+  return { transitionBytes, keys, identityRevision }
 }
 
 /**
@@ -319,7 +342,7 @@ export async function buildUnsignedBoundEncryptionKeyTransition(request: {
   contractId: string
 }): Promise<{ transitionBytes: Uint8Array; keyId: number; identityRevision: bigint }> {
   requireKeyLength(request.encryptionPrivateKey, 32, 'encryption private key')
-  const { transitionBytes, keys: [{ keyId }], identityRevision } = await buildUnsignedAddKeysTransition(request.identityId, (publicKeys) => {
+  const { transitionBytes, keyIds: [keyId], identityRevision } = await buildUnsignedAddKeysTransition(request.identityId, (publicKeys) => {
     if (hasBoundEncryptionKey(publicKeys, request.contractId)) throw new BoundKeyExistsError()
     const publicKey = getPublicKey(request.encryptionPrivateKey)
     if (holdsEncryptionKey(publicKeys, publicKey)) throw new KeyRetiredError()
@@ -332,6 +355,34 @@ export async function buildUnsignedBoundEncryptionKeyTransition(request: {
       boundToContract: request.contractId,
     }]
   })
+  return { transitionBytes, keyId, identityRevision }
+}
+
+/**
+ * Build an unsigned IdentityUpdateTransition that adds one MEDIUM
+ * ECDSA_SECP256K1 key of `purpose` bound to one document type of
+ * `contractId`, signed for ownership by `privateKey`: a moderation team's
+ * charter key (lib/moderation-charters/rules.mjs `CHARTER_KEYS`), for the
+ * wallet to sign with the identity's MASTER key. `identity` is the caller's
+ * read of it, which the update builds on.
+ */
+export async function buildUnsignedDocumentTypeKeyTransition(request: {
+  identity: Identity
+  privateKey: Uint8Array
+  purpose: 'encryption' | 'decryption'
+  contractId: string
+  documentType: string
+}): Promise<{ transitionBytes: Uint8Array; keyId: number; identityRevision: bigint }> {
+  requireKeyLength(request.privateKey, 32, 'private key')
+  const identityId = request.identity.id.toBase58()
+  const { transitionBytes, keyIds: [keyId], identityRevision } = await buildUnsignedAddKeysTransition(identityId, () => [{
+    purpose: request.purpose,
+    securityLevel: 'medium',
+    keyType: 'ecdsa_secp256k1',
+    data: getPublicKey(request.privateKey),
+    proofPrivateKey: request.privateKey,
+    boundToDocumentType: { contractId: request.contractId, documentType: request.documentType },
+  }], request.identity)
   return { transitionBytes, keyId, identityRevision }
 }
 

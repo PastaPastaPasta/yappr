@@ -17,6 +17,7 @@ import { QueryInspectorGate } from '@/components/query-inspector/inspector-gate'
 import { AppConnectSessionNotices } from '@/components/auth/app-connect-session-notices'
 import { PasskeyPrompts } from '@/components/auth/passkey-prompts'
 import { CriticalKeySheet } from '@/components/auth/critical-key-sheet'
+import { WalletSignSheet } from '@/components/auth/wallet-sign-sheet'
 import { isAppConnectBuild } from '@/lib/app-connect/config'
 
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -45,6 +46,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           <PasskeyPrompts />
           {/* Last, so it opens above the dialog whose action asked for the key. */}
           <CriticalKeySheet />
+          <WalletSignSheet />
         </AuthProvider>
       </SdkProvider>
     </ThemeProvider>

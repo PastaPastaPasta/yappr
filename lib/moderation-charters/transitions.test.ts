@@ -8,7 +8,7 @@ import * as w from '@dashevo/evo-sdk'
 import bs58 from 'bs58'
 import type { EvoSDK } from '@dashevo/evo-sdk'
 import { CHARTERS_CONTRACT_ID, CONTEST_FUND_CREDITS } from './rules.mjs'
-import { charterIdBytes, charterKeyInCreation, charterNonceConsumed, nextCharterNonce, signCharterCreate } from './transitions.mjs'
+import { buildCharterCreate, charterIdBytes, charterKeyInCreation, charterNonceConsumed, nextCharterNonce, signCharterCreate, signCharterTransition } from './transitions.mjs'
 
 const OWNER = bs58.encode(new Uint8Array(32).fill(2))
 const TARGET = bs58.encode(new Uint8Array(32).fill(5))
@@ -53,6 +53,22 @@ describe('signed charters creates', () => {
     // Doubled once a contest is crowded: stop and review rather than pay it.
     await expect(signCharterCreate(w, sdkWithFund(CONTEST_FUND_CREDITS * 2n), { type: 'electedCharter', ownerId: OWNER, nonce: 4n, ...signer(), data, fund: true }))
       .rejects.toThrow('0.5 DASH')
+  })
+
+  it('builds a create unsigned for the wallet, and a key typed in later signs exactly those bytes', async () => {
+    const data = { code: 'SPM', label: 'Spam' }
+    const unsigned = await buildCharterCreate(w, sdkWithFund(0n), { type: 'reason', ownerId: OWNER, nonce: 7n, data })
+    const decoded = w.StateTransition.fromBytes(unsigned.bytes)
+    expect(decoded.signature ?? new Uint8Array(0)).toHaveLength(0)
+    expect(decoded.identityContractNonce).toBe(7n)
+    const { privateKey, identityKey } = signer()
+    const signed = signCharterTransition(w, unsigned.bytes, privateKey, identityKey)
+    const resigned = w.StateTransition.fromBytes(signed.bytes)
+    expect(resigned.signature?.length).toBeGreaterThan(0)
+    expect(resigned.signaturePublicKeyId).toBe(1)
+    // The same transition: only the signature differs, so the wallet's copy and this one share nonce and id.
+    expect(resigned.hash(true)).toBe(decoded.hash(true))
+    expect(resigned.getSignableBytes()).toEqual(decoded.getSignableBytes())
   })
 
   it('builds a charter key bound to one charters document type', () => {

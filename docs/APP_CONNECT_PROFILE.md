@@ -9,8 +9,8 @@ The shared implementation is `vendor/platform-auth/src/app-connect/` (request co
 > - **Protocol.** The request v2 body below, carried by `dashpay://connect`, which is the protocol carrier and REQUIRED on mainnet; and `dashpay://sign` for signing one state transition. An app is identified by its contract id alone, with no manifest. The DIP defines all of it, including a `dashpay://connect` test vector. See [the carriers](#carriers-in-the-dip) and [App identity](#app-identity).
 > - **Shipping today.** The same request v2 body, on `dashpay://connect` by default (the mobile apps emit only it since 2026-11-30) and, on testnet and devnet web builds, also on the transitional carrier `dash-key:<base58>?n=&v=2[&cb=]`, which wallets may accept on testnet and devnet and never on mainnet. The response, keys and verification in this document are what runs. Wallet side: dashwallet-ios TestFlight 9.1.4 (12), from the unmerged PRs #1202/#1204/#1210, and dash-wallet PR #1604 (open; grants `contractGroup` bindings after verifying the group's members and admins). App side: Yappr web and mobile builds with `NEXT_PUBLIC_LOGIN_PROTOCOL=app-connect` (the testnet, devnet and beta env files) emit and verify it. The production root and `/testing` still use the legacy key exchange until the cut-over.
 > - **What those wallets support.** A subset of the DIP, which the DIP allows ([Deployment and Compatibility](https://github.com/dashpay/dips/pull/181)): the `dash-key:` carrier, `ENC_BINDING` for `appId` only and at most two of them, CRITICAL only on `contractGroup` bindings (a CRITICAL key on another kind is refused as `invalid`), `ECDSA_HASH160` session keys, and the encryption path without the rotation level (see [wallet rule 7](#wallet-rules)). They refuse a request for more as `invalid` or with a generic error; the DIP asks for `unsupported`, and both wallets are expected to move to it.
-> - **Carriers in Yappr.** Yappr emits `dashpay://connect` by default on every network (2026-11-30): the mobile apps emit it alone, so a wallet must accept it to sign in there, and on testnet and devnet the web's `NEXT_PUBLIC_APP_CONNECT_CARRIER=both` (including `/staging`) shows it first with a switch to the same request as `dash-key:`, for wallets that do not take the DIP's URI yet. Mainnet is `dashpay://connect` alone. `dashpay://sign` is not implemented by any wallet yet, and neither are the wider rules the DIP allows (encryption bindings on other contracts, CRITICAL on any kind, the rotation level).
-> - **Legacy.** `dash-key:` v1 and `dash-st:` are the first key exchange and are obsolete: no wallet may accept them on mainnet. Yappr still uses `dash-st:` for tips, YAPP purchases and messaging-key setup until those move to `dashpay://sign`.
+> - **Carriers in Yappr.** Yappr emits `dashpay://connect` by default on every network (2026-11-30): the mobile apps emit it alone, so a wallet must accept it to sign in there, and on testnet and devnet the web's `NEXT_PUBLIC_APP_CONNECT_CARRIER=both` (including `/staging`) shows it first with a switch to the same request as `dash-key:`, for wallets that do not take the DIP's URI yet. Mainnet is `dashpay://connect` alone. `dashpay://sign` is implemented by dashwallet-desktop since 2026-12-16 (its PR #2528, rc.52 and later), and Yappr emits it on every network for the writes a wallet session's keys can't sign: moderation teams' charters documents and charter keys, and messaging-key setup ([Yappr's use of `sign`](#yapprs-use-of-sign)). The mobile wallets don't take it yet. No wallet implements the wider rules the DIP allows yet (encryption bindings on other contracts, CRITICAL on any kind, the rotation level).
+> - **Legacy.** `dash-key:` v1 and `dash-st:` are the first key exchange and are obsolete: no wallet may accept them on mainnet. Yappr still uses `dash-st:` for the legacy tip and YAPP purchase flows, until they move to `dashpay://sign` or go away; messaging-key setup moved to `dashpay://sign` (2026-12-18).
 > - **DIP work.** dashpay/dips#181 (the App Connect DIP, draft) and dashpay/dips#191 (the DIP-13 derivation paths) are written. This profile is Yappr's side of them.
 
 ## Why a v2 request
@@ -104,7 +104,7 @@ Yappr's request (two auth bindings, one encryption binding, a connection id) is 
 
 ## Carriers in the DIP
 
-> **No wallet accepts these yet.** Yappr builds and parses `dashpay://connect` (`buildAppConnectUri` in vendored platform-auth; see the status box for which builds emit it); `dashpay://sign` is not implemented on either side. The body is the request v2 body above, unchanged. Only the carrier changes. The DIP is the reference for these URIs (its URIs section); the tables below summarise it. Its Request Vector section has the `dashpay://connect` URI for the test-vector request.
+> **Who takes them.** Yappr builds and parses `dashpay://connect` (`buildAppConnectUri` in vendored platform-auth; see the status box for which builds emit it) and `dashpay://sign` (`buildSignUri` and `parseSignUri`, `vendor/platform-auth/src/app-connect/sign.ts`). dashwallet-desktop takes both (`sign` since rc.52, its `dw-uri` crate's `sign` module). The body is the request v2 body above, unchanged. Only the carrier changes. The DIP is the reference for these URIs (its URIs section); the tables below summarise it. Its Request Vector section has the `dashpay://connect` URI for the test-vector request.
 
 ### `dashpay://connect`
 
@@ -353,7 +353,7 @@ The same checks run against keys an app kept from an earlier grant (`verifyAppCo
 | 20003 | `MissingPublicKeyError` | The key is gone: sign out and wipe the session. |
 | 20004, 20007 | security level not met | Send the write to the wallet. 20004 is paid when a batch member's type requires a higher level. |
 
-"Send the write to the wallet" means `dashpay://sign` once it exists. Today that is a `dash-st:` link, or a step-up prompt for a typed key.
+"Send the write to the wallet" means `dashpay://sign` ([Yappr's use of `sign`](#yapprs-use-of-sign)), or a step-up prompt for a typed key where Yappr does not send that write to the wallet.
 
 ## Renewal
 
@@ -381,7 +381,28 @@ The group has no admins. Its members are the anchor and the release contracts (s
 
 **Why CRITICAL.** It was asked for so the group key could sign Yappr's 100-YAPP starter claim: Platform requires CRITICAL for any batch that contains a token transition. Yappr has dropped YAPP (social v21, [SOCIAL_V21.md](SOCIAL_V21.md)), so no write the app signs with the group key needs more than HIGH now. Whether the request asks for HIGH instead is an open decision: it changes the wallet's consent sheet and passkey rule V3b. The app still signs every write with the narrowest key, and accepts a HIGH group key.
 
-**Still outside App Connect:** credit tips (TRANSFER), DPNS registration, revoking keys and raising limits, and contract moderation. Where these need the wallet, today they use `dash-st:` links or a typed key. The planned `dashpay://sign` replaces the `dash-st:` ones.
+**Still outside App Connect:** credit tips (TRANSFER), DPNS registration, revoking keys and raising limits, moderation teams' charters, and contract moderation. Charters documents, charter keys and messaging-key setup go to the wallet over `dashpay://sign` ([below](#yapprs-use-of-sign)). Contract moderation keeps the step-up (a typed CRITICAL key, the recovery phrase or a passkey), and credit tips a typed TRANSFER key.
+
+### Yappr's use of `sign`
+
+Yappr hands a write to the wallet only when the session holds no key that may sign it: a wallet session (its group key can't sign for the charters contract, and it never holds the MASTER key), or a typed-key session whose key is below what the write needs. Every request is signable for 55 minutes (`exp`), carries `app` = the anchor id and no `cb`, and is shown by one sheet (`components/auth/wallet-sign-sheet.tsx`): the "Open in wallet app" link, a QR code when the URI fits one (at most 2,331 bytes; a long proposal does not, so it is opened or pasted on the wallet's device), and "Enter a key instead". The app then polls Platform for the effect.
+
+| Write | Transition | The wallet signs with | Typed fallback |
+| --- | --- | --- | --- |
+| A charter key (see below) | IdentityUpdate adding a MEDIUM key bound to one charters document type, with its ownership proof | MASTER | MASTER key |
+| Reasons, the proposal, join requests, the application (with its 0.5 DASH `prefundedVotingBalance`), adding and taking off members | a one-document charters batch | the lowest unbound CRITICAL or HIGH key | CRITICAL key, signing the same bytes |
+| Messaging setup for a typed-key session | IdentityUpdate adding the anchor-bound ENCRYPTION key | MASTER | MASTER key |
+
+A charters create is built once under a nonce reserved for good (`identity-nonce.ts`, like any create this browser signs) and stored unsigned before the wallet sees it. Trying again shows the wallet the same bytes, never a second create; a key typed in instead signs those same bytes, so the wallet's copy and the typed one can't both land. Once the request has long expired, a reason, join request or team change the chain does not show is let go (a late copy would be refused as a duplicate); a proposal or application stays until the leader clears it.
+
+Not sent to the wallet: deleting a team change (`undoTeamChange`, signed by the SDK) and contract moderation keep the step-up, because a moderator acts many times a session and a passkey already covers it.
+
+**Charter keys.** A charter key is derived, so the same secret gives back the same key on any device and nothing is stored (`lib/moderation-charters/charter-keys.ts`):
+
+- **v2** (a new key whenever the session's messaging key is the identity's current anchor key): HKDF-SHA256 of the messaging private key, salt `SHA-256("yappr/charter-key/v2" ‖ identityId ‖ anchorId)`, info `yappr/charter-key/v2:<charters contract id>:<purpose>:<document type>:<counter>` (the counter skips an invalid scalar). A wallet sign-in, a recovery phrase and "Set up messaging" all hand the app that messaging key, so a v2 key is unlocked on any device with no prompt.
+- **v1** (a new key without such a messaging key, and keys added before v2): HKDF of the MASTER private key.
+
+A key on chain is unlocked from the key held for this tab, then v2 from the session's messaging key, then a prompt that takes the recovery phrase (where the build offers phrase entry), the messaging key or MASTER key it was made from, or the charter key itself (the CLI key file too). Charter keys never rotate. A rotated messaging key no longer gives the v2 key; it is recovered from the old messaging key, the phrase, or the charter key. A "download a copy of your charter key" action must ship before any wallet offers messaging-key rotation. The long-term answer is a wallet-derived charter key (a new App Connect binding for document-type-bound keys), which matches by the key on chain and so coexists with v1 and v2.
 
 ## Recovery-phrase sign-in (Yappr, D38)
 
@@ -422,7 +443,7 @@ All inputs are fixed so the outputs are reproducible. Each 32-byte seed is `sha2
 
 `vendor/platform-auth/src/app-connect/vectors.json` holds the same values, and `vectors.test.ts` checks that the code reproduces them, that this block matches, and that an independent AES-256-GCM decrypts the payload.
 
-The vectors below use the `dash-key:` carrier. The DIP's Request Vector section gives the same request as a `dashpay://connect` URI, and its Key Derivation Vectors section pins the session key and encryption key paths, including the rotation level. There is no `dashpay://sign` vector yet.
+The vectors below use the `dash-key:` carrier. The DIP's Request Vector section gives the same request as a `dashpay://connect` URI, and its Key Derivation Vectors section pins the session key and encryption key paths, including the rotation level. The `dashpay://sign` vector follows them.
 
 <!-- app-connect-vectors -->
 ```json
@@ -471,5 +492,28 @@ The vectors below use the `dash-key:` carrier. The DIP's Request Vector section 
     "bytes": "0203e83cb927e85f96ae50a95ca3be21cc7a3755139a941b15d99b01af4fecf0d270f8833c7a2d58ab816c24ae915fe2aa94676588b467ba1e9f2b24c1a3df7fdb7805596170707201209296d642338cb3bfceeb554285462719e15f004d0579ce53ea77fb6d86cd9ab902320201b0590e59269c6885acf71d27ddfce85187e2cc9736c42e958127cd35be6d38e80000000ba43b7400000001a2f7beb4000310a69b1b4f666681453dec3734667a5ab20501010608000001a128425c00",
     "uri": "dash-key:iJ1PNsQ8ThpuRCEMwQJG9ffSCyMb7vfLJDiYFhU3epnaeTDAZxAdVv9NyHP4CeToE4XT1UYUtTeBzHZ6pFcCRtRnDkeVA32woHqKBGsGrJWYcmVFeTKM5Sip7jKiWC2emRfmekq3qpcrXBmUZon1Ro4vTxztmGCbEdwyMf6DKHbJ9JLuBF3G17bXdjrg32xMMftA36fKEtNr9J2auvn8XBi322CmWUWUgKmwxpAvtwnnvZYTG81eQ73YPiCRX6Soh?n=t&v=2"
   }
+}
+```
+
+### `dashpay://sign` vector
+
+An unsigned IdentityUpdate adding a charter key, built by Yappr's own builder (`unsignedAddKeysTransitionBytes`) from fixed inputs: identity `base58(sha256("dash sign vector/identity"))` at revision 1 and identity nonce 1 adds key id 6, a MEDIUM ECDSA_SECP256K1 DECRYPTION key bound to the charters contract's `submittedCharter` type, whose private key is `sha256("dash sign vector/charter key")` and whose ownership proof (RFC 6979) is in the transition; its own signature is empty. The URI is on testnet, expires 2027-01-01T00:00:00Z, and names `app` = `base58(sha256("dash sign vector/app id"))` and a callback. A wallet must parse `uri` to exactly `transition`, decode it, and take it as unsigned. `vendor/platform-auth/src/app-connect/sign-vector.json` holds the same values, and `lib/app-connect/sign-vector.test.ts` rebuilds them.
+
+<!-- sign-vector -->
+```json
+{
+  "inputs": {
+    "identityId": "2GbdAouQuca93htg2Vd1baGfTvD5rrHYH9grazrk1s65",
+    "revision": 1,
+    "identityNonce": 1,
+    "keyId": 6,
+    "charterPrivateKey": "58032abb64417bbeed4759a2aba0444fc6c3ac525a6b5d384016600aa0274608",
+    "network": "testnet",
+    "expiresAt": 1798761600,
+    "appId": "64VKCEsdQnHvaKxVobZ2x4u93JJzuWi1SSDFdsCbVR9s",
+    "callbackUrl": "https://yap.pr/moderation-teams/?contract=social"
+  },
+  "transition": "060012da8c5025bda98d7aa169fcabdc07236bc7686346f76dd1008137fc7a5a1d3e01010100060002030101c506e6486ac65281fd872b56b9b61170a47f60056bb99c2e0e0a6ded4de4f881107375626d6974746564436861727465720021027b68c749e9f223a40fe727a548c55d88e8e024740a96940e8b394390b4b30be2412059349334ec9b6003180982cd1434bee9709a4fd3ed8095b946e8ba71c81b879705a6b4cde9a14e51ed0cd9b9f22f53e9c4ea16cdf4a1730caf2561196348768900000000",
+  "uri": "dashpay://sign?v=2&n=t&exp=1798761600&st=BgAS2oxQJb2pjXqhafyr3Acja8doY0b3bdEAgTf8elodPgEBAQAGAAIDAQHFBuZIasZSgf2HK1a5thFwpH9gBWu5nC4OCm3tTeT4gRBzdWJtaXR0ZWRDaGFydGVyACECe2jHSenyI6QP5yelSMVdiOjgJHQKlpQOizlDkLSzC-JBIFk0kzTsm2ADGAmCzRQ0vulwmk_T7YCVuUbounHIG4eXBaa0zemhTlHtDNm58i9T6cTqFs30oXMMryVhGWNIdokAAAAA&app=64VKCEsdQnHvaKxVobZ2x4u93JJzuWi1SSDFdsCbVR9s&cb=https%3A%2F%2Fyap.pr%2Fmoderation-teams%2F%3Fcontract%3Dsocial"
 }
 ```
