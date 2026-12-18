@@ -201,7 +201,11 @@ async function currentMessagingKey(identityId: string): Promise<Uint8Array | nul
 function noteWalletExpiry(key: string, entry: PendingCreate, until: number): void {
   entry.walletUntil = Math.max(entry.walletUntil ?? 0, until)
   try {
-    if (storedReservationId(key) === entry.reservation.id) savePendingCreate(key, entry)
+    // Only over the same wallet request: never over a copy another tab has signed since, which it must keep resending.
+    const stored = loadSlot(key)
+    if (stored && !isLanded(stored) && stored.unsigned && stored.reservation.id === entry.reservation.id && bytesEqual(stored.signed.bytes, entry.signed.bytes)) {
+      savePendingCreate(key, { ...stored, walletUntil: Math.max(stored.walletUntil ?? 0, until) })
+    }
   } catch {
     // Unreadable: the entry stays as it was, and is let go later (or never, which only keeps the slot).
   }
@@ -698,8 +702,12 @@ class CharterService {
       // Another tab may have settled or replaced the slot meanwhile; only this very request is signed here.
       const stored = loadSlot(key)
       if (stored && isLanded(stored) && stored.landed === entry.signed.id) return stored.landed
-      if (!stored || isLanded(stored) || stored.reservation.id !== entry.reservation.id) throw new CharterActionError(MAY_STILL_LAND, 'uncertain')
+      if (!stored || isLanded(stored) || stored.reservation.id !== entry.reservation.id || !bytesEqual(stored.signed.bytes, entry.signed.bytes) && stored.unsigned) {
+        throw new CharterActionError(MAY_STILL_LAND, 'uncertain')
+      }
       if (await io.exists(entry.signed) === true) return this.proved(ownerId, key, entry)
+      // Another tab signed this same request with a key typed in there: resend its bytes, never sign a second copy.
+      if (!stored.unsigned) return io.send(stored, false)
       const privateKey = w.PrivateKey.fromWIF(signing.wif)
       let signed: PendingCreate
       try {

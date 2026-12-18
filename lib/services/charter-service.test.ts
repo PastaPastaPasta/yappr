@@ -1456,6 +1456,28 @@ describe('a wallet session on an App Connect build', () => {
     expect(sdk.stateTransitions.broadcastAndWait).toHaveBeenCalledTimes(1)
   })
 
+  it('resends what another tab signed for the same request instead of signing a second copy, and never marks it unsigned again', async () => {
+    builders.exists.mockResolvedValue(false)
+    sdk.stateTransitions.broadcastAndWait.mockResolvedValue(undefined)
+    const sheet = mountWalletSheet(async () => {
+      // Meanwhile another tab typed a key in and stored these same bytes, signed.
+      const raw = JSON.parse(storage.getItem(slotKey('reason', 'OTH')) as string)
+      const { unsigned: _unsigned, walletUntil: _until, ...rest } = raw
+      storage.setItem(slotKey('reason', 'OTH'), JSON.stringify({ ...rest, signed: { ...raw.signed, bytes: Buffer.from([0xa0, 1, 0x51]).toString('base64'), hash: 'other-tab' } }))
+      return 'fallback'
+    })
+    const stepUp = mountSheet(() => ({ wif: 'critical-wif', source: 'typed', keep: false }))
+    try {
+      await expect(charterService.fileReason(OWNER, { code: 'OTH', label: 'Other' })).rejects.toBeTruthy()
+    } finally {
+      sheet.unsubscribe()
+      stepUp.unsubscribe()
+    }
+    expect(builders.signStored).not.toHaveBeenCalled()
+    expect(sdk.stateTransitions.broadcastAndWait).toHaveBeenCalledTimes(1)
+    expect(stored('reason', 'OTH')).not.toHaveProperty('unsigned')
+  })
+
   it('lets go of a reason whose request expired long ago and is not on chain, and hands a new one to the wallet', async () => {
     builders.exists.mockResolvedValue(false)
     settle.mockResolvedValue(null)

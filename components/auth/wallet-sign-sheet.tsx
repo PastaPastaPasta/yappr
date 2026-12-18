@@ -19,6 +19,7 @@ import { logger } from '@/lib/logger'
 const POLL_MS = 3_000
 /** How long to watch before "No answer yet"; the request itself stays signable for longer. Never shown as a countdown. */
 const WATCH_MS = 5 * 60_000
+const SESSION_CHECK_MS = 250
 
 /**
  * The one sheet that hands a write to the wallet (lib/app-connect/wallet-sign.ts):
@@ -81,6 +82,14 @@ function WalletSignView({ request }: { request: WalletSignRequest }) {
       if (timer) clearTimeout(timer)
     }
   }, [request, prompt, identityId, session, attempt])
+
+  // A sign-out or a switch of account takes the request off screen at once, not at the next poll.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!sessionIsLive(identityId, session)) settleWalletSignRequest(request, 'closed')
+    }, SESSION_CHECK_MS)
+    return () => clearInterval(timer)
+  }, [request, identityId, session])
 
   const close = () => settleWalletSignRequest(request, 'closed')
 
