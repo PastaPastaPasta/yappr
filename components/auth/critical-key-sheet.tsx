@@ -32,18 +32,13 @@ const COPY = {
     title: 'Confirm with your CRITICAL key',
     why: 'Moderation team documents are signed with your account\'s highest-level key. It stays on this tab only.',
   },
-  token: {
-    title: 'Confirm with your highest-security key',
-    why: 'This needs your account\'s highest-security key. It stays on this tab only.',
-  },
 } as const
 
 /**
  * The one sheet every action that needs the account's CRITICAL key asks with
- * (lib/auth/critical-key.ts): moderation, moderation team documents, the
- * starter claim, YAPP tips and purchases. It opens once the action is confirmed and the session holds no
+ * (lib/auth/critical-key.ts): moderation and moderation team documents. It opens once the action is confirmed and the session holds no
  * such key. The key (pasted as WIF or hex), a recovery phrase it is derived
- * from, or, for anything but a token transition, a passkey that holds it, is checked against the
+ * from, or a passkey that holds it, is checked against the
  * account's keys read fresh before the action goes on. Closing the sheet stops
  * the action. Nothing typed here is stored; with "Keep for this tab" on, the
  * key is held in this tab's memory until sign-out.
@@ -70,9 +65,8 @@ function CriticalKeyForm({ request }: { request: CriticalKeyRequest }) {
   const phraseAllowed = !prompt && recoveryPhraseOffered(getConfiguredNetwork())
   const copy = prompt ? { title: prompt.title, why: prompt.why } : COPY[use]
 
-  // A passkey's CRITICAL key moderates, but never signs a token transition (docs/PASSKEY_VAULT.md, V2).
   useEffect(() => {
-    if (prompt || use === 'token' || !passkeysOffered()) return
+    if (prompt || !passkeysOffered()) return
     let cancelled = false
     hasCriticalKeyPasskey(identityId)
       .then((found) => { if (!cancelled) setPasskey(found) })

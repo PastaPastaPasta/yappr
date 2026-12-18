@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  BatchTransition, ContractUserModeration, Document, IdentityPublicKey, Identifier,
-  PlatformVersion, PrivateKey, StateTransition, VerifiedDocuments, VerifiedTokenActionWithDocument, ensureInitialized,
+  BatchTransition, ContractUserModeration, Document, IdentityPublicKey,
+  PlatformVersion, PrivateKey, StateTransition, VerifiedDocuments, ensureInitialized,
 } from '@dashevo/evo-sdk'
 import type { EvoSDK, DocumentObject, IdentitySigner, Identity, StateTransitionProofResultType, DataContract } from '@dashevo/evo-sdk'
 import bs58 from 'bs58'
@@ -16,7 +16,6 @@ let wif: string
 let identityKey: IdentityPublicKey
 let sent: StateTransition[] = []
 const getDocument = vi.fn()
-const calculateId = vi.fn(async () => TARGET)
 let response: StateTransitionProofResultType
 const broadcast = vi.fn(async (transition: StateTransition) => {
   const bytes = transition.toBytes()
@@ -31,7 +30,6 @@ const sdk = {
   version: () => 14,
   contracts: { fetch: vi.fn(async () => ({})), addKnown: vi.fn(async () => true) },
   documents: { get: getDocument },
-  tokens: { calculateId },
   stateTransitions: { broadcastAndWaitForAffectedState: broadcast, broadcastAndWait: strictBroadcast },
 } as unknown as EvoSDK
 
@@ -60,7 +58,6 @@ function document() {
 }
 
 const auth = () => ({ signer: {} as IdentitySigner, identity: {} as Identity, identityKey })
-const tokenOptions = () => ({ ...auth(), dataContractId: new Identifier(CONTRACT), tokenPosition: 0 })
 const writer = (assertLive?: () => void, client: EvoSDK = sdk) => chosenNonceWrites(client, OWNER, NONCE, wif, identityKey, assertLive)
 
 function batchJSON(): string {
@@ -103,18 +100,6 @@ describe('chosen nonce writes, real WASM signatures and exact serialization', ()
     doc.createdAt = undefined
     await writer().documents.deleteByValues(doc)
     expect(JSON.stringify(BatchTransition.fromStateTransition(sent[1]).toJSON())).not.toContain('$createdAt')
-  })
-
-  it.each(['transfer', 'directPurchase', 'claim', 'freeze', 'unfreeze', 'destroyFrozen'] as const)('builds %s with a separate nonce and keeps its action fields', async action => {
-    response = VerifiedTokenActionWithDocument.fromObject({ document: document().toObject() })
-    const options = { ...tokenOptions(), senderId: new Identifier(OWNER), buyerId: new Identifier(OWNER), identityId: new Identifier(OWNER), authorityId: new Identifier(OWNER), recipientId: new Identifier(TARGET), frozenIdentityId: new Identifier(TARGET), amount: BigInt(25), maxTotalCost: BigInt(1000), distributionType: 'oncePerIdentity' as const, publicNote: 'note' }
-    await writer().tokens[action](options)
-    const json = batchJSON()
-    expect(BatchTransition.fromStateTransition(sent[0]).toObject().transitions[0]).toMatchObject({ '$identity-contract-nonce': NONCE })
-    expect(strictBroadcast).toHaveBeenCalledTimes(action === 'claim' || action === 'destroyFrozen' ? 1 : 0)
-    expect(json).toContain(TARGET)
-    if (action !== 'directPurchase') expect(json).toContain('note')
-    if (action === 'directPurchase') { expect(json).toContain('25'); expect(json).toContain('1000') }
   })
 
   it.each(['banUser', 'unbanUser', 'suspendUser', 'unsuspendUser', 'warnUser', 'clearUserWarnings', 'moderatorDeleteDocument'] as const)('builds %s with the moderator nonce and target', async action => {
@@ -180,7 +165,7 @@ describe('chosen nonce writes, real WASM signatures and exact serialization', ()
 
   it('checks the session again after awaited preparation and before signing', async () => {
     const assertLive = vi.fn(() => { throw new Error('signed out') })
-    await expect(writer(assertLive).tokens.claim({ ...tokenOptions(), identityId: new Identifier(OWNER), distributionType: 'oncePerIdentity' })).rejects.toMatchObject({ reason: new Error('signed out') })
+    await expect(writer(assertLive).documents.delete({ ...auth(), document: document() })).rejects.toMatchObject({ reason: new Error('signed out') })
     expect(broadcast).not.toHaveBeenCalled()
   })
 })

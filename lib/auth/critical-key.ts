@@ -1,9 +1,8 @@
 /**
  * Step-up signing: the account's CRITICAL authentication key, asked for only
  * when an action that needs it is confirmed. Moderation transitions (Platform
- * signs them like a contract update, CRITICAL only), moderation teams' charters
- * documents (no key bound to another contract) and token transitions (the
- * starter claim, YAPP tips and purchases) take it; a session that signs with
+ * signs them like a contract update, CRITICAL only) and moderation teams'
+ * charters documents (no key bound to another contract) take it; a session that signs with
  * something less (a wallet's key ring, a HIGH key, a passkey's HIGH key) is
  * asked for it on the spot instead of being sent to sign in again.
  *
@@ -34,12 +33,9 @@ import { currentIdentityId } from '@/lib/auth/active-identity'
  * (lib/services/charter-service.ts), which no key bound to another contract
  * may sign ({@link keyFitsUse}).
  */
-export type CriticalKeyUse = 'moderation' | 'charter' | 'token'
+export type CriticalKeyUse = 'moderation' | 'charter'
 
-/**
- * Where a key came from. A passkey's CRITICAL key moderates but never signs a
- * token transition (owner decision V2, docs/PASSKEY_VAULT.md).
- */
+/** Where a key came from. */
 export type CriticalKeySource = 'typed' | 'phrase' | 'passkey'
 
 /**
@@ -86,10 +82,6 @@ export const CRITICAL_KEY_REQUIRED = 'critical key required'
 
 /** No sheet is mounted to ask for another key with ({@link askForKey}). */
 export const KEY_SHEET_MISSING = 'no key sheet to ask with'
-
-function usableFor(source: CriticalKeySource, use: CriticalKeyUse): boolean {
-  return use !== 'token' || source !== 'passkey'
-}
 
 /**
  * Whether `key`, the identity's CRITICAL key, may sign `use`: a charters
@@ -263,7 +255,6 @@ export function availableCriticalKey<K extends IdentityKeyLike>(
     held.delete(identityId)
     return null
   }
-  if (!usableFor(kept.source, use)) return null
   const result = matchCritical(kept.wif, publicKeys)
   // One the caller can't sign with (say, bound to another contract) is kept for others; this one asks.
   if (result.ok) return keyFitsUse(use, result.key) ? { wif: kept.wif, key: result.key } : null
@@ -310,8 +301,8 @@ export async function criticalKeyFor<K extends IdentityKeyLike>(
   const answer = await ask(identityId, use)
   if (!answer) throw new CriticalKeyCancelledError()
   assertLive()
-  const result = usableFor(answer.source, use) ? matchCritical(answer.wif, publicKeys) : null
-  if (!result?.ok || !keyFitsUse(use, result.key)) throw new Error(CRITICAL_KEY_REQUIRED)
+  const result = matchCritical(answer.wif, publicKeys)
+  if (!result.ok || !keyFitsUse(use, result.key)) throw new Error(CRITICAL_KEY_REQUIRED)
   if (answer.keep) holdCriticalKey(identityId, answer.wif, answer.source)
   return { wif: answer.wif, key: result.key, assertLive }
 }

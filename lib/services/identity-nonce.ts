@@ -25,8 +25,8 @@
  *    It holds writes back only for {@link PENDING_LIFETIME_MS}, but the nonces
  *    it may carry stay spent for good (the floor): while the tip is behind
  *    them, the SDK, which would sign one past that tip, signs nothing: a
- *    write takes a chosen nonce past the mark instead, or, with no builder (a
- *    payment), first spends those nonces on no-ops (#604).
+ *    write takes a chosen nonce past the mark instead, or, with no builder,
+ *    first spends those nonces on no-ops (#604).
  * A lost answer therefore holds nothing back once its transition lands: the
  * next write reads the tip, sees it, and goes ahead.
  *
@@ -40,8 +40,8 @@
  *
  * `stateTransitionService.createDocument` chooses its nonce with
  * {@link allocateNonce}, through {@link awaitNonce}. Writes the SDK signs
- * itself (document replace and delete, credit transfers and moderation
- * transitions) go through {@link withSdkSignedWrite}.
+ * itself (document replace and delete, and moderation transitions) go
+ * through {@link withSdkSignedWrite}.
  */
 import { Identifier } from '@dashevo/wasm-sdk';
 import { logger } from '@/lib/logger';
@@ -606,11 +606,11 @@ function isVerdict(error: unknown): boolean {
  * range of nonces and its lifetime; a write with a builder then signs the top
  * of that range itself rather than one past the tip the SDK reads, which a
  * node behind this browser's own creates would put on a nonce they took
- * (#604). Without a builder (a payment), a write
+ * (#604). Without a builder, a write
  * first spends on no-ops every nonce a lost write may still take, past the tip
  * or missing behind it ({@link gapNonces}, {@link spendGap}). It calls `sending` right before its
  * broadcast, and must not send when that throws: from then on the write holds
- * back same-target writes and payments until Platform shows its nonce
+ * back same-target writes until Platform shows its nonce
  * consumed ({@link markSent}), even if its answer is lost. A chosen write or a
  * create that never reached Platform holds them for {@link DORMANT_AFTER_MS};
  * the write it then holds back spends its nonce on a no-op first, so it can
@@ -651,7 +651,7 @@ export async function withSdkSignedWrite<T>(
       const floor = floorAfterSettling(tip, reservation, pending) ?? tipOf(tip);
       if (pending.length === 0) {
         // The SDK signs one past the tip it reads, which may be a nonce a lost write still holds (#604): a write
-        // takes one past the mark itself. Without a builder (a payment) it first spends on no-ops every nonce a
+        // takes one past the mark itself. Without a builder it first spends on no-ops every nonce a
         // lost write may still take, ahead of the tip or missing behind it, so the two can never both execute.
         if (writeWithNonce) {
           if (floor > tipOf(tip)) return chosen(tip, reservation, floor);
@@ -782,7 +782,7 @@ function gapNonces(current: bigint | undefined | null, reservation: NonceReserva
  * Spend each of `nonces` on a no-op ({@link voidNonce}, #777), lowest first,
  * before a write the SDK signs without a builder: a write whose answer was
  * lost after it stopped holding writes back may carry any of them. Once each
- * is consumed, that write can no longer execute, so a payment can never go out
+ * is consumed, that write can no longer execute, so a write can never go out
  * twice beside it. The floor goes to the highest first: a no-op that consumes
  * a nonce in a lost write's range would otherwise stop that range counting
  * toward it, so one that fails part way could let the next write sign inside

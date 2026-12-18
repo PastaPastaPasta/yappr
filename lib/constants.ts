@@ -26,52 +26,13 @@ export const YAPPR_BLOCKS_CONTRACT_ID = process.env.NEXT_PUBLIC_YAPPR_BLOCKS_CON
  */
 export const YAPPR_PASSKEY_VAULT_CONTRACT_ID = process.env.NEXT_PUBLIC_YAPPR_PASSKEY_VAULT_CONTRACT_ID ?? ''
 
-// YAPP token (defined at position 0 of the v2 social contract)
-export const YAPP_TOKEN_POSITION = 0
-// Contract-owner / token authority identity (signs freeze/unfreeze/slash on
-// cuts whose YAPP declares them; social v17 lets no one, see
-// `yappCanBeFrozen()` in lib/contract-topology). Per-deployment: the devnet
-// contract is owned by a different maker identity, so the settings moderation
-// gate must compare against that owner there.
-export const YAPP_TOKEN_AUTHORITY_ID = process.env.NEXT_PUBLIC_YAPP_TOKEN_AUTHORITY_ID || 'hbGEcFcXKJ2W9Di24ekiozTWfFszrjqkxbjfEep3D8A'
-// Per-action token cost baked into the contract's tokenCost.create (immutable ratio).
-// Used as the `maximumTokenCost` guard when creating token-paid documents.
-//
-// A doctype MISSING from this table gets no token-payment agreement attached, and
-// consensus then rejects its create outright — so every doctype that declares a
-// tokenCost on any deployed contract must appear here, keyed by document type
-// name. `likeReply` only exists on the v9 topology; on v2 nothing looks it up.
-export const YAPP_TOKEN_COSTS = {
-  post: 10,
-  reply: 3,
-  like: 1,
-  likeReply: 1,
-  repost: 1,
-} as const
-// Storefront v2–v5 reviews are priced in YAPP too (v6 charges an action fee), charged from the social
-// contract's token through `tokenCost.create.contractId` (a cross-contract
-// token cost), so their payment agreement must name the social contract.
-export const STOREFRONT_YAPP_TOKEN_COSTS = {
-  storeReview: 3,
-  itemReview: 1,
-} as const
-// ---- tips (YAPP token transfers) — owned by the tips work, edit here only ----
-// The SYSTEM token-history contract. Platform writes one `transfer` document
-// into it for every transfer of a token whose config sets
-// `keepsTransferHistory` (YAPP does), owned by the sender and carrying the
-// exact amount, the recipient and the sender's `publicNote`. That document IS
-// the tip proof — see docs/archive/NON_SOCIAL_CONTRACTS_PRE_RELEASE.md.
-//
-// System contracts share an id across chains, so this is hardcoded; overridable
-// all the same for a devnet genesised with a different registration.
+// The SYSTEM token-history contract, which the monitoring config watches.
+// System contracts share an id across chains, so this is hardcoded;
+// overridable all the same for a devnet genesised with a different registration.
 export const TOKEN_HISTORY_CONTRACT_ID =
   process.env.NEXT_PUBLIC_TOKEN_HISTORY_CONTRACT_ID ?? '43gujrzZgXqcKBiScLa4T8XTDnRhenR9BLx8GWVHjPxF'
-/** Minimum YAPP per tip. Whole tokens (YAPP has decimals=0). */
 /** Platform credits in one DASH. */
 export const CREDITS_PER_DASH = 100_000_000_000
-
-export const MIN_YAPP_TIP = BigInt(1)
-// ---- end tips block ----
 
 export const YAPPR_PROFILE_CONTRACT_ID = process.env.NEXT_PUBLIC_YAPPR_PROFILE_CONTRACT_ID || 'FZSnZdKsLAuWxE7iZJq12eEz6xfGTgKPxK7uZJapTQxe' // Unified profile contract
 // Optional contracts use ?? (not ||) so a deployment can EXPLICITLY BLANK one
@@ -214,8 +175,6 @@ export const storefrontIsV10 = () => storefrontTopologyAtLeast('v10')
 export const storefrontListingsCarryModLane = () => STOREFRONT_TOPOLOGY === HIDE_MODERATION_CUTS.storefront
 /** True on v10 and later: a status update's tracking and note are sealed to the order, never plaintext. */
 export const storefrontStatusIsSealed = () => storefrontIsV10()
-/** True on v2–v5: store and item reviews cost YAPP (v6 charges an action fee instead). */
-export const storefrontReviewsCostYapp = () => storefrontIsV2() && !storefrontIsV6()
 export const DASHPAY_CONTRACT_ID = 'Bwr4WHCPz5rFVAD87RqTs3izo4zpzwsEdKPWUT1NS1C7' // Dash Pay contacts contract
 export const KEY_EXCHANGE_CONTRACT_ID = process.env.NEXT_PUBLIC_KEY_EXCHANGE_CONTRACT_ID ?? '7UaqHGBJBbRLJ4fUWS45cnud8PPUugJWoGTt1SKwHJ2P' // Key exchange protocol contract
 export const YAPPR_BLOG_CONTRACT_ID = process.env.NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID ?? '9jfarXPwRoKXK4v2JBDaiFg3j78diQuLnHMyVqBZfZNc' // Testnet - Blog contract v4 (BlockNote 0.47 upgrade)
@@ -366,8 +325,6 @@ export function blogLiveValue(restricted: boolean): true | 1 | 2 | undefined {
   if (blogAuthorsCanBeRestricted()) return restricted ? 2 : 1
   return true
 }
-/** True on v2–v6: a comment costs {@link BLOG_YAPP_TOKEN_COSTS} YAPP (v7 charges an action fee instead). */
-export const blogCommentsCostYapp = () => blogIsV2() && !blogIsV7()
 // ---- profile topology ----
 // `v1` is the unified profile contract live on testnet/production:
 // `paymentUris` and `socialLinks` are JSON strings. `v2` (4.2.0-beta.4,
@@ -380,13 +337,6 @@ export const profileTopology = (): ProfileTopology =>
   PROFILE_TOPOLOGIES.find((topology) => topology === process.env.NEXT_PUBLIC_PROFILE_TOPOLOGY) ?? 'v1'
 /** True on v2: profile `paymentUris`/`socialLinks` are written as lists. */
 export const profileArraysAreTyped = () => profileTopology() === 'v2'
-// Blog comments on v2–v6 are priced in YAPP, charged from the SOCIAL contract's
-// token through `tokenCost.create.contractId` (a cross-contract token cost), so
-// their payment agreement must name that contract — see resolveTokenPayment.
-// v7 drops the token cost for an action fee (blogCommentsCostYapp()).
-export const BLOG_YAPP_TOKEN_COSTS = {
-  blogComment: 1,
-} as const
 // ---- end blog v2 block ----
 export const BLOG_CHUNK_SIZE = 5120         // 5 KiB — platform max_field_value_size
 export const BLOG_MAX_CHUNKS = 4            // Number of data fields in contract (data0–data3)

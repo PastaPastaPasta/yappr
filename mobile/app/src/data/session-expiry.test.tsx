@@ -56,7 +56,7 @@ describe('which failures mean the session expired (AUTH-14)', () => {
     // Messages' NO_KEY is the device's encryption key (the unlock sheet), not the session.
     expect(failedForSession(failure('dm.send', 'NO_KEY'))).toBe(false);
     expect(failedForSession(failure('dm.group', 'NO_KEY'))).toBe(false);
-    expect(failedForSession(failure('like', 'FEE_UNPAYABLE'))).toBe(false);
+    expect(failedForSession(failure('like', 'INSUFFICIENT_CREDITS'))).toBe(false);
     expect(failedForSession({ op: 'like', error: null })).toBe(false);
   });
 });

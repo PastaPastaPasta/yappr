@@ -13,8 +13,7 @@ const BARRED_FROM: Record<ModeratedContractKey, string> = {
 /**
  * When a write was refused because the SIGNER is banned or suspended from
  * the contract (41107/41108), say so — with the recorded reason and, for a
- * suspension, when it lapses — instead of a generic failure or an offer to
- * buy YAPP. Each contract keeps its own lists, so `contract` (social by
+ * suspension, when it lapses — instead of a generic failure. Each contract keeps its own lists, so `contract` (social by
  * default) names the one the write went to. Returns false when the error is
  * something else, so the caller's own messaging runs.
  */

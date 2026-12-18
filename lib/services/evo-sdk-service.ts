@@ -3,7 +3,7 @@ import type { EvoSDK } from '@dashevo/evo-sdk';
 import { bundleKey, bundledContractsFor, staleContractIds } from '@/lib/contracts/bundled-contracts';
 import { markRegisteredVerified, rememberRegisteredContract, trackRegisteredRefresh } from '@/lib/registered-contracts';
 import { instrumentSdk } from '@/lib/query-inspector/capture';
-import { YAPPR_DM_CONTRACT_ID, YAPPR_DM_V5_CONTRACT_ID, dmIsV5, YAPPR_PROFILE_CONTRACT_ID, KEY_EXCHANGE_CONTRACT_ID, YAPPR_BLOG_CONTRACT_ID, YAPPR_STOREFRONT_CONTRACT_ID, POLLR_CONTRACT_ID, TOKEN_HISTORY_CONTRACT_ID, DAPI_ADDRESSES, DEVNET_NAME, DEVNET_QUORUM_URL } from '../constants';
+import { YAPPR_DM_CONTRACT_ID, YAPPR_DM_V5_CONTRACT_ID, dmIsV5, YAPPR_PROFILE_CONTRACT_ID, KEY_EXCHANGE_CONTRACT_ID, YAPPR_BLOG_CONTRACT_ID, YAPPR_STOREFRONT_CONTRACT_ID, POLLR_CONTRACT_ID, DAPI_ADDRESSES, DEVNET_NAME, DEVNET_QUORUM_URL } from '../constants';
 import { profileBaseSource, profileExtensionSource } from '../profile/v10-profile';
 import type { AppNetwork } from '../constants';
 import { SDK_FACADES } from './sdk-facades';
@@ -275,11 +275,6 @@ class EvoSdkService {
     if (POLLR_CONTRACT_ID) {
       contractsToFetch.push({ id: POLLR_CONTRACT_ID, name: 'Pollr' });
     }
-    // System token-history contract — where proved YAPP tips are read from.
-    if (TOKEN_HISTORY_CONTRACT_ID) {
-      contractsToFetch.push({ id: TOKEN_HISTORY_CONTRACT_ID, name: 'TokenHistory' });
-    }
-
     // Add Key Exchange contract if configured
     if (KEY_EXCHANGE_CONTRACT_ID && !KEY_EXCHANGE_CONTRACT_ID.includes('PLACEHOLDER')) {
       contractsToFetch.push({ id: KEY_EXCHANGE_CONTRACT_ID, name: 'KeyExchange' });

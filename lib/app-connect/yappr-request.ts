@@ -24,7 +24,7 @@ export interface YapprRequestInput {
 
 /**
  * Yappr's request (docs/APP_CONNECT_PROFILE.md, "Yappr's request"): the group
- * key at CRITICAL (the starter claim is a token batch) as the primary binding,
+ * key at CRITICAL as the primary binding (see that section's "Why CRITICAL"),
  * the DashPay profile key, and the anchor's encryption key. Renewal is a new
  * login carrying the identity hint and the same connection id, which
  * supersedes the old keys; MODE=renew waits for wallets that can raise limits

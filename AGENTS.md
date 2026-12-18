@@ -154,7 +154,7 @@ Singleton service classes handle all Dash Platform operations:
 - The wallet sign-in protocol (App Connect request v2) is specified in `docs/APP_CONNECT_PROFILE.md`; the anchor and group are in `docs/APP_CONNECT_CONTRACTS.md`
 - Private keys live in the browser secret store built in `lib/secure-storage.ts` (localStorage, keys prefixed `yappr_secure_`). Sign-in is App Connect (wallet), the wallet's recovery phrase (App Connect builds: `lib/auth/recovery-phrase-sign-in.ts` derives the identity, its sign-in key and its DIP-13 7' messaging key as a Dash wallet does, `lib/crypto/dip13.ts`; the phrase is never stored), or a typed-in private key (`lib/auth/login-key.ts`, under "Advanced" on App Connect builds); a CRITICAL key typed in on an App Connect build stays in the tab only. Encrypted features on App Connect builds come only from a wallet-equivalent key (D38): a messaging key derived from a typed-in key is a developer option. A passkey can sign either session back in on yap.pr: `lib/auth/passkey-vault.ts` seals the session's keys to the passkey's PRF key in the passkey vault contract (`docs/PASSKEY_VAULT.md`)
 - State transitions retrieve private keys on-demand for signing
-- Actions that need the CRITICAL key (moderation, token claims, tips and purchases) ask for it when confirmed if the session lacks it: one shared step-up sheet (`lib/auth/critical-key.ts`, `components/auth/critical-key-sheet.tsx`) takes the key, a recovery phrase or (moderation only) a passkey, and holds it in tab memory only, never persisted, until sign-out or an account switch. Moderator tools are shown by team seat, never by key
+- Actions that need the CRITICAL key (moderation and charter documents) ask for it when confirmed if the session lacks it: one shared step-up sheet (`lib/auth/critical-key.ts`, `components/auth/critical-key-sheet.tsx`) takes the key, a recovery phrase or (moderation only) a passkey, and holds it in tab memory only, never persisted, until sign-out or an account switch. Moderator tools are shown by team seat, never by key
 
 ### Data Contract Structure
 
@@ -170,7 +170,7 @@ registration, so testnet appended v20 to the 2026-11-12 group on 2026-11-20 (non
 `63JuBhMj…`) and keeps v19 there as an unused member.
 Social **v21** is v20 with no YAPP token and a table of banned tags only the moderators write
 ([docs/SOCIAL_V21.md](docs/SOCIAL_V21.md)); it is not registered and no release set selects it.
-The client pays every write in credits on every cut: YAPP, its starter grant and the owner-paid gas are gone.
+The client pays every write in credits: YAPP, its starter grant and the owner-paid gas are gone. Every cut a build selects (v17 to v21) prices YAPP optionally or not at all; the legacy v2 defaults `lib/constants.ts` falls back to without an env file require it, so `npm run dev` needs `.env.local` (README).
 Social v19, blog v11 and storefront v12 extend the deletion cuts
 with required and kept times and the last signed transition height for every
 recoverable removal ([docs/SOCIAL_V19.md](docs/SOCIAL_V19.md)). `scripts/app-connect-set.mjs` owns the files, hashes and

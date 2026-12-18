@@ -4,19 +4,14 @@ import { networkPlatformVersion } from '@/lib/platform-version.mjs'
 import {
   BatchTransition, BatchedTransition, ContractFeeClaim, ContractUserModeration,
   Document, DocumentDeleteTransition, DocumentReplaceTransition, PrivateKey, PlatformVersion, Identifier,
-  TokenBaseTransition, TokenClaimTransition, TokenDestroyFrozenFundsTransition,
-  TokenDirectPurchaseTransition, TokenFreezeTransition, TokenTransferTransition,
-  TokenTransition, TokenUnFreezeTransition, VerifiedContractFeeClaim,
+  VerifiedContractFeeClaim,
   VerifiedContractTeamActionSignature, VerifiedDocuments, VerifiedContractModerationListStatuses,
-  VerifiedContractDocumentRemoval, VerifiedTokenActionWithDocument, VerifiedTokenGroupActionWithDocument,
-  VerifiedTokenBalance, VerifiedTokenIdentitiesBalances, VerifiedTokenIdentityInfo,
-  VerifiedTokenGroupActionWithTokenIdentityInfo,
+  VerifiedContractDocumentRemoval,
   type ContractUserModerationTransitionOptions, type ContractModerationReason, type IdentifierLike, type IdentityPublicKey,
   type StateTransition, type StateTransitionProofResultType,
 } from '@dashevo/wasm-sdk'
 
 type Documents = EvoSDK['documents']
-type Tokens = EvoSDK['tokens']
 type Contracts = EvoSDK['contracts']
 type FetchedContract = NonNullable<Awaited<ReturnType<Contracts['fetch']>>>
 
@@ -76,21 +71,6 @@ export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, w
     return stateTransition
   }
 
-  async function tokenBase(contractId: Parameters<Tokens['calculateId']>[0], position: number): Promise<TokenBaseTransition> {
-    await prepare(contractId)
-    return new TokenBaseTransition({
-      identityContractNonce: nonce,
-      dataContractId: contractId,
-      tokenContractPosition: position,
-      tokenId: await sdk.tokens.calculateId(contractId, position),
-    })
-  }
-
-  async function token(transition: ConstructorParameters<typeof TokenTransition>[0], action: 'transfer' | 'purchase' | 'claim' | 'freeze' | 'unfreeze' | 'destroy'): Promise<void> {
-    const result = await send(batch(new BatchedTransition(new TokenTransition(transition))), action === 'claim' || action === 'destroy')
-    requireTokenResult(result, action)
-  }
-
   async function moderate(options: Omit<ContractUserModerationTransitionOptions, 'ownerId' | 'identityContractNonce'>) {
     await prepare(options.dataContractId)
     return send(new ContractUserModeration({ ...options, ownerId, identityContractNonce: nonce }).toStateTransition())
@@ -139,26 +119,6 @@ export function chosenNonceWrites(sdk: EvoSDK, ownerId: string, nonce: bigint, w
         const document = target instanceof Document ? target : Document.fromJSON(encoded, networkPlatformVersion(PlatformVersion, sdk))
         const result = await send(batch(new BatchedTransition(new DocumentDeleteTransition({ document, identityContractNonce: nonce }).toDocumentTransition())), true)
         requireDocument(result, document.id.toBase58(), true)
-      }),
-    },
-    tokens: {
-      directPurchase: unsent(async (options: Parameters<Tokens['directPurchase']>[0]): Promise<void> => {
-        await token(new TokenDirectPurchaseTransition({ base: await tokenBase(options.dataContractId, options.tokenPosition), tokenCount: options.amount, totalAgreedPrice: options.maxTotalCost }), 'purchase')
-      }),
-      transfer: unsent(async (options: Parameters<Tokens['transfer']>[0]): Promise<void> => {
-        await token(new TokenTransferTransition({ base: await tokenBase(options.dataContractId, options.tokenPosition), recipientId: options.recipientId, amount: options.amount, publicNote: options.publicNote }), 'transfer')
-      }),
-      claim: unsent(async (options: Parameters<Tokens['claim']>[0]): Promise<void> => {
-        await token(new TokenClaimTransition({ base: await tokenBase(options.dataContractId, options.tokenPosition), distributionType: options.distributionType, publicNote: options.publicNote }), 'claim')
-      }),
-      freeze: unsent(async (options: Parameters<Tokens['freeze']>[0]): Promise<void> => {
-        await token(new TokenFreezeTransition({ base: await tokenBase(options.dataContractId, options.tokenPosition), identityToFreezeId: options.frozenIdentityId, publicNote: options.publicNote }), 'freeze')
-      }),
-      unfreeze: unsent(async (options: Parameters<Tokens['unfreeze']>[0]): Promise<void> => {
-        await token(new TokenUnFreezeTransition({ base: await tokenBase(options.dataContractId, options.tokenPosition), frozenIdentityId: options.frozenIdentityId, publicNote: options.publicNote }), 'unfreeze')
-      }),
-      destroyFrozen: unsent(async (options: Parameters<Tokens['destroyFrozen']>[0]): Promise<void> => {
-        await token(new TokenDestroyFrozenFundsTransition({ base: await tokenBase(options.dataContractId, options.tokenPosition), frozenIdentityId: options.frozenIdentityId, publicNote: options.publicNote }), 'destroy')
       }),
     },
     contracts: {
@@ -223,17 +183,3 @@ function requireDocument(result: StateTransitionProofResultType, id: string, del
   throw unverifiedResult()
 }
 
-function requireTokenResult(result: StateTransitionProofResultType, action: 'transfer' | 'purchase' | 'claim' | 'freeze' | 'unfreeze' | 'destroy'): void {
-  if (result instanceof VerifiedTokenActionWithDocument) return
-  if (result instanceof VerifiedTokenGroupActionWithDocument) {
-    if (action !== 'claim' || result.document) return
-    throw unverifiedResult()
-  }
-  if (action === 'transfer' && result instanceof VerifiedTokenIdentitiesBalances) return
-  if (action === 'purchase' && result instanceof VerifiedTokenBalance) return
-  if (action === 'freeze' || action === 'unfreeze') {
-    if (result instanceof VerifiedTokenIdentityInfo) return
-    if (result instanceof VerifiedTokenGroupActionWithTokenIdentityInfo && result.tokenInfo) return
-  }
-  throw unverifiedResult()
-}

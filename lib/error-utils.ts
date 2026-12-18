@@ -119,7 +119,7 @@ export function isOutcomeUnknownError(error: unknown): boolean {
  * may come after the broadcast went out, and a nonce refusal may be this very
  * transition having executed before an SDK re-broadcast of it. What the SDK
  * raises before it broadcasts (`NOT_SENT_KINDS`: its own protocol validation,
- * "Protocol error: …", such as a starter grant already claimed; a bad
+ * "Protocol error: …"; a bad
  * argument; a nonce it could not get) is a verdict too. For writes that move money, where a second send is the
  * worst outcome, and for readbacks before a failure is reported.
  */

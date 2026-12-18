@@ -232,7 +232,7 @@ describe('ProfileScreen', () => {
 
   it('rolls the follow back when the write is refused', async () => {
     fakeEngine.method('profiles.get').mockResolvedValue(profile());
-    fakeEngine.method('graph.follow').mockRejectedValue(Object.assign(new Error('Not enough credits'), { code: 'FEE_UNPAYABLE' }));
+    fakeEngine.method('graph.follow').mockRejectedValue(Object.assign(new Error('Not enough credits'), { code: 'INSUFFICIENT_CREDITS' }));
     renderProfile();
     await flush();
 

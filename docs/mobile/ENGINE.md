@@ -918,34 +918,34 @@ Three predicates that `categorizeError` uses are module-private: `isPropertyNotD
 | 2 | `isModerationNotYetSeatedError` :745 | `MODERATION_NOT_SEATED` | no |
 | 3 | `isPropertyMaxBytesError` :630 | `TOO_LONG` | no |
 | 4 | `isPropertyNotDistinctError` :752, then `isDocumentPropertyRuleError` :674, then `isDeleteConstraintError` :693 (40147, 5.0.0-beta.3 `deleteConstraints`) | `RULE_VIOLATION` | no |
-| 6 | `isReferencedDocumentTooYoungError` :712 | `PARENT_TOO_YOUNG` | yes |
-| 8 | `isModeratorsShareMismatchError` :549 | `FEE_SHARE_MISMATCH` | yes (at the full fee) |
-| 9 | `isDocumentExpiredError` :763 | `EXPIRED` | no |
-| 10 | `isContestFullError` :834, `isContestFundError` :807, `isContestedDocumentsNotYetAllowedError` :876 | `CONTEST` | no (not reachable in 1.0: DPNS registration is deferred) |
-| 11 | `isFeeMultiplierNotToleratedError` :564 | `FEE_CHANGED` | yes |
-| 12 | `isIdentityNonceConflictError` :140 | `NONCE_CONFLICT` | yes |
-| 13 | message is `CREATE_NOT_RECORDED_ERROR` / `PENDING_WRITE_ERROR` / `NONCE_STORE_ERROR` (:182-196) | `NOT_RECORDED` / `PENDING_WRITE` / `STORAGE` | yes |
-| 14 | `isActionFeeAgreementError` :525 | `APP_OUTDATED` | no (the build is stale) |
-| 15 | `isInvalidDocumentIdError`, `isTrailingBytesError`, `isReferencedTypeNotDeletableError`, `isReferenceRequirementError`, `isVoteChoiceNotAllowedError` | `BUILD_DEFECT` | no |
-| 16 | `isImmutablePropertyChangedError` :396 | `IMMUTABLE` | no |
-| 17 | `isReferenceNotFoundError` :276 | `TARGET_GONE` | no |
-| 18 | `isWriteGateError` :365 | `NOT_OWNER` | no |
-| 19 | `isPropertyAgreementError` :345 | `STALE` | no |
+| 5 | `isReferencedDocumentTooYoungError` :712 | `PARENT_TOO_YOUNG` | yes |
+| 6 | `isModeratorsShareMismatchError` :549 | `FEE_SHARE_MISMATCH` | yes (at the full fee) |
+| 7 | `isDocumentExpiredError` :763 | `EXPIRED` | no |
+| 8 | `isContestFullError` :834, `isContestFundError` :807, `isContestedDocumentsNotYetAllowedError` :876 | `CONTEST` | no (not reachable in 1.0: DPNS registration is deferred) |
+| 9 | `isFeeMultiplierNotToleratedError` :564 | `FEE_CHANGED` | yes |
+| 10 | `isIdentityNonceConflictError` :140 | `NONCE_CONFLICT` | yes |
+| 11 | message is `CREATE_NOT_RECORDED_ERROR` / `PENDING_WRITE_ERROR` / `NONCE_STORE_ERROR` (:182-196) | `NOT_RECORDED` / `PENDING_WRITE` / `STORAGE` | yes |
+| 12 | `isActionFeeAgreementError` :525 | `APP_OUTDATED` | no (the build is stale) |
+| 13 | `isInvalidDocumentIdError`, `isTrailingBytesError`, `isReferencedTypeNotDeletableError`, `isReferenceRequirementError`, `isVoteChoiceNotAllowedError` | `BUILD_DEFECT` | no |
+| 14 | `isImmutablePropertyChangedError` :396 | `IMMUTABLE` | no |
+| 15 | `isReferenceNotFoundError` :276 | `TARGET_GONE` | no |
+| 16 | `isWriteGateError` :365 | `NOT_OWNER` | no |
+| 17 | `isPropertyAgreementError` :345 | `STALE` | no |
 
 **Stage 2**, after the chain:
 
 | # | Predicate | Code | Effect |
 | --- | --- | --- | --- |
-| 21a | "Insufficient identity … balance … required …" / "credits balance … is not enough to pay" (`IdentityInsufficientBalanceError`, `BalanceIsNotEnoughError`; `categorizeError` has no branch) | `INSUFFICIENT_CREDITS` | `failed`, not retryable; the app shows PRD G-5's copy |
-| 21b | The signing key was refused: 20006 `PublicKeyIsDisabledError` ("Identity key … is disabled"), 20003 `MissingPublicKeyError` ("Public key … doesn't exist"), 20016 `PublicKeyExpiredError` (`categorizeError` has no branch) | `KEY_REVOKED` | `failed`, not retryable; the app marks the account "Sign in again" (PRD AUTH-14) |
-| 21b | `fromBoolean(false)`'s stand-in error (lib's boolean services swallow theirs) | `UNKNOWN`, outcome `refused` | `failed`, retryable, as web rolls it back. A delete's `false` (`deleteOwnPost`, `deleteOwnReply`) may hide a send whose wait gave no verdict, so the write's probe decides first: still there → this row; proved gone → `confirmed`; unreadable → `unconfirmed` |
-| 22 | `isDuplicateUniqueIndexError` :968 (40105) | `DUPLICATE` | `failed`; the v10 repost path recovers the existing slot (§6.3 `engage`) |
-| 23 | `isAlreadyExistsError` :116 (no consensus code) | `DUPLICATE` | `unconfirmed`, outcome `unknown`: the broadcast probably landed |
-| 24 | `isRateLimitedError` :106 | `RATE_LIMITED` | `failed`, retryable |
-| 25 | `isTimeoutError` :84 | `TIMEOUT` | `unconfirmed`, not `failed` |
-| 26 | `evoSdkService.isConnectionError` (`evo-sdk-service.ts:496`), or a message with "no available addresses", "Network" or "connection" (the `categorizeError` tail) | `NETWORK` | `failed`, retryable |
-| 27 | "Private key not found" / "Not logged in" (the `categorizeError` tail) | `NO_KEY` | `failed`; the engine also emits `session.keyRequired` |
-| 28 | none of the above | `UNKNOWN` | `failed` |
+| 17a | "Insufficient identity … balance … required …" / "credits balance … is not enough to pay" (`IdentityInsufficientBalanceError`, `BalanceIsNotEnoughError`; `categorizeError` has no branch) | `INSUFFICIENT_CREDITS` | `failed`, not retryable; the app shows PRD G-5's copy |
+| 17b | The signing key was refused: 20006 `PublicKeyIsDisabledError` ("Identity key … is disabled"), 20003 `MissingPublicKeyError` ("Public key … doesn't exist"), 20016 `PublicKeyExpiredError` (`categorizeError` has no branch) | `KEY_REVOKED` | `failed`, not retryable; the app marks the account "Sign in again" (PRD AUTH-14) |
+| 17b | `fromBoolean(false)`'s stand-in error (lib's boolean services swallow theirs) | `UNKNOWN`, outcome `refused` | `failed`, retryable, as web rolls it back. A delete's `false` (`deleteOwnPost`, `deleteOwnReply`) may hide a send whose wait gave no verdict, so the write's probe decides first: still there → this row; proved gone → `confirmed`; unreadable → `unconfirmed` |
+| 18 | `isDuplicateUniqueIndexError` :968 (40105) | `DUPLICATE` | `failed`; the v10 repost path recovers the existing slot (§6.3 `engage`) |
+| 19 | `isAlreadyExistsError` :116 (no consensus code) | `DUPLICATE` | `unconfirmed`, outcome `unknown`: the broadcast probably landed |
+| 20 | `isRateLimitedError` :106 | `RATE_LIMITED` | `failed`, retryable |
+| 21 | `isTimeoutError` :84 | `TIMEOUT` | `unconfirmed`, not `failed` |
+| 22 | `evoSdkService.isConnectionError` (`evo-sdk-service.ts:496`), or a message with "no available addresses", "Network" or "connection" (the `categorizeError` tail) | `NETWORK` | `failed`, retryable |
+| 23 | "Private key not found" / "Not logged in" (the `categorizeError` tail) | `NO_KEY` | `failed`; the engine also emits `session.keyRequired` |
+| 24 | none of the above | `UNKNOWN` | `failed` |
 
 `outcome` is `refused` when `isConsensusRefusal()` (`error-utils.ts:164`) is true. It is `unknown` for timeouts and already-exists. It is `not-sent` for the pre-broadcast errors (`PENDING_WRITE`, `STORAGE`, `NO_KEY`, local validation), `not-recorded` for `NOT_RECORDED`, and `local` for engine errors.
 
