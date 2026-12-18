@@ -59,23 +59,26 @@ violates them.
 
 - [ ] **Interim:** `--interim notYetUsable` (as both testnet sets). Posting
       stays closed until each contract's team is seated. **[O] confirm.**
-- [ ] **Election windows:** `--election-windows <join>,<vote>`, each at least
-      86,400 s on mainnet (enforced). The 2026-10-21 testnet set used
-      `86400,86400`. **[O] choose; longer windows delay launch day for day.**
-- [ ] **Election delay:** `--election-delay 604800`. Mainnet requires exactly
-      seven days (`MAINNET_ELECTION_DELAY`); nothing else is accepted.
-- [ ] **Challenge cool-down:** `--challenge-cool-down <s>`, 1,209,600 to
-      94,608,000 s. Testnet used 1,209,600. **[O] confirm.** Protocol 14 does
-      not implement challenges, so this is inert today but frozen.
+- [x] **Election windows:** `--election-windows 604800,604800`: seven days to
+      join and seven to vote (owner decision 2026-12-18). Each must be at
+      least 86,400 s on mainnet (enforced).
+- [x] **Election delay:** `--election-delay 259200`: three days (owner
+      decision 2026-12-18; seven days from 2026-11-04 until then). Mainnet
+      requires exactly this (`MAINNET_ELECTION_DELAY`); nothing else is
+      accepted.
+- [x] **Challenge cool-down:** `--challenge-cool-down 5184000`: 60 days (owner
+      decision 2026-12-18; the range is 1,209,600 to 94,608,000 s). Protocol 15
+      does not implement challenges, so this is inert today but frozen.
 - [ ] **Moderated types** come from the files: social `post`, `reply`,
       `report`, `yapprProfile`; blog `blog`, `blogPost`, `blogComment`,
       `report`; storefront `store`, `storeItem`, `storeReview`, `itemReview`,
       `report`.
 
-**Earliest posting date.** With a seven-day delay and one-day windows, a sole
-contender seats no earlier than creation + 7 d (election opens) + 1 d (join
-window) ≈ **8 days after registration**. A contested election adds the vote
-window. Plan the announcement around that, not around registration day.
+**Earliest posting date.** With the three-day delay and seven-day windows, a
+sole contender seats no earlier than creation + 3 d (election opens) + 7 d
+(join window) = **10 days after registration**. A contested election adds the
+seven-day vote window (17 days). Plan the announcement around that, not around
+registration day.
 
 ## 3. Identities and credits
 
@@ -168,7 +171,7 @@ All commands take `NETWORK=mainnet`. Keep the journal and key files in a 0700
 operator directory; key files 0600. Never pass keys on the command line.
 
 ```sh
-POLICY='--interim notYetUsable --election-windows <join>,<vote> --election-delay 604800 --challenge-cool-down <s>'
+POLICY='--interim notYetUsable --election-windows 604800,604800 --election-delay 259200 --challenge-cool-down 5184000'
 NETWORK=mainnet node scripts/register-app-connect-contracts.mjs --plan --maker <MAKER> --start-nonce <N> $POLICY
 NETWORK=mainnet node scripts/register-app-connect-contracts.mjs --dry-run --maker <MAKER> --start-nonce <N> $POLICY
 NETWORK=mainnet node scripts/register-app-connect-contracts.mjs --signed-dry-run --maker <MAKER> --start-nonce <N> $POLICY \
@@ -265,7 +268,7 @@ given, and broadcasts need `--production`.
       `--wait-registration` bounds only the poll for the target contract to
       appear (600 s). Once it is found, the filer waits for the election to
       open on proved chain time with no bound, so one invocation can sit
-      through the seven-day delay. A process exit or network failure means
+      through the three-day delay. A process exit or network failure means
       resuming the same journal, not re-arming from scratch.
 - [ ] **Teams that share a leader or member file sequentially**, never
       concurrently: each invocation reads the other journals' nonce floors
@@ -275,7 +278,7 @@ given, and broadcasts need `--production`.
       journal of every team that shares an actor with it. Only teams with
       disjoint actors may be armed in parallel.
 - [ ] **Schedule.** A target accepts its first application from its
-      creation time + 604,800 s. There is no join cutoff until an elected
+      creation time + 259,200 s. There is no join cutoff until an elected
       application starts the contest: Drive sets the join deadline from that
       block, and the filer reads it from the contest poll (`joinClosesAtMs`).
       The filer refuses an application once a contest has left the joining
@@ -376,13 +379,13 @@ Updated 2026-11-22 after the testnet rehearsal (section 12).
 
 1. Who the mainnet maker is, and how it is funded. **[O]** The asset-lock
    route and top-ups work (rehearsed), and need #972 on mainnet.
-2. Election windows and cool-down to freeze (delay is fixed at 604,800 s).
-   **[O]** On mainnet the tool requires each window between 86,400 s and
+2. Election windows and cool-down to freeze. **Decided 2026-12-18:** join and
+   vote windows 604,800 s each, delay 259,200 s, cool-down 5,184,000 s (section
+   2). On mainnet the tool requires each window between 86,400 s and
    2,419,200 s, a cool-down between 1,209,600 s and 94,608,000 s, and the delay at exactly
-   604,800 s. Rehearsed offline with the minimum windows: 3600 s windows or a
-   3600 s delay are refused, and 86,400 s / 604,800 s plan the same ids as the
-   testnet policy. The window and cool-down values are the operator's choice
-   within those ranges.
+   259,200 s. Rehearsed offline on 2026-11-22 with the minimum windows and the
+   seven-day delay then in force: 3600 s windows or a 3600 s delay were
+   refused, and the plan gave the same ids as the testnet policy.
 3. Mainnet charter leaders and members, reasons, moderators' share and reward split. **[O]**
 4. Sponsorship float size and alert floor. **[O]** Still unmeasured: the
    testnet release maker was topped up between reads, so no drain rate can be
@@ -480,9 +483,9 @@ and mainnet are unaffected.
   what `--dry-run` on mainnet reports as needed (the rehearsal asked
   335.43e9 credits, a little over 3.35 DASH, and spent ≈2.76 DASH), plus the
   sponsorship float on top. Choose the funding route (asset lock or credit transfer).
-- **The frozen policy:** election windows (≥ 86,400 s each) and the
-  challenge cool-down. The delay is fixed at 604,800 s, so posting opens no
-  earlier than about 8 days after registration.
+- **The frozen policy** is decided (section 2): seven-day join and vote
+  windows, a three-day delay and a 60-day challenge cool-down, so posting
+  opens no earlier than 10 days after registration.
 - **Three charter teams of real people:** leaders with **≥ 0.51 DASH** each per
   application (≥ 1.53 DASH in all), at least two members each (three
   recommended), and the reasons, moderators' share and reward split.
@@ -539,7 +542,7 @@ What this changes in the sections above:
 ### Registering from a multisig maker
 
 ```sh
-POLICY='--interim notYetUsable --election-windows <join>,<vote> --election-delay 604800 --challenge-cool-down <s> --keeps-history social,blocks,dmV5,pollr,passkeyVault'
+POLICY='--interim notYetUsable --election-windows 604800,604800 --election-delay 259200 --challenge-cool-down 5184000 --keeps-history social,blocks,dmV5,pollr,passkeyVault'
 NETWORK=mainnet node scripts/register-app-connect-contracts.mjs --dry-run --maker <MULTISIG_ID> --start-nonce <N> $POLICY \
   --export-proposals <a new private directory>
 ```
@@ -556,8 +559,10 @@ and the SHA-256 of the transition's signable bytes.
 The group submits them **in order, one at a time**, and executes each before
 proposing the next: a contract's id is `generateId(maker, nonce)`, so any other
 transition from the maker in between shifts every later id. After the sixth,
-verify with the journal-free check from section 5, step 5 (six `id:1` members),
-then continue at section 7.
+verify with the journal-free check from section 5, step 5 (six `id:1` members)
+and add `--history <social id>,<blocks id>,<DM id>,<pollr id>,<vault id>`: case
+g3 then also proves each member's registered `keepsHistory` (the five true, the
+anchor false). Then continue at section 7.
 
 `--export-proposals` is refused with `--plan`: an offline plan builds at the
 newest protocol the SDK knows and proves nothing about the maker or the ids.

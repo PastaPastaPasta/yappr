@@ -79,7 +79,7 @@ describe('registrationPolicy', () => {
     expect(of('none').keepsHistory).toBe('none');
     expect(of('social,blocks,dmV5,pollr,passkeyVault').keepsHistory).toEqual(['blocks', 'dmV5', 'passkeyVault', 'pollr', 'social']);
     for (const bad of ['social,,pollr', 'social,social', 'social pollr', '']) expect(() => of(bad)).toThrow(/--keeps-history takes all, none or the entry names/);
-    expect(() => registrationPolicy({ ...TESTNET, network: 'mainnet', electionWindows: '604800,604800', electionDelay: '604800', challengeCoolDown: '2592000', mode: 'plan' })).toThrow(/--keeps-history <all\|none\|entry,entry,…> is required on mainnet/);
+    expect(() => registrationPolicy({ ...TESTNET, network: 'mainnet', electionWindows: '604800,604800', electionDelay: '259200', challengeCoolDown: '5184000', mode: 'plan' })).toThrow(/--keeps-history <all\|none\|entry,entry,…> is required on mainnet/);
   });
   it('answers each entry\'s keepsHistory, or null when the file\'s own stands', () => {
     const of = (keepsHistory) => registrationPolicy({ ...TESTNET, keepsHistory, mode: 'plan' });
@@ -94,14 +94,14 @@ describe('registrationPolicy', () => {
   });
   it('refuses testnet windows on mainnet', () => {
     expect(() => registrationPolicy({ ...TESTNET, network: 'mainnet', electionWindows: '3600,3600', mode: 'plan' })).toThrow(/joinWindow 3600 s is outside 86400/);
-    expect(registrationPolicy({ ...TESTNET, network: 'mainnet', electionWindows: '604800,604800', electionDelay: '604800', challengeCoolDown: '2592000', keepsHistory: 'social,blocks,dmV5,pollr,passkeyVault', mode: 'plan' }).electionWindows).toEqual({ joinWindow: 604800, voteWindow: 604800 });
+    expect(registrationPolicy({ ...TESTNET, network: 'mainnet', electionWindows: '604800,604800', electionDelay: '259200', challengeCoolDown: '5184000', keepsHistory: 'social,blocks,dmV5,pollr,passkeyVault', mode: 'plan' }).electionWindows).toEqual({ joinWindow: 604800, voteWindow: 604800 });
   });
-  it('holds mainnet to a seven-day election delay and leaves testnet its own', () => {
-    const MAINNET = { ...TESTNET, network: 'mainnet', electionWindows: '604800,604800', challengeCoolDown: '2592000', keepsHistory: 'social,blocks,dmV5,pollr,passkeyVault', mode: 'plan' };
-    expect(MAINNET_ELECTION_DELAY).toBe(604800);
-    expect(registrationPolicy({ ...MAINNET, electionDelay: '604800' }).electionDelay).toBe(604800);
-    for (const delay of ['259200', '86400', '0', '604801']) {
-      expect(() => registrationPolicy({ ...MAINNET, electionDelay: delay })).toThrow(/--election-delay on mainnet is 604800 s/);
+  it('holds mainnet to a three-day election delay and leaves testnet its own', () => {
+    const MAINNET = { ...TESTNET, network: 'mainnet', electionWindows: '604800,604800', challengeCoolDown: '5184000', keepsHistory: 'social,blocks,dmV5,pollr,passkeyVault', mode: 'plan' };
+    expect(MAINNET_ELECTION_DELAY).toBe(259200);
+    expect(registrationPolicy({ ...MAINNET, electionDelay: '259200' }).electionDelay).toBe(259200);
+    for (const delay of ['604800', '86400', '0', '259201']) {
+      expect(() => registrationPolicy({ ...MAINNET, electionDelay: delay })).toThrow(/--election-delay on mainnet is 259200 s/);
     }
     expect(() => registrationPolicy({ ...MAINNET, electionDelay: null })).toThrow(/--election-delay <seconds> is required on mainnet/);
     expect(registrationPolicy({ ...TESTNET, mode: 'plan' }).electionDelay).toBe(86400);

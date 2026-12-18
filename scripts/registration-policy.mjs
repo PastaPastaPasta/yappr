@@ -18,8 +18,8 @@ import { INTERIM_KINDS, electionWindowBounds } from './contract-probes.mjs';
 
 const NETWORKS = ['testnet', 'mainnet', 'devnet'];
 
-/** Mainnet's wait from contract creation to the first team's charter: seven days. */
-export const MAINNET_ELECTION_DELAY = 604_800;
+/** Mainnet's wait from contract creation to the first team's charter: three days (owner decision 2026-12-18; seven before). */
+export const MAINNET_ELECTION_DELAY = 259_200;
 
 /** The network named by `value` (NETWORK, or an explicit override); unset is an error, never testnet. */
 export function requireNetwork(value) {

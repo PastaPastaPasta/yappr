@@ -47,11 +47,6 @@
  *   --election-windows <join>,<vote> the election windows, in seconds (mainnet: at least 86400 each)
  *   --election-delay <seconds>       delay after contract creation before the first charter
  * On a devnet both are optional and default to the committed file's values.
- * Every contract of the run, elected or not, takes:
- *   --keeps-history <all|none|entry,entry,…>
- *                                    which entries register with `keepsHistory` true (the contract's
- *                                    own history, never the documents'); the others register false.
- *                                    Frozen for good; required on mainnet, else each file's value
  * On testnet and mainnet (production networks) they are REQUIRED, never a
  * default, since both are frozen into the contracts for good; and:
  *   --maker <id>                     is required in every mode;
@@ -63,7 +58,13 @@
  *                                    chain; --dry-run proves that too when given the file;
  *   --production                     is required by --live (and refused on a devnet);
  *   --journal                        must sit in a directory only its owner may enter (0700).
- * The default set has eight creates on every network, with social v20 (D46, docs/SOCIAL_V20.md).
+ * Every contract of the run, elected or not, takes:
+ *   --keeps-history <all|none|entry,entry,…>
+ *                                    which entries register with `keepsHistory` true (the contract's
+ *                                    own history, never the documents'); the others register false.
+ *                                    Frozen for good. Required on mainnet; elsewhere each file's
+ *                                    value stands without it, which resumes an earlier journal.
+ * The default set has six creates on every network, with social v21 (docs/SOCIAL_V21.md).
  * Testnet registers it from a new maker with a new anchor and group; the
  * historical v17 maker is refused. Later appends from the new group's maker are allowed:
  * that maker plans the group's nine entries (TESTNET_RELEASE_SET, social v19 kept as
@@ -273,7 +274,7 @@ function prepare(entry, { plan, platformVersion, signing, policy, feeMultiplierP
   const size = decodeBoth(entry, bytes, { plan, echoed, signed: Boolean(signing), platformVersion });
   const estimate = createCostEstimate({ contract: echoed, signedBytes: size, feeMultiplierPermille });
   const role = entry.name === plan.anchor.name ? 'registers the group and joins it' : 'joins the group';
-  console.log(`    ${signing ? '' : '~'}${size} B signed, ${role}; decoded by the wasm-sdk and wasm-dpp2; estimated ${formatCredits(estimate)}`);
+  console.log(`    ${signing ? '' : '~'}${size} B signed, ${role}; decoded by the wasm-sdk and wasm-dpp2; keepsHistory ${json.config.keepsHistory}; estimated ${formatCredits(estimate)}`);
   return { bytes, estimate, json, signable };
 }
 

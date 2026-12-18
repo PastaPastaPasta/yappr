@@ -12,7 +12,7 @@ const PINS = [
   ['pollr', 'pollr-contract.json', 'a77afe5f27ad97d80e530551bbd5561ab02b1c622698b1a583a4893b03bd2347'],
   ['passkeyVault', 'yappr-passkey-vault-contract.json', '14094cadcaf6c9b575fcb97ea53b769c5b0d88cfa99b3c5c827da0ab176f73c5'],
 ];
-const FLAGS = ['--maker', MAKER, '--start-nonce', '1', '--interim', 'notYetUsable', '--election-windows', '604800,604800', '--election-delay', '604800', '--challenge-cool-down', '2592000', '--keeps-history', 'social,blocks,dmV5,pollr,passkeyVault'];
+const FLAGS = ['--maker', MAKER, '--start-nonce', '1', '--interim', 'notYetUsable', '--election-windows', '604800,604800', '--election-delay', '259200', '--challenge-cool-down', '5184000', '--keeps-history', 'social,blocks,dmV5,pollr,passkeyVault'];
 const run = (network, extra = []) => spawnSync(process.execPath, ['scripts/register-app-connect-contracts.mjs', '--plan', ...FLAGS, ...extra], {
   encoding: 'utf8', env: { ...process.env, NETWORK: network }, timeout: 30_000,
 });
@@ -45,6 +45,8 @@ describe('the default release set', () => {
     expect(result.stdout.match(/decoded by the wasm-sdk and wasm-dpp2/g)).toHaveLength(6);
     expect(result.stdout).toContain('estimated cost of app, social, blocks, dmV5, pollr, passkeyVault:');
     expect(result.stdout).toContain('keepsHistory blocks, dmV5, passkeyVault, pollr, social only');
+    // What each built create carries: the anchor keeps no history, the five members do.
+    expect([...result.stdout.matchAll(/; keepsHistory (true|false);/g)].map((m) => m[1])).toEqual(['false', 'true', 'true', 'true', 'true', 'true']);
     expect(result.stdout).not.toMatch(/socialV18|blogV10|storefrontV11|yappr-blog|yappr-storefront/);
     expect(result.stdout).toMatch(/^NEXT_PUBLIC_YAPPR_CONTRACT_ID=\S+$/m);
     expect(result.stdout).not.toMatch(/NEXT_PUBLIC_YAPPR_(BLOG|STOREFRONT)_CONTRACT_ID/);
