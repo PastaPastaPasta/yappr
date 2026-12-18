@@ -158,23 +158,24 @@ Singleton service classes handle all Dash Platform operations:
 
 ### Data Contract Structure
 
-The release set `/staging` runs is social **v20**, blocks,
-**DM v5**, **blog v11**, **storefront v12**, **pollr v8** and the passkey vault
-(`contracts/yappr-passkey-vault-contract.json`, [docs/PASSKEY_VAULT.md](docs/PASSKEY_VAULT.md)),
-all members of one App Connect anchor's permanent contract group (D45/D46).
-A fresh registration, mainnet's included, takes the same set with social **v20**:
-v19 whose reply removal record also keeps `replyToReplyId`, and whose follow
-requests, reports and embeds must name an identity or contract that exists
-([docs/SOCIAL_V20.md](docs/SOCIAL_V20.md)). Kept fields and references are fixed at
-registration, so testnet appended v20 to the 2026-11-12 group on 2026-11-20 (nonce 9,
-`63JuBhMj…`) and keeps v19 there as an unused member.
-Social **v21** is v20 with no YAPP token and a table of banned tags only the moderators write
-([docs/SOCIAL_V21.md](docs/SOCIAL_V21.md)); it is not registered and no release set selects it.
+The release set is six contracts, social only (owner decision 2026-12-18):
+the App Connect anchor, social **v21**, blocks, **DM v5**, **pollr v8** and the
+passkey vault (`contracts/yappr-passkey-vault-contract.json`,
+[docs/PASSKEY_VAULT.md](docs/PASSKEY_VAULT.md)), all members of one anchor's
+permanent contract group. **Blog and the storefront are not part of it**: they
+are not registered, a release build keeps their contract ids blank, and the app
+offers neither. Group membership is append-only, so they join later as new
+members. A fresh registration, mainnet's included, takes this set.
+Social **v21** is v20 with no YAPP token and a table of banned tags only the
+moderators write ([docs/SOCIAL_V21.md](docs/SOCIAL_V21.md)); v20 is v19 whose
+reply removal record also keeps `replyToReplyId`, and whose follow requests,
+reports and embeds must name an identity or contract that exists
+([docs/SOCIAL_V20.md](docs/SOCIAL_V20.md)).
 The client pays every write in credits: YAPP, its starter grant and the owner-paid gas are gone. Every cut a build selects (v17 to v21) prices YAPP optionally or not at all; the legacy v2 defaults `lib/constants.ts` falls back to without an env file require it, so `npm run dev` needs `.env.local` (README).
 Social v19, blog v11 and storefront v12 extend the deletion cuts
 with required and kept times and the last signed transition height for every
-recoverable removal ([docs/SOCIAL_V19.md](docs/SOCIAL_V19.md)). `scripts/app-connect-set.mjs` owns the files, hashes and
-registration order. Social v17/v19/v20, blog v9/v11 and storefront v10/v12 moderate by
+recoverable removal ([docs/SOCIAL_V19.md](docs/SOCIAL_V19.md)). `scripts/app-connect-entries.cjs` owns the files, hashes and
+registration order. Social v17/v19/v20/v21, blog v9/v11 and storefront v10/v12 moderate by
 deletion ([docs/SOCIAL_V17.md](docs/SOCIAL_V17.md)): a seated team deletes
 (one moderator within `deleteWithin`, the D41 approvals after it), bans,
 suspends and warns. A tool that recovers moderator-deleted content and proves
@@ -182,9 +183,14 @@ it is part of the release and ships before posting opens. Do not resurrect
 the password-era vault, key backup, key exchange or DM v4 for the release
 (D9/D10).
 
-**Keep deployment states separate.** The v19 set was registered on testnet on
-2026-11-12 from a new maker, app and group (D46); the checked-in `.env.testnet`
-names it, and `npm run build` loads it for root and `/staging` (D20). The 2026-10-21 v17 set (group
+**Keep deployment states separate.** The six-member v21 set was registered on
+testnet on 2026-12-18 from a new maker, app and group (`7KzCS5oS…`, group
+`8w7dSJC5…`); the checked-in `.env.testnet` names it, and `npm run build`
+loads it for root and `/staging` (D20). Two eight-member groups registered
+before it still build, with social v20, blog v11 and storefront v12: the
+2026-11-12 set (group `DrNB3VwK…`, social v19 with v20 appended), which
+`.env.testnet` named until 2026-12-18 and nothing points at now, and the mobile
+write suite's set (`.env.testnet-e2e`). The 2026-10-21 v17 set (group
 `4MjVAxDY…`) is retired: nothing points at it, and its contracts and the v17
 file stay as registered. Social v18, blog
 v10 and storefront v11 ("hide, don't delete",
