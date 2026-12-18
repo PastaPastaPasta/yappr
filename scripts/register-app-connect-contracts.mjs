@@ -100,7 +100,7 @@
  * must name the same ones. Nothing here prints private key material.
  */
 import { closeSync, existsSync, fchmodSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { DataContract, DataContractCreateTransition, PlatformVersion, PrivateKey, StateTransition, ensureInitialized } from '@dashevo/evo-sdk';
 import initWasmDpp2, * as dpp2 from '@dashevo/wasm-dpp2';
 import bs58 from 'bs58';
@@ -124,7 +124,7 @@ function parseArgs(argv) {
   const args = {
     mode: null, maker: null, startNonce: null, journal: null, upto: null, retryRefused: false, appendAfter: null,
     interim: null, electionWindows: null, electionDelay: null, challengeCoolDown: null, production: false, keyFile: null, keyId: null,
-    testnetSet: null,
+    testnetSet: null, exportProposals: null,
   };
   const value = (i, flag) => {
     const next = argv[i];
@@ -153,6 +153,7 @@ function parseArgs(argv) {
       case '--testnet-set': args.testnetSet = value(++i, arg); break;
       case '--maker-key-file': args.keyFile = value(++i, arg); break;
       case '--maker-key-id': args.keyId = value(++i, arg); break;
+      case '--export-proposals': args.exportProposals = value(++i, arg); break;
       default: throw new Error(`Unknown argument: ${arg}`);
     }
   }
@@ -160,6 +161,7 @@ function parseArgs(argv) {
   if (args.mode === 'live' && !args.journal) throw new Error('--live needs --journal <file> (it keeps the signed bytes of every create)');
   if (args.mode !== 'live' && (args.journal || args.upto || args.retryRefused)) throw new Error('--journal, --upto and --retry-refused belong to --live');
   if (args.mode === 'plan' && args.startNonce === null) throw new Error('--plan needs --start-nonce <n> (the anchor\'s identity nonce)');
+  if (args.exportProposals !== null && !['plan', 'dry-run'].includes(args.mode)) throw new Error('--export-proposals belongs to --plan or --dry-run: it writes the unsigned creates for a maker that signs elsewhere');
   if (args.appendAfter !== null && args.mode !== 'live' && args.startNonce === null) throw new Error('--append-after needs --start-nonce <n>, the registered anchor\'s identity nonce');
   return args;
 }
@@ -211,7 +213,7 @@ function buildCreate(entry, { plan, platformVersion, signing, policy }) {
     stateTransition.verifyPublicKey(signing.identityKey);
     stateTransition.sign(signing.privateKey, signing.identityKey);
   }
-  return { bytes: Buffer.from(stateTransition.toBytes()), echoed: dataContract.toJSON(platformVersion) };
+  return { bytes: Buffer.from(stateTransition.toBytes()), echoed: dataContract.toJSON(platformVersion), json, signable: signing ? null : Buffer.from(stateTransition.getSignableBytes()) };
 }
 
 /**
@@ -256,12 +258,48 @@ function decodeBoth(entry, bytes, { plan, echoed, signed, platformVersion }) {
  */
 function prepare(entry, { plan, platformVersion, signing, policy, feeMultiplierPermille }) {
   console.log(`  ${entry.name} (nonce ${entry.nonce})`);
-  const { bytes, echoed } = buildCreate(entry, { plan, platformVersion, signing, policy });
+  const { bytes, echoed, json, signable } = buildCreate(entry, { plan, platformVersion, signing, policy });
   const size = decodeBoth(entry, bytes, { plan, echoed, signed: Boolean(signing), platformVersion });
   const estimate = createCostEstimate({ contract: echoed, signedBytes: size, feeMultiplierPermille });
   const role = entry.name === plan.anchor.name ? 'registers the group and joins it' : 'joins the group';
   console.log(`    ${signing ? '' : '~'}${size} B signed, ${role}; decoded by the wasm-sdk and wasm-dpp2; estimated ${formatCredits(estimate)}`);
-  return { bytes, estimate };
+  return { bytes, estimate, json, signable };
+}
+
+/**
+ * One create as a proposal for a maker that signs elsewhere (a multisig
+ * identity: dash-threshold-identity's `contract-create`): the rendered contract,
+ * the nonce it must take, the group it registers (anchor only) and joins, and
+ * what the result must be. `signableSha256` is the SHA-256 of the transition's
+ * signable bytes, which no signature or signing key is part of.
+ */
+function createProposal(entry, { plan, platformVersion, json, signable }) {
+  // The id, owner, version and format follow from the maker and nonce: the signer's tool sets them itself.
+  const contract = Object.fromEntries(Object.entries(json).filter(([key]) => !['id', 'ownerId', 'version', '$formatVersion'].includes(key)));
+  const anchor = entry.name === plan.anchor.name;
+  return {
+    type: 'contract-create',
+    network: network(),
+    name: entry.name,
+    source: { file: entry.file, sha256: entry.sha256 },
+    ownerId: plan.groupOwner,
+    identityNonce: String(entry.nonce),
+    protocolVersion: platformVersion.version,
+    contract,
+    ...(anchor ? { contractGroup: { name: APP_CONNECT_GROUP.name, description: APP_CONNECT_GROUP.description } } : {}),
+    contractGroupMemberships: [{ contractGroupId: plan.groupId, member: 'contract' }],
+    expected: { contractId: entry.id, ...(anchor ? { groupId: plan.groupId } : {}), signableSha256: sha256Hex(signable) },
+  };
+}
+
+/** Writes each create's proposal to `dir` as `<nonce>-<name>.json`, in nonce order; refuses to overwrite one. */
+function exportProposals(dir, created, prepared, { plan, platformVersion }) {
+  mkdirSync(dir, { recursive: true });
+  for (const entry of created) {
+    const file = join(dir, `${String(entry.nonce).padStart(2, '0')}-${entry.name}.json`);
+    writeFileSync(file, `${JSON.stringify(createProposal(entry, { plan, platformVersion, ...prepared.get(entry.name) }), big, 2)}\n`, { flag: 'wx' });
+    console.log(`  proposal ${file}`);
+  }
 }
 
 /** How the run renders the elected contracts, as printed and journaled: null means the committed file's value. */
@@ -677,7 +715,12 @@ async function main() {
 
   // Every mode builds everything it creates unsigned first: nothing is signed or broadcast unless all of it would pass.
   console.log('\ncreates (unsigned, at the planned nonces):');
-  const estimates = new Map(created.map((entry) => [entry.name, prepare(entry, { plan, platformVersion, signing: null, policy, feeMultiplierPermille }).estimate]));
+  const prepared = new Map(created.map((entry) => [entry.name, prepare(entry, { plan, platformVersion, signing: null, policy, feeMultiplierPermille })]));
+  const estimates = new Map([...prepared].map(([name, create]) => [name, create.estimate]));
+  if (args.exportProposals !== null) {
+    console.log('\nproposals for a maker that signs elsewhere (approve and execute them in this order, nothing in between):');
+    exportProposals(args.exportProposals, created, prepared, { plan, platformVersion });
+  }
 
   // What this run would still pay for: a live run skips what its journal verified and stops at --upto.
   // A create a crashed run left `prepared` or `broadcasting` is counted again unless its contract is on chain
