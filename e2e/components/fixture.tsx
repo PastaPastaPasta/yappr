@@ -10,6 +10,7 @@ import { PasskeyEnrolFixture } from './passkey-enrol-fixture'
 import { PasskeyOrchestrationFixture } from './passkey-orchestration-fixture'
 import { EncryptionKeyModalFixture, signInWithLoginKey } from './encryption-key-modal-fixture'
 import { SetUpMessagingFixture } from './set-up-messaging-fixture'
+import { TipModalFixture } from './tip-modal-fixture'
 
 declare global {
   interface Window {
@@ -25,7 +26,9 @@ const fixture = new URLSearchParams(window.location.search).get('fixture')
 if (fixture === 'encryption-key-modal' || fixture === 'set-up-messaging') signInWithLoginKey()
 const threadState = fixture?.startsWith('thread-') ? fixture.slice('thread-'.length) : null
 createRoot(root).render(
-  fixture === 'passkey-enrol' ? (
+  fixture === 'tip' ? (
+    <TipModalFixture />
+  ) : fixture === 'passkey-enrol' ? (
     <PasskeyEnrolFixture />
   ) : fixture === 'passkey-orchestration' ? (
     <PasskeyOrchestrationFixture />
