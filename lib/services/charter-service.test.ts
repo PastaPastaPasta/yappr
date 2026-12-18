@@ -1521,6 +1521,18 @@ describe('a wallet session on an App Connect build', () => {
     expect(nonces.release).toHaveBeenCalledWith(OWNER, CHARTERS_CONTRACT_ID, expect.objectContaining({ id: 'r1' }), 1n)
   })
 
+  it('counts a closed wallet undo\'s nonce as spent instead of holding later writes back', async () => {
+    sdk.documents.get.mockResolvedValue({ id: 'change' })
+    const sheet = mountWalletSheet(async () => 'closed')
+    try {
+      await expect(charterService.undoTeamChange(OWNER, 'removedModerator', { documentId: 'change', electedCharterId: 'seat', memberId: 'm1' }))
+        .rejects.toMatchObject({ outcome: 'uncertain' })
+    } finally {
+      sheet.unsubscribe()
+    }
+    expect(nonces.release).toHaveBeenCalledWith(OWNER, CHARTERS_CONTRACT_ID, expect.objectContaining({ id: 'r1' }), 1n)
+  })
+
   describe('the charter key', () => {
     const ME = '8dLEE3uH5S81Y3CL4zQdDGeXuyo8icn6YiJUPkpFo4GV'
     beforeEach(() => { auth.identity = ME })

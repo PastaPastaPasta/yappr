@@ -1525,7 +1525,12 @@ class CharterService {
       releaseNonce(ownerId, CHARTERS_CONTRACT_ID, built.reservation, built.nonce)
       return
     }
-    if (outcome !== 'fallback') throw new CharterActionError(WALLET_MAY_STILL_SIGN, 'uncertain')
+    if (outcome !== 'fallback') {
+      // Left to the wallet, which may still sign it: its nonce counts as spent (the floor goes past it, so nothing
+      // new reuses it) rather than holding later writes back, as "Clear and start over" does for a create.
+      releaseNonce(ownerId, CHARTERS_CONTRACT_ID, built.reservation, built.nonce)
+      throw new CharterActionError(WALLET_MAY_STILL_SIGN, 'uncertain')
+    }
     const signing = await this.signingKey(ownerId, generation)
     await withIdentityWriteLock(ownerId, CHARTERS_CONTRACT_ID, async () => {
       this.assertSameSession(generation, ownerId)
