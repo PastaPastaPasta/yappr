@@ -167,8 +167,7 @@ export async function openDevice(
   if (messaging && APP_CONNECT_ANCHOR_ID) await requireAnchorKey(bot)
   const context = await browser.newContext()
   await seedContext(context, { index: bot.index, identityId: bot.identityId, wif: bot.authWif })
-  // DMs need no YAPP: keep the starter-grant prompt (a modal) out of the way.
-  const entries: Array<[string, string]> = [[scopedKey('yappr_starter_grant_settled'), JSON.stringify([bot.identityId])]]
+  const entries: Array<[string, string]> = []
   if (messaging) {
     // The secure store JSON-encodes its values.
     entries.push([scopedKey(`yappr_secure_ek_${bot.identityId}`), JSON.stringify(bot.encWif)])

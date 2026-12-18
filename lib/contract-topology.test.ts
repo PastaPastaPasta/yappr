@@ -349,28 +349,15 @@ describe('contract topology', () => {
     expect(identifiers).toEqual(expect.arrayContaining(['quotedPostId', 'quotedReplyId', 'quotedPostOwnerId']))
   })
 
-  describe('moderation, costs, fees and the grant', () => {
-    it('reports nothing moderated, fee-charged or granted on v2, with the v9 amounts as REQUIRED costs', async () => {
+  describe('moderation and fees', () => {
+    it('reports nothing moderated or fee-charged on v2', async () => {
       const v2 = await topologyModule('v2')
       expect(v2.moderatorDeletableTypes()).toEqual([])
       expect(v2.moderationListsKept()).toEqual([])
       expect(v2.clearableReferencesFor('post')).toEqual([])
       expect(v2.declaredActionFee('post', 'create')).toBeNull()
-      expect(v2.starterGrantAmount()).toBeNull()
       expect(v2.electedModeration()).toBeNull()
       expect(v2.ownerDistinctProperties('follow')).toEqual([])
-      expect(v2.tokenCostFor('post')).toEqual({ amount: 10, optional: false, gasFeesPaidBy: 0 })
-    })
-
-    it('reads v2 token amounts that match the v2 contract', async () => {
-      // `tokenCostFor` reads the v9 JSON whatever the configured topology, so an
-      // edit to v9's amounts would silently change what a v2 (testnet) client
-      // sends. Pin them together.
-      const v2 = await topologyModule('v2')
-      for (const [docType, schema] of Object.entries(V2)) {
-        const declared = schema.tokenCost?.create?.amount
-        expect(v2.tokenCostFor(docType)?.amount ?? null, `${docType} token cost`).toBe(declared ?? null)
-      }
     })
 
     it('pins the moderation declarations against the v9 JSON', async () => {
@@ -402,19 +389,8 @@ describe('contract topology', () => {
       }
     })
 
-    it('pins the free-usage, grant and action-fee numbers against the v9 JSON', async () => {
+    it('pins the action-fee numbers against the v9 JSON', async () => {
       const v9 = await topologyModule('v9')
-      const sponsored = { optional: true, gasFeesPaidBy: 2 }
-      expect(v9.tokenCostFor('post')).toEqual({ amount: 10, ...sponsored })
-      expect(v9.tokenCostFor('reply')).toEqual({ amount: 3, ...sponsored })
-      expect(v9.tokenCostFor('like')).toEqual({ amount: 1, ...sponsored })
-      expect(v9.tokenCostFor('likeReply')).toEqual({ amount: 1, ...sponsored })
-      expect(v9.tokenCostFor('repost')).toEqual({ amount: 1, ...sponsored })
-      expect(v9.tokenCostFor('follow')).toBeNull()
-      expect(v9.tokenCostFor('nope')).toBeNull()
-
-      expect(v9.starterGrantAmount()).toBe(100n)
-
       // ~$0.05 and ~$0.01 at $60/DASH (1 DASH = 1e11 credits), moderators pot only.
       expect(v9.declaredActionFee('post', 'create')).toEqual({ owner: 0n, moderators: 80_000_000n, pricing: 'feeMultiplier' })
       expect(v9.declaredActionFee('reply', 'create')).toEqual({ owner: 0n, moderators: 16_000_000n, pricing: 'feeMultiplier' })
@@ -494,7 +470,7 @@ describe('contract topology', () => {
         m.blockFollowsAreTyped(), m.contractTakesReports(),
       ]
       const only10 = (m: Awaited<ReturnType<typeof topologyModule>>) => [
-        m.isV10(), m.mediaCarriesHashes(), m.reportsAreResolved(), m.yappIsLocked(), m.dashpayProfileExtension() !== null, !m.postsHaveLanguage(),
+        m.isV10(), m.mediaCarriesHashes(), m.reportsAreResolved(), m.dashpayProfileExtension() !== null, !m.postsHaveLanguage(),
         m.repostsAreQuotes(), m.ownQuoteIndexFor('post') !== null, m.replyCountNeedsRoot('reply'),
         m.authorPostCountsAreRanked(), m.mentionsAreInline(), m.notificationsAreWindowed(),
       ]
@@ -636,43 +612,11 @@ describe('contract topology', () => {
       expect(V10.privateFeedGrant.properties.recipientId.refersTo?.findBy).toEqual({ targetId: '$ownerId', $ownerId: '.' })
     })
 
-    it('locks YAPP: paused for good, never priced, still granted, costs unchanged', async () => {
+    it('keeps the v9 action fees', async () => {
       const v10 = await topologyModule('v10')
-      const token = socialContractV10.tokens['0']
-      expect(token.startAsPaused).toBe(true)
-      expect(token.emergencyActionRules.authorizedToMakeChange.$type).toBe('noOne')
-      expect(token.emergencyActionRules.adminActionTakers.$type).toBe('noOne')
-      expect(token.distributionRules.changeDirectPurchasePricingRules.authorizedToMakeChange.$type).toBe('noOne')
-      expect(token.distributionRules.changeDirectPurchasePricingRules.adminActionTakers.$type).toBe('noOne')
-      expect(token.manualMintingRules.authorizedToMakeChange.$type).toBe('contractOwner')
-      expect(token.distributionRules.mintingAllowChoosingDestination).toBe(true)
-      expect(v10.starterGrantAmount()).toBe(100n)
-      const sponsored = { optional: true, gasFeesPaidBy: 2 }
-      for (const [docType, amount] of [['post', 10], ['reply', 3], ['like', 1], ['likeReply', 1]] as const) {
-        expect(v10.tokenCostFor(docType), docType).toEqual({ amount, ...sponsored })
-      }
-      // A repost is a post, priced as one.
-      expect(v10.tokenCostFor('repost')).toBeNull()
       expect(v10.declaredActionFee('post', 'create')).toEqual({ owner: 0n, moderators: 80_000_000n, pricing: 'feeMultiplier' })
       expect(v10.declaredActionFee('reply', 'create')).toEqual({ owner: 0n, moderators: 16_000_000n, pricing: 'feeMultiplier' })
       expect(v10.declaredActionFee('post', 'delete')).toBeNull()
-      expect((await topologyModule('v9')).yappIsLocked()).toBe(false)
-    })
-
-    it('reads "YAPP can pay a token cost" off the configured cut: paused for good on v10–v13 only', async () => {
-      for (const topology of ['v10', 'v11', 'v12', 'v13']) {
-        const m = await topologyModule(topology)
-        expect([m.yappIsPausedForGood(), m.yappIsLocked()], topology).toEqual([true, true])
-      }
-      for (const topology of ['v2', 'v9']) {
-        const m = await topologyModule(topology)
-        expect([m.yappIsPausedForGood(), m.yappIsLocked()], topology).toEqual([false, false])
-      }
-      // v14 and v15 pay token costs in YAPP again, but YAPP is still never bought or sent.
-      for (const topology of ['v14', 'v15']) {
-        const m = await topologyModule(topology)
-        expect([m.yappIsPausedForGood(), m.yappIsLocked()], topology).toEqual([false, true])
-      }
     })
 
     it('makes reposts quotes: no repost doctype, one quote or repost per author and target', async () => {
@@ -903,7 +847,7 @@ describe('contract topology', () => {
           kinds: (['post', 'reply'] as const).map((kind) => [m.likeIndexFor(kind), m.repostIndexFor(kind), m.bookmarkIndexFor(kind), m.quoteFieldFor(kind), m.replyCountFieldFor(kind)]),
           rankings: (['posts', 'hashtags', 'creators'] as const).map((axis) => m.windowedRankingFor(axis)),
           windows: (['reply', 'quote'] as const).map((source) => m.notificationWindowFor(source)),
-          flags: [m.isV10(), m.repostsAreQuotes(), m.mentionsAreInline(), m.notificationsAreWindowed(), m.reportsAreResolved(), m.yappIsLocked(), m.likesAreIndexOnly()],
+          flags: [m.isV10(), m.repostsAreQuotes(), m.mentionsAreInline(), m.notificationsAreWindowed(), m.reportsAreResolved(), m.likesAreIndexOnly()],
           isV11: m.isV11(),
           settled: (['post', 'reply', 'report'] as const).map((docType) => [m.settledDeletionFor(docType), m.removalKeptFieldsFor(docType), m.moderatorDeleteWindowSeconds(docType)]),
           elected: m.electedModeration(),
@@ -976,7 +920,7 @@ describe('contract topology', () => {
           shapes: (['post', 'reply'] as const).map((kind) => m.indexOnlyLikeShapeFor(kind)),
           rankings: (['posts', 'hashtags', 'creators'] as const).map((axis) => m.windowedRankingFor(axis)),
           windows: (['reply', 'quote'] as const).map((source) => m.notificationWindowFor(source)),
-          flags: [m.isV10(), m.isV11(), m.repostsAreQuotes(), m.mentionsAreInline(), m.notificationsAreWindowed(), m.reportsAreResolved(), m.yappIsLocked(), m.likesAreIndexOnly(),
+          flags: [m.isV10(), m.isV11(), m.repostsAreQuotes(), m.mentionsAreInline(), m.notificationsAreWindowed(), m.reportsAreResolved(), m.likesAreIndexOnly(),
             m.deletesAreTombstones(), m.tombstoneKeepsEmptyContent(), m.likeTreesArePreallocated(), m.authorDeletesLeaveHoles(), m.repliesOutliveTheirParent(), m.tombstonesAreHidden(),
             m.likeNotificationsPinTarget(), m.likeNotificationsAreTimeless(), m.prefixRankingsAvailable()],
           barredTombstone: m.barredAuthorsCanTombstone(),
@@ -1103,7 +1047,7 @@ describe('contract topology', () => {
           post: [m.likeIndexFor('post'), m.repostIndexFor('post'), m.bookmarkIndexFor('post'), m.quoteFieldFor('post'), m.replyCountFieldFor('post'), m.tombstonePreservationFor('post')],
           rankings: (['posts', 'hashtags', 'creators'] as const).map((axis) => m.windowedRankingFor(axis)),
           windows: (['reply', 'quote'] as const).map((source) => m.notificationWindowFor(source)),
-          flags: [m.isV10(), m.isV11(), m.repostsAreQuotes(), m.mentionsAreInline(), m.notificationsAreWindowed(), m.reportsAreResolved(), m.yappIsLocked(), m.likesAreIndexOnly(),
+          flags: [m.isV10(), m.isV11(), m.repostsAreQuotes(), m.mentionsAreInline(), m.notificationsAreWindowed(), m.reportsAreResolved(), m.likesAreIndexOnly(),
             m.deletesAreTombstones(), m.tombstoneKeepsEmptyContent(), m.likeTreesArePreallocated(), m.authorDeletesLeaveHoles(), m.repliesOutliveTheirParent(), m.tombstonesAreHidden(),
             m.likeNotificationsPinTarget(), m.likeNotificationsAreTimeless(), m.prefixRankingsAvailable(), m.barredAuthorsCanTombstone(), m.contractTakesReports()],
           settled: (['post', 'reply', 'report'] as const).map((docType) => [m.settledDeletionFor(docType), m.removalKeptFieldsFor(docType), m.moderatorDeleteWindowSeconds(docType)]),
@@ -1152,24 +1096,6 @@ describe('contract topology', () => {
       expect(v13.notificationWindowFor('reply')).toEqual({ docType: 'reply', index: 'parentOwnerRecent', recipientField: 'parentOwnerId', grid: halfWeek })
       expect(v13.notificationWindowFor('threadReply')).toBeNull()
       expect((await topologyModule('v2')).notificationWindowFor('threadReply')).toBeNull()
-    })
-
-    it('starts YAPP unpaused (beta.3 refuses payment in a paused token), so it pays token costs; it is still never bought or sent', async () => {
-      const [v13Token, v14Token] = [socialContractV13.tokens['0'], socialContractV14.tokens['0']]
-      expect([v13Token.startAsPaused, v14Token.startAsPaused]).toEqual([true, false])
-      expect({ ...v14Token, startAsPaused: true }).toEqual(v13Token)
-      // Nobody can ever pause it, or price it.
-      expect(v14Token.emergencyActionRules.authorizedToMakeChange.$type).toBe('noOne')
-      expect(v14Token.distributionRules.changeDirectPurchasePricingRules.authorizedToMakeChange.$type).toBe('noOne')
-      const v14 = await topologyModule('v14')
-      expect([v14.yappIsPausedForGood(), v14.yappIsLocked()]).toEqual([false, true])
-      const v13 = await topologyModule('v13')
-      expect([v13.yappIsPausedForGood(), v13.yappIsLocked()]).toEqual([true, true])
-      const sponsored = { optional: true, gasFeesPaidBy: 2 }
-      for (const [docType, amount] of [['post', 10], ['reply', 3], ['like', 1], ['likeReply', 1]] as const) {
-        expect(v14.tokenCostFor(docType), docType).toEqual({ amount, ...sponsored })
-      }
-      expect(v14.starterGrantAmount()).toBe(100n)
     })
 
     it('lets a reporter withdraw a report only while no moderator has resolved it', async () => {
@@ -1296,21 +1222,6 @@ describe('contract topology', () => {
       expect([...v15.tombstonePreservationFor('post').identifiers, ...v15.tombstonePreservationFor('reply').identifiers]).not.toContain('mentionedUserIds')
     })
 
-    it('makes YAPP non-transferable and starts it with no supply; every other token rule is v14\'s', async () => {
-      const [v14Token, v15Token] = [socialContractV14.tokens['0'], socialContractV15.tokens['0']]
-      expect([v15Token.$formatVersion, v15Token.transferable, v15Token.baseSupply]).toEqual(['1', false, 0])
-      expect({ ...v15Token, transferable: undefined, $formatVersion: v14Token.$formatVersion, baseSupply: v14Token.baseSupply }).toEqual(v14Token)
-
-      const v15 = await topologyModule('v15')
-      expect([v15.yappIsTransferable(), v15.yappIsLocked(), v15.yappIsPausedForGood()]).toEqual([false, true, false])
-      for (const topology of ['v2', 'v9', 'v10', 'v13', 'v14']) expect((await topologyModule(topology)).yappIsTransferable(), topology).toBe(true)
-      const sponsored = { optional: true, gasFeesPaidBy: 2 }
-      for (const [docType, amount] of [['post', 10], ['reply', 3], ['like', 1], ['likeReply', 1]] as const) {
-        expect(v15.tokenCostFor(docType), docType).toEqual({ amount, ...sponsored })
-      }
-      expect(v15.starterGrantAmount()).toBe(100n)
-    })
-
     it('keeps every v14 surface', async () => {
       const read = async (topology: string) => {
         const m = await topologyModule(topology)
@@ -1406,7 +1317,7 @@ describe('contract topology', () => {
           },
           windows: (['reply', 'quote', 'threadReply'] as const).map((source) => m.notificationWindowFor(source)),
           rankings: (['posts', 'hashtags', 'creators'] as const).map((axis) => m.windowedRankingFor(axis)),
-          flags: [m.replyOwnersAreDerived(), m.reportsWithdrawOnlyWhilePending(), m.reportShape(), m.electedModeration(), m.blocksContractId(), m.inlineMentions(), m.yappIsTransferable()],
+          flags: [m.replyOwnersAreDerived(), m.reportsWithdrawOnlyWhilePending(), m.reportShape(), m.electedModeration(), m.blocksContractId(), m.inlineMentions()],
         }
       }
       expect(await read('v16')).toEqual(await read('v15'))
@@ -1510,13 +1421,12 @@ describe('contract topology', () => {
       expect([v17.postListingsCarryLiveMarker(), v17.repliesCarryLiveMarker(), v17.replyThreadsCarryLiveMarker()]).toEqual([true, true, true])
       expect(v17.postListingWherePrefix()).toEqual([['live', '==', true]])
       expect([v17.replyOwnerIndexPrefix(), v17.replyOwnerIndexOrderPrefix()]).toEqual([[['live', '==', true]], [['live', 'asc']]])
-      expect([v17.yappCanBeFrozen(), v17.privateFeedsAreMultiple(), v17.privateFeedClientSupported()]).toEqual([false, true, true])
+      expect([v17.privateFeedsAreMultiple(), v17.privateFeedClientSupported()]).toEqual([true, true])
       expect(v17.ownerDistinctProperties('like')).toEqual(['postAuthor'])
       expect(v17.reportShape().maxReason).toBe(31)
       const v16 = await topologyModule('v16')
       expect([v16.postListingsCarryLiveMarker(), v16.repliesCarryLiveMarker(), v16.replyThreadsCarryLiveMarker(), v16.postListingWherePrefix(), v16.replyOwnerIndexPrefix()]).toEqual([false, false, false, [], []])
-      expect([v16.yappCanBeFrozen(), v16.privateFeedsAreMultiple(), v16.privateFeedClientSupported()]).toEqual([true, false, false])
-      expect((await topologyModule('v2')).yappCanBeFrozen()).toBe(true)
+      expect([v16.privateFeedsAreMultiple(), v16.privateFeedClientSupported()]).toEqual([false, false])
       const surfaces = async (topology: string) => {
         const m = await topologyModule(topology)
         return { descriptor: { ...m.topologyDescriptor(), topology: null }, tags: m.inlineTags(), mentions: m.inlineMentions(), windows: (['reply', 'quote', 'threadReply'] as const).map((source) => m.notificationWindowFor(source)) }
@@ -1555,7 +1465,7 @@ describe('contract topology', () => {
         'postOwnerIndexPrefix', 'postListingWherePrefix', 'replyOwnerIndexPrefix', 'replyThreadIndexPrefix',
         'postOwnerIndexOrderPrefix', 'replyOwnerIndexOrderPrefix', 'modLanePin',
         'moderatorDeletableTypes', 'moderationListsKept', 'reportResolutionFields', 'reportsAreResolved',
-        'contractTakesReports', 'yappCanBeFrozen', 'privateFeedsAreMultiple', 'privateFeedClientSupported',
+        'contractTakesReports', 'privateFeedsAreMultiple', 'privateFeedClientSupported',
         'contentLimits',
       ] as const) expect(v19[name](), name).toEqual(baseline[name]())
       for (const type of ['post', 'reply'] as const) {
@@ -1568,10 +1478,13 @@ describe('contract topology', () => {
     })
   })
   describe('v21 (v20 with the moderators\' table of banned tags)', () => {
-    it('adds the bannedTag type and the post rule that reads it, and changes nothing else of v20', () => {
+    it('adds the bannedTag type and the post rule that reads it, drops YAPP, and changes nothing else of v20', () => {
       const { bannedTag, ...others } = V21
       const { noBannedTags, ...rules } = V21.post.propertyConstraints as Record<string, unknown>
-      expect({ ...others, post: { ...V21.post, propertyConstraints: rules } }).toEqual(V20)
+      const unpriced = structuredClone(V20) as Record<string, { tokenCost?: unknown }>
+      for (const schema of Object.values(unpriced)) delete schema.tokenCost
+      expect({ ...others, post: { ...V21.post, propertyConstraints: rules } }).toEqual(unpriced)
+      expect('tokens' in socialContractV21).toBe(false)
       expect(noBannedTags).toEqual({ anyOf: [{ present: 'deleted' }, { equal: [{ countOf: ['bannedTag', { state: 1, tag: { in: 'tags' } }] }, 0] }] })
       // A banned tag is spelled as a post's tag is, and only the moderators write its state and reason.
       expect(bannedTag.properties.tag).toEqual({ ...(V21.post.properties.tags as { items: object }).items, position: 0 })

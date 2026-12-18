@@ -16,8 +16,6 @@ const permanent: Array<[string, string]> = [
   ['40132 no action fee agreement', 'consensus error: the transition carries no action fee agreement, code=40132'],
   ['40133 mismatched agreement', 'consensus error code=40133'],
   ['40134 multiplier not tolerated', 'consensus error code=40134'],
-  ['40129 gas payer not offered', 'consensus error code=40129'],
-  ['40222 sponsor short of credits', 'consensus error code=40222'],
   ['41107 banned', 'consensus error code=41107'],
   ['41108 suspended', 'consensus error code=41108'],
 ]

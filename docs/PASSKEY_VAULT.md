@@ -10,7 +10,7 @@ On a device where you are signed in, you add a passkey. Yappr writes one public 
 |---|---|---|
 | Your Dash wallet (App Connect) | The wallet's key ring: the group key, the DashPay profile key and the anchor's encryption key | The wallet session, with its allowance and expiry. If the wallet sign-in expired, ran out or was turned off, Yappr asks the wallet to renew it right there. |
 | A HIGH key | That key, plus your messaging key when this device has the current one | A key session, as if you had pasted the key |
-| A CRITICAL key, as a moderator | That key (only while you are on a social, storefront or blog moderation team), plus your messaging key | A key session for this tab, like a typed CRITICAL key. It never signs token transitions. |
+| A CRITICAL key, as a moderator | That key (only while you are on a social, storefront or blog moderation team), plus your messaging key | A key session for this tab, like a typed CRITICAL key. |
 | A CRITICAL key, not a moderator | Nothing: "To add a passkey, sign in with your Dash wallet or your everyday sign-in key." | — |
 | Your recovery phrase (App Connect builds, D38) | What the phrase gave the session: its HIGH sign-in key (else its CRITICAL key, under the CRITICAL rows above), plus the messaging key it derived when that key is the current one. Never the phrase, nor its MASTER key | A key session, exactly as for the key the phrase derived |
 
@@ -21,7 +21,7 @@ MASTER and TRANSFER keys never go in. The primary flow (V3) is: sign in with the
 | Decision | As built |
 |---|---|
 | **V1** HPKE: any signed-in device re-seals every passkey's entry | Yes. Re-sealing is never silent: a review lists every passkey (added date, this or another device, "Needs update") with checkboxes, and offers "Remove all and start over". Only this device's passkeys start ticked (see §6 for why). |
-| **V2** HIGH + messaging key for everyone; CRITICAL only for moderators, checked at enrol and at open; token actions never use a vault-held CRITICAL key | Yes. The moderator check reads each moderated contract's team fresh: the seated leader and members, or the appointed moderators while none is seated. A contract owner moderating under an interim does not count. Builds without App Connect persist every typed key, so they refuse such a key outright. A CRITICAL key from a passkey is kept for the tab as one tagged session-only record, so the key never exists without its provenance, and token transitions refuse it (they ask for the key typed in). A wallet key ring from a passkey keeps its group key's rights, starter claim included (V3b). |
+| **V2** HIGH + messaging key for everyone; CRITICAL only for moderators, checked at enrol and at open | Yes. The moderator check reads each moderated contract's team fresh: the seated leader and members, or the appointed moderators while none is seated. A contract owner moderating under an interim does not count. Builds without App Connect persist every typed key, so they refuse such a key outright. A CRITICAL key from a passkey is kept for the tab as a session-only record. A wallet key ring from a passkey keeps its group key's rights (V3b). Yappr has no token since social v21 (docs/SOCIAL_V21.md), so nothing tells a passkey's CRITICAL key from a typed one. |
 | **V3** The vault is an App Connect group member; wallet users write their own entries with the group key | Yes: `passkeyVault` is the last entry of `APP_CONNECT_ENTRIES` (`scripts/app-connect-set.mjs`, sha256 pinned). A wallet entry holds the whole key ring; opening it rebuilds the grant and runs the same checks as a fresh wallet answer. |
 | **V3b** A group-bound CRITICAL key is vaultable for everyone; an unbound CRITICAL key only for moderators | Yes. Every key-ring key must be contract-bound on chain. A raw CRITICAL key needs the moderator check unless it is bound to a contract group. |
 | **V4** Offer once after a wallet or key sign-in on a device without a passkey; also in Settings | Yes. The offer is made at most once per browser, ever, and never after a passkey sign-in. Settings › Privacy & Security › Passkeys lists, adds, updates (through the review), renames and removes. |
@@ -100,7 +100,6 @@ A wallet session's writes count against its group key's allowance.
 
 - **Mobile native:** out of scope. The engine's key storage and sign-in are unchanged; the vault code only runs where WebAuthn does.
 - **Device QA:** a real-device PRF pass (iOS 18.4+ Safari, Android Chrome with Google Password Manager, Windows 11 Hello, 1Password, and Bitwarden for the graceful failure) before the feature is announced.
-- **Token actions for moderators:** V2 asks for a wallet QR (dash-st) for token transitions. There is no dash-st path for them after #771; a moderator whose CRITICAL key came from a passkey is asked to type the key, as before.
 - **Release wiring:** registering the contract in the release set and setting `NEXT_PUBLIC_YAPPR_PASSKEY_VAULT_CONTRACT_ID` (and adding it to `NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS`) in the release env files belongs to the release registration work package.
 
 ## 10. Rehearsal on sakura

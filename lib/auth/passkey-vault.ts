@@ -63,10 +63,8 @@ import { wipeGrant } from '@/lib/app-connect/wallet-sign-in'
 import { buildYapprAppConnectRequest } from '@/lib/app-connect/yappr-request'
 import { rememberAnchorKey } from '@/lib/app-connect/anchor-key-mark'
 import {
-  expectPasskeyCriticalKey,
   getEncryptionKeyBytes,
   getPrivateKey,
-  settlePasskeyCriticalKey,
   storeEncryptionKey,
   storeEncryptionKeyType,
 } from '@/lib/secure-storage'
@@ -1167,21 +1165,15 @@ export async function removeAllPasskeys(identityId: string): Promise<{ removed: 
 }
 
 /**
- * The hooks a raw-key passkey sign-in runs inside the controller's commit,
- * around storing the sign-in key, and only if that commit is still current:
- * a CRITICAL key is expected right before, so it is stored as one tagged
- * record and never exists without its provenance (lib/secure-storage.ts), and
+ * The hook a raw-key passkey sign-in runs inside the controller's commit,
+ * after storing the sign-in key, and only if that commit is still current:
  * the messaging key is stored only once the sign-in key is. A sign-out or
- * another sign-in meanwhile runs neither, so nothing of this one is left behind.
+ * another sign-in meanwhile runs nothing, so nothing of this one is left behind.
  */
-export function rawKeyStoreHooks(unlocked: Extract<PasskeyUnlock, { kind: 'raw-key' }>): { beforeStore: () => void; afterStore: () => void; storeFailed: () => void } {
-  const { identityId, signInWif, messagingWif, critical } = unlocked
+export function rawKeyStoreHooks(unlocked: Extract<PasskeyUnlock, { kind: 'raw-key' }>): { afterStore: () => void } {
+  const { identityId, messagingWif } = unlocked
   return {
-    beforeStore: () => { if (critical) expectPasskeyCriticalKey(identityId, signInWif) },
-    // A key that was never stored leaves nothing expected to tag the next store of it.
-    storeFailed: () => settlePasskeyCriticalKey(identityId),
     afterStore: () => {
-      settlePasskeyCriticalKey(identityId)
       // Never throws into the commit, which has already stored the session: messaging can be set up again later.
       try {
         if (messagingWif) restorePasskeyMessagingKey(identityId, messagingWif)

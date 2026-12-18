@@ -116,8 +116,8 @@
  *     they make are `$id` primary-key reads.
  *   - unified-profile-service, dpns-service, dashpay-contacts-service,
  *     identity-service, identity-batch, key-exchange-service,
- *     messaging-key-service, token-service, tip-history-service: they read the
- *     profile, DPNS, DashPay, key-exchange and token-history contracts, which
+ *     messaging-key-service: they read the profile, DPNS, DashPay and
+ *     key-exchange contracts, which
  *     this spec does not judge (their composite sub-queries on judged contracts,
  *     e.g. loadUserStats's counts, are judged).
  *   - direct-message-service (DM v3/v4) and the DM v5 engine above SdkDmChain:

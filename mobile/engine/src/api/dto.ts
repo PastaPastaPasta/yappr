@@ -307,12 +307,6 @@ export interface CapabilitiesDTO {
   dashpayProfile: boolean
   /** A profile's social links: how many, and each stored `platform:handle`'s code points and UTF-8 bytes. */
   socialLinkLimits: { maxItems: number; maxLength: number; maxBytes: number }
-  yappLocked: boolean
-  /**
-   * Posts may pay with YAPP or with credits, as the user's `payWith` setting says (web's
-   * `paymentIsChoosable('post')`). False where they always pay one way.
-   */
-  yappPayments: boolean
   /** Messages: DM v5 (1:1 and groups, no read receipts) or legacy 1:1 with read receipts (`dmIsV5`). */
   dm: 'v5' | 'legacy'
   /** The most members a DM v5 group holds, the owner included (100). */

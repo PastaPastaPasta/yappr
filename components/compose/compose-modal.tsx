@@ -15,7 +15,6 @@ import { useComposeImage } from '@/hooks/use-compose-image'
 import { useComposePoll } from '@/hooks/use-compose-poll'
 import { useComposePrivateFeed } from '@/hooks/use-compose-private-feed'
 import { useInheritedEncryption } from '@/hooks/use-inherited-encryption'
-import { handleInsufficientYapp } from '@/hooks/use-buy-yapp-modal'
 import { extractErrorMessage, categorizeError } from '@/lib/error-utils'
 import { reportBarredWrite } from '@/components/moderation/barred-writer-notice'
 import { buildPollEmbed, pollrPollUrl } from '@/lib/poll-embed'
@@ -300,7 +299,7 @@ export function ComposeModal() {
           })
           pollId = created.id
           poll.setCreatedPollId(created.id)
-          // Posting against a poll DAPI never confirmed would spend YAPP on a
+          // Posting against a poll DAPI never confirmed would pay for a
           // post pointing at a poll that may not exist; the id is kept for a retry.
           if ((created as unknown as { __createConfirmed?: boolean }).__createConfirmed === false) {
             poll.setUnconfirmed(true)
@@ -386,19 +385,18 @@ export function ComposeModal() {
         )
         markPosted()
         const parts = [successful.length > 0 && `${successful.length} posted`, timedOut.length > 0 && `${timedOut.length} timed out`].filter(Boolean)
-        const ranOutOfYapp = handleInsufficientYapp(failureError, 'You ran out of YAPP mid-thread. Buy some to post the rest.')
-        const reason = ranOutOfYapp ? 'not enough YAPP' : failureError?.message || 'Unknown error'
+        const reason = failureError?.message || 'Unknown error'
         toast.error(`Thread partially created: ${parts.join(', ')}. Post ${failedAtIndex + 1} failed: ${reason}. Press Post to retry.`, { duration: 6000 })
         const done = new Set(successful.map((p) => p.threadPostId))
         const firstUnpostedItem = threadPosts.find((p) => !done.has(p.id))
         if (firstUnpostedItem) setActiveThreadPost(firstUnpostedItem.id)
       } else {
-        // Into the catch below, which owns the YAPP and orphaned-poll messaging.
+        // Into the catch below, which owns the orphaned-poll messaging.
         throw failureError || new Error('Post creation failed')
       }
     } catch (error) {
       logger.error('Failed to create post:', error)
-      if (!reportBarredWrite(error, user?.identityId) && !handleInsufficientYapp(error, 'You need YAPP to post. Buy some to continue.')) toast.error(categorizeError(error))
+      if (!reportBarredWrite(error, user?.identityId)) toast.error(categorizeError(error))
       // The poll landed even though the post did not; a retry re-uses it.
       if (pollId) {
         const url = pollrPollUrl(pollId)

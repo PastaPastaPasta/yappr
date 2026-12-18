@@ -116,13 +116,13 @@ describe.skipIf(skipReason !== null)(`domain writes on sakura${skipReason ? ` (s
     let calls = 0
     // A refusal before anything is signed: the second reply (part 3) never leaves the device.
     const spy = vi.spyOn(replyService, 'createReply').mockImplementation(async (...args) => {
-      if (++calls === 2) throw new Error('Identity does not have enough token balance, code=40700')
+      if (++calls === 2) throw new Error('Insufficient identity 9t2eWkcBMVbMsZvyNbFMPHcWxVzXWEhQZ3RqQXmaFSZz balance 1200 required 91300000')
       return real(...args)
     })
     const parts = [{ text: `thread 1/3 ${Date.now()}` }, { text: 'thread 2/3' }, { text: 'thread 3/3' }]
     const failed = await settled((await engine.api.posts.publish({ parts })).id)
     spy.mockRestore()
-    expect(failed).toMatchObject({ state: 'failed', error: { code: 'INSUFFICIENT_YAPP' }, progress: { done: 2, total: 3 } })
+    expect(failed).toMatchObject({ state: 'failed', error: { code: 'INSUFFICIENT_CREDITS' }, progress: { done: 2, total: 3 } })
     const postedIds = [0, 1, 2].map(part => failed.documents.find(doc => doc.part === part)?.id ?? null)
     expect(postedIds.slice(0, 2).every(Boolean)).toBe(true)
     const resumed = await confirmed(() => engine.api.posts.publish({ parts, resume: { postedIds } }))

@@ -117,12 +117,12 @@ export const likeWrite: WriteSpec<{ post: PostDTO; like: boolean }> = {
   - `confirmed`: the change stays, and `onConfirmed` runs.
   - `failed`: the change is undone, an error haptic fires, and a toast shows
     one sentence (`writeFailureText`): the mobile copy for the engine code
-    when the user can act on it (out of credits or YAPP, not allowed, the
+    when the user can act on it (out of credits, not allowed, the
     post is gone, update the app, a defect, a bad image link), else the
     spec's `failureMessage` (or its `failureText` for the ticket). Web's
     `categorizeError` text and the consensus code go to diagnostics only
-    (`appendLog`). The toast offers **Retry** when the engine allows one
-    (**Get YAPP** when YAPP is short), unless the spec's `failureAction`
+    (`appendLog`). The toast offers **Retry** when the engine allows one,
+    unless the spec's `failureAction`
     has a better action for it. `failureNeutral` makes the toast neutral
     (no haptic, no action) for a failure that needs no fix. `onFailed` runs
     after the undo, for a failure that changed state anyway (also when a
@@ -211,9 +211,8 @@ export const likeWrite: WriteSpec<{ post: PostDTO; like: boolean }> = {
 - **Offline (PRD G-1).** While the OS reports no connectivity, `runWrite`
   (and Retry) send nothing and make no optimistic change: the toast says
   "You're offline. Try again when you're connected." and the result is `refused`.
-- **Short of credits or YAPP (PRD G-5).** `INSUFFICIENT_CREDITS` and
-  `INSUFFICIENT_YAPP` failures toast the mobile copy (YAPP with "Get
-  YAPP"), never Retry. `writeFailureText` gives the same text to a spec
+- **Short of credits (PRD G-5).** `INSUFFICIENT_CREDITS` failures toast the
+  mobile copy, never Retry. `writeFailureText` gives the same text to a spec
   with its own message.
 - **The engine cut the call short.** `ENGINE_RESTARTED`, `ENGINE_DISCONNECTED`,
   `RPC_TIMEOUT` and `ENGINE_TIMEOUT` mean the write may have run (an account

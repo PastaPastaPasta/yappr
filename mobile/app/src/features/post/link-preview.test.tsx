@@ -39,7 +39,6 @@ const SETTINGS = {
     blogPosts: true,
     store: true,
   },
-  payWith: 'credits',
   feedLanguage: 'en',
 } satisfies SettingsDTO;
 

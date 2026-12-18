@@ -493,7 +493,7 @@ function refusedSet(result: SetVoteResult): WriteResult {
 }
 
 /** Refusals with their own guidance in the host (balance, renewing, signing in again). */
-const ACTIONABLE: ReadonlySet<string> = new Set(['INSUFFICIENT_CREDITS', 'INSUFFICIENT_YAPP', 'RENEW_REQUIRED', 'KEY_REVOKED', 'NEEDS_WALLET'])
+const ACTIONABLE: ReadonlySet<string> = new Set(['INSUFFICIENT_CREDITS', 'RENEW_REQUIRED', 'KEY_REVOKED', 'NEEDS_WALLET'])
 
 /**
  * Poll ballots (web's `components/poll/poll-card.tsx`). Pollr v7/v8 set the

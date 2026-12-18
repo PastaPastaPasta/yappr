@@ -582,7 +582,7 @@ export function keyNetwork(): KeyNetwork {
 // removed nested reply keeps its place in the thread, and with three ids checked
 // for existence on write: a follow request's and a report's target (an identity)
 // and an embed's contract (docs/SOCIAL_V20.md).
-// `v21` is v20 with a table of banned tags only the moderators write: a post
+// `v21` is v20 with no YAPP token and a table of banned tags only the moderators write: a post
 // naming a tag banned in it is refused (docs/SOCIAL_V21.md). It needs protocol
 // version 15, and no release set selects it yet.
 export const CONTRACT_TOPOLOGIES = ['v2', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'v18', 'v19', 'v20', 'v21'] as const

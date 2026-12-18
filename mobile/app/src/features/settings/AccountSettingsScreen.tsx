@@ -10,7 +10,7 @@ import {
   WalletIcon,
 } from 'react-native-heroicons/outline';
 
-import { useCapabilities, useSession, useSessionStore } from '~/data/session';
+import { useSession, useSessionStore } from '~/data/session';
 import { engine } from '~/engine';
 import { appendLog, errorMessage } from '~/engine/logs';
 import { useAccounts } from '~/features/auth/accounts';
@@ -19,7 +19,6 @@ import { copy as authCopy } from '~/features/auth/copy';
 import { truncateId } from '~/lib-allowlist';
 import { EmptyState } from '~/ui/EmptyState';
 import { Spinner } from '~/ui/Spinner';
-import { SwitchRow } from '~/ui/Switch';
 import { Text } from '~/ui/Text';
 import { toast } from '~/ui/toast';
 import { colors, useColors } from '~/ui/tokens';
@@ -27,7 +26,6 @@ import { colors, useColors } from '~/ui/tokens';
 import { copy } from './copy';
 import { formatDash, formatDate } from './format';
 import { SettingsGroup, SettingsHeader, SettingsPage, SettingsRow, SettingsScroll } from './SettingsList';
-import { updateSettings, useSettings } from './settings-data';
 import { useViewerProfile } from './use-viewer-profile';
 
 /** Signed out with nobody left: Home, signed out (AUTH-11). */
@@ -94,27 +92,6 @@ function BalanceRow({ credits }: { credits: bigint }) {
         {formatDash(credits)}
       </Text>
     </View>
-  );
-}
-
-/**
- * How posts, replies and likes pay where the contract lets YAPP pay (owner finding #3): one setting
- * here rather than a choice on every post. Without enough YAPP they pay from the balance anyway.
- */
-function PayWithYappRow() {
-  const yappPayments = useCapabilities()?.yappPayments === true;
-  const payWith = useSettings().data?.payWith;
-  if (!yappPayments || !payWith) return null;
-  return (
-    <SwitchRow
-      label={copy.account.payWithYapp}
-      description={copy.account.payWithYappDescription}
-      value={payWith === 'yapp'}
-      onValueChange={(on) => {
-        updateSettings({ payWith: on ? 'yapp' : 'credits' }).catch(() => undefined);
-      }}
-      testID="account-pay-with-yapp"
-    />
   );
 }
 
@@ -220,7 +197,6 @@ export function AccountSettingsScreen() {
 
       <SettingsGroup title={copy.account.balance}>
         <BalanceRow credits={session.credits} />
-        <PayWithYappRow />
       </SettingsGroup>
 
       <SettingsGroup>

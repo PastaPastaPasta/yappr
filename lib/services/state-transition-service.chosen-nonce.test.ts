@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import bs58 from 'bs58'
 import { Document, IdentityPublicKey, PlatformVersion, PrivateKey, StateTransition, ensureInitialized, type DocumentObject } from '@dashevo/evo-sdk'
 import { bindCurrentIdentity } from '@/lib/auth/active-identity'
-import { WALLET_TOKEN_SCOPE, loadReservation, reserveNonce } from './identity-nonce'
+import { loadReservation, releaseNonce, reserveNonce } from './identity-nonce'
 import { stateTransitionService } from './state-transition-service'
 
 const OWNER = bs58.encode(new Uint8Array(32).fill(2))
@@ -65,8 +65,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   currentIdentity = OWNER
   unbind = bindCurrentIdentity(() => currentIdentity)
-  // A wallet payment QR closed unpaid: these writes take a chosen nonce past it.
-  reserveNonce(OWNER, CONTRACT, BigInt(101), BigInt(100), WALLET_TOKEN_SCOPE)
+  // A write this browser saw take nonce 101 that Platform does not show yet: these writes take a chosen nonce past it.
+  releaseNonce(OWNER, CONTRACT, reserveNonce(OWNER, CONTRACT, BigInt(101), BigInt(100)), BigInt(101))
 })
 afterEach(() => {
   unbind()

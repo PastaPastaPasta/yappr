@@ -22,7 +22,6 @@ import {
   PrefundedVotingBalance,
   PrivateKey,
   StateTransition,
-  TokenPaymentInfo,
   ensureInitialized,
 } from '@dashevo/evo-sdk'
 import type { DocumentObject } from '@dashevo/evo-sdk'
@@ -60,7 +59,7 @@ function post(): Document {
   )
 }
 
-/** A v9 post create as `createDocument` builds it: YAPP payment with the gas offer and the moderators fee. */
+/** A post create as `createDocument` builds it, with the moderators fee. */
 function signedPost(): StateTransition {
   const privateKey = PrivateKey.fromHex(PRIVATE_KEY_HEX, 'testnet')
   const identityKey = new IdentityPublicKey({
@@ -74,7 +73,6 @@ function signedPost(): StateTransition {
     document: post(),
     ownerId: bs58.encode(OWNER),
     identityContractNonce: NONCE,
-    tokenPaymentInfo: new TokenPaymentInfo({ tokenContractPosition: 0, maximumTokenCost: BigInt(10), gasFeesPaidBy: 2 }),
     actionFeeAgreement: new DocumentActionFeeAgreement(
       actionFeeAgreementOptions({ owner: BigInt(0), moderators: BigInt(80_000_000), pricing: 'feeMultiplier' }, BigInt(1000))
     ),
@@ -96,10 +94,9 @@ describe('buildSignedCreateTransition (hand-built v9 create)', () => {
     expect(batch.transitions).toHaveLength(1)
   })
 
-  it('carries the action fee agreement and the token payment through the round trip', () => {
+  it('carries the action fee agreement through the round trip', () => {
     const json = JSON.stringify(BatchTransition.fromStateTransition(StateTransition.fromBytes(signedPost().toBytes())).toJSON())
     expect(json).toContain('80000000')
-    expect(json).toMatch(/gasFeesPaidBy/i)
   })
 
   it('is deterministic: the same inputs sign the same bytes', () => {

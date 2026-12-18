@@ -7,7 +7,6 @@ import {
   classifyAppConnectError,
   clearSensitiveBytes,
   KeyPurpose,
-  KeySecurityLevel,
   type AppConnectGrant,
   type AppConnectSession,
   type AppConnectSigningFailure,
@@ -32,7 +31,6 @@ import { clearAppConnectEncryptionKey, setAppConnectEncryptionKey, setAppConnect
 import { appConnectPlatformPort } from './platform-port'
 import {
   appConnectStanding,
-  primaryGroupKey,
   reconcileSessionWithChain,
   withoutOutdatedEncryptionKeys,
   type AppConnectHealth,
@@ -59,8 +57,6 @@ interface AppConnectStatus {
   renewRequired: RenewReason | null
   /** The wallet revoked this browser's keys; the session was wiped. */
   signedOutByWallet: boolean
-  /** The group key is CRITICAL (the wallet granted what was asked), so token claims can be signed here. */
-  canSignTokens: boolean
   /**
    * The identity whose renewal the user has started and not yet finished or
    * abandoned. The wallet disables the old keys before the new grant arrives,
@@ -78,36 +74,24 @@ export const useAppConnectStatus = create<AppConnectStatus>((set) => ({
   renewSoon: null,
   renewRequired: null,
   signedOutByWallet: false,
-  canSignTokens: false,
   renewing: null,
   dismissRenewRequired: () => set({ renewRequired: null }),
   dismissSignedOut: () => set({ signedOutByWallet: false }),
   setRenewing: (identityId) => set({ renewing: identityId }),
 }))
 
-/**
- * Whether `identityId` signs with an App Connect session whose group key is
- * only HIGH: token transitions (the starter claim) cannot be signed here, so
- * the claim is hidden rather than offered and then refused.
- */
-export function useTokenClaimHidden(identityId: string | undefined): boolean {
-  return useAppConnectStatus((state) => identityId !== undefined && state.identityId === identityId && !state.canSignTokens)
-}
-
 const REFRESH_INTERVAL_MS = 60 * 60_000
 
 function publishSession(session: AppConnectSession | null): void {
   if (!session) {
-    useAppConnectStatus.setState({ identityId: null, health: null, renewSoon: null, renewRequired: null, canSignTokens: false })
+    useAppConnectStatus.setState({ identityId: null, health: null, renewSoon: null, renewRequired: null })
     return
   }
-  const group = primaryGroupKey(session)
   const { health, renewSoon } = appConnectStanding(session, Date.now())
   useAppConnectStatus.setState({
     identityId: session.identityId,
     health,
     renewSoon,
-    canSignTokens: group?.securityLevel === KeySecurityLevel.CRITICAL,
   })
 }
 

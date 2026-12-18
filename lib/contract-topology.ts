@@ -518,9 +518,7 @@ const V13_DESCRIPTOR: ContractTopologyDescriptor = {
  *   root post's owner, and `parentOwnerRecent [$createdAt,
  *   replyToReplyId.$ownerId]` (skipping top-level replies) every nested reply
  *   under its parent reply's owner ({@link notificationWindowFor}).
- * - Reports withdrawable only while unresolved ({@link reportsWithdrawOnlyWhilePending})
- *   and an unpaused YAPP that pays token costs again ({@link yappIsPausedForGood}
- *   is false; {@link yappIsLocked} stays true: no buying, no transfers offered),
+ * - Reports withdrawable only while unresolved ({@link reportsWithdrawOnlyWhilePending}),
  *   outside this descriptor.
  */
 const V14_DESCRIPTOR: ContractTopologyDescriptor = {
@@ -532,12 +530,9 @@ const V14_DESCRIPTOR: ContractTopologyDescriptor = {
 /**
  * v15 — `contracts/yappr-social-contract-v15.json`, the 5.0.0-beta.4 re-cut,
  * re-cut again in place for 5.0.0-beta.5 (docs/archive/SOCIAL_V15.md,
- * docs/archive/PLATFORM_V5_BETA5_UPGRADE.md). Every v14 surface but two, outside this descriptor:
- * YAPP cannot be transferred ({@link yappIsTransferable} is false), so it is
- * locked ({@link yappIsLocked}), and a post, reply or like paid in YAPP burns
- * it instead of paying the contract owner; and a post or reply mentions up to
- * eight identities in the typed array `mentionedUserIds`
- * ({@link inlineMentions}).
+ * docs/archive/PLATFORM_V5_BETA5_UPGRADE.md). Every v14 surface but one, outside this descriptor:
+ * a post or reply mentions up to eight identities in the typed array
+ * `mentionedUserIds` ({@link inlineMentions}).
  */
 const V15_DESCRIPTOR: ContractTopologyDescriptor = {
   ...V14_DESCRIPTOR,
@@ -573,8 +568,7 @@ const V16_DESCRIPTOR: ContractTopologyDescriptor = {
  * marker ({@link postListingsCarryLiveMarker}), replies carry one too and
  * their author and thread indexes are keyed on it ({@link repliesCarryLiveMarker},
  * {@link replyThreadsCarryLiveMarker}), a like
- * of one's own post or reply is refused (`ownerDistinctProperties('like')`),
- * YAPP has no authority actions ({@link yappCanBeFrozen}), and private feeds
+ * of one's own post or reply is refused (`ownerDistinctProperties('like')`), and private feeds
  * are several write-once `privateFeed` documents per identity
  * ({@link privateFeedsAreMultiple}).
  */
@@ -681,8 +675,7 @@ function isDevnetCut(): boolean {
  * True on the 4.2.0-beta.7 cut (v10) and on its 5.0 successors (v11, v12),
  * which keep every v10 surface: real deletes, no `beat`, no
  * `post.language`, `keyGeneration` for the private feed, media hashes,
- * moderator-resolved reports, the DashPay-based profile and a paused,
- * unpriced YAPP. What v11 changes on top asks {@link isV11}.
+ * moderator-resolved reports and the DashPay-based profile. What v11 changes on top asks {@link isV11}.
  */
 export function isV10(): boolean {
   return isAtLeast('v10')
@@ -1823,37 +1816,13 @@ export function groupByInteractionSurface(targets: readonly KindedTarget[]): Sur
 }
 
 // ---------------------------------------------------------------------------
-// Moderation, token costs, action fees and the starter grant, read off the
-// committed contract JSON of the configured devnet cut (v9 or v10; v2 reads
-// v9's token amounts, which match its own) so that the numbers the client
-// shows and agrees to are the numbers consensus enforces.
+// Moderation and action fees, read off the committed contract JSON of the
+// configured devnet cut so that the numbers the client shows and agrees to are
+// the numbers consensus enforces.
 // `lib/contract-topology.test.ts` pins them.
 
 /** The six document actions a contract may price. */
 export type DocumentAction = 'create' | 'replace' | 'delete' | 'transfer' | 'update_price' | 'purchase'
-
-/**
- * Who the contract owner offers to have pay the gas of a TOKEN-PAID action, as
- * the contract declares it: 0 = the document owner (the default: no
- * sponsorship), 1 = the contract owner always, 2 = the contract owner when
- * their balance covers it. Only a create that carries `$tokenPaymentInfo` can
- * be sponsored; one paid in credits never is.
- */
-export type GasFeesPaidBy = 0 | 1 | 2
-
-/** What a document type's `tokenCost.create` declares. */
-export interface TokenCostDeclaration {
-  /** Tokens charged, at token position 0 (YAPP). */
-  readonly amount: number
-  /**
-   * True when a create may leave `$tokenPaymentInfo` out and pay credits
-   * instead (no fallback the other way: payment info present + insufficient
-   * tokens is a 40700 rejection).
-   */
-  readonly optional: boolean
-  /** The gas offer the payment info may ask for. */
-  readonly gasFeesPaidBy: GasFeesPaidBy
-}
 
 /** What a document type's `actionFees` declares for one action. */
 export interface ActionFeeDeclaration {
@@ -1905,7 +1874,6 @@ interface SocialDocumentSchema {
     pattern?: string
   }>
   indices?: Array<{ name: string }>
-  tokenCost?: { create?: { amount: number; optional?: boolean; gasFeesPaidBy?: number } }
   actionFees?: { pricing?: string } & Partial<Record<DocumentAction, { owner?: number; moderators?: number }>>
   /** 5.0.0-beta.3 (v14): rules the stored document must meet for its owner to delete it (40147). */
   deleteConstraints?: Record<string, unknown>
@@ -1948,11 +1916,6 @@ const BLOCK_TYPES: ReadonlySet<string> = new Set(Object.keys(blocksContract))
 function schemaOf(docType: string): SocialDocumentSchema | undefined {
   if (isAtLeast('v13') && BLOCK_TYPES.has(docType)) return (blocksContract as unknown as Record<string, SocialDocumentSchema>)[docType]
   return devnetSchemas()[docType]
-}
-
-function starterGrant(): { amount: number } | undefined {
-  return (devnetContract().tokens['0'].distributionRules as { oncePerIdentityDistribution?: { amount: number } })
-    .oncePerIdentityDistribution
 }
 
 /** True when moderators may delete documents of `schema`, in either grammar. */
@@ -2125,24 +2088,6 @@ export function moderatorDeleteWindowSeconds(docType: string): number | null {
 }
 
 /**
- * The YAPP cost a create of `docType` declares on the configured contract, or
- * null when the type is unpriced. On v2 the cost is required and the document
- * owner pays the gas, which is what `optional: false` and `gasFeesPaidBy: 0`
- * say; the amounts are the same on both contracts (pinned by
- * `lib/contract-topology.test.ts`).
- */
-export function tokenCostFor(docType: string): TokenCostDeclaration | null {
-  const create = devnetSchemas()[docType]?.tokenCost?.create
-  if (!create) return null
-  if (!isDevnetCut()) return { amount: create.amount, optional: false, gasFeesPaidBy: 0 }
-  return {
-    amount: create.amount,
-    optional: create.optional === true,
-    gasFeesPaidBy: (create.gasFeesPaidBy ?? 0) as GasFeesPaidBy,
-  }
-}
-
-/**
  * The action fee a transition on `docType`/`action` must agree to, or null
  * when the action charges nothing (every action on v2). The write path
  * builds `$actionFeeAgreement` from exactly these numbers: a different owner
@@ -2168,110 +2113,6 @@ export function actionFeeOf(fees: SocialDocumentSchema['actionFees'], action: Do
     moderators: BigInt(fee.moderators ?? 0),
     pricing: fees.pricing === 'fixed' ? 'fixed' : 'feeMultiplier',
   }
-}
-
-/**
- * The YAPP every identity may claim exactly once from the configured contract
- * (v9: 100), or null when the token declares no once-per-identity grant. A
- * second claim is refused with 40722.
- */
-export function starterGrantAmount(): bigint | null {
-  const grant = starterGrant()
-  if (!isDevnetCut() || !grant) return null
-  return BigInt(grant.amount)
-}
-
-interface YappTokenRules {
-  startAsPaused?: boolean
-  freezeRules: { authorizedToMakeChange: { $type: string } }
-  /** 5.0.0-beta.4 (token configuration v1, v15): false when no balance can ever leave its holder. */
-  transferable?: boolean
-  emergencyActionRules: { authorizedToMakeChange: { $type: string } }
-  distributionRules: { changeDirectPurchasePricingRules: { authorizedToMakeChange: { $type: string } } }
-  keepsHistory?: { keepsTransferHistory?: boolean; keepsDirectPurchaseHistory?: boolean }
-}
-
-/**
- * True when Platform writes a token-history document for every YAPP `kind`
- * (`keepsHistory`), whose id commits to the transition's nonce, so a wallet
- * payment request can be proved paid or not from its nonce
- * (`lib/services/wallet-payment-outcome.ts`). A rule left out keeps history,
- * as Platform defaults it (`TokenKeepsHistoryRulesV0::default`). The legacy v2
- * contract (`9oDC6xdg…`) keeps all of it, read from testnet on 2026-11-30.
- */
-export function yappKeepsHistory(kind: 'transfer' | 'directPurchase'): boolean {
-  if (!isDevnetCut()) return true
-  const rules = yappToken().keepsHistory
-  return (kind === 'transfer' ? rules?.keepsTransferHistory : rules?.keepsDirectPurchaseHistory) !== false
-}
-
-/** The configured contract's YAPP (token position 0), as its committed JSON declares it. */
-function yappToken(): YappTokenRules {
-  return devnetContract().tokens['0'] as YappTokenRules
-}
-
-/**
- * True when the configured contract's YAPP is paused for good (v10–v13): it
- * starts paused and no one may ever unpause it (`emergencyActionRules` is
- * `noOne`). From Platform 5.0.0-beta.3 (dashpay/platform#5325) a document
- * `tokenCost` paid with a paused token is refused 40711 as a PAID error, so
- * posts, replies and likes must pay credits (`planPayment` in
- * lib/payment-preference.ts). A cut whose YAPP starts unpaused (v2, v9, and
- * v14, cut for beta.3 to keep YAPP spendable) pays YAPP exactly as before.
- *
- * Read off the configured contract's committed JSON rather than the chain: a
- * pause no one can lift never changes, so the two can't disagree, and every
- * write plans its payment synchronously from this.
- */
-export function yappIsPausedForGood(): boolean {
-  if (!isDevnetCut()) return false
-  const token = yappToken()
-  return token.startAsPaused === true && token.emergencyActionRules.authorizedToMakeChange.$type === 'noOne'
-}
-
-/**
- * True when the configured contract's YAPP can move between identities. False
- * on v15 (`transferable: false`, Platform 5.0.0-beta.4): a transfer of it is
- * refused with 40726, and so is registering another contract that charges it,
- * so YAPP can only be granted, minted by the contract owner, and burned by
- * Yappr's own token costs. Every earlier cut predates the flag and answers true.
- */
-export function yappIsTransferable(): boolean {
-  return yappToken().transferable !== false
-}
-
-/**
- * True when YAPP is an in-app token that Yappr never sells and never sends
- * (v10 onwards): no one can ever set a direct-purchase price, and its pause
- * state is fixed for good (`emergencyActionRules` is `noOne`), or it cannot be
- * transferred at all ({@link yappIsTransferable}, v15). Buying, YAPP tips and
- * other transfers are not offered; tips are credit tips; the starter grant
- * still pays out and the contract owner still mints.
- *
- * On v10–v13 the token is also {@link yappIsPausedForGood}, so YAPP cannot
- * move at all. v14's starts unpaused so that it can pay token costs under
- * beta.3. Its token config is format 0, which is always transferable, so a
- * transfer would land on chain, and Yappr deliberately offers none. v15's is
- * format 1 and `transferable: false`, so the chain refuses a transfer too.
- * Whether YAPP can pay for a post is {@link yappIsPausedForGood}'s question,
- * not this one's.
- */
-export function yappIsLocked(): boolean {
-  if (!isDevnetCut()) return false
-  const token = yappToken()
-  return token.transferable === false || (token.emergencyActionRules.authorizedToMakeChange.$type === 'noOne'
-    && token.distributionRules.changeDirectPurchasePricingRules.authorizedToMakeChange.$type === 'noOne')
-}
-
-/**
- * True when someone may freeze, unfreeze or slash a YAPP balance (the token's
- * `freezeRules`): the contract owner on v2 to v16. False on v17 and v19 to v21, whose manual
- * mint, burn, freeze, unfreeze and destroy-frozen rules all name `noOne`, so
- * the owner's YAPP moderation tools have nothing to sign and stay hidden.
- */
-export function yappCanBeFrozen(): boolean {
-  if (!isDevnetCut()) return true
-  return yappToken().freezeRules.authorizedToMakeChange.$type !== 'noOne'
 }
 
 // ---------------------------------------------------------------------------

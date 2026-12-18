@@ -48,14 +48,11 @@ import { BlockListSettings } from '@/components/settings/block-list-settings'
 import { SavedAddressesSettings } from '@/components/settings/saved-addresses-settings'
 import { StorachaSettings } from '@/components/settings/storacha-settings'
 import { PinataSettings } from '@/components/settings/pinata-settings'
-import { ModerationSettings } from '@/components/settings/moderation-settings'
 import { ContractModerationSections, useModeratedContracts } from '@/components/settings/contract-moderation-sections'
 import { OwnWarningsNotice } from '@/components/moderation/own-warnings-notice'
 import { ModeratorViewSettings } from '@/components/moderation/moderator-view'
-import { paymentIsChoosable } from '@/lib/payment-preference'
 import { DeveloperSettings } from '@/components/settings/developer-settings'
-import { YAPP_TOKEN_AUTHORITY_ID } from '@/lib/constants'
-import { moderatorsCannotDelete, postsHaveLanguage, privateFeedClientSupported, yappCanBeFrozen } from '@/lib/contract-topology'
+import { moderatorsCannotDelete, postsHaveLanguage, privateFeedClientSupported } from '@/lib/contract-topology'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useDashPayContactsModal } from '@/hooks/use-dashpay-contacts-modal'
 import { useCopy } from '@/hooks/use-copy'
@@ -74,8 +71,8 @@ const MODERATION_SECTION = {
   label: 'Moderation',
   icon: NoSymbolIcon,
   description: moderatorsCannotDelete()
-    ? 'Hide content, restrict and warn accounts; freeze or slash YAPP (moderators only)'
-    : 'Ban, suspend and remove content; freeze or slash YAPP (moderators only)',
+    ? 'Hide content, restrict and warn accounts (moderators only)'
+    : 'Ban, suspend and remove content (moderators only)',
 }
 
 const settingsSections = [
@@ -124,15 +121,11 @@ function SettingsPage() {
   const { user, logout } = useAuth()
   const copy = useCopy()
   const walletSession = useWalletSession()
-  // Only where the configured YAPP lets its authority freeze or slash (not on social v17).
-  const isAuthority = user?.identityId === YAPP_TOKEN_AUTHORITY_ID && yappCanBeFrozen()
   // A contract's moderation team (social, storefront or blog, each read off its
-  // contract) gets that contract's moderation; the token authority gets YAPP
-  // freeze/slash. Keep the visible-sections list in one place so the menu, the
-  // section title, and the render gate can't drift apart.
+  // contract) gets that contract's moderation. Keep the visible-sections list in
+  // one place so the menu, the section title, and the render gate can't drift apart.
   const moderatedContracts = useModeratedContracts()
-  const isContractModerator = moderatedContracts.length > 0
-  const canModerate = isAuthority || isContractModerator
+  const canModerate = moderatedContracts.length > 0
   // The first contract this build serves whose moderators are elected, for the Moderation teams link.
   const electedContract = electedContracts()[0]
   const baseSections = privateFeedClientSupported() ? settingsSections : settingsSections.filter((section) => section.id !== 'privateFeed')
@@ -159,8 +152,6 @@ function SettingsPage() {
   const setFeedLanguage = useSettingsStore((s) => s.setFeedLanguage)
   const sensitiveContentMode = useSettingsStore((s) => s.sensitiveContentMode)
   const setSensitiveContentMode = useSettingsStore((s) => s.setSensitiveContentMode)
-  const payWith = useSettingsStore((s) => s.payWith)
-  const setPayWith = useSettingsStore((s) => s.setPayWith)
   const hideUnreadablePrivatePosts = useSettingsStore((s) => s.hideUnreadablePrivatePosts)
   const setHideUnreadablePrivatePosts = useSettingsStore((s) => s.setHideUnreadablePrivatePosts)
 
@@ -314,22 +305,6 @@ function SettingsPage() {
 
       {/* DPNS Username Registration */}
       <div>
-        {paymentIsChoosable('post') && (
-          <div className="mb-6 flex items-center justify-between gap-4">
-            <div>
-              <label htmlFor="settings-pay-with" className="block font-medium cursor-pointer">Pay with YAPP when you can</label>
-              <p id="settings-pay-with-description" className="text-sm text-gray-500">
-                Posts, replies and likes use YAPP while your balance covers them, and Dash otherwise
-              </p>
-            </div>
-            <SettingsSwitch
-              id="settings-pay-with"
-              aria-describedby="settings-pay-with-description"
-              checked={payWith === 'yapp'}
-              onCheckedChange={(checked) => setPayWith(checked ? 'yapp' : 'credits')}
-            />
-          </div>
-        )}
         <h3 className="font-semibold mb-4">Usernames</h3>
         <div className="space-y-4">
           {dpnsUsernames.length > 0 ? (
@@ -809,8 +784,7 @@ function SettingsPage() {
         return canModerate ? (
           <div className="space-y-4">
             <ModeratorViewSettings />
-            {isContractModerator && <ContractModerationSections contracts={moderatedContracts} />}
-            {isAuthority && <ModerationSettings />}
+            <ContractModerationSections contracts={moderatedContracts} />
           </div>
         ) : renderMainSettings()
       default:

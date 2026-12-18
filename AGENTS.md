@@ -168,8 +168,9 @@ requests, reports and embeds must name an identity or contract that exists
 ([docs/SOCIAL_V20.md](docs/SOCIAL_V20.md)). Kept fields and references are fixed at
 registration, so testnet appended v20 to the 2026-11-12 group on 2026-11-20 (nonce 9,
 `63JuBhMj…`) and keeps v19 there as an unused member.
-Social **v21** is v20 with a table of banned tags only the moderators write
+Social **v21** is v20 with no YAPP token and a table of banned tags only the moderators write
 ([docs/SOCIAL_V21.md](docs/SOCIAL_V21.md)); it is not registered and no release set selects it.
+The client pays every write in credits on every cut: YAPP, its starter grant and the owner-paid gas are gone.
 Social v19, blog v11 and storefront v12 extend the deletion cuts
 with required and kept times and the last signed transition height for every
 recoverable removal ([docs/SOCIAL_V19.md](docs/SOCIAL_V19.md)). `scripts/app-connect-set.mjs` owns the files, hashes and

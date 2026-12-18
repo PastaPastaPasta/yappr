@@ -2,7 +2,6 @@ import type { PostDTO, ProfileDTO, SessionDTO, TargetRef, WriteTicket } from '@e
 import { defaultScheduler, notifyManager, QueryObserver } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react-native';
 
-import * as WebBrowser from 'expo-web-browser';
 
 import { queryClient } from '~/state/query-client';
 import { useToastStore } from '~/ui/toast';
@@ -24,7 +23,6 @@ import { adoptRestoredWrites, OFFLINE_MESSAGE, REPAIR_RETRY_MS, resetWriteTracki
 jest.mock('~/engine', () => jest.requireActual('~/data/testing/fake-engine').engineModule);
 let mockOffline = false;
 jest.mock('./connectivity', () => ({ isOffline: () => mockOffline, startConnectivity: () => () => undefined }));
-jest.mock('expo-web-browser', () => ({ openBrowserAsync: jest.fn(async () => ({ type: 'opened' })) }));
 
 /** A fresh post per test: a write left pending would hold its key. */
 let target: TargetRef;
@@ -91,19 +89,19 @@ describe('submitWrite', () => {
       state: 'failed',
       retryable: true,
       error: {
-        code: 'FEE_UNPAYABLE',
-        consensusCode: 40701,
+        code: 'FEE_CHANGED',
+        consensusCode: 40134,
         outcome: 'refused',
         retryable: true,
-        userMessage: 'The gas sponsor is short. Switch to paying in credits.',
+        userMessage: "The network's fee level changed while this was being sent. Nothing was posted — try again.",
       },
     });
     act(() => fakeEngine.emit('write.status', failed));
 
     expect(undo).toHaveBeenCalledTimes(1);
-    // Web's text (a payment setting the app does not have) goes to diagnostics only.
+    // Web's text goes to diagnostics only.
     expect(currentToast()).toMatchObject({ kind: 'error', message: "Couldn't like this post. Try again.", action: { label: 'Retry' } });
-    expect(getLogs().some((line) => line.message.includes('FEE_UNPAYABLE 40701: The gas sponsor is short'))).toBe(true);
+    expect(getLogs().some((line) => line.message.includes("FEE_CHANGED 40134: The network's fee level changed"))).toBe(true);
 
     answer('writes.retry', advance(failed, { state: 'pending', error: null }));
     await act(async () => currentToast()?.action?.onPress());
@@ -794,31 +792,21 @@ describe('submitWrite', () => {
     }
   });
 
-  it('says credits or YAPP are short in the mobile copy, with no Retry (PRD G-5)', async () => {
-    const short = (code: 'INSUFFICIENT_CREDITS' | 'INSUFFICIENT_YAPP') => ({
-      code,
+  it('says credits are short in the mobile copy, with no Retry (PRD G-5)', async () => {
+    const credits = await submitPending();
+    const short = {
+      code: 'INSUFFICIENT_CREDITS' as const,
       consensusCode: null,
       outcome: 'refused' as const,
       retryable: false,
-      userMessage: "You don't have enough YAPP. Buy more to continue.",
-    });
-    const credits = await submitPending();
-    act(() => fakeEngine.emit('write.status', advance(credits, { state: 'failed', error: short('INSUFFICIENT_CREDITS') })));
+      userMessage: 'Failed to create post: Insufficient identity balance',
+    };
+    act(() => fakeEngine.emit('write.status', advance(credits, { state: 'failed', error: short })));
     expect(currentToast()).toMatchObject({
       kind: 'error',
       message: "You don't have enough credits for this. Top up from your Dash wallet.",
     });
     expect(currentToast()?.action).toBeUndefined();
-
-    target = { ...target, id: `${target.id}-yapp` };
-    const yapp = await submitPending();
-    act(() => fakeEngine.emit('write.status', advance(yapp, { state: 'failed', error: short('INSUFFICIENT_YAPP') })));
-    expect(currentToast()).toMatchObject({
-      message: 'You need YAPP for this.',
-      action: { label: 'Get YAPP' },
-    });
-    act(() => currentToast()?.action?.onPress());
-    expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/yap\.pr/));
   });
 
   it('says the session expired and marks the account when its key no longer signs (AUTH-14)', async () => {

@@ -188,8 +188,8 @@ const SECOND_DOCUMENT_FIELDS: readonly [keyof ProfilePatchDTO, string][] = [
   ['socialLinks', 'links'],
 ];
 
-/** Engine codes whose own copy says what to do (credits, YAPP): the partial-save wording never hides them. */
-const OWN_COPY_CODES = new Set(['INSUFFICIENT_CREDITS', 'INSUFFICIENT_YAPP']);
+/** Engine codes whose own copy says what to do (credits): the partial-save wording never hides them. */
+const OWN_COPY_CODES = new Set(['INSUFFICIENT_CREDITS']);
 
 /** "pronouns", "pronouns and website", "pronouns, location and website". */
 function listOf(names: readonly string[]): string {

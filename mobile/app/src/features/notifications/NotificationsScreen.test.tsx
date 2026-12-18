@@ -57,7 +57,6 @@ const settings = (overrides: Partial<SettingsDTO['notificationSettings']> = {}):
   sendReadReceipts: true,
   sensitiveContentMode: 'blur',
   notificationSettings: { ...TOGGLES, ...overrides },
-  payWith: 'credits',
   feedLanguage: 'en',
 });
 

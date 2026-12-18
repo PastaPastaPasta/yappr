@@ -34,7 +34,6 @@ import { moderationService } from '@/lib/services/moderation-service'
 import { POSTING_CLOSED_COPY } from '@/lib/error-utils'
 import { useProgressiveEnrichment } from '@/hooks/use-progressive-enrichment'
 import { useTipModal } from '@/hooks/use-tip-modal'
-import { YappFlow } from '@/components/profile/yapp-flow'
 import { useProfileTabs } from '@/hooks/use-profile-tabs'
 import { useProfileCreatedPosts } from '@/hooks/use-profile-created-posts'
 import { PageShell, PageHeader } from '@/components/layout/page-shell'
@@ -698,8 +697,6 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
                 />
               </div>
             )}
-
-            <YappFlow identityId={userId} isOwnProfile={isOwnProfile} />
 
             {isBlockedByMe && !isOwnProfile && (
               <div className="p-4 bg-gray-50 dark:bg-gray-950 border-y border-gray-200 dark:border-gray-800">

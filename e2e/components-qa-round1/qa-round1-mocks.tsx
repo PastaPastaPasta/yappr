@@ -24,7 +24,6 @@ export const UsernameDropdown = () => null
 export const ContractReportButton = () => null
 export const ModeratorContentMenu = () => null
 export const PaymentQRCode = () => null
-export const PostTips = () => null
 export const PostCard = () => <article>Post content</article>
 export const ReplyThreadItem = () => <div>Existing reply</div>
 export const flattenReplyThreads = () => []
@@ -172,7 +171,6 @@ export const useProfileTabs = () => ({ activeTab: 'posts', setActiveTab: noop, r
 export const useBlockProvenance = () => ({ isBlocked: false, isOwnBlock: false, isLoading: false, unblock: noop })
 export const useModeratedTypeOpen = () => true
 export const ProfileTabs = () => null
-export const YappFlow = () => null
 export const UsernameModal = () => null
 export const PaymentQRCodeDialog = () => null
 export const AvatarCustomization = () => null

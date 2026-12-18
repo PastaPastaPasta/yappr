@@ -13,10 +13,7 @@ import { BulkHideModal } from '@/components/moderation/bulk-hide-modal'
 import { ReportPostModal } from '@/components/moderation/report-post-modal'
 import { DashPayContactsModal } from '@/components/contacts/dashpay-contacts-modal'
 import { EncryptionKeyModal } from '@/components/auth/encryption-key-modal'
-import { BuyYappModal } from '@/components/token/buy-yapp-modal'
-import { StarterGrantModal } from '@/components/token/starter-grant-modal'
 import { QueryInspectorGate } from '@/components/query-inspector/inspector-gate'
-import { yappIsLocked } from '@/lib/contract-topology'
 import { AppConnectSessionNotices } from '@/components/auth/app-connect-session-notices'
 import { PasskeyPrompts } from '@/components/auth/passkey-prompts'
 import { CriticalKeySheet } from '@/components/auth/critical-key-sheet'
@@ -35,8 +32,6 @@ export function Providers({ children }: { children: React.ReactNode }) {
           {children}
           <UsernameModalProvider />
           <TipModal />
-          {!yappIsLocked() && <BuyYappModal />}
-          <StarterGrantModal />
           <RecoveryModal />
           <DeleteConfirmationModal />
           <ModeratorRemoveModal />

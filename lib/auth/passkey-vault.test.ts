@@ -37,8 +37,6 @@ const vault = vi.hoisted(() => ({
   reseal: vi.fn(),
 }))
 const stores = vi.hoisted(() => ({
-  expectPasskeyCriticalKey: vi.fn(),
-  settlePasskeyCriticalKey: vi.fn(),
   storeEncryptionKey: vi.fn(),
   storeEncryptionKeyType: vi.fn(),
   getPrivateKey: vi.fn((): string | null => null),
@@ -438,29 +436,13 @@ describe('an enrolment left unfinished', () => {
 describe('a raw-key passkey sign-in', () => {
   const unlocked = { kind: 'raw-key' as const, identityId: IDENTITY, signInWif: 'sign-in', messagingWif: null, critical: true }
 
-  it('stores nothing until the commit runs its hooks, and the messaging key only once the sign-in key is stored', () => {
+  it('stores nothing until the commit runs its hook, and the messaging key only once the sign-in key is stored', () => {
     const hooks = rawKeyStoreHooks({ ...unlocked, messagingWif: 'cMessagingKeyIsCheckedEarlier' })
-    // A sign-out before the commit runs neither hook: nothing of this sign-in is stored.
-    expect(stores.expectPasskeyCriticalKey).not.toHaveBeenCalled()
-    expect(stores.storeEncryptionKey).not.toHaveBeenCalled()
-    hooks.beforeStore()
-    expect(stores.expectPasskeyCriticalKey).toHaveBeenCalledWith(IDENTITY, 'sign-in')
+    // A sign-out before the commit runs no hook: nothing of this sign-in is stored.
     expect(stores.storeEncryptionKey).not.toHaveBeenCalled()
     // A messaging key that cannot be kept never throws into the commit, which has already stored the session.
     expect(() => hooks.afterStore()).not.toThrow()
-    expect(stores.settlePasskeyCriticalKey).toHaveBeenCalledWith(IDENTITY)
     expect(stores.storeEncryptionKey).toHaveBeenCalledWith(IDENTITY, 'cMessagingKeyIsCheckedEarlier')
-  })
-
-  it('settles the expectation when the key store fails', () => {
-    rawKeyStoreHooks(unlocked).storeFailed()
-    expect(stores.settlePasskeyCriticalKey).toHaveBeenCalledWith(IDENTITY)
-    expect(stores.storeEncryptionKey).not.toHaveBeenCalled()
-  })
-
-  it('expects a tagged record only for a CRITICAL key', () => {
-    rawKeyStoreHooks({ ...unlocked, critical: false }).beforeStore()
-    expect(stores.expectPasskeyCriticalKey).not.toHaveBeenCalled()
   })
 })
 

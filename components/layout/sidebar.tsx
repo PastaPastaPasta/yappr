@@ -45,7 +45,6 @@ import { useVisibleUnreadNotificationCount } from '@/hooks/use-visible-unread-no
 import { useNotificationStore } from '@/lib/stores/notification-store'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { UserAvatar } from '@/components/ui/avatar-image'
-import { YappBalanceItem } from '@/components/token/yapp-balance-item'
 import { useAuth } from '@/contexts/auth-context'
 import { notificationService } from '@/lib/services'
 import { directMessageService } from '@/lib/services/direct-message-service'
@@ -451,7 +450,6 @@ export function Sidebar() {
                   </div>
                 </DropdownMenu.Item>
                 <DropdownMenu.Separator className="h-px bg-gray-200 dark:bg-gray-800 my-1" />
-                <YappBalanceItem />
                 <ModeratorViewMenuItems />
                 <DropdownMenu.Item
                   className="px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-900 cursor-pointer outline-none flex items-center gap-2"

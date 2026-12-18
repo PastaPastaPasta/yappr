@@ -100,7 +100,6 @@ const SETTINGS: SettingsDTO = {
     blogPosts: true,
     store: true,
   },
-  payWith: 'credits',
   feedLanguage: 'en',
 };
 
@@ -560,20 +559,10 @@ describe('Account (SET-02, AUTH-10, AUTH-11)', () => {
     expect(byId('account-register')).toHaveTextContent('Choose a username');
   });
 
-  it('chooses how posts pay with one switch, only where YAPP can pay (owner finding #3)', async () => {
+  it('offers no way to pay in YAPP: every write pays credits', async () => {
     renderScreen(<AccountSettingsScreen />);
     await settle();
     expect(screen.queryByTestId('account-pay-with-yapp')).toBeNull();
-    screen.unmount();
-
-    fakeEngine.setStatus({ info: { capabilities: { dm: 'v5', yappPayments: true } as CapabilitiesDTO } });
-    fakeEngine.method('settings.set').mockResolvedValue({ ...SETTINGS, payWith: 'yapp' });
-    renderScreen(<AccountSettingsScreen />);
-    await settle();
-    expect(byId('account-pay-with-yapp')).not.toBeChecked();
-    await act(async () => fireEvent.press(byId('account-pay-with-yapp')));
-    expect(fakeEngine.method('settings.set')).toHaveBeenCalledWith({ payWith: 'yapp' });
-    expect(byId('account-pay-with-yapp')).toBeChecked();
   });
 
   it('reads the balance again on open, quietly, with no refresh button', async () => {
