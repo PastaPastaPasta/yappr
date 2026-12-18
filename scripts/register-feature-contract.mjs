@@ -22,7 +22,7 @@
  * in register-lib.mjs): on mainnet `notYetUsable`, elsewhere the file's own
  * (the committed social cut says `contractOwner`, which a devnet needs).
  * `--interim <kind>` overrides it (testnet's interim is undecided).
- * On mainnet it also registers with the seven-day first-election delay
+ * On mainnet it also registers with the three-day first-election delay
  * (`MAINNET_ELECTION_DELAY`, registration-policy.mjs).
  *
  * Run:

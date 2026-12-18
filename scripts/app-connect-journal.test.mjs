@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import releaseConfig from './release-config.cjs';
 import { APP_CONNECT_ENTRIES, EIGHT_MEMBER_ENTRIES, TESTNET_REGISTERED_THROUGH, TESTNET_RELEASE_SET, TESTNET_REHEARSAL_SET, appConnectEnvLines, entriesToCreate, planAppConnectSet, planRehearsalSet, planTestnetReleaseSet } from './app-connect-set.mjs';
-import { REGISTERED_TESTNET_MAKER, RELEASE_TESTNET_MAKER, appendNonces, checkJournal, isResumedAppend, journalIsComplete, journalPolicy, rebaseAppend, testnetAppendProblem } from './app-connect-journal.mjs';
+import { REGISTERED_TESTNET_MAKER, RELEASE_TESTNET_MAKER, appendNonces, checkJournal, isResumedAppend, journalIsComplete, journalPolicy, policyKey, rebaseAppend, testnetAppendProblem } from './app-connect-journal.mjs';
 
 const MAKER = TESTNET_REHEARSAL_SET.makerId;
 /** A stand-in for DataContract.generateId: deterministic per (owner, nonce). */
@@ -82,6 +82,14 @@ describe('checkJournal on an append', () => {
   it('starts the first batch on the rehearsal journal under any rendering', () => {
     expect(check(registeredJournal(), HOUR)).not.toThrow();
     expect(isResumedAppend(created, registeredJournal())).toBe(false);
+  });
+
+  it('reads a journal written before keepsHistory as the files\' own, and refuses to mix it with a run that sets it', () => {
+    expect(policyKey(D41)).toBe(JSON.stringify(journalPolicy(D41)));
+    const { interim, electionWindows, electionDelay, challengeCoolDown } = HOUR;
+    const journal = { ...registeredJournal(), appends: [{ after: TESTNET_REGISTERED_THROUGH, policy: { interim, electionWindows, electionDelay, challengeCoolDown } }] };
+    expect(check(journal, HOUR)).not.toThrow();
+    expect(check(journal, { ...HOUR, keepsHistory: 'all' })).toThrow(/refusing to mix/);
   });
 
   it('resumes a batch only under its own rendering', () => {

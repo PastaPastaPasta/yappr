@@ -82,7 +82,7 @@ describe('the registered thread index shape the bundles seed', () => {
 
   it('root and /staging: the bundled social contract .env.testnet names keys repliesOf on live', async () => {
     const socialId = parseEnv(readFileSync('.env.testnet', 'utf8')).NEXT_PUBLIC_YAPPR_CONTRACT_ID;
-    expect(socialId).toBe('7JpeR4wEqjstDmmS1WivkvT6gnwWS7EqAQrqEEiyghLu');
+    expect(socialId).toBe('BtrwNwQRLVBbyQpYMr4VzxHyhUyx9Ek5A5hzDhZMeUvs');
     expect(await leadOf((await bundledContractsFor('testnet'))?.contracts[socialId ?? '']?.bytes)).toBe('live');
   });
 

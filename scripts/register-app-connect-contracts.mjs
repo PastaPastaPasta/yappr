@@ -46,6 +46,8 @@
  *   --interim <kind>                 the moderation interim (contractOwner | notYetUsable | noModeration)
  *   --election-windows <join>,<vote> the election windows, in seconds (mainnet: at least 86400 each)
  *   --election-delay <seconds>       delay after contract creation before the first charter
+ *   --max-added-moderators <n>       how many members a seated leader may add (0 to 15); required on
+ *                                    mainnet, else the file's value
  * On a devnet both are optional and default to the committed file's values.
  * On testnet and mainnet (production networks) they are REQUIRED, never a
  * default, since both are frozen into the contracts for good; and:
@@ -58,7 +60,13 @@
  *                                    chain; --dry-run proves that too when given the file;
  *   --production                     is required by --live (and refused on a devnet);
  *   --journal                        must sit in a directory only its owner may enter (0700).
- * The default set has eight creates on every network, with social v20 (D46, docs/SOCIAL_V20.md).
+ * Every contract of the run, elected or not, takes:
+ *   --keeps-history <all|none|entry,entry,…>
+ *                                    which entries register with `keepsHistory` true (the contract's
+ *                                    own history, never the documents'); the others register false.
+ *                                    Frozen for good. Required on mainnet; elsewhere each file's
+ *                                    value stands without it, which resumes an earlier journal.
+ * The default set has six creates on every network, with social v21 (docs/SOCIAL_V21.md).
  * Testnet registers it from a new maker with a new anchor and group; the
  * historical v17 maker is refused. Later appends from the new group's maker are allowed:
  * that maker plans the group's nine entries (TESTNET_RELEASE_SET, social v19 kept as
@@ -109,7 +117,7 @@ import { APP_CONNECT_GROUP, TESTNET_RELEASE_SET, appConnectEnvLines, contractFil
 import { STATE_TRANSITION_CAP, auditNodeRules, metaSchemaProblems } from './contract-probes.mjs';
 import { describeErr, resolveKeyFileOwner, signerFor } from './owner-keys.mjs';
 import { auditModeration, contractSource, registrationJson, withInterim } from './register-lib.mjs';
-import { balanceGate, createCostEstimate, directoryProblem, formatCredits, isElected, registrationPolicy, withChallengeCoolDown, withElectionDelay, withElectionWindows } from './registration-policy.mjs';
+import { balanceGate, createCostEstimate, directoryProblem, formatCredits, isElected, keepsHistoryOf, registrationPolicy, withChallengeCoolDown, withElectionDelay, withElectionWindows, withMaxAddedModerators } from './registration-policy.mjs';
 import { envValue, keyNetwork, network } from './sdk-env.mjs';
 import { NONCE_SEQUENCE_MASK, createSdkHandle, readback, sleep } from './seed/seed-lib.mjs';
 import { resolveMakerOwner } from './social-battery-lib.mjs';
@@ -123,7 +131,7 @@ const big = (_key, value) => (typeof value === 'bigint' ? String(value) : value)
 function parseArgs(argv) {
   const args = {
     mode: null, maker: null, startNonce: null, journal: null, upto: null, retryRefused: false, appendAfter: null,
-    interim: null, electionWindows: null, electionDelay: null, challengeCoolDown: null, production: false, keyFile: null, keyId: null,
+    interim: null, electionWindows: null, electionDelay: null, challengeCoolDown: null, keepsHistory: null, maxAddedModerators: null, production: false, keyFile: null, keyId: null,
     testnetSet: null, exportProposals: null,
   };
   const value = (i, flag) => {
@@ -149,6 +157,8 @@ function parseArgs(argv) {
       case '--election-windows': args.electionWindows = value(++i, arg); break;
       case '--election-delay': args.electionDelay = value(++i, arg); break;
       case '--challenge-cool-down': args.challengeCoolDown = value(++i, arg); break;
+      case '--keeps-history': args.keepsHistory = value(++i, arg); break;
+      case '--max-added-moderators': args.maxAddedModerators = value(++i, arg); break;
       case '--production': args.production = true; break;
       case '--testnet-set': args.testnetSet = value(++i, arg); break;
       case '--maker-key-file': args.keyFile = value(++i, arg); break;
@@ -176,13 +186,17 @@ function makerFor(args) {
 }
 
 /**
- * The config an elected declaration registers with: the run's interim (or, on
- * a devnet without --interim, the file's) and its election windows (or the
- * file's). Any other config registers as committed.
+ * The config a declaration registers with. An elected one takes the run's
+ * interim (or, on a devnet without --interim, the file's) and its election
+ * windows (or the file's). Entry `name` takes the run's --keeps-history (or
+ * the file's): the contract's own history, not its documents'.
  */
-function renderConfig(config, policy) {
-  if (!isElected(config)) return config;
-  return withChallengeCoolDown(withElectionDelay(withElectionWindows(withInterim(config, { network: network(), interim: policy.interim ?? undefined }), policy.electionWindows), policy.electionDelay), policy.challengeCoolDown);
+function renderConfig(config, policy, name) {
+  const moderated = isElected(config)
+    ? withMaxAddedModerators(withChallengeCoolDown(withElectionDelay(withElectionWindows(withInterim(config, { network: network(), interim: policy.interim ?? undefined }), policy.electionWindows), policy.electionDelay), policy.challengeCoolDown), policy.maxAddedModerators)
+    : config;
+  const keepsHistory = keepsHistoryOf(policy, name);
+  return keepsHistory === null ? moderated : { ...moderated, keepsHistory };
 }
 
 /** The assembled create JSON for one entry, refusing a file whose bytes are not the pinned ones. */
@@ -193,7 +207,7 @@ function assemble(entry, ownerId, policy) {
   const text = bytes.toString('utf8');
   if (text.includes('"SOCIAL_CONTRACT_ID"')) throw new Error(`${entry.file}: carries the SOCIAL_CONTRACT_ID placeholder; no App Connect member may embed another contract's id`);
   const declared = contractSource(text);
-  const source = { ...declared, config: renderConfig(declared.config, policy) };
+  const source = { ...declared, config: renderConfig(declared.config, policy, entry.name) };
   return { source, json: registrationJson(source, { id: entry.id, ownerId }) };
 }
 
@@ -263,7 +277,7 @@ function prepare(entry, { plan, platformVersion, signing, policy, feeMultiplierP
   const size = decodeBoth(entry, bytes, { plan, echoed, signed: Boolean(signing), platformVersion });
   const estimate = createCostEstimate({ contract: echoed, signedBytes: size, feeMultiplierPermille });
   const role = entry.name === plan.anchor.name ? 'registers the group and joins it' : 'joins the group';
-  console.log(`    ${signing ? '' : '~'}${size} B signed, ${role}; decoded by the wasm-sdk and wasm-dpp2; estimated ${formatCredits(estimate)}`);
+  console.log(`    ${signing ? '' : '~'}${size} B signed, ${role}; decoded by the wasm-sdk and wasm-dpp2; keepsHistory ${json.config.keepsHistory}; estimated ${formatCredits(estimate)}`);
   return { bytes, estimate, json, signable };
 }
 
@@ -307,7 +321,7 @@ function exportProposals(dir, created, prepared, { plan, platformVersion }) {
 function describePolicy(policy) {
   const windows = policy.electionWindows ? `join ${policy.electionWindows.joinWindow} s, vote ${policy.electionWindows.voteWindow} s` : "the files' own";
   const delay = policy.electionDelay === null ? "the files' own" : `${policy.electionDelay} s`;
-  return `interim ${policy.interim ?? "the files' own"}; election windows ${windows}; election delay ${delay}; challenge cool-down ${policy.challengeCoolDown === null ? "the files' own" : `${policy.challengeCoolDown} s`}`;
+  return `interim ${policy.interim ?? "the files' own"}; election windows ${windows}; election delay ${delay}; challenge cool-down ${policy.challengeCoolDown === null ? "the files' own" : `${policy.challengeCoolDown} s`}; added moderators up to ${policy.maxAddedModerators ?? "the files' own"}; keepsHistory ${policy.keepsHistory === null ? "the files' own" : Array.isArray(policy.keepsHistory) ? `${policy.keepsHistory.join(', ')} only` : policy.keepsHistory}`;
 }
 
 function printPlan(plan, makerSource, policy, created) {
@@ -680,6 +694,8 @@ async function main() {
   const planned = args.testnetSet === 'rehearsal' ? planRehearsalSet({ startNonce, generateId })
     : network() === 'testnet' && maker.id === TESTNET_RELEASE_SET.makerId ? planTestnetReleaseSet({ startNonce, generateId })
     : planAppConnectSet({ makerId: maker.id, startNonce, generateId });
+  const strangers = Array.isArray(policy.keepsHistory) ? policy.keepsHistory.filter((name) => !planned.contracts.some((c) => c.name === name)) : [];
+  if (strangers.length > 0) throw new Error(`--keeps-history ${strangers.join(', ')}: not an entry of this set (${planned.contracts.map((c) => c.name).join(', ')})`);
   // The entries this run creates: all of them, or (--append-after) those the group does not hold yet.
   let plan = planned;
   let created = entriesToCreate(planned.contracts, args.appendAfter);

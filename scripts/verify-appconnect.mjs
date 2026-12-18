@@ -12,7 +12,8 @@
  *       GROUP_ID = contractGroupId(owner, n) for the same nonce n; every pinned member is
  *       owner-owned, lists the group among its memberships, and is at the version the app
  *       pins (`id:version`, a bare id pins 1): an update could add a type every group key
- *       then signs for, so each one is pinned deliberately
+ *       then signs for, so each one is pinned deliberately. With `--history`, each member's
+ *       registered `keepsHistory` too: true for `all` or a listed id, false otherwise
  *   a1  the anchor as deployed: `requiresIdentityEncryptionBoundedKey` 2
  *       (MultipleReferenceToLatest), no decryption opt-in, and the committed `appInfo`
  *       (owner-only creation), schema for schema
@@ -32,7 +33,8 @@
  * older k1 left one, or a step faulted), the `finally` adds the next rotation.
  *
  *   NETWORK=devnet node scripts/verify-appconnect.mjs [--contract <APP_ID>] \
- *     [--group <GROUP_ID>] [--owner <GROUP_OWNER>] [--members <id,id,…>] [--keyholder 242] [--ledger <file>] [--only g1,g2,g3,a1]
+ *     [--group <GROUP_ID>] [--owner <GROUP_OWNER>] [--members <id,id,…>] [--history <all|none|id,id,…>]
+ *     [--keyholder 242] [--ledger <file>] [--only g1,g2,g3,a1]
  *   NETWORK=devnet node scripts/verify-appconnect.mjs --restore-anchor-key --keyholder 241 [--ledger <file>]
  *   node scripts/verify-appconnect.mjs --self-test   # offline: pins, the anchor's shape, the group id derivation
  *
@@ -137,6 +139,11 @@ CASES.set('g3', async ({ battery, pinned }) => {
     // widens what every group key signs for without changing the member list.
     const pinnedVersion = pinned.versions.get(id);
     battery.check(`g3e ${id} is at its pinned version ${pinnedVersion} (no unpinned update has added a type to the group)`, Number(contract?.version) === pinnedVersion, `version ${contract?.version}`);
+    if (pinned.history !== null) {
+      const keeps = pinned.history === 'all' || (pinned.history !== 'none' && pinned.history.includes(id));
+      const registered = contract?.toJSON().config.keepsHistory;
+      battery.check(`g3f ${id} ${keeps ? 'keeps' : 'does not keep'} its history (frozen at registration)`, registered === keeps, `keepsHistory ${registered}`);
+    }
   }
 });
 
@@ -443,6 +450,7 @@ await runBattery({
     group: fromEnv(APP_CONNECT_ENV.groupId),
     owner: fromEnv(APP_CONNECT_ENV.groupOwner),
     members: fromEnv(APP_CONNECT_ENV.members),
+    history: '',
     keyholder: 242,
     ledger: '',
   },
@@ -453,7 +461,10 @@ await runBattery({
   setup: async ({ args, contractId }) => {
     await ensureInitialized();
     const versions = memberPins(args.members);
-    const pinned = { appId: contractId, groupId: args.group, owner: args.owner, members: [...versions.keys()], versions };
+    const history = args.history === '' ? null : ['all', 'none'].includes(args.history) ? args.history : args.history.split(',');
+    const strangers = Array.isArray(history) ? history.filter((id) => !versions.has(id)) : [];
+    if (strangers.length > 0) throw new Error(`--history ${strangers.join(', ')}: not a pinned member`);
+    const pinned = { appId: contractId, groupId: args.group, owner: args.owner, members: [...versions.keys()], versions, history };
     console.log(`group ${pinned.groupId}, owner ${pinned.owner}, ${pinned.members.length} pinned member(s)`);
     return { pinned };
   },
