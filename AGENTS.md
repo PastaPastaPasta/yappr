@@ -185,12 +185,13 @@ the password-era vault, key backup, key exchange or DM v4 for the release
 
 **Keep deployment states separate.** The six-member v21 set was registered on
 testnet on 2026-12-18 from a new maker, app and group (`94SYnjpD…`, group
-`3NXXynSq…`), every contract with `keepsHistory` true; the checked-in
-`.env.testnet` names it, and `npm run build` loads it for root and `/staging`
-(D20). The same day's first six-member set (`7KzCS5oS…`, group `8w7dSJC5…`,
-`keepsHistory` false) is retired. Mainnet registers the five members with
+`3CugQ3hn…`) in the shape mainnet registers: the five members with
 `keepsHistory` true and the anchor with false (owner decision 2026-12-18; the
-registrar's `--keeps-history`, never an edit to a contract file).
+registrar's `--keeps-history`, never an edit to a contract file). The
+checked-in `.env.testnet` names it, and `npm run build` loads it for root and
+`/staging` (D20). The same day's two earlier six-member sets (`7KzCS5oS…`
+group `8w7dSJC5…`, no history; `94SYnjpD…` group `3NXXynSq…`, history on all
+six) are retired.
 Two eight-member groups registered
 before it still build, with social v20, blog v11 and storefront v12: the
 2026-11-12 set (group `DrNB3VwK…`, social v19 with v20 appended), which

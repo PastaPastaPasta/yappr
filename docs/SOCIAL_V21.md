@@ -22,10 +22,11 @@ compare the two files.
 **Status: the release set's social contract since 2026-12-18**
 (`scripts/app-connect-entries.cjs`, `scripts/release-config.cjs`), and
 registered on testnet that day, with `keepsHistory` true, as
-`DnTyhDJGeFQ5nJAfpofwUfReeiPyAYfcqxhz8xKZgVh6` in the six-member set
-`.env.testnet` names (an earlier registration the same day,
-`7JpeR4wEqjstDmmS1WivkvT6gnwWS7EqAQrqEEiyghLu`, kept no history and is
-retired;
+`BtrwNwQRLVBbyQpYMr4VzxHyhUyx9Ek5A5hzDhZMeUvs` in the six-member set
+`.env.testnet` names (two earlier registrations the same day,
+`7JpeR4wEqjstDmmS1WivkvT6gnwWS7EqAQrqEEiyghLu` without history and
+`DnTyhDJGeFQ5nJAfpofwUfReeiPyAYfcqxhz8xKZgVh6` in a set whose anchor kept
+history too, are retired;
 [TESTNET_RELEASE.md](TESTNET_RELEASE.md#registration-record-the-six-member-social-v21-set-2026-12-18)).
 Not registered on mainnet. v21 needs protocol version 15 (Platform 5.1): the
 rule's filter form does not exist before it. Mainnet has run protocol 15 since
