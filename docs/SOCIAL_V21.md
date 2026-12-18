@@ -19,10 +19,14 @@ fields, references and every other type are exactly v20's.
 `scripts/recoverable-contracts.test.mjs` and `lib/contract-topology.test.ts`
 compare the two files.
 
-**Status: not registered anywhere, and no release set selects it.** The release
-set stays on v20 (`scripts/app-connect-entries.cjs`, `scripts/release-config.cjs`
-and the env templates are untouched). v21 needs protocol version 15 (Platform
-5.1): the rule's filter form does not exist before it.
+**Status: the release set's social contract since 2026-12-18**
+(`scripts/app-connect-entries.cjs`, `scripts/release-config.cjs`), and
+registered on testnet that day as `7JpeR4wEqjstDmmS1WivkvT6gnwWS7EqAQrqEEiyghLu`
+in the six-member set `.env.testnet` names
+([TESTNET_RELEASE.md](TESTNET_RELEASE.md#registration-record-the-six-member-social-v21-set-2026-12-18)).
+Not registered on mainnet. v21 needs protocol version 15 (Platform 5.1): the
+rule's filter form does not exist before it. Mainnet has run protocol 15 since
+2026-12-15.
 
 ## Why
 
@@ -136,7 +140,10 @@ the filter's keys.
 - **Cost.** One more billed count per distinct tag on a post's create: none for
   an untagged post, up to four. The offline estimate
   (`validate-contract-offline.mjs --cost`) does not count rule reads, so it
-  shows the same post fees as v20. Not measured on a network.
+  shows the same post fees as v20. Measured on testnet on 2026-12-18: tagged
+  posts cost 144–156M credits against 103M for an untagged one, on a contract
+  with few documents, so the rule's reads are not separable from the tag
+  indexes' own cost there.
 
 ## The file
 
@@ -147,14 +154,12 @@ the filter's keys.
 | Document types | 13: `bannedTag` is new |
 | Signed create estimate | **18,613 B**, testnet and mainnet, 5.1.0 SDK (v20: 18,361 B); 1,387 B under the 20,000 B budget |
 | `bannedTag` create estimate | 49.5M credits for a first ban, offline |
-| Status | Not registered. |
+| Registered | Testnet, 2026-12-18: 18,646 B signed, 76,185,717,270 credits (≈4,571¢). Not on mainnet. |
 
 `propertyConstraints` and `moderatedDocumentTypes` are fixed once a contract is
-registered, so no update adds the table to a registered v20. Using v21 means
-registering it: on testnet as one more member appended to the 2026-11-12 group,
-as v20 was ([SOCIAL_V20.md](SOCIAL_V20.md#testnet-appended-to-the-2026-11-12-group)),
-with a new social team to seat and a storage epoch bump. That is a release
-decision and is not planned here.
+registered, so no update adds the table to a registered v20. Testnet therefore
+registered v21 in a fresh six-member group, with a new social team and a
+storage epoch bump, rather than appending it to the 2026-11-12 group.
 
 ## Client
 

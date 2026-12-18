@@ -6,7 +6,10 @@ const { parseEnv } = require('node:util')
 const { join } = require('node:path')
 const { APP_CONNECT_ENTRIES } = require('./app-connect-entries.cjs')
 
-const MAINNET_MEMBER_KEYS = APP_CONNECT_ENTRIES.map(entry => entry.envKey)
+/** The release set's member variables in registration order: the anchor first (docs/MAINNET_RELEASE.md). */
+const RELEASE_MEMBER_KEYS = APP_CONNECT_ENTRIES.map(entry => entry.envKey)
+/** Blog and the storefront are not part of the release set: a release build names neither. */
+const STORE_AND_BLOG_KEYS = ['NEXT_PUBLIC_YAPPR_STOREFRONT_CONTRACT_ID', 'NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID']
 
 const CONTRACT_KEYS = [
   'NEXT_PUBLIC_YAPPR_CONTRACT_ID',
@@ -21,8 +24,6 @@ const CONTRACT_KEYS = [
 const IDENTIFIER_KEYS = [
   'NEXT_PUBLIC_DPNS_CONTRACT_ID',
   'NEXT_PUBLIC_TOKEN_HISTORY_CONTRACT_ID',
-  'NEXT_PUBLIC_YAPP_TOKEN_AUTHORITY_ID',
-  'NEXT_PUBLIC_YAPP_TOKEN_ID',
   'NEXT_PUBLIC_APP_CONNECT_APP_ID',
   'NEXT_PUBLIC_APP_CONNECT_GROUP_ID',
   'NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER',
@@ -32,16 +33,29 @@ const HISTORICAL_TOPOLOGIES = { NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v17', NEXT_PUBLI
  * The testnet release set registered on 2026-11-12 (docs/TESTNET_RELEASE.md):
  * its social contract is v19 (`deleteKeepsFields` is fixed at registration), so
  * a build that names exactly this group, owner, anchor and social contract
- * selects v19. Every other release build, a fresh testnet set and mainnet
- * included, selects RELEASE_VALUES' v20 (docs/SOCIAL_V20.md).
+ * selects v19, and one that names its appended social v20 selects v20.
  */
 const REGISTERED_V19_SET = {
   groupId: 'DrNB3VwKSv2zz1E7beNKFVMzyavhD2Nn1L6Lhz3K9ivR', owner: '6dV6s3a6Qyr6n3fn1wWmjzc3FanqhnBV2V57469MiPog',
   appId: '8mjmcXmfLyFAX6BkawQbiuWUaNXyN3T7cSKTdTXhpDVU', socialId: '3M5Dafkrnh1CaDbvF1XVvJ67xAhGQvqBiNDtNFoMVASG',
   values: { NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v19' },
 }
+/**
+ * The testnet groups registered before 2026-12-18 from the eight-member set
+ * (EIGHT_MEMBER_ENTRIES): social v20 with blog v11 and storefront v12. A build
+ * that names one of them keeps all eight members, the store and the blog.
+ * Every other release build, a fresh testnet set and mainnet included, is the
+ * six-member set: social v21 (docs/SOCIAL_V21.md), no blog and no storefront.
+ */
+const EIGHT_MEMBER_GROUPS = [
+  // The 2026-11-12 testnet release group (docs/TESTNET_RELEASE.md), retired from .env.testnet on 2026-12-18.
+  { groupId: REGISTERED_V19_SET.groupId, owner: REGISTERED_V19_SET.owner },
+  // The mobile write suite's own set (.env.testnet-e2e, mobile/e2e/README.md).
+  { groupId: 'DY23NQBVo5nhG6RTmkQF3PkvPJ7txTZY13fMk2W2U9Zz', owner: 'EphL37fJip7oKovywHW1rMZnSdLRz4KG6Sjf6NgQgDNg' },
+]
+const EIGHT_MEMBER_VALUES = { NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v20' }
 const RELEASE_VALUES = {
-  NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v20',
+  NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v21',
   NEXT_PUBLIC_STOREFRONT_TOPOLOGY: 'v12',
   NEXT_PUBLIC_BLOG_TOPOLOGY: 'v11',
   NEXT_PUBLIC_POLLR_TOPOLOGY: 'v8',
@@ -171,6 +185,12 @@ function unusedMembersOf(env) {
   return onRegisteredGroup && env.NEXT_PUBLIC_YAPPR_CONTRACT_ID !== set.socialId ? [set.socialId] : []
 }
 
+/** Whether `env` names a testnet group registered from the eight-member set (never on mainnet). */
+function onEightMemberGroup(env) {
+  return env.NEXT_PUBLIC_NETWORK === 'testnet' && EIGHT_MEMBER_GROUPS.some(group =>
+    env.NEXT_PUBLIC_APP_CONNECT_GROUP_ID === group.groupId && env.NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER === group.owner)
+}
+
 /** The QA build `env` names (YAPPR_QA_BUILD), null for a release build; throws on an unknown name. */
 function qaBuildOf(env) {
   const name = env.YAPPR_QA_BUILD
@@ -193,9 +213,11 @@ function assertReleaseConfig(env) {
   const errors = []
   const qa = qaBuildOf(env)
   const mainnet = env.NEXT_PUBLIC_NETWORK === 'mainnet'
+  // The QA builds and the groups registered from the eight-member set keep the store and the blog.
+  const eightMembers = !mainnet && (qa !== null || onEightMemberGroup(env))
   const contractKeys = mainnet
-    ? [...MAINNET_MEMBER_KEYS.filter(key => key !== 'NEXT_PUBLIC_APP_CONNECT_APP_ID'), 'NEXT_PUBLIC_YAPPR_PROFILE_CONTRACT_ID']
-    : CONTRACT_KEYS
+    ? [...RELEASE_MEMBER_KEYS.filter(key => key !== 'NEXT_PUBLIC_APP_CONNECT_APP_ID'), 'NEXT_PUBLIC_YAPPR_PROFILE_CONTRACT_ID']
+    : CONTRACT_KEYS.filter(key => eightMembers || !STORE_AND_BLOG_KEYS.includes(key))
   const identifierKeys = [...contractKeys, ...IDENTIFIER_KEYS]
   if (mainnet) errors.push(...mainnetErrors(env, identifierKeys))
   if (env.NEXT_PUBLIC_RELEASE !== '1') errors.push('NEXT_PUBLIC_RELEASE must be 0 or 1')
@@ -219,12 +241,17 @@ function assertReleaseConfig(env) {
     env.NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER === REGISTERED_V19_SET.owner &&
     env.NEXT_PUBLIC_APP_CONNECT_APP_ID === REGISTERED_V19_SET.appId &&
     env.NEXT_PUBLIC_YAPPR_CONTRACT_ID === REGISTERED_V19_SET.socialId
-  const values = { ...RELEASE_VALUES, ...(registeredV19 ? REGISTERED_V19_SET.values : {}), ...qa?.values }
+  const values = { ...RELEASE_VALUES, ...(eightMembers ? EIGHT_MEMBER_VALUES : {}), ...(registeredV19 ? REGISTERED_V19_SET.values : {}), ...qa?.values }
   for (const [key, value] of Object.entries(values)) {
     if (env[key] !== value) errors.push(`${key} must be ${value}`)
   }
   for (const key of EMPTY_KEYS) {
     if (env[key] !== '') errors.push(`${key} must be explicitly empty (retired or devnet-only)`)
+  }
+  if (!eightMembers) {
+    for (const key of STORE_AND_BLOG_KEYS) {
+      if (env[key] !== '') errors.push(`${key} must be explicitly empty (the release set registers no store and no blog)`)
+    }
   }
   errors.push(...archiveFlagErrors(env, 'the effective environment'))
   if (!STORAGE_EPOCH_PATTERN.test(env.STORAGE_EPOCH ?? '')) errors.push('STORAGE_EPOCH must be a non-empty scope containing only letters, digits, _ or -')
@@ -242,8 +269,8 @@ function assertReleaseConfig(env) {
     members.add(id)
   }
   // Profile and system contracts are separately granted, not group members.
-  const expected = mainnet ? MAINNET_MEMBER_KEYS
-    : ['NEXT_PUBLIC_APP_CONNECT_APP_ID', ...CONTRACT_KEYS.filter(key => key !== 'NEXT_PUBLIC_YAPPR_PROFILE_CONTRACT_ID')]
+  const expected = mainnet ? RELEASE_MEMBER_KEYS
+    : ['NEXT_PUBLIC_APP_CONNECT_APP_ID', ...contractKeys.filter(key => key !== 'NEXT_PUBLIC_YAPPR_PROFILE_CONTRACT_ID')]
   for (const key of expected) {
     if (isIdentifier(env[key]) && !members.has(env[key])) errors.push(`NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS must pin ${key}`)
   }

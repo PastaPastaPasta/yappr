@@ -38,14 +38,14 @@ describe('release configuration', () => {
     expect(config.pins).toHaveLength(config.env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS.split(',').length + 3);
     const snapshot = JSON.parse(readFileSync(new URL('../../lib/contracts/bundled/testnet.json', import.meta.url), 'utf8'));
     expect(config.pins.every(pin => snapshot.contracts[pin.id] && !pin.error && pin.schemaHash)).toBe(true);
-    expect(config.env.NEXT_PUBLIC_APP_CONNECT_APP_ID).toBe('8mjmcXmfLyFAX6BkawQbiuWUaNXyN3T7cSKTdTXhpDVU');
+    expect(config.env.NEXT_PUBLIC_APP_CONNECT_APP_ID).toBe('Cobn6wYTy8rHSgxJe5KTXtqXxWYSEDbQZ885oTYbWvW6');
   });
   it('hashes schema values independently of object key order', () => {
     expect(schemaHash({ b: { z: 1, a: 2 }, a: [1, 2] })).toBe(schemaHash({ a: [1, 2], b: { a: 2, z: 1 } }));
     expect(schemaHash({ required: ['a', 'b'] })).not.toBe(schemaHash({ required: ['b', 'a'] }));
   });
   it('validates configurable thresholds and minimum node coverage', () => {
-    expect(thresholds({}).MAKER_MIN_CREDITS).toBe(200e9);
+    expect(thresholds({}).MAKER_MIN_CREDITS).toBe(0);
     expect(thresholds({ MONITOR_THRESHOLDS: '{"MAKER_MIN_CREDITS":42}' }).MAKER_MIN_CREDITS).toBe(42);
     expect(() => thresholds({ MONITOR_NODE_MIN: '1' })).toThrow();
     expect(() => thresholds({ MONITOR_POST_MAX: '-1' })).toThrow();

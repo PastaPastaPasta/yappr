@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import releaseConfig from './release-config.cjs';
-import { APP_CONNECT_ENTRIES, TESTNET_REGISTERED_THROUGH, TESTNET_RELEASE_SET, TESTNET_REHEARSAL_SET, appConnectEnvLines, entriesToCreate, planAppConnectSet, planRehearsalSet, planTestnetReleaseSet } from './app-connect-set.mjs';
+import { APP_CONNECT_ENTRIES, EIGHT_MEMBER_ENTRIES, TESTNET_REGISTERED_THROUGH, TESTNET_RELEASE_SET, TESTNET_REHEARSAL_SET, appConnectEnvLines, entriesToCreate, planAppConnectSet, planRehearsalSet, planTestnetReleaseSet } from './app-connect-set.mjs';
 import { REGISTERED_TESTNET_MAKER, RELEASE_TESTNET_MAKER, appendNonces, checkJournal, isResumedAppend, journalIsComplete, journalPolicy, rebaseAppend, testnetAppendProblem } from './app-connect-journal.mjs';
 
 const MAKER = TESTNET_REHEARSAL_SET.makerId;
@@ -164,7 +164,7 @@ describe('the D36 rehearsal set', () => {
   it('resumes its own journal, which the release plan refuses', () => {
     expect(checkRehearsal(rehearsalJournal())).not.toThrow();
     const releasePlan = planAppConnectSet({ makerId: REHEARSAL, startNonce: 1n, generateId });
-    expect(checkRehearsal(rehearsalJournal(), releasePlan)).toThrow(/prepared from another file/);
+    expect(checkRehearsal(rehearsalJournal(), releasePlan)).toThrow(/blog, storefront is outside the selected set/);
   });
 });
 
@@ -181,14 +181,14 @@ describe('the 2026-11-12 testnet release set', () => {
   const checkRelease = (journal, against = release) =>
     () => checkJournal(journal, against, { path: 'j.json', policy: HOUR, appendAfter: TESTNET_REGISTERED_THROUGH, network: 'testnet', generateId });
 
-  it('keeps social v19 as registered and appends the release social cut after the eight', () => {
+  it('keeps social v19 as registered and appends social v20 after the eight', () => {
     expect(RELEASE_TESTNET_MAKER).toBe(TESTNET_RELEASE_SET.makerId);
     expect(release.groupId).toBe(TESTNET_RELEASE_SET.groupId);
-    expect(release.contracts.map((c) => c.name)).toEqual([...APP_CONNECT_ENTRIES.map((e) => e.name), 'socialV20']);
+    expect(release.contracts.map((c) => c.name)).toEqual([...EIGHT_MEMBER_ENTRIES.map((e) => e.name), 'socialV20']);
     const social = release.contracts.find((c) => c.name === 'social');
     expect([social.file, social.sha256, social.envKey, social.replacedBy]).toEqual([
       'yappr-social-contract-v19.json', 'bae9bd60f16b917f39309a8ca2dcc495687ec35174fa9caa08a8b0311e318971', null, 'socialV20']);
-    const releaseSocial = APP_CONNECT_ENTRIES.find((e) => e.name === 'social');
+    const releaseSocial = EIGHT_MEMBER_ENTRIES.find((e) => e.name === 'social');
     expect(releaseCreated.map((c) => [c.name, c.nonce, c.file, c.sha256, c.envKey])).toEqual([
       ['socialV20', 9n, releaseSocial.file, releaseSocial.sha256, 'NEXT_PUBLIC_YAPPR_CONTRACT_ID']]);
     expect(releaseSocial.file).toBe('yappr-social-contract-v20.json');
@@ -205,7 +205,7 @@ describe('the 2026-11-12 testnet release set', () => {
   it('resumes the 2026-11-12 journal, which the fresh-set plan refuses', () => {
     expect(checkRelease(releaseJournal())).not.toThrow();
     const freshPlan = planAppConnectSet({ makerId: RELEASE_TESTNET_MAKER, startNonce: 1n, generateId });
-    expect(checkRelease(releaseJournal(), freshPlan)).toThrow(/prepared from another file/);
+    expect(checkRelease(releaseJournal(), freshPlan)).toThrow(/blog, storefront is outside the selected set/);
   });
 });
 

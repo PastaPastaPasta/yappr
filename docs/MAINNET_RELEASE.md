@@ -5,20 +5,26 @@ or deploy the site. `npm run build` still loads `.env.testnet`.
 
 ## Public configuration
 
-Copy `.env.mainnet.template` to `.env.mainnet`. Fill the Yappr contract, App
-Connect app/group/owner, maker and YAPP token ids from the completed mainnet
-registration journal and its verified readback. Use social **v20** (the next
-cut, [SOCIAL_V20.md](SOCIAL_V20.md); not registered on mainnet), blog **v11**,
-storefront **v12**, Pollr **v8**, DM **v5** and DashPay profile **v2**. Store and
-Blog stay `beta`; credit tips stay `off`.
+Copy `.env.mainnet.template` to `.env.mainnet`. Fill the Yappr contract and the
+App Connect app, group and owner ids from the completed mainnet registration
+and its verified readback. Use social **v21** ([SOCIAL_V21.md](SOCIAL_V21.md):
+no token, banned tags; registered on testnet on 2026-12-18, not on mainnet),
+Pollr **v8**, DM **v5** and DashPay profile **v2**. Credit tips stay `off`.
 
-Pin exactly the registrar's eight release members, in registration order, as
-`id:version`: the App Connect anchor,
-social, blocks, DM v5, blog, Pollr, storefront and passkey vault. Profile and
-system contracts are separate grants. Use the registered versions, including
-an explicit `:1`. Do not copy ids from another network or publish the journal
-(it contains signed transitions). Confirm YAPP with `tokens.calculateId(social,
-0)` and the group membership through read-only SDK queries.
+The release ships social only (owner decision 2026-12-18). Blog and the
+storefront are not registered: `NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID` and
+`NEXT_PUBLIC_YAPPR_STOREFRONT_CONTRACT_ID` stay explicitly blank, the build
+refuses a value there, and the app offers neither product. Their topologies
+(`v11`, `v12`) and Beta labels stay in the file for when the contracts join
+the group as new members.
+
+Pin exactly the registrar's six release members, in registration order, as
+`id:version`: the App Connect anchor, social, blocks, DM v5, Pollr and passkey
+vault. Profile and system contracts are separate grants. Use the registered
+versions, including an explicit `:1`. Do not copy ids from another network or
+publish a journal (it contains signed transitions). Confirm the group
+membership through read-only SDK queries. Social v21 has no token, so there is
+no YAPP id to pin.
 
 Set `NEXT_PUBLIC_MASTERNODE_VOTE_URL` to the reviewed HTTPS mainnet voting
 site; it supports `{contract}`, `{charters}`, `{documentType}` and `{index}`.

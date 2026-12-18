@@ -1,5 +1,11 @@
 # Mainnet v20 readiness checklist
 
+> **Superseded in part on 2026-12-18.** The release set is now six contracts
+> with social **v21** and no blog or storefront, and the mainnet maker is a
+> multisig identity. [Section 14](#14-the-six-member-v21-set-2026-12-18) says
+> what changes; where it and the sections before it disagree, section 14 wins.
+> The file keeps its name so existing links hold.
+
 **Status: preparation only. Nothing here has run on mainnet.** On
 2026-11-22 the mainnet path from a fresh maker through registration, charter
 seating and a root export ran on **testnet**, with the same scripts and
@@ -489,3 +495,76 @@ and mainnet are unaffected.
   them deliberately. Deferring #929 means tips and purchases stay gated on
   mainnet until it lands (section 10).
 - **Sponsorship float and alert floor** for the maker.
+
+## 14. The six-member v21 set (2026-12-18)
+
+Owner decisions on 2026-12-18:
+
+- **Social only.** The release registers the App Connect anchor, social
+  **v21** ([SOCIAL_V21.md](SOCIAL_V21.md): no YAPP token, banned tags), blocks,
+  DM v5, pollr v8 and the passkey vault. Blog and the storefront are not
+  registered; they join the group later as new members. One charter team is
+  needed at launch (social), not three.
+- **The maker is a multisig identity** made with
+  [dash-threshold-identity](https://github.com/PastaPastaPasta/dash-threshold-identity)
+  (multisig.dashhq.org). It has no key file, so the registrar does not sign or
+  broadcast for it.
+
+What this changes in the sections above:
+
+| Section | Was | Now |
+| --- | --- | --- |
+| 1 | eight members, ≈275.6e9 credits | six members: anchor, social v21, blocks, DM v5, pollr, passkey vault. Testnet cost on 2026-12-18: **160,975,643,560 credits** (≈1.61 DASH, ≈9,659¢): app 13.11e9, social 76.19e9, blocks 19.14e9, DM v5 22.23e9, pollr 17.21e9, passkey vault 13.11e9 |
+| 2 | moderated types of social, blog, storefront | social only: `post`, `reply`, `report`, `yapprProfile`, `bannedTag` |
+| 3 | maker with a CRITICAL key in a 0600 file; a sponsorship float; three charter leaders | a multisig maker funded with at least 2 DASH; **no float** (v21 has no token, so the owner pays nobody's gas); one charter leader with ≥ 0.51 DASH |
+| 5 | `--signed-dry-run` and `--live` from the maker's key file | `--plan`, then `--dry-run --export-proposals <dir>`; the multisig group approves and executes the six proposals in nonce order with nothing in between (below) |
+| 6 | three charters | one, for social |
+| 7 | eight `id:1` pins, YAPP ids, topology v20 | six `id:1` pins, no YAPP ids, topology v21, blog and storefront ids blank |
+| 10, 11 | sponsorship float; payment nonce handling (#929) | both moot: no token and no owner-paid gas |
+
+### Registering from a multisig maker
+
+```sh
+POLICY='--interim notYetUsable --election-windows <join>,<vote> --election-delay 604800 --challenge-cool-down <s>'
+NETWORK=mainnet node scripts/register-app-connect-contracts.mjs --dry-run --maker <MULTISIG_ID> --start-nonce <N> $POLICY \
+  --export-proposals <a new private directory>
+```
+
+`--dry-run` proves the maker's nonce is `N - 1`, that none of the six ids or
+the group exist, and the balance gate, and builds each create at the network's
+proved protocol version. It writes `01-app.json` … `06-passkeyVault.json`.
+Each file holds the rendered contract (the policy above is already in its
+`config`), `ownerId`, `identityNonce`, `protocolVersion`, the group the anchor
+registers (`contractGroup`, anchor only), the group every member joins
+(`contractGroupMemberships`), and `expected`: the contract id, the group id
+and the SHA-256 of the transition's signable bytes.
+
+The group submits them **in order, one at a time**, and executes each before
+proposing the next: a contract's id is `generateId(maker, nonce)`, so any other
+transition from the maker in between shifts every later id. After the sixth,
+verify with the journal-free check from section 5, step 5 (six `id:1` members),
+then continue at section 7.
+
+`--export-proposals` is refused with `--plan`: an offline plan builds at the
+newest protocol the SDK knows and proves nothing about the maker or the ids.
+
+The multisig tool takes these files as they are (dash-threshold-identity #18,
+live on multisig.dashhq.org since 2026-12-18): **Proposals → New proposal →
+Register a data contract**, paste the file, propose. It refuses a file whose
+network, owner, next nonce or protocol version differ from the chain's, or
+whose rebuilt contract id, group id or signable hash differ from `expected`.
+Each signer checks the group notice, the new contract id and that the
+SHA-256 of the bytes their share signs equals `expected.signableSha256`: the
+hosted page shows the hash but does not compare it to the file. CLI signers
+can use `dti approve PROPOSAL --plan FILE --accept-contract-groups`, which
+compares every field.
+
+Rehearsed on testnet on 2026-12-18 with a 2-of-3 group through the CLI: the
+six exported files landed at their planned ids (maker `2oYXBQz2…`, nonces 3–8,
+group `H7JU9YfV…`), the group and every membership were read back with proofs,
+and the creates cost 160.97e9 credits. The signable bytes equal the
+registrar's own. Not rehearsed: proposing through the hosted page after its
+deploy, and anything on mainnet.
+
+`read-contract-indexes.mjs` reads a registrar journal, which a multisig
+registration does not produce.

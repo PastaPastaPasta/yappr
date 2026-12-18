@@ -15,7 +15,8 @@ const template = parseEnv(readFileSync(new URL('../.env.testnet.template', impor
 function completeEnv() {
   const env = { ...template, NEXT_PUBLIC_RELEASE: '1', STORAGE_EPOCH: 'testnet-release-1' }
   let index = 1
-  const retired = new Set(['YAPPR_DM', 'KEY_EXCHANGE', 'YAPPR_VAULT', 'YAPPR_AUTH_VAULT', 'ENCRYPTED_KEY_BACKUP']
+  // Retired contracts, and the store and blog the release set does not register, stay blank.
+  const retired = new Set(['YAPPR_DM', 'KEY_EXCHANGE', 'YAPPR_VAULT', 'YAPPR_AUTH_VAULT', 'ENCRYPTED_KEY_BACKUP', 'YAPPR_STOREFRONT', 'YAPPR_BLOG']
     .map(name => `NEXT_PUBLIC_${name}_CONTRACT_ID`))
   for (const key of Object.keys(env)) {
     const identifier = key.endsWith('_ID') || key === 'NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER'
@@ -25,9 +26,17 @@ function completeEnv() {
   }
   env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS = [
     'APP_CONNECT_APP_ID', 'YAPPR_CONTRACT_ID', 'YAPPR_BLOCKS_CONTRACT_ID',
-    'YAPPR_DM_V5_CONTRACT_ID', 'YAPPR_BLOG_CONTRACT_ID', 'POLLR_CONTRACT_ID',
-    'YAPPR_STOREFRONT_CONTRACT_ID', 'YAPPR_PASSKEY_VAULT_CONTRACT_ID',
+    'YAPPR_DM_V5_CONTRACT_ID', 'POLLR_CONTRACT_ID', 'YAPPR_PASSKEY_VAULT_CONTRACT_ID',
   ].map(name => `${env[`NEXT_PUBLIC_${name}`]}:1`).join(',')
+  return env
+}
+
+/** {@link completeEnv} with a store and a blog as well: the shape of the QA builds and the groups registered from the eight-member set. */
+function completeEightMemberEnv() {
+  const env = completeEnv()
+  env.NEXT_PUBLIC_YAPPR_STOREFRONT_CONTRACT_ID = bs58.encode(new Uint8Array(32).fill(201))
+  env.NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID = bs58.encode(new Uint8Array(32).fill(202))
+  env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS += `,${env.NEXT_PUBLIC_YAPPR_STOREFRONT_CONTRACT_ID}:1,${env.NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID}:1`
   return env
 }
 
@@ -76,7 +85,7 @@ describe('release build configuration', () => {
 
   it('reports all absent required keys together', () => {
     expect(() => assertReleaseConfig({ NEXT_PUBLIC_RELEASE: '1', NEXT_PUBLIC_NETWORK: 'testnet' }))
-      .toThrow(/NEXT_PUBLIC_YAPPR_CONTRACT_ID[\s\S]*NEXT_PUBLIC_YAPPR_PASSKEY_VAULT_CONTRACT_ID[\s\S]*NEXT_PUBLIC_YAPP_TOKEN_ID[\s\S]*NEXT_PUBLIC_DM_TOPOLOGY[\s\S]*NEXT_PUBLIC_LOGIN_PROTOCOL/)
+      .toThrow(/NEXT_PUBLIC_YAPPR_CONTRACT_ID[\s\S]*NEXT_PUBLIC_YAPPR_PASSKEY_VAULT_CONTRACT_ID[\s\S]*NEXT_PUBLIC_DM_TOPOLOGY[\s\S]*NEXT_PUBLIC_LOGIN_PROTOCOL/)
   })
 
   const base = completeEnv()
@@ -354,7 +363,7 @@ describe('release build configuration', () => {
   const REHEARSAL_MAKER = releaseConfig.QA_BUILDS.beta.group.owner
   /** A complete release env as a QA build's file: the rehearsal maker's group, its topologies and unused members pinned. */
   function qaEnv(name) {
-    const env = { ...completeEnv(), NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER: REHEARSAL_MAKER, NEXT_PUBLIC_APP_CONNECT_GROUP_ID: releaseConfig.QA_BUILDS.beta.group.id, ...releaseConfig.QA_BUILDS[name].values }
+    const env = { ...completeEightMemberEnv(), NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER: REHEARSAL_MAKER, NEXT_PUBLIC_APP_CONNECT_GROUP_ID: releaseConfig.QA_BUILDS.beta.group.id, ...releaseConfig.QA_BUILDS[name].values }
     const unused = releaseConfig.QA_BUILDS[name].unusedMembers.map(id => `${id}:1`)
     env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS = [env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS, ...unused].join(',')
     return env
@@ -452,22 +461,38 @@ describe('release build configuration', () => {
     expect(scripts[`build:${name}`]).toBe(`BASE_PATH=${build.basePath} node scripts/build-release.mjs ${build.envFile}`)
   })
 
-  it('requires social v20 for fresh release sets while retaining the registered v19 deployment', () => {
+  it('requires social v21 without store or blog for fresh release sets, while the eight-member groups keep theirs', () => {
     const fresh = completeEnv()
-    expect(fresh.NEXT_PUBLIC_CONTRACT_TOPOLOGY).toBe('v20')
+    expect(fresh.NEXT_PUBLIC_CONTRACT_TOPOLOGY).toBe('v21')
     expect(fresh.NEXT_PUBLIC_BLOG_TOPOLOGY).toBe('v11')
     expect(fresh.NEXT_PUBLIC_STOREFRONT_TOPOLOGY).toBe('v12')
     expect(() => assertReleaseConfig({ ...fresh, NEXT_PUBLIC_BLOG_TOPOLOGY: 'v10' })).toThrow('must be v11')
     expect(() => assertReleaseConfig({ ...fresh, NEXT_PUBLIC_STOREFRONT_TOPOLOGY: 'v11' })).toThrow('must be v12')
-    for (const cut of ['v17', 'v18', 'v19']) expect(() => assertReleaseConfig({ ...fresh, NEXT_PUBLIC_CONTRACT_TOPOLOGY: cut })).toThrow('must be v20')
-    // The set registered on 2026-11-12 keeps the v19 its social contract was registered with (docs/SOCIAL_V20.md).
+    for (const cut of ['v17', 'v18', 'v19', 'v20']) expect(() => assertReleaseConfig({ ...fresh, NEXT_PUBLIC_CONTRACT_TOPOLOGY: cut })).toThrow('must be v21')
+    // A fresh set registers no store and no blog: naming either is refused, and so is leaving the variable out.
+    for (const key of ['NEXT_PUBLIC_YAPPR_STOREFRONT_CONTRACT_ID', 'NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID']) {
+      expect(fresh[key]).toBe('')
+      expect(() => assertReleaseConfig({ ...fresh, [key]: bs58.encode(new Uint8Array(32).fill(203)) })).toThrow(`${key} must be explicitly empty`)
+      const without = { ...fresh }
+      delete without[key]
+      expect(() => assertReleaseConfig(without)).toThrow(`${key} must be explicitly empty`)
+    }
+    // The set registered on 2026-11-12 keeps its eight members and the v19 its social contract was registered with (docs/SOCIAL_V20.md).
     const registered = parseEnv(readFileSync(new URL('./fixtures/env-testnet-20261112.env', import.meta.url), 'utf8'))
     expect(registered.NEXT_PUBLIC_CONTRACT_TOPOLOGY).toBe('v19')
     expect(registered.NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER).toBe(RELEASE_TESTNET_MAKER)
     expect(() => assertReleaseConfig(registered)).not.toThrow()
     expect(() => assertReleaseConfig({ ...registered, NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v20' })).toThrow('must be v19')
-    // Only that exact set: any other group, owner, anchor or social contract is a fresh set.
-    for (const key of ['NEXT_PUBLIC_APP_CONNECT_GROUP_ID', 'NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER', 'NEXT_PUBLIC_APP_CONNECT_APP_ID', 'NEXT_PUBLIC_YAPPR_CONTRACT_ID']) {
+    for (const key of ['NEXT_PUBLIC_YAPPR_STOREFRONT_CONTRACT_ID', 'NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID']) {
+      expect(() => assertReleaseConfig({ ...registered, [key]: '' })).toThrow(`${key} must be a base58 identifier`)
+    }
+    // Another group or owner is a fresh set: v21, and its store and blog are refused.
+    for (const key of ['NEXT_PUBLIC_APP_CONNECT_GROUP_ID', 'NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER']) {
+      expect(() => assertReleaseConfig({ ...registered, [key]: fresh[key] })).toThrow('must be v21')
+      expect(() => assertReleaseConfig({ ...registered, [key]: fresh[key] })).toThrow('NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID must be explicitly empty')
+    }
+    // On that group, another anchor or social contract is not the registered v19 member: it selects v20.
+    for (const key of ['NEXT_PUBLIC_APP_CONNECT_APP_ID', 'NEXT_PUBLIC_YAPPR_CONTRACT_ID']) {
       expect(() => assertReleaseConfig({ ...registered, [key]: fresh[key] })).toThrow('must be v20')
     }
     // Social v20 appended to that group: the v19 member stays pinned, unused, and no contract variable names it.
@@ -478,11 +503,17 @@ describe('release build configuration', () => {
     const withoutV19 = appended.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS.split(',').filter(pin => !pin.startsWith(registered.NEXT_PUBLIC_YAPPR_CONTRACT_ID)).join(',')
     expect(() => assertReleaseConfig({ ...appended, NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS: withoutV19 })).toThrow(`must pin ${registered.NEXT_PUBLIC_YAPPR_CONTRACT_ID}`)
     expect(() => assertReleaseConfig({ ...appended, NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v19' })).toThrow('must be v20')
+    expect(() => assertReleaseConfig({ ...appended, NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v21' })).toThrow('must be v20')
     expect(() => assertReleaseConfig({ ...registered, NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS: appended.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS })).toThrow(`unexpected member ${v20}`)
+    // The mobile write suite's set (.env.testnet-e2e) is the other eight-member group: social v20, with its store and blog.
+    const e2e = parseEnv(readFileSync(new URL('../.env.testnet-e2e', import.meta.url), 'utf8'))
+    expect(e2e.NEXT_PUBLIC_CONTRACT_TOPOLOGY).toBe('v20')
+    expect(e2e.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS.split(',')).toHaveLength(8)
+    expect(() => assertReleaseConfig(e2e)).not.toThrow()
     // The retired 2026-10-21 v17 set (group 4MjVAxDY…) no longer builds.
     const retired = { ...registered, NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v17', NEXT_PUBLIC_BLOG_TOPOLOGY: 'v9', NEXT_PUBLIC_STOREFRONT_TOPOLOGY: 'v10',
       NEXT_PUBLIC_APP_CONNECT_GROUP_ID: '4MjVAxDYjCdQqFBT48gzdvCsbVwFwtZzALEMWjns33pv', NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER: 'hbGEcFcXKJ2W9Di24ekiozTWfFszrjqkxbjfEep3D8A' }
-    expect(() => assertReleaseConfig(retired)).toThrow('must be v20')
+    expect(() => assertReleaseConfig(retired)).toThrow('must be v21')
   })
 
   it('the checked-in .env.testnet is the complete registered release, and `build` uses it', () => {
