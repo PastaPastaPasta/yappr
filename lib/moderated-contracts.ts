@@ -29,6 +29,7 @@ import {
   STOREFRONT_TOPOLOGY,
   type StorefrontTopology,
   type BlogTopology,
+  contractIdIsConfigured,
   YAPPR_BLOG_CONTRACT_ID,
   YAPPR_CONTRACT_ID,
   YAPPR_STOREFRONT_CONTRACT_ID,
@@ -226,7 +227,7 @@ interface DeclaredCut {
 
 function declaredContract(key: ModeratedContractKey, label: string, contractId: string, cut: DeclaredCut): ModeratedContract {
   const laterTypes = cut.laterTypes ?? {}
-  const on = () => contractId !== '' && cut.enabled()
+  const on = () => contractIdIsConfigured(contractId) && cut.enabled()
   // Frozen once per file and set of types the registered cut has: React
   // effects depend on the declaration, and a fresh object per call would
   // re-run them on every render.

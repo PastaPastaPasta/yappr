@@ -34,6 +34,7 @@ import {
 import { cn } from '@/lib/utils'
 import { BetaPill } from '@/components/ui/beta-pill'
 import type { BetaProduct } from '@/lib/feature-flags'
+import { productIsAvailable } from '@/lib/feature-flags'
 import { useLoginModal } from '@/hooks/use-login-modal'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { LegalLinks } from './legal-links'
@@ -132,8 +133,8 @@ export function MobileBottomNav() {
 
   // More menu items - Store first for prominence, then user-specific items
   const moreMenuItems: Array<{ name: string; href: string; icon: typeof HomeIcon; beta?: BetaProduct }> = [
-    { name: 'Store', href: '/store', icon: BuildingStorefrontIcon, beta: 'store' },
-    { name: 'Blog', href: '/blog', icon: BookOpenIcon, beta: 'blog' },
+    { name: 'Store', href: '/store', icon: BuildingStorefrontIcon, beta: 'store' as const },
+    { name: 'Blog', href: '/blog', icon: BookOpenIcon, beta: 'blog' as const },
     ...(user ? [
       { name: 'Profile', href: `/user?id=${user.identityId}`, icon: UserIcon },
       { name: 'Following', href: '/following', icon: UserGroupIcon },
@@ -141,7 +142,7 @@ export function MobileBottomNav() {
       { name: 'Bookmarks', href: '/bookmarks', icon: BookmarkIcon },
       { name: 'Settings', href: '/settings', icon: Cog6ToothIcon },
     ] : []),
-  ]
+  ].filter((item) => !item.beta || productIsAvailable(item.beta))
 
   function renderTab(item: (typeof navItems)[number]) {
     const isActive = item.match(pathname)

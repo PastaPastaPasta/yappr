@@ -116,6 +116,8 @@ export function replyToPost(reply: Reply): Post {
  */
 async function fetchBlogPostsAsQuotes(blogPostIds: string[]): Promise<Post[]> {
   if (blogPostIds.length === 0) return [];
+  const { blogIsAvailable } = await import('../constants');
+  if (!blogIsAvailable()) return [];
 
   const { blogPostService } = await import('./blog-post-service');
   const { blogService } = await import('./blog-service');

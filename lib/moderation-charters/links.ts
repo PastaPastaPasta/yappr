@@ -3,12 +3,13 @@
  * parameters only) and the masternode voting link. Pure (unit-tested).
  */
 import { MODERATED_CONTRACTS, moderatedContract, type ModeratedContractKey } from '@/lib/moderated-contracts'
+import { contractIdIsConfigured } from '@/lib/constants'
 
 /** The contracts this build serves whose moderators are elected: the page's tabs. */
 export function electedContracts(): ModeratedContractKey[] {
   return MODERATED_CONTRACTS.filter((key) => {
     const declared = moderatedContract(key)
-    return declared.contractId !== '' && declared.elected() !== null
+    return contractIdIsConfigured(declared.contractId) && declared.elected() !== null
   })
 }
 

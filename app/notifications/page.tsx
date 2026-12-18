@@ -32,6 +32,7 @@ import { useNotificationStore } from '@/lib/stores/notification-store'
 import { getBlogPostUrl } from '@/lib/blog/content-utils'
 import type { Notification, StoreNotificationType } from '@/lib/types'
 import { isNotificationEnabled } from '@/lib/notification-preferences'
+import { blogIsAvailable, storefrontIsAvailable } from '@/lib/constants'
 import {
   isStoreNotificationType,
   storeNotificationLinkLabel,
@@ -221,6 +222,10 @@ function NotificationsPage() {
   // Subscribe to notifications array directly so component re-renders when markAllAsRead updates it
   // This fixes the bug where tab indicators didn't clear when marking all as read
   const notifications = useNotificationStore((s) => s.notifications)
+  const filterTabs = FILTER_TABS.filter((tab) =>
+    (tab.key !== 'blogPost' || blogIsAvailable()) && (tab.key !== 'store' || storefrontIsAvailable())
+  )
+  const activeFilter = filterTabs.some((tab) => tab.key === filter) ? filter : 'all'
 
   // Get notification settings from settings store
   const notificationSettings = useSettingsStore((s) => s.notificationSettings)
@@ -244,11 +249,15 @@ function NotificationsPage() {
   }
 
   // The list, tab counts, and sidebar share the same visibility rule.
-  const enabledNotifications = notifications.filter(notification => isNotificationEnabled(notification, notificationSettings))
+  const enabledNotifications = notifications.filter(notification =>
+    isNotificationEnabled(notification, notificationSettings)
+    && (blogIsAvailable() || (notification.type !== 'blogPost' && notification.type !== 'blogComment'))
+    && (storefrontIsAvailable() || !isStoreNotificationType(notification.type))
+  )
   const countUnread = (notifs: Notification[]) => notifs.filter(n => !n.read).length
   const getUnreadCountForTab = (tabFilter: NotificationFilter) =>
     countUnread(getFilteredByTab(enabledNotifications, tabFilter))
-  const filteredNotifications = getFilteredByTab(enabledNotifications, filter)
+  const filteredNotifications = getFilteredByTab(enabledNotifications, activeFilter)
   const unreadCount = countUnread(enabledNotifications)
 
   return (
@@ -289,8 +298,8 @@ function NotificationsPage() {
           </div>
 
           <ScrollTabs
-            tabs={FILTER_TABS.map((tab) => ({ key: tab.key, label: tab.label, dot: getUnreadCountForTab(tab.key) > 0 }))}
-            active={filter}
+            tabs={filterTabs.map((tab) => ({ key: tab.key, label: tab.label, dot: getUnreadCountForTab(tab.key) > 0 }))}
+            active={activeFilter}
             onSelect={setFilter}
             testIdPrefix="notification-tab"
             ariaLabel="Filter notifications"
@@ -298,7 +307,7 @@ function NotificationsPage() {
           />
         </PageHeader>
 
-        <div id="notifications-panel" role="tabpanel" aria-labelledby={scrollTabId('notifications-panel', filter)}>
+        <div id="notifications-panel" role="tabpanel" aria-labelledby={scrollTabId('notifications-panel', activeFilter)}>
         <LoadingAnnouncement loading={isLoading || !hasFetchedOnce} label="Loading notifications" />
         {isLoading || !hasFetchedOnce ? (
           <NotificationSkeleton />
@@ -307,7 +316,7 @@ function NotificationsPage() {
             <BellIcon className="h-12 w-12 text-gray-300 mx-auto mb-4" />
             <p className="text-gray-500">No notifications yet</p>
             <p className="text-sm text-gray-400 mt-2">
-              {EMPTY_STATE_MESSAGES[filter]}
+              {EMPTY_STATE_MESSAGES[activeFilter]}
             </p>
           </div>
         ) : (

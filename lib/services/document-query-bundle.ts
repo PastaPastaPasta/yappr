@@ -3,6 +3,7 @@ import { logger } from '@/lib/logger';
 import { getEvoSdk } from './evo-sdk-service';
 import { chunk, mapLimit } from './pagination-utils';
 import { documentToPlainObject, queryDocuments, type QueryDocumentsOptions } from './sdk-helpers';
+import { contractIdIsConfigured } from '../constants';
 
 /** Explicit sibling queries: callers must use compatible index walk directions
  * and distinct index paths. Keeps every query's own limit and ordering; unlike
@@ -15,9 +16,10 @@ export async function queryDocumentBundle(
   onToleratedFailure?: (error: unknown) => void,
 ): Promise<Record<string, unknown>[][]> {
   if (queries.length === 0) return [];
+  if (queries.every((query) => !contractIdIsConfigured(query.dataContractId))) return queries.map(() => []);
   const sdk = await getEvoSdk();
   const groups = await mapLimit(chunk(queries, 11), 2, async batch => {
-    if (likesAreIndexOnly() && batch.length > 1 && batch.every(q => q.limit && !q.startAt && !q.startAfter)) {
+    if (likesAreIndexOnly() && batch.length > 1 && batch.every(q => contractIdIsConfigured(q.dataContractId) && q.limit && !q.startAt && !q.startAfter)) {
       const [page, ...siblings] = batch;
       try {
         const result = await sdk.documents.composite({
@@ -42,6 +44,7 @@ export async function queryDocumentBundle(
     }
     // Keep independent failures isolated, as the original service readers did.
     return mapLimit(batch, 3, async query => {
+      if (!contractIdIsConfigured(query.dataContractId)) return [];
       try {
         return await queryDocuments(sdk, query);
       } catch (error) {

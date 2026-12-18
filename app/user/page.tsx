@@ -52,6 +52,7 @@ import type { ProfileDraft } from '@/components/profile/profile-edit-form'
 import { ListLimitError } from '@/lib/typed-array-codecs'
 import { isPublishedBlogPost } from '@/lib/blog/content-utils'
 import { profileTextLimits } from '@/lib/profile/v10-profile'
+import { blogIsAvailable, storefrontIsAvailable } from '@/lib/constants'
 
 const PAGE_SIZE = 50
 
@@ -249,6 +250,10 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
     }
 
     const loadStore = async () => {
+      if (!storefrontIsAvailable()) {
+        if (!cancelled) setUserStore(null)
+        return
+      }
       try {
         const { storeService } = await import('@/lib/services/store-service')
         const store = await storeService.getByOwner(userId)
@@ -260,6 +265,13 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
     }
 
     const loadBlogs = async () => {
+      if (!blogIsAvailable()) {
+        if (!cancelled) {
+          setBlogs([])
+          setBlogsLoading(false)
+        }
+        return
+      }
       setBlogsLoading(true)
       try {
         const { blogService, blogPostService } = await import('@/lib/services')

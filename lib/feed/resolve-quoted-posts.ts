@@ -18,7 +18,7 @@ import type { Post } from '@/lib/types';
 import { postService } from '@/lib/services/post-service';
 import { replyService } from '@/lib/services/reply-service';
 import { quoteFieldsAreSplit, quoteFieldFor, targetKindOf } from '@/lib/contract-topology';
-import { YAPPR_BLOG_CONTRACT_ID } from '@/lib/constants';
+import { YAPPR_BLOG_CONTRACT_ID, blogIsAvailable } from '@/lib/constants';
 import type { PostEmbed } from '@/lib/poll-embed';
 import { BLOG_POST_EMBED_DOC_TYPE, bumpGeneration, generationOf, quoteTargetOf } from './quote-targets';
 import { isHiddenItem } from '@/lib/moderation-view';
@@ -45,6 +45,7 @@ export function resolveQuoteReference(quotingPost: Post | null | undefined): Quo
   if (!quotingPost) return { fields: {} };
 
   if (quotingPost.__isBlogPostQuote) {
+    if (!blogIsAvailable()) return { fields: {} };
     return quoteFieldsAreSplit()
       ? {
           fields: {},
