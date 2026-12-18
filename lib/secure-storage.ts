@@ -113,7 +113,9 @@ function getSessionOnlyRecord(identityId: string): string | null {
 
 
 export function getPrivateKey(identityId: string): string | null {
-  return browserSecretStore.getPrivateKey(identityId) ?? getSessionOnlyRecord(identityId)
+  const record = getSessionOnlyRecord(identityId)
+  // A tab signed in through a passkey before the tag was dropped keeps `passkey:<wif>` until it closes.
+  return browserSecretStore.getPrivateKey(identityId) ?? (record?.startsWith('passkey:') ? record.slice('passkey:'.length) : record)
 }
 
 export function hasPrivateKey(identityId: string): boolean {

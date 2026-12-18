@@ -91,6 +91,10 @@ class TipService {
       return { success: false, error: 'Cannot tip yourself', errorCode: 'SELF_TIP' };
     }
 
+    if (!Number.isSafeInteger(amountCredits)) {
+      return { success: false, error: 'Enter a smaller amount', errorCode: 'INVALID_AMOUNT' };
+    }
+
     // Validation: minimum amount
     if (amountCredits < MIN_TIP_CREDITS) {
       return {

@@ -86,9 +86,11 @@ export const SOCIAL_SHAPES = socialShapes(SOCIAL_CONTRACT);
  * content, so it costs a post.
  */
 export const TOKEN_COST = Object.fromEntries(['post', 'reply', 'like', 'likeReply']
-  .map((docType) => [docType, SOCIAL_DOCUMENT_SCHEMAS[docType].tokenCost.create.amount]));
+  .map((docType) => [docType, SOCIAL_DOCUMENT_SCHEMAS[docType].tokenCost?.create.amount ?? 0]));
+/** v21 has no YAPP: every write pays credits, and nothing is granted or minted. */
+const YAPP_TOKEN = SOCIAL_CONTRACT.tokens?.['0'];
 /** The once-per-identity YAPP starter grant a persona may claim. */
-export const STARTER_GRANT = BigInt(SOCIAL_CONTRACT.tokens['0'].distributionRules.oncePerIdentityDistribution.amount);
+export const STARTER_GRANT = BigInt(YAPP_TOKEN?.distributionRules.oncePerIdentityDistribution.amount ?? 0);
 /**
  * True when the configured cut's YAPP is paused for good (v10–v13: starts
  * paused, no one may unpause it; the app's `yappIsPausedForGood`, not its
@@ -97,10 +99,9 @@ export const STARTER_GRANT = BigInt(SOCIAL_CONTRACT.tokens['0'].distributionRule
  * refused 40711 as a PAID error, so the seeder pays credits there (the web
  * client does the same, lib/payment-preference.ts). Credits land on beta.2 too.
  */
-const YAPP_TOKEN = SOCIAL_CONTRACT.tokens['0'];
 /** v17 funds YAPP only through each actor's starter claim. */
-export const YAPP_MINT_DISABLED = YAPP_TOKEN.manualMintingRules?.authorizedToMakeChange?.$type === 'noOne';
-export const YAPP_LOCKED = YAPP_TOKEN.startAsPaused === true && YAPP_TOKEN.emergencyActionRules?.authorizedToMakeChange?.$type === 'noOne';
+export const YAPP_MINT_DISABLED = !YAPP_TOKEN || YAPP_TOKEN.manualMintingRules?.authorizedToMakeChange?.$type === 'noOne';
+export const YAPP_LOCKED = !YAPP_TOKEN || (YAPP_TOKEN.startAsPaused === true && YAPP_TOKEN.emergencyActionRules?.authorizedToMakeChange?.$type === 'noOne');
 /** TokenOncePerIdentityDistributionAlreadyClaimedError: a second claim. */
 export const ALREADY_CLAIMED = /\bcode"?\s*[=:]\s*40722\b|already claimed/i;
 

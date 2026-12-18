@@ -76,6 +76,15 @@ describe('a tab-only sign-in key', () => {
     expect(reloaded.getPrivateKey(IDENTITY)).toBe(CRITICAL_WIF)
   })
 
+  it('reads a passkey sign-in an earlier build tagged in this tab', async () => {
+    const s = await load()
+    s.storeSessionOnlyPrivateKey(IDENTITY, CRITICAL_WIF)
+    const key = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)).find((name) => name?.endsWith(IDENTITY))
+    if (!key) throw new Error('no tab-only record was stored')
+    sessionStorage.setItem(key, `passkey:${CRITICAL_WIF}`)
+    expect(s.getPrivateKey(IDENTITY)).toBe(CRITICAL_WIF)
+  })
+
   it('never leaves the earlier record in charge when the new one cannot be written', async () => {
     const s = await load()
     s.storeSessionOnlyPrivateKey(IDENTITY, TYPED_WIF)
