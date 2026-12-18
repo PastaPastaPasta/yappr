@@ -1510,7 +1510,9 @@ class CharterService {
       this.assertSameSession(generation, ownerId)
       const bytes = buildCharterDelete(w, sdk, { type, ownerId, documentId, nonce })
       // Reserved for good as soon as the wallet may see it: a wallet may sign it until its request expires.
-      return { bytes, nonce, reservation: reserveNonce(ownerId, CHARTERS_CONTRACT_ID, nonce, tip, `${type}:${documentId}`) }
+      // Its own scope: a later undo of the same change (say, after a reload left this one open) takes a nonce past it
+      // instead of waiting on it. The two are deletes of one document, so at most one can land.
+      return { bytes, nonce, reservation: reserveNonce(ownerId, CHARTERS_CONTRACT_ID, nonce, tip, `wallet:${type}:${documentId}`) }
     })
     shown()
     const prompt: WalletSignPrompt = {

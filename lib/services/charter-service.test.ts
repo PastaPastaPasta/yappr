@@ -1517,7 +1517,7 @@ describe('a wallet session on an App Connect build', () => {
     expect(parseSignUri(sheet.uris[0]).transition).toEqual(new Uint8Array([0xd0, 1]))
     expect(sdk.documents.delete).not.toHaveBeenCalled()
     expect(chosen.delete).not.toHaveBeenCalled()
-    expect(nonces.reserve).toHaveBeenCalledWith(OWNER, CHARTERS_CONTRACT_ID, 1n, 0n, 'addedModerator:change')
+    expect(nonces.reserve).toHaveBeenCalledWith(OWNER, CHARTERS_CONTRACT_ID, 1n, 0n, 'wallet:addedModerator:change')
     expect(nonces.release).toHaveBeenCalledWith(OWNER, CHARTERS_CONTRACT_ID, expect.objectContaining({ id: 'r1' }), 1n)
   })
 
