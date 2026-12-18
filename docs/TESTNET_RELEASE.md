@@ -244,6 +244,37 @@ Social v20 ([SOCIAL_V20.md](SOCIAL_V20.md)) joined the 2026-11-12 group as its n
 
   The joins are `FE5ssGsbvFAouwn5G3m4QkqqHCMHVzQaPmmgyGSuQMr3`, `2ToqwrcsAyxAn8ik3SEU8rrD4cJCLW9iKuRFzXahtVS3` and `2cyNycZqiG26an4xZkPRUeauDbMxto97d9T8Vwv5mxoF`, in member order. The cost was 50,242,018,060 credits (≈3,014.52¢), measured as the proved balance deltas. The leader paid the 50e9 contest deposit plus 129,206,020 in gas and kept about 18.47e9 credits. The joins cost 35,000,240, 34,948,880 and 42,862,920. Afterwards `/staging/moderation-teams/?contract=social` shows the team as seated, and for a signed-in test identity the feed composer's Post button is enabled, with no posting-closed notice. The page also reports that challenges are not possible yet, so the seat cannot be contested today, despite the declared cool-down of 1,209,600 s. `/staging` builds from this contract; root follows at the owner's next staging→master merge. The journal and manifest are kept in the operator's private secret store.
 
+### Registration record: the six-member social v21 set (2026-12-18)
+
+The release ships social only (owner decision 2026-12-18): no blog and no
+storefront, and social v21, which has no YAPP token. A fresh six-member set
+was registered from branch `feat/release-set-social-v21` (#1158) by a **new
+maker**, `7KzCS5oS4nQgLQYLvZ2QUDWFHL7Zzr2k6QMSCVUSs6Ch`, created by asset lock
+from faucet funds with identity nonce 0 (signing key id 1). Policy:
+`--interim notYetUsable --election-windows 1800,1800 --election-delay 300 --challenge-cool-down 1209600`.
+Network: protocol 15, SDK 5.1.2. `--plan`, `--dry-run` and `--signed-dry-run`
+produced the same ids, nonces and file pins. The anchor was created first and
+its group read back; the other five were created one `--upto` at a time, and
+each landed on its first broadcast at its planned nonce and id, between
+20:19Z and 20:23Z. Fees are the maker's proved balance delta per create
+(1M credits ≈ 0.06¢).
+
+| Nonce | Entry | File | Contract id | Fee, credits (≈¢) |
+| ---: | --- | --- | --- | ---: |
+| 1 | app anchor | `yappr-app-contract.json` | `Cobn6wYTy8rHSgxJe5KTXtqXxWYSEDbQZ885oTYbWvW6` | 13,108,794,980 (≈787¢) |
+| 2 | social v21 | `yappr-social-contract-v21.json` | `7JpeR4wEqjstDmmS1WivkvT6gnwWS7EqAQrqEEiyghLu` | 76,185,717,270 (≈4,571¢) |
+| 3 | blocks | `yappr-blocks-contract.json` | `67hfzU1snak8ybEzAtLYeNLh7iKR4AojkwzLVB98WYbp` | 19,141,832,470 (≈1,149¢) |
+| 4 | DM v5 | `yappr-dm-contract-v5.json` | `9SNDkeJf2CwHx8g9zQoMWNnJVZ7PDengvJwn7vJR6MeN` | 22,225,858,500 (≈1,334¢) |
+| 5 | pollr v8 | `pollr-contract.json` | `3wsy35691FkNtuRB6yCpHbtwaUiQnzhh4rsX5y49KBAg` | 17,205,589,000 (≈1,032¢) |
+| 6 | passkey vault | `yappr-passkey-vault-contract.json` | `EoYFuuMY9AfxxADRXYJVVaGpRFvPmbboxxcjzqfhsxww` | 13,107,851,340 (≈786¢) |
+| | **Total** | | | **160,975,643,560 (≈1.61 DASH, ≈9,659¢)** |
+
+- **Group:** `8w7dSJC5J2HQbnKi1oj5ZzUoEDWutcFiJPcz83NXedq3`, owner the maker, no admins, exactly these six members at version 1.
+- **Verification:** `verify-appconnect.mjs --only g1,g2,g3,a1` with the journal's values passed **29/0**; `read-contract-indexes.mjs --journal` answered **51/51** indexes (app 1, social 39, blocks 3, DM v5 4, pollr 3, passkey vault 1), all empty on the fresh set.
+- **Social v21 against v20:** the signed create is 18,646 B and cost 76.19e9 credits, against 91.79e9 for v20: the token and its distribution rule are gone (−20e9), and `bannedTag` adds a type and two indexes (+4e9).
+- **Cut-over:** `.env.testnet` names this set with `STORAGE_EPOCH=testnet-release-4`, and the bundled snapshot was regenerated (`contracts:snapshot --prune`, 11 contracts). The 2026-11-12 set (group `DrNB3VwK…`) is retired from the file; its contracts and its seated teams stay on chain.
+- **Charter:** the social team is the leader and three members from the 2026-11-22 rehearsal, all throwaway test identities, with their existing bound charter keys and the SPM, ABU and ILG reasons. The leader was topped up by asset lock to 58.3e9 credits for the 0.5 DASH deposit. The filer was armed before social's create and waited out the 300 s delay; the proposal, three joins and the elected application were proved at about 20:28Z (chain time).
+
 ### Charter preparation, filing, and masternode votes
 
 Anyone can also stand from the app: **Moderation teams** (`/moderation-teams?contract=social|blog|store`, linked from Settings and the election panel) drafts a charter, files the proposal, collects encrypted join requests through an invite link, files the application with the 0.5 DASH deposit, and lets a seated leader add or take off members. It signs with the same rules and builders as this CLI (`lib/moderation-charters/`). Its charter keys are derived from the MASTER key (HKDF, `lib/moderation-charters/charter-keys.ts`), so a key the CLI generated randomly is entered as is (the key-file JSON is accepted). Masternode voting is linked, not hosted: `NEXT_PUBLIC_MASTERNODE_VOTE_URL` (blank is `https://vote.dashhq.org/`; `{contract}` names the target).
