@@ -785,7 +785,7 @@ export function createDmModule(options: DmModuleOptions) {
       if (!getPrivateKey(identityId)) throw new RpcError('Sign in again to set up messaging.', 'NOT_SIGNED_IN')
       const draft = draftMessagingKey(identityId)
       try {
-        return { unlocked: false, reason: 'approve-in-wallet', uri: await messagingKeyHandOffUri(draft) }
+        return { unlocked: false, reason: 'approve-in-wallet', uri: await messagingKeyHandOffUri(draft, 'dash-st') }
       } catch (error) {
         // This sign-in's messaging key was disabled, and Platform never brings one back.
         if (error instanceof KeyRetiredError) return { unlocked: false, reason: 'no-key-on-identity' }
