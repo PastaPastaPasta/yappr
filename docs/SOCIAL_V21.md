@@ -1,15 +1,20 @@
 # Social contract v21
 
-Social v21 is [v20](SOCIAL_V20.md) with a table of banned tags that only the
-moderators write. A new post naming a tag banned in it is refused.
+Social v21 is [v20](SOCIAL_V20.md) with no token and a table of banned tags
+that only the moderators write. A new post naming a tag banned in it is
+refused.
 
+- No YAPP: the `tokens` entry and every `tokenCost` are gone, so nothing is
+  priced in a token, there is no starter grant, and the contract owner never
+  pays anyone's gas. Every write pays its own credits, and posts, replies and
+  reports keep their moderators' action fees.
 - A new document type, `bannedTag`: one row per tag, in force (`state` 1) or
   lifted (`state` 2), with the team's public `reason`.
 - A new rule on `post`, `noBannedTags`: none of the post's `tags` is the `tag`
   of a row in force.
 - `bannedTag` joins `moderatedDocumentTypes` with `changeDocumentFields`.
 
-Nothing else changes: version, tokens, fees, indexes, required fields, kept
+Nothing else changes: version, action fees, indexes, required fields, kept
 fields, references and every other type are exactly v20's.
 `scripts/recoverable-contracts.test.mjs` and `lib/contract-topology.test.ts`
 compare the two files.
@@ -138,9 +143,9 @@ the filter's keys.
 | Property | Value |
 | --- | --- |
 | File | `contracts/yappr-social-contract-v21.json` |
-| SHA-256 | `d5b3083273522d37f769c7a71c81bc8d7c6139e9fb69e0c448286998c654bb60` |
+| SHA-256 | `a4090fefe353b5b38641b28423bb7718c19490c60640142c2fb0b07517157315` |
 | Document types | 13: `bannedTag` is new |
-| Signed create estimate | **19,101 B**, testnet and mainnet, 5.1.0 SDK (v20: 18,361 B); 899 B under the 20,000 B budget |
+| Signed create estimate | **18,613 B**, testnet and mainnet, 5.1.0 SDK (v20: 18,361 B); 1,387 B under the 20,000 B budget |
 | `bannedTag` create estimate | 49.5M credits for a first ban, offline |
 | Status | Not registered. |
 
@@ -155,6 +160,12 @@ decision and is not planned here.
 
 `NEXT_PUBLIC_CONTRACT_TOPOLOGY=v21`. The descriptor and every predicate are
 v20's except `tagsCanBeBanned()` (`lib/contract-topology.ts`), read off the file.
+
+- **No YAPP, on any cut.** The client never pays in YAPP: no `$tokenPaymentInfo`,
+  no starter grant, no balance, no buying, no YAPP tips and no "pay with YAPP"
+  setting, on web or mobile. Every cut the builds use (v17 to v21) prices
+  YAPP optionally or not at all, so their writes pay credits. Tips are credit
+  transfers or the recipient's own payment addresses.
 
 - **Reads** (`lib/services/banned-tag-service.ts`): the bans in force among a
   set of tags (`state == 1, tag in […]`, through `byState`), one tag's row

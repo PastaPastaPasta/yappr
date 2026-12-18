@@ -66,7 +66,7 @@ The password-era vault is not a release member.
 - [Social v18, blog v10 and storefront v11](../docs/SOCIAL_V18.md): no moderator
   delete, the `mod` lane in every listing, the moderation logs, restriction
   instead of bans, and the archive and log queries.
-- [Social v21](../docs/SOCIAL_V21.md): v20 with a table of banned tags only the moderators write; a new post naming a banned tag is refused. Needs protocol version 15. Not registered, and not in the release set.
+- [Social v21](../docs/SOCIAL_V21.md): v20 with no YAPP token and a table of banned tags only the moderators write; a new post naming a banned tag is refused. Needs protocol version 15. Not registered, and not in the release set.
 - [Social v20](../docs/SOCIAL_V20.md): v19 whose reply removal record also keeps `replyToReplyId`, and whose follow requests, reports and embeds name an identity or contract that exists.
 - [Social v19](../docs/SOCIAL_V19.md): the release social registered on testnet, derived only from v17.
 - [Blog v11](../docs/BLOG_V11.md) and [storefront v12](../docs/STOREFRONT_V12.md): recoverable removal on the deletion cuts.

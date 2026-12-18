@@ -356,15 +356,6 @@
           "distinctFrom": "$ownerId"
         }
       },
-      "tokenCost": {
-        "create": {
-          "tokenPosition": 0,
-          "amount": 1,
-          "optional": true,
-          "gasFeesPaidBy": 2,
-          "effect": 1
-        }
-      },
       "additionalProperties": false
     },
     "likeReply": {
@@ -400,15 +391,6 @@
               }
             }
           }
-        }
-      },
-      "tokenCost": {
-        "create": {
-          "tokenPosition": 0,
-          "amount": 1,
-          "optional": true,
-          "gasFeesPaidBy": 2,
-          "effect": 1
         }
       },
       "additionalProperties": false
@@ -688,15 +670,6 @@
           "minimum": 1,
           "maximum": 65535,
           "position": 18
-        }
-      },
-      "tokenCost": {
-        "create": {
-          "tokenPosition": 0,
-          "amount": 10,
-          "optional": true,
-          "gasFeesPaidBy": 2,
-          "effect": 1
         }
       },
       "additionalProperties": false,
@@ -1501,15 +1474,6 @@
           "position": 13
         }
       },
-      "tokenCost": {
-        "create": {
-          "tokenPosition": 0,
-          "amount": 3,
-          "optional": true,
-          "gasFeesPaidBy": 2,
-          "effect": 1
-        }
-      },
       "additionalProperties": false,
       "moderatorAbilities": {
         "delete": true,
@@ -2138,213 +2102,6 @@
         }
       },
       "additionalProperties": false
-    }
-  },
-  "tokens": {
-    "0": {
-      "$formatVersion": "1",
-      "conventions": {
-        "$formatVersion": "0",
-        "localizations": {
-          "en": {
-            "$formatVersion": "0",
-            "shouldCapitalize": true,
-            "singularForm": "yapp",
-            "pluralForm": "yapps"
-          }
-        },
-        "decimals": 0
-      },
-      "conventionsChangeRules": {
-        "$formatVersion": "0",
-        "authorizedToMakeChange": {
-          "$type": "noOne"
-        },
-        "adminActionTakers": {
-          "$type": "noOne"
-        },
-        "changingAuthorizedActionTakersToNoOneAllowed": false,
-        "changingAdminActionTakersToNoOneAllowed": false,
-        "selfChangingAdminActionTakersAllowed": false
-      },
-      "baseSupply": 0,
-      "maxSupply": null,
-      "keepsHistory": {
-        "$formatVersion": "0",
-        "keepsTransferHistory": true,
-        "keepsFreezingHistory": true,
-        "keepsMintingHistory": true,
-        "keepsBurningHistory": true,
-        "keepsDirectPricingHistory": true,
-        "keepsDirectPurchaseHistory": true
-      },
-      "startAsPaused": false,
-      "allowTransferToFrozenBalance": false,
-      "maxSupplyChangeRules": {
-        "$formatVersion": "0",
-        "authorizedToMakeChange": {
-          "$type": "noOne"
-        },
-        "adminActionTakers": {
-          "$type": "noOne"
-        },
-        "changingAuthorizedActionTakersToNoOneAllowed": false,
-        "changingAdminActionTakersToNoOneAllowed": false,
-        "selfChangingAdminActionTakersAllowed": false
-      },
-      "distributionRules": {
-        "$formatVersion": "1",
-        "perpetualDistribution": null,
-        "perpetualDistributionRules": {
-          "$formatVersion": "0",
-          "authorizedToMakeChange": {
-            "$type": "noOne"
-          },
-          "adminActionTakers": {
-            "$type": "noOne"
-          },
-          "changingAuthorizedActionTakersToNoOneAllowed": false,
-          "changingAdminActionTakersToNoOneAllowed": false,
-          "selfChangingAdminActionTakersAllowed": false
-        },
-        "preProgrammedDistribution": null,
-        "newTokensDestinationIdentity": null,
-        "newTokensDestinationIdentityRules": {
-          "$formatVersion": "0",
-          "authorizedToMakeChange": {
-            "$type": "noOne"
-          },
-          "adminActionTakers": {
-            "$type": "noOne"
-          },
-          "changingAuthorizedActionTakersToNoOneAllowed": false,
-          "changingAdminActionTakersToNoOneAllowed": false,
-          "selfChangingAdminActionTakersAllowed": false
-        },
-        "mintingAllowChoosingDestination": true,
-        "mintingAllowChoosingDestinationRules": {
-          "$formatVersion": "0",
-          "authorizedToMakeChange": {
-            "$type": "noOne"
-          },
-          "adminActionTakers": {
-            "$type": "noOne"
-          },
-          "changingAuthorizedActionTakersToNoOneAllowed": false,
-          "changingAdminActionTakersToNoOneAllowed": false,
-          "selfChangingAdminActionTakersAllowed": false
-        },
-        "changeDirectPurchasePricingRules": {
-          "$formatVersion": "0",
-          "authorizedToMakeChange": {
-            "$type": "noOne"
-          },
-          "adminActionTakers": {
-            "$type": "noOne"
-          },
-          "changingAuthorizedActionTakersToNoOneAllowed": false,
-          "changingAdminActionTakersToNoOneAllowed": false,
-          "selfChangingAdminActionTakersAllowed": false
-        },
-        "oncePerIdentityDistribution": {
-          "$formatVersion": "0",
-          "amount": 100
-        }
-      },
-      "marketplaceRules": {
-        "$formatVersion": "0",
-        "tradeMode": "NotTradeable",
-        "tradeModeChangeRules": {
-          "$formatVersion": "0",
-          "authorizedToMakeChange": {
-            "$type": "noOne"
-          },
-          "adminActionTakers": {
-            "$type": "noOne"
-          },
-          "changingAuthorizedActionTakersToNoOneAllowed": false,
-          "changingAdminActionTakersToNoOneAllowed": false,
-          "selfChangingAdminActionTakersAllowed": false
-        }
-      },
-      "manualMintingRules": {
-        "$formatVersion": "0",
-        "authorizedToMakeChange": {
-          "$type": "noOne"
-        },
-        "adminActionTakers": {
-          "$type": "noOne"
-        },
-        "changingAuthorizedActionTakersToNoOneAllowed": false,
-        "changingAdminActionTakersToNoOneAllowed": false,
-        "selfChangingAdminActionTakersAllowed": false
-      },
-      "manualBurningRules": {
-        "$formatVersion": "0",
-        "authorizedToMakeChange": {
-          "$type": "noOne"
-        },
-        "adminActionTakers": {
-          "$type": "noOne"
-        },
-        "changingAuthorizedActionTakersToNoOneAllowed": false,
-        "changingAdminActionTakersToNoOneAllowed": false,
-        "selfChangingAdminActionTakersAllowed": false
-      },
-      "freezeRules": {
-        "$formatVersion": "0",
-        "authorizedToMakeChange": {
-          "$type": "noOne"
-        },
-        "adminActionTakers": {
-          "$type": "noOne"
-        },
-        "changingAuthorizedActionTakersToNoOneAllowed": false,
-        "changingAdminActionTakersToNoOneAllowed": false,
-        "selfChangingAdminActionTakersAllowed": false
-      },
-      "unfreezeRules": {
-        "$formatVersion": "0",
-        "authorizedToMakeChange": {
-          "$type": "noOne"
-        },
-        "adminActionTakers": {
-          "$type": "noOne"
-        },
-        "changingAuthorizedActionTakersToNoOneAllowed": false,
-        "changingAdminActionTakersToNoOneAllowed": false,
-        "selfChangingAdminActionTakersAllowed": false
-      },
-      "destroyFrozenFundsRules": {
-        "$formatVersion": "0",
-        "authorizedToMakeChange": {
-          "$type": "noOne"
-        },
-        "adminActionTakers": {
-          "$type": "noOne"
-        },
-        "changingAuthorizedActionTakersToNoOneAllowed": false,
-        "changingAdminActionTakersToNoOneAllowed": false,
-        "selfChangingAdminActionTakersAllowed": false
-      },
-      "emergencyActionRules": {
-        "$formatVersion": "0",
-        "authorizedToMakeChange": {
-          "$type": "noOne"
-        },
-        "adminActionTakers": {
-          "$type": "noOne"
-        },
-        "changingAuthorizedActionTakersToNoOneAllowed": false,
-        "changingAdminActionTakersToNoOneAllowed": false,
-        "selfChangingAdminActionTakersAllowed": false
-      },
-      "mainControlGroup": null,
-      "mainControlGroupCanBeModified": {
-        "$type": "noOne"
-      },
-      "description": null,
-      "transferable": false
     }
   }
 }

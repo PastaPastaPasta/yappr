@@ -55,7 +55,7 @@ describe('recoverable removal contract cuts', () => {
     expect(reply.immutable).toContain('replyToReplyId');
   });
 
-  it('social v21 is social v20 with the moderators\' table of banned tags and the post rule that reads it', () => {
+  it('social v21 is social v20 with no token, the moderators\' table of banned tags and the post rule that reads it', () => {
     const v20 = read('yappr-social-contract-v20.json');
     // The file registered on testnet on 2026-11-20 stays byte-identical.
     expect(createHash('sha256').update(v20).digest('hex')).toBe('40614b818a9acfb75a2323981f3edf5dc1adfa74db28eff2157e18b759662e98');
@@ -86,6 +86,9 @@ describe('recoverable removal contract cuts', () => {
       anyOf: [{ present: 'deleted' }, { equal: [{ countOf: ['bannedTag', { state: 1, tag: { in: 'tags' } }] }, 0] }],
     };
     expected.config.moderation.moderators.moderatedDocumentTypes.bannedTag = ['changeDocumentFields'];
+    // No YAPP: no token, and nothing priced in one.
+    delete expected.tokens;
+    for (const schema of Object.values(expected.documentSchemas)) delete schema.tokenCost;
     const v21 = JSON.parse(read('yappr-social-contract-v21.json'));
     expect(v21).toEqual(expected);
     // The rule's one total reads as many counts as a post may hold tags: the whole of a type's four.
