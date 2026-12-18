@@ -123,6 +123,23 @@ describe('checkout', () => {
     expect(screen.queryByTestId('checkout-coin-amount')).toBeNull();
     expect(screen.getByTestId('qr-value').props.children).toBe(PAY);
   });
+  it('never asks for a preset amount saved in the store URI when no price can be read', async () => {
+    const NANO = 'nano:nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3';
+    const preset = `${NANO}?amount=1000&label=Shop`;
+    fakeEngine.method('store.checkout').mockImplementation(async ({ shipTo }: { shipTo: ShippingAddress | null }) => {
+      const q = quote(shipTo);
+      return { ...q, store: { ...q.store, paymentUris: [{ scheme: 'nano:', uri: preset }] } };
+    });
+    fakeEngine.method('store.paymentAmount').mockResolvedValue(null);
+    renderCheckout();
+    await act(async () => {});
+    await fillAddress();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('checkout-to-payment'));
+    });
+    expect(fakeEngine.method('store.paymentAmount')).toHaveBeenCalledWith({ paymentUri: preset, total: 1900, currency: 'USD' });
+    expect(screen.getByTestId('qr-value').props.children).toBe(`${NANO}?label=Shop`);
+  });
 });
 
 describe('payment amount reads', () => {

@@ -11,7 +11,7 @@ import { storeStatsService } from '@/lib/services/store-stats-service'
 import { getEncryptionKeyBytes } from '@/lib/secure-storage'
 import { ORDER_PAYMENT_FIELD_LIMITS, orderPaymentBudgetError } from '@/lib/storefront/storefront-contract'
 import { parseStorePolicies } from '@/lib/utils/policies'
-import { filterPaymentUris, parsePaymentUri } from '@/lib/utils/payment-uri'
+import { filterPaymentUris, parsePaymentUri, paymentUriWithAmount } from '@/lib/utils/payment-uri'
 import { cryptoPriceService } from '@/lib/services/crypto-price-service'
 import { formatCryptoAmount, fromSmallestUnit, getCryptoSymbol } from '@/lib/utils/format'
 import type { CartItem, ShippingAddress, ShippingZone, Store, StoreItem, StorePolicy, ParsedPaymentUri, BuyerContact } from '@/lib/types'
@@ -74,7 +74,7 @@ export interface PaymentAmountDTO {
   display: string
   /**
    * The URI for the QR code and "Open in wallet": with `amount=` for a
-   * BIP-21 scheme, else the store's URI unchanged.
+   * BIP-21 scheme (in raw for `nano:`), else the store's URI unchanged.
    */
   uri: string
 }
@@ -84,10 +84,12 @@ const BIP21_SCHEMES = new Set(['dash:', 'tdash:', 'bitcoin:', 'litecoin:', 'doge
 
 /**
  * `uri` asking for `amount` (eight decimals, as web): an amount it already
- * carries is replaced, its other parameters kept. A scheme that is not BIP-21
- * keeps its URI as it is.
+ * carries is replaced, its other parameters kept. `nano:` asks in raw
+ * (1 XNO = 10^30 raw) through web's encoder. Any other scheme that is not
+ * BIP-21 keeps its URI as it is.
  */
 export function uriWithAmount(uri: string, scheme: string, amount: number): string {
+  if (scheme.toLowerCase() === 'nano:') return paymentUriWithAmount(uri, scheme, amount)
   if (!BIP21_SCHEMES.has(scheme.toLowerCase())) return uri
   const [base, query = ''] = uri.split('?', 2)
   const params = query.split('&').filter(param => param && param.split('=')[0].toLowerCase() !== 'amount')

@@ -32,6 +32,7 @@ const PAYMENT_SCHEMES = [
   { scheme: 'polkadot:', label: 'Polkadot', placeholder: '1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', hint: 'Your Polkadot (DOT) wallet address' },
   { scheme: 'tron:', label: 'Tron', placeholder: 'Txxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', hint: 'Your Tron (TRX) wallet address' },
   { scheme: 'lightning:', label: 'Lightning', placeholder: 'lnbc1xxxxxxxxxxxxxxxxx', hint: 'Your Lightning address or invoice' },
+  { scheme: 'nano:', label: 'Nano', placeholder: 'nano_1xxxxxxxxxxxxxxxxxxxxxxxxxxxxx', hint: 'Your Nano (XNO) wallet address' },
 ] as const
 
 interface PaymentMethodModalProps {
