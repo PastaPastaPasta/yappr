@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { REGISTERED_TESTNET_MAKER } from './app-connect-journal.mjs';
 import {
   balanceGate, createCostEstimate, directoryProblem, electionWindowProblems, formatCredits, keyFileProblem,
-  MAINNET_ELECTION_DELAY, parseChallengeCoolDown, parseElectionDelay, parseElectionWindows, registrationFee, registrationPolicy, requireNetwork, withChallengeCoolDown, withElectionDelay, withElectionWindows,
+  MAINNET_ELECTION_DELAY, parseChallengeCoolDown, parseElectionDelay, parseElectionWindows, registrationFee, keepsHistoryOf, registrationPolicy, requireNetwork, withChallengeCoolDown, withElectionDelay, withElectionWindows,
 } from './registration-policy.mjs';
 
 const MAKER = REGISTERED_TESTNET_MAKER;
@@ -66,12 +66,27 @@ describe('registrationPolicy', () => {
     expect(() => registrationPolicy({ ...TESTNET, electionWindows: null, mode: 'dry-run' })).toThrow(/--election-windows <join>,<vote> is required on testnet/);
   });
   it('answers the rendering for testnet', () => {
-    expect(registrationPolicy({ ...TESTNET, mode: 'plan' })).toEqual({ interim: 'notYetUsable', electionWindows: { joinWindow: 86400, voteWindow: 86400 }, electionDelay: 86400, challengeCoolDown: 1209600, keyId: null });
+    expect(registrationPolicy({ ...TESTNET, mode: 'plan' })).toEqual({ interim: 'notYetUsable', electionWindows: { joinWindow: 86400, voteWindow: 86400 }, electionDelay: 86400, challengeCoolDown: 1209600, keepsHistory: null, keyId: null });
     expect(() => registrationPolicy({ ...TESTNET, electionWindows: '1h,1h', mode: 'plan' })).toThrow(/--election-windows takes <joinSeconds>,<voteSeconds>/);
   });
   it('keeps the files\' values on a devnet unless named', () => {
-    expect(registrationPolicy({ network: 'devnet', mode: 'live' })).toEqual({ interim: null, electionWindows: null, electionDelay: null, challengeCoolDown: null, keyId: null });
-    expect(registrationPolicy({ network: 'devnet', mode: 'plan', interim: 'notYetUsable', electionWindows: '0,0' })).toEqual({ interim: 'notYetUsable', electionWindows: { joinWindow: 0, voteWindow: 0 }, electionDelay: null, challengeCoolDown: null, keyId: null });
+    expect(registrationPolicy({ network: 'devnet', mode: 'live' })).toEqual({ interim: null, electionWindows: null, electionDelay: null, challengeCoolDown: null, keepsHistory: null, keyId: null });
+    expect(registrationPolicy({ network: 'devnet', mode: 'plan', interim: 'notYetUsable', electionWindows: '0,0' })).toEqual({ interim: 'notYetUsable', electionWindows: { joinWindow: 0, voteWindow: 0 }, electionDelay: null, challengeCoolDown: null, keepsHistory: null, keyId: null });
+  });
+  it('takes keepsHistory as all, none or entry names, and requires it on mainnet', () => {
+    const of = (keepsHistory) => registrationPolicy({ ...TESTNET, keepsHistory, mode: 'plan' });
+    expect(of('all').keepsHistory).toBe('all');
+    expect(of('none').keepsHistory).toBe('none');
+    expect(of('social,blocks,dmV5,pollr,passkeyVault').keepsHistory).toEqual(['blocks', 'dmV5', 'passkeyVault', 'pollr', 'social']);
+    for (const bad of ['social,,pollr', 'social,social', 'social pollr', '']) expect(() => of(bad)).toThrow(/--keeps-history takes all, none or the entry names/);
+    expect(() => registrationPolicy({ ...TESTNET, network: 'mainnet', electionWindows: '604800,604800', electionDelay: '604800', challengeCoolDown: '2592000', mode: 'plan' })).toThrow(/--keeps-history <all\|none\|entry,entry,…> is required on mainnet/);
+  });
+  it('answers each entry\'s keepsHistory, or null when the file\'s own stands', () => {
+    const of = (keepsHistory) => registrationPolicy({ ...TESTNET, keepsHistory, mode: 'plan' });
+    expect(keepsHistoryOf(of(null), 'app')).toBeNull();
+    expect(['app', 'social'].map((name) => keepsHistoryOf(of('all'), name))).toEqual([true, true]);
+    expect(['app', 'social'].map((name) => keepsHistoryOf(of('none'), name))).toEqual([false, false]);
+    expect(['app', 'social', 'pollr'].map((name) => keepsHistoryOf(of('social,pollr'), name))).toEqual([false, true, true]);
   });
   it('refuses an unknown or file-only interim', () => {
     expect(() => registrationPolicy({ ...TESTNET, interim: 'nobody', mode: 'plan' })).toThrow(/--interim must be one of/);
@@ -79,10 +94,10 @@ describe('registrationPolicy', () => {
   });
   it('refuses testnet windows on mainnet', () => {
     expect(() => registrationPolicy({ ...TESTNET, network: 'mainnet', electionWindows: '3600,3600', mode: 'plan' })).toThrow(/joinWindow 3600 s is outside 86400/);
-    expect(registrationPolicy({ ...TESTNET, network: 'mainnet', electionWindows: '604800,604800', electionDelay: '604800', challengeCoolDown: '2592000', mode: 'plan' }).electionWindows).toEqual({ joinWindow: 604800, voteWindow: 604800 });
+    expect(registrationPolicy({ ...TESTNET, network: 'mainnet', electionWindows: '604800,604800', electionDelay: '604800', challengeCoolDown: '2592000', keepsHistory: 'social,blocks,dmV5,pollr,passkeyVault', mode: 'plan' }).electionWindows).toEqual({ joinWindow: 604800, voteWindow: 604800 });
   });
   it('holds mainnet to a seven-day election delay and leaves testnet its own', () => {
-    const MAINNET = { ...TESTNET, network: 'mainnet', electionWindows: '604800,604800', challengeCoolDown: '2592000', mode: 'plan' };
+    const MAINNET = { ...TESTNET, network: 'mainnet', electionWindows: '604800,604800', challengeCoolDown: '2592000', keepsHistory: 'social,blocks,dmV5,pollr,passkeyVault', mode: 'plan' };
     expect(MAINNET_ELECTION_DELAY).toBe(604800);
     expect(registrationPolicy({ ...MAINNET, electionDelay: '604800' }).electionDelay).toBe(604800);
     for (const delay of ['259200', '86400', '0', '604801']) {

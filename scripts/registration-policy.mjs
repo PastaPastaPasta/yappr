@@ -82,15 +82,30 @@ export function parseElectionDelay(text) {
 
 const SIGNING_MODES = ['signed-dry-run', 'live'];
 
+/** --keeps-history: `all`, `none`, or the entries that keep their history (sorted names; the others do not). Null when malformed. */
+function parseKeepsHistory(raw) {
+  if (raw === 'all' || raw === 'none') return raw;
+  const names = raw.split(',');
+  return names.every((name) => /^[A-Za-z][A-Za-z0-9]*$/.test(name)) && new Set(names).size === names.length ? names.sort() : null;
+}
+
+/** Whether the run's --keeps-history makes entry `name` keep its history; null when the file's own value stands. */
+export function keepsHistoryOf(policy, name) {
+  if (policy.keepsHistory === null) return null;
+  return policy.keepsHistory === 'all' || (policy.keepsHistory !== 'none' && policy.keepsHistory.includes(name));
+}
+
 /**
  * Checks a publisher run's settings against its network and answers the
  * moderation it renders: `{ interim, electionWindows }`, each null when the
- * committed file's value stands (allowed on a devnet only).
+ * committed file's value stands (allowed on a devnet only), and `keepsHistory`:
+ * `all`, `none` or the names of the entries that keep their history (null:
+ * each file's own, never on mainnet). Read it with `keepsHistoryOf`.
  *
  * `options`: `{ network, mode, maker, interim, electionWindows (the raw flag), production, keyFile, keyId (the raw flag) }`.
  */
 export function registrationPolicy(options) {
-  const { network, mode, maker, interim = null, electionWindows: rawWindows = null, electionDelay: rawDelay = null, challengeCoolDown: rawCoolDown = null, production = false, keyFile = null, keyId = null } = options;
+  const { network, mode, maker, interim = null, electionWindows: rawWindows = null, electionDelay: rawDelay = null, challengeCoolDown: rawCoolDown = null, keepsHistory: rawKeepsHistory = null, production = false, keyFile = null, keyId = null } = options;
   const devnet = network === 'devnet';
   const problems = [];
   if (interim !== null && !INTERIM_KINDS.includes(interim)) problems.push(`--interim must be one of ${INTERIM_KINDS.join(', ')} (got "${interim}")`);
@@ -102,6 +117,9 @@ export function registrationPolicy(options) {
   if (rawDelay !== null && electionDelay === null) problems.push(`--election-delay takes nonnegative seconds (got "${rawDelay}")`);
   const challengeCoolDown = rawCoolDown === null ? null : parseChallengeCoolDown(rawCoolDown);
   if (rawCoolDown !== null && challengeCoolDown === null) problems.push(`--challenge-cool-down must be between 1209600 and 94608000 seconds (got "${rawCoolDown}")`);
+  const keepsHistory = rawKeepsHistory === null ? null : parseKeepsHistory(rawKeepsHistory);
+  if (rawKeepsHistory !== null && keepsHistory === null) problems.push(`--keeps-history takes all, none or the entry names that keep their history (got "${rawKeepsHistory}")`);
+  if (network === 'mainnet' && rawKeepsHistory === null) problems.push('--keeps-history <all|none|entry,entry,…> is required on mainnet: it is frozen into every contract and can never change');
   if ((keyFile === null) !== (keyId === null)) problems.push('--maker-key-file and --maker-key-id go together');
   if (keyId !== null && !/^\d+$/.test(keyId)) problems.push(`--maker-key-id takes a key id (got "${keyId}")`);
   if (devnet) {
@@ -117,7 +135,7 @@ export function registrationPolicy(options) {
     if (mode === 'live' && !production) problems.push(`--live on ${network} broadcasts to a production network: add --production`);
   }
   if (problems.length > 0) throw new Error(problems.join('\n  '));
-  return { interim, electionWindows, electionDelay, challengeCoolDown, keyId: keyId === null ? null : Number(keyId) };
+  return { interim, electionWindows, electionDelay, challengeCoolDown, keepsHistory, keyId: keyId === null ? null : Number(keyId) };
 }
 
 /**

@@ -509,6 +509,20 @@ Owner decisions on 2026-12-18:
   [dash-threshold-identity](https://github.com/PastaPastaPasta/dash-threshold-identity)
   (multisig.dashhq.org). It has no key file, so the registrar does not sign or
   broadcast for it.
+- **Five contracts keep their history, the anchor does not.** Social, blocks,
+  DM v5, pollr and the passkey vault register with `config.keepsHistory: true`;
+  the App Connect anchor registers with `false`. The setting can never change
+  after registration, so it is chosen now: every earlier version of those five
+  stays on chain and provable, which larger contract changes may later rely on
+  (nothing in Platform does today). The anchor is the contract wallets read at
+  sign-in and keeps the plain storage every wallet has been tested against. It
+  is the contract's own history: `documentsKeepHistoryContractDefault` stays
+  false. The registrar renders it with
+  `--keeps-history social,blocks,dmV5,pollr,passkeyVault` (required on mainnet,
+  journaled, and carried in each exported proposal's `contract.config`); the
+  committed files keep their own value, since earlier groups registered from
+  the same files. Neither value limits later updates: that is `readonly`,
+  which stays false.
 
 What this changes in the sections above:
 
@@ -525,7 +539,7 @@ What this changes in the sections above:
 ### Registering from a multisig maker
 
 ```sh
-POLICY='--interim notYetUsable --election-windows <join>,<vote> --election-delay 604800 --challenge-cool-down <s>'
+POLICY='--interim notYetUsable --election-windows <join>,<vote> --election-delay 604800 --challenge-cool-down <s> --keeps-history social,blocks,dmV5,pollr,passkeyVault'
 NETWORK=mainnet node scripts/register-app-connect-contracts.mjs --dry-run --maker <MULTISIG_ID> --start-nonce <N> $POLICY \
   --export-proposals <a new private directory>
 ```
