@@ -34,9 +34,10 @@ export function WelcomePageContent({ redirectAuthenticated = false }: WelcomePag
   const router = useRouter()
   const { user } = useAuth()
   const openLoginModal = useLoginModal((s) => s.open)
-  const { platformStats, featuredPosts, topUsers, refresh } = useHomepageData({ skipSignedIn: redirectAuthenticated })
   const electionsAnswered = useElectionsAnswered()
   const postingClosed = usePostingClosed()
+  // While posting is closed there are no posts to count or show, so none are asked for.
+  const { platformStats, featuredPosts, topUsers, refresh } = useHomepageData({ skipSignedIn: redirectAuthenticated, skip: postingClosed })
   const { error: sdkError } = useSdk()
 
   // Auth state comes from local storage, so the first client render can

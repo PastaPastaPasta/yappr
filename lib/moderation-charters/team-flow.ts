@@ -42,6 +42,39 @@ export function chainOffsetMs(status: Pick<ElectionStatus, 'chainTimeMs'> | null
   return status?.chainTimeMs != null ? status.chainTimeMs - readAtMs : 0
 }
 
+/** How close to the opening this device's clock stops being trusted to say "not open yet". */
+const UNOPENED_MARGIN_MS = 5 * 60_000
+
+/**
+ * Whether `status` is of an election whose applications have not opened by
+ * `nowMs` (this device's clock, with a margin). Until they open nobody can
+ * apply, so no team is seated and there is no contest: the contract's own
+ * registration says where the election stands, without a read.
+ */
+export function electionUnopened(status: Pick<ElectionStatus, 'electionOpensAtMs' | 'declaration'>, nowMs: number): boolean {
+  return status.declaration.interim === 'notYetUsable' && status.electionOpensAtMs !== null && nowMs < status.electionOpensAtMs - UNOPENED_MARGIN_MS
+}
+
+/**
+ * The status of an election that has not opened, from the contract's
+ * registration alone (its creation time and declaration); null once it may
+ * have opened, when only the chain can say. Its `proposals` are not known:
+ * teams form before applications open.
+ */
+export function unopenedElection(
+  facts: { createdAtMs: number | null; declaration: ElectionStatus['declaration'] | null },
+  targetContractId: string,
+  nowMs: number
+): ElectionStatus | null {
+  const { createdAtMs, declaration } = facts
+  if (!declaration || createdAtMs === null || declaration.electionDelaySeconds === null) return null
+  const status: ElectionStatus = {
+    declaration, targetContractId, proposals: [], contest: null, seated: null, seatedReasons: [], failures: [],
+    electionOpensAtMs: createdAtMs + declaration.electionDelaySeconds * 1000, chainTimeMs: null,
+  }
+  return electionUnopened(status, nowMs) ? status : null
+}
+
 export function electionStage(status: ElectionStatus, nowMs: number): ElectionStage {
   if (status.seated) return { kind: 'seated' }
   const failed = new Set(status.failures)

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CharterProposal, ElectionContest, ElectionStatus, SeatedTeam } from '@/lib/services/moderation-election-service'
 import { LEADER_MINIMUM_CREDITS } from './rules.mjs'
-import { applyBlocker, chainOffsetMs, electionStage, statusForContract, joinBlocker, proposalStanding, teamChanges, unseenRequesters } from './team-flow'
+import { applyBlocker, chainOffsetMs, electionStage, statusForContract, joinBlocker, proposalStanding, teamChanges, unseenRequesters, electionUnopened, unopenedElection } from './team-flow'
 
 const HOUR = 3_600_000
 const T0 = 1_800_000_000_000
@@ -156,5 +156,33 @@ describe('team changes after seating', () => {
     expect(changes).toEqual({ addable: ['n1'], removable: ['m1'], restorable: ['m2'], added: ['a1'], canAdd: true })
     expect(teamChanges({ seated, electedMembers: [MEMBER], additions: ['a1', 'a2'], removals: [], requested: [], maxAddedModerators: 2 }).canAdd).toBe(false)
     expect(teamChanges({ seated, electedMembers: [MEMBER], additions: [], removals: [], requested: [], maxAddedModerators: 0 }).canAdd).toBe(false)
+  })
+})
+
+describe('an election that has not opened', () => {
+  const declaration = status().declaration
+  const MINUTE = 60_000
+
+  it('is known from the registration alone until shortly before the opening', () => {
+    const known = unopenedElection({ createdAtMs: T0, declaration }, 'target', T0)
+    expect(known).toMatchObject({ targetContractId: 'target', electionOpensAtMs: T0 + HOUR, contest: null, seated: null, proposals: [], failures: [], chainTimeMs: null })
+    expect(known && electionStage(known, T0)).toEqual({ kind: 'not-open', opensAtMs: T0 + HOUR })
+    expect(unopenedElection({ createdAtMs: T0, declaration }, 'target', T0 + HOUR - 6 * MINUTE)).not.toBeNull()
+    // Inside the margin, and after it, only the chain can say.
+    expect(unopenedElection({ createdAtMs: T0, declaration }, 'target', T0 + HOUR - 4 * MINUTE)).toBeNull()
+    expect(unopenedElection({ createdAtMs: T0, declaration }, 'target', T0 + 2 * HOUR)).toBeNull()
+  })
+
+  it('claims nothing without a creation time, a delay, an elected declaration, or a closed interim', () => {
+    expect(unopenedElection({ createdAtMs: null, declaration }, 'target', T0)).toBeNull()
+    expect(unopenedElection({ createdAtMs: T0, declaration: null }, 'target', T0)).toBeNull()
+    expect(unopenedElection({ createdAtMs: T0, declaration: { ...declaration, electionDelaySeconds: null } }, 'target', T0)).toBeNull()
+    expect(unopenedElection({ createdAtMs: T0, declaration: { ...declaration, interim: 'contractOwner' } }, 'target', T0)).toBeNull()
+  })
+
+  it('stops holding once the clock nears the opening', () => {
+    expect(electionUnopened(status(), T0)).toBe(true)
+    expect(electionUnopened(status(), T0 + HOUR - MINUTE)).toBe(false)
+    expect(electionUnopened(status({ electionOpensAtMs: null }), T0)).toBe(false)
   })
 })

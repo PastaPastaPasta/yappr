@@ -67,9 +67,12 @@ export function LaunchStatus({ stage, status, now, centered = false, audience = 
 }) {
   const forVisitors = audience === 'visitors'
   const windowsMs = { joinMs: status.declaration.joinWindowSeconds * 1000, voteMs: status.declaration.voteWindowSeconds * 1000 }
-  const clock = forVisitors ? visitorClock(stage, windowsMs.joinMs) : launchClock(stage)
-  const dates = forVisitors ? visitorDates(stage, windowsMs) : null
-  const headline = forVisitors ? visitorHeadline(stage) : launchHeadline(stage)
+  const counting = forVisitors ? visitorClock(stage, windowsMs.joinMs) : launchClock(stage)
+  // A visitor's clock that has run out says so; the next read brings the stage that follows.
+  const due = forVisitors && counting !== null && now >= counting.untilMs
+  const clock = due ? null : counting
+  const dates = forVisitors && !due ? visitorDates(stage, windowsMs) : null
+  const headline = due ? 'Yappr launches any minute now' : forVisitors ? visitorHeadline(stage) : launchHeadline(stage)
   const detail = (forVisitors ? visitorDetail : launchDetail)(stage, windowsOf(status))
   if (!clock && !headline) return null
   return (

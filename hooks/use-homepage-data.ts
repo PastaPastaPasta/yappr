@@ -51,10 +51,10 @@ const CACHE_TTL = 2 * 60 * 1000 // 2 minutes
  * them to the feed) reads nothing for them, and waits for the stored session
  * to be checked before reading anything.
  */
-export function useHomepageData({ skipSignedIn = false }: { skipSignedIn?: boolean } = {}): HomepageData {
+export function useHomepageData({ skipSignedIn = false, skip = false }: { skipSignedIn?: boolean; skip?: boolean } = {}): HomepageData {
   const { isReady: sdkReady } = useSdk()
   const { user, isAuthRestoring } = useAuth()
-  const enabled = sdkReady && !(skipSignedIn && (isAuthRestoring || user))
+  const enabled = sdkReady && !skip && !(skipSignedIn && (isAuthRestoring || user))
 
   const [platformStats, setPlatformStats] = useState<PlatformStats>({
     totalPosts: 0,

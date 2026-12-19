@@ -121,6 +121,32 @@ export interface ElectionStatus {
   chainTimeMs: number | null;
 }
 
+/** A data contract as the SDK hands it back. */
+type RegisteredContract = NonNullable<Awaited<ReturnType<EvoSDK['contracts']['fetch']>>>;
+
+/** What a registered contract itself says about its election: when it was created, and what it declares. */
+export interface ElectionFacts {
+  /** The creation block's time; null when the contract does not carry it. */
+  createdAtMs: number | null;
+  /** Null when its moderators are not elected. */
+  declaration: ElectedModerationDeclaration | null;
+}
+
+/** The election facts of a contract as registered (fetched, or parsed from the build's snapshot). Does not free it. */
+export function electionFactsOf(contract: RegisteredContract): ElectionFacts {
+  type Timed = { createdAt?: unknown; $createdAt?: unknown };
+  const withTime = contract as unknown as Timed & { toJSON?: () => Timed | undefined };
+  // rc.4 has no getter for it; the contract's JSON carries `createdAt` (the creation block's time).
+  const json = withTime.toJSON?.();
+  const rawCreated = withTime.createdAt ?? withTime.$createdAt ?? json?.createdAt ?? json?.$createdAt;
+  const created = rawCreated === undefined ? NaN : Number(rawCreated);
+  const moderators = contract.config.moderation?.moderators;
+  // Protocol defaults apply when omitted from the registered declaration.
+  const declaration = moderators?.$type !== 'elected' ? null
+    : electedDeclarationOf({ moderators: { ...moderators, joinWindow: moderators.joinWindow ?? 604_800, voteWindow: moderators.voteWindow ?? 604_800 } });
+  return { createdAtMs: Number.isFinite(created) ? created : null, declaration };
+}
+
 // ---- pure mappers (unit-tested) ------------------------------------------------
 
 const asNumber = (value: unknown): number | null => {
@@ -444,35 +470,30 @@ class ModerationElectionService {
    */
   async getStatus(targetContractId = YAPPR_CONTRACT_ID): Promise<ElectionStatus | null> {
     const sdk = await getEvoSdk();
+    // The proposals need nothing from the contract, so they are read beside it rather than after it.
+    const proposalsRead = this.getProposals(targetContractId);
+    proposalsRead.catch(() => undefined);
     const fetched = sdk.contracts.fetchWithProof
       ? await sdk.contracts.fetchWithProof(targetContractId)
       : { data: await sdk.contracts.fetch(targetContractId), metadata: null };
     const contract = fetched?.data;
     if (!contract) throw new Error('The election contract could not be read.');
-    const contractWithTime = contract as unknown as { createdAt?: unknown; $createdAt?: unknown };
-    // rc.4 has no getter for it; the contract's JSON carries `createdAt` (the creation block's time).
-    const json = contract.toJSON?.() as { createdAt?: unknown; $createdAt?: unknown } | undefined;
-    const rawCreated = contractWithTime.createdAt ?? contractWithTime.$createdAt ?? json?.createdAt ?? json?.$createdAt;
-    let createdAtMs = rawCreated === undefined ? null : Number(rawCreated);
     const chainTimeMs = Number(fetched?.metadata?.timeMs ?? NaN);
-    if (!Number.isFinite(createdAtMs) && sdk.contracts.getHistoryWithProof) {
+    let facts: ElectionFacts;
+    try {
+      facts = electionFactsOf(contract);
+    } finally {
+      contract.free();
+    }
+    const { declaration } = facts;
+    if (!declaration) return null;
+    let { createdAtMs } = facts;
+    if (createdAtMs === null && sdk.contracts.getHistoryWithProof) {
       const history = await sdk.contracts.getHistoryWithProof({ dataContractId: targetContractId, startAtMs: 0, limit: 10 });
       const times = [...(history.data?.keys?.() ?? [])].map(Number).filter(Number.isFinite);
       createdAtMs = times.length > 0 ? Math.min(...times) : null;
       history.free?.();
     }
-    let declaration: ElectedModerationDeclaration | null;
-    try {
-      const moderators = contract.config.moderation?.moderators;
-      if (moderators?.$type !== 'elected') return null;
-      // Protocol defaults apply when omitted from the registered declaration.
-      const joinWindow = moderators.joinWindow ?? 604_800;
-      const voteWindow = moderators.voteWindow ?? 604_800;
-      declaration = electedDeclarationOf({ moderators: { ...moderators, joinWindow, voteWindow } });
-    } finally {
-      contract.free();
-    }
-    if (!declaration) return null;
     const failures: ElectionReadFailure[] = [];
     /** A read whose failure is recorded (and logged) and whose fallback stands in as "unknown". */
     const attempt = <T>(what: ElectionReadFailure, read: Promise<T>, fallback: T): Promise<T> =>
@@ -481,18 +502,22 @@ class ModerationElectionService {
         failures.push(what);
         return fallback;
       });
+    const electionOpensAtMs = declaration.electionDelaySeconds === null || createdAtMs === null
+      ? null : createdAtMs + declaration.electionDelaySeconds * 1000;
+    // Until applications open (by the chain's own clock) nobody can have applied:
+    // there is no contest to read and no team to find, so neither is asked for.
+    const unopened = electionOpensAtMs !== null && Number.isFinite(chainTimeMs) && chainTimeMs < electionOpensAtMs;
     const [proposals, contestRead, seated] = await Promise.all([
-      attempt('proposals', this.getProposals(targetContractId), [] as CharterProposal[]),
-      attempt('contest', this.getContest(targetContractId, declaration, Number.isFinite(chainTimeMs) ? chainTimeMs : null), { contest: null, endTimeFailed: false }),
-      attempt('seatedTeam', this.getSeatedTeam(targetContractId), null as SeatedTeam | null),
+      attempt('proposals', proposalsRead, [] as CharterProposal[]),
+      unopened ? { contest: null, endTimeFailed: false }
+        : attempt('contest', this.getContest(targetContractId, declaration, Number.isFinite(chainTimeMs) ? chainTimeMs : null), { contest: null, endTimeFailed: false }),
+      unopened ? null : attempt('seatedTeam', this.getSeatedTeam(targetContractId), null as SeatedTeam | null),
     ]);
     if (contestRead.endTimeFailed) failures.push('contestEnd');
     const seatedProposal = seated ? proposals.find((p) => p.id === seated.submittedCharterId) : undefined;
     const seatedReasons = !seated ? [] : await attempt('seatedReasons', seatedProposal
       ? this.getReasons(seatedProposal.reasonIds)
       : this.getSeatedTeamAndReasons(targetContractId).then((read) => read.reasons), [] as CharterReason[]);
-    const electionOpensAtMs = declaration.electionDelaySeconds === null || createdAtMs === null || !Number.isFinite(createdAtMs)
-      ? null : createdAtMs + declaration.electionDelaySeconds * 1000;
     return { declaration, targetContractId, proposals, contest: contestRead.contest, seated, seatedReasons, failures,
       electionOpensAtMs, chainTimeMs: Number.isFinite(chainTimeMs) ? chainTimeMs : null };
   }

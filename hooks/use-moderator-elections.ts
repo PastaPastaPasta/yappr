@@ -17,8 +17,9 @@ import { logger } from '@/lib/logger'
 import { moderatedContract, type ModeratedContractKey } from '@/lib/moderated-contracts'
 import { watchModeratedTypeOpen } from '@/lib/moderated-type-gate'
 import { electedContracts } from '@/lib/moderation-charters/links'
-import { chainOffsetMs, electionStage } from '@/lib/moderation-charters/team-flow'
+import { chainOffsetMs, electionStage, electionUnopened, unopenedElection } from '@/lib/moderation-charters/team-flow'
 import { readScoped, removeScoped, writeScoped } from '@/lib/storage-scope'
+import { bundledElectionFacts } from '@/lib/services/bundled-election'
 import { moderationElectionService, type ElectionStatus } from '@/lib/services/moderation-election-service'
 import { moderationServiceFor } from '@/lib/services/moderation-service'
 
@@ -63,6 +64,13 @@ let sources: Sources = EMPTY
 /** Whether this tab knows if a banner is due: nothing to elect, every team remembered seated, a remembered answer, or a finished read. */
 let answered = CANDIDATES.length === 0 || readScoped(ALL_OPEN_KEY) === CANDIDATE_IDS
 const listeners = new Set<() => void>()
+/**
+ * Elections known not to have opened, from the build's own contract snapshot
+ * (no read): they paint the banner and the launch panel at once on a first
+ * visit, and the chain read then confirms them.
+ */
+const unopened = new Map<ModeratedContractKey, ElectionStatus>()
+let unopenedRead: Promise<void> | null = null
 /** Contracts read open (a team is seated): a seat is never lifted, so they are not read again. */
 const settledOpen = new Set<ModeratedContractKey>()
 const statusReads = new Map<ModeratedContractKey, { at: number; answer: Promise<ClosedElection> }>()
@@ -121,7 +129,10 @@ function loadStatus(contract: ModeratedContractKey): Promise<ClosedElection> {
 async function readContract(contract: ModeratedContractKey): Promise<ElectionAnswer<ClosedElection>> {
   try {
     const docType = Object.keys(moderatedContract(contract).elected()?.moderatedDocumentTypes ?? {})[0]
-    if (!docType || await moderationServiceFor(contract).moderatedTypeOpen(docType)) return 'open'
+    if (!docType) return 'open'
+    // An election the snapshot shows has not opened has no team to look for: the status read confirms it by chain time.
+    const known = unopened.get(contract)
+    if (!(known && electionUnopened(known, Date.now())) && await moderationServiceFor(contract).moderatedTypeOpen(docType)) return 'open'
     const election = await loadStatus(contract)
     return election.status.seated ? 'open' : election
   } catch (error) {
@@ -184,6 +195,27 @@ function subscribe(listener: () => void) {
 const getSnapshot = () => sources
 const getServerSnapshot = () => EMPTY
 
+/** Reads the build's snapshot once and seeds every election it shows has not opened; a chain or remembered answer wins. */
+function seedUnopenedElections(): Promise<void> {
+  unopenedRead ??= Promise.all(CANDIDATES.map(async (contract) => {
+    const contractId = moderatedContract(contract).contractId
+    const facts = await bundledElectionFacts(contractId)
+    const status = facts && unopenedElection(facts, contractId, Date.now())
+    if (status) unopened.set(contract, status)
+  })).then(() => {
+    if (unopened.size === 0) return
+    const seeded = new Map(sources)
+    for (const [contract, status] of unopened) {
+      if (seeded.has(contract) || settledOpen.has(contract)) continue
+      const phase = livePhase({ status, offsetMs: 0 }, Date.now())
+      if (phase) seeded.set(contract, { remembered: phase })
+    }
+    // Listeners hear of the snapshot's statuses even when a read already answered.
+    publish(seeded.size > sources.size ? seeded : sources)
+  })
+  return unopenedRead
+}
+
 /** Paints what was remembered, then keeps the shared read going while mounted. */
 function useElectionsRead() {
   const { isReady: sdkReady } = useSdk()
@@ -192,6 +224,7 @@ function useElectionsRead() {
     if (CANDIDATES.length === 0 || sources !== EMPTY) return
     const cached = parseCachedElections(readScoped(CACHE_KEY), Date.now())
     if (cached) publish(new Map(cached.map(({ contract, phase }) => [contract, { remembered: phase }])))
+    seedUnopenedElections().catch((error: unknown) => logger.warn('Moderator elections: the contract snapshot could not seed the elections', error))
   }, [])
 
   useEffect(() => {
@@ -249,4 +282,21 @@ export function useElectionsAnswered(): boolean {
 export function usePostingClosed(): boolean {
   useElectionsRead()
   return useSyncExternalStore(subscribe, () => sources.has('social'), () => false)
+}
+
+/**
+ * The election status of `contract` for a page that shows more than the
+ * banner (the landing page's launch panel), without a read of its own:
+ * `live` is the shared read's status once it has one; `unopened` is the
+ * status the build's snapshot gives while applications have not opened
+ * (check `electionUnopened` against the clock before showing it).
+ */
+export function useElectionAtLaunch(contract: ModeratedContractKey): { live: ElectionStatus | null; unopened: ElectionStatus | null } {
+  useElectionsRead()
+  const live = useSyncExternalStore(subscribe, () => {
+    const source = sources.get(contract)
+    return source && 'live' in source ? source.live.status : null
+  }, () => null)
+  const known = useSyncExternalStore(subscribe, () => unopened.get(contract) ?? null, () => null)
+  return { live, unopened: known }
 }
