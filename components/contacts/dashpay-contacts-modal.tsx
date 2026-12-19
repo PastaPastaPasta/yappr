@@ -4,9 +4,9 @@ import { logger } from '@/lib/logger';
 import { useEffect, useCallback } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { XMarkIcon, UserGroupIcon } from '@heroicons/react/24/outline'
+import { Loader2 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { LoadingState } from '@/components/ui/loading-state'
 import { useDashPayContactsModal } from '@/hooks/use-dashpay-contacts-modal'
@@ -196,10 +196,11 @@ export function DashPayContactsModal() {
                 onClick={handleFollowAll}
                 className="w-full bg-blue-500 hover:bg-blue-600 text-white"
                 disabled={state === 'following'}
+                aria-busy={state === 'following' || undefined}
               >
                 {state === 'following' ? (
                   <span className="flex items-center gap-2">
-                    <Spinner size="sm" className="border-white" />
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                     Following...
                   </span>
                 ) : (
@@ -229,33 +230,39 @@ function ContactRow({
 
   return (
     <div className="p-4 hover:bg-gray-50 dark:hover:bg-gray-950 transition-colors">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Avatar>
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <Avatar className="shrink-0">
             <AvatarImage src={contact.avatarUrl} alt={displayName} crossOrigin="anonymous" />
             <AvatarFallback>{displayName.slice(0, 2).toUpperCase()}</AvatarFallback>
           </Avatar>
-          <div>
-            <p className="font-semibold">{displayName}</p>
+          <div className="min-w-0">
+            <p className="font-semibold truncate">{displayName}</p>
             {username && (
-              <p className="text-sm text-gray-500">@{username}</p>
+              <p className="text-sm text-gray-500 truncate">@{username}</p>
             )}
           </div>
         </div>
         <Button
-          variant={isFollowing ? 'outline' : 'default'}
+          variant="default"
           size="sm"
           onClick={onFollow}
           disabled={isFollowing}
-          className={isFollowing ? '' : 'bg-blue-500 hover:bg-blue-600 text-white'}
+          aria-busy={isFollowing || undefined}
+          className="shrink-0 bg-blue-500 hover:bg-blue-600 text-white"
         >
-          {isFollowing ? (
-            <span className="flex items-center gap-1">
-              <span className="animate-spin">...</span>
+          <span className="grid place-items-center">
+            <span
+              aria-hidden={isFollowing || undefined}
+              className={isFollowing ? 'invisible col-start-1 row-start-1' : 'col-start-1 row-start-1'}
+            >
+              Follow
             </span>
-          ) : (
-            'Follow'
-          )}
+            {isFollowing && (
+              <Loader2 className="col-start-1 row-start-1 h-4 w-4 animate-spin" aria-hidden="true" />
+            )}
+          </span>
+          {isFollowing && <span className="sr-only">Following</span>}
         </Button>
       </div>
     </div>
