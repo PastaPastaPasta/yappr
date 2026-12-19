@@ -54,6 +54,19 @@ describe('v10 profile reads', () => {
     expect((await profiles.getProfile(ownerId))?.displayName).toBe('Ava');
   });
 
+  it('leaves displayName empty when a DashPay profile has no displayName set, never inventing an id prefix', async () => {
+    stored[DASHPAY_CONTRACT_ID] = [{ $id: 'dashpay-doc', $ownerId: ownerId, $revision: 1, $createdAt: 1, avatarUrl: 'https://example.com/pasta.jpg' }];
+    stored[YAPPR_CONTRACT_ID] = [];
+    const profiles = await service();
+    const profile = await profiles.getProfile(ownerId);
+    expect(profile?.displayName).toBe('');
+    expect(profile?.avatar).toBe('https://example.com/pasta.jpg');
+
+    stored[DASHPAY_CONTRACT_ID] = [{ $id: 'dashpay-doc', $ownerId: ownerId, $revision: 2, $createdAt: 1, displayName: '   ', avatarUrl: 'https://example.com/pasta.jpg' }];
+    const fresh = await service();
+    expect((await fresh.getProfile(ownerId, 'pasta.dash'))?.displayName).toBe('');
+  });
+
   it('reads no profile, and caches none, when one document type\'s query fails', async () => {
     const profiles = await service();
     const failing = (contractId: string) => query.mockImplementation(async ({ dataContractId }: { dataContractId: string }) => {

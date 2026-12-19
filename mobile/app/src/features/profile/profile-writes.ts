@@ -32,7 +32,10 @@ export interface ProfileUpdateVars {
 export function profileChangeOf({ patch, avatar }: ProfileUpdateVars): ProfileChange {
   const change: ProfileChange = { hasProfile: true };
   const name = patch.displayName?.trim();
-  if (name) change.displayName = name;
+  if (name) {
+    change.displayName = name;
+    change.hasDisplayName = true;
+  }
   for (const field of ['bio', 'location', 'website', 'pronouns'] as const) {
     const value = patch[field];
     if (value !== undefined) change[field] = value.trim() || undefined;
@@ -62,7 +65,10 @@ function keepFirstDocument(ticket: WriteTicket, vars: ProfileUpdateVars): void {
   if (!progress || progress.total < 2 || progress.done < 1) return;
   const change = profileChangeOf(vars);
   const saved: ProfileChange = {};
-  if ('displayName' in change) saved.displayName = change.displayName;
+  if ('displayName' in change) {
+    saved.displayName = change.displayName;
+    if ('hasDisplayName' in change) saved.hasDisplayName = change.hasDisplayName;
+  }
   if ('bio' in change) saved.bio = change.bio;
   if (Object.keys(saved).length > 0) applyProfileChange(vars.viewerId, saved);
 }

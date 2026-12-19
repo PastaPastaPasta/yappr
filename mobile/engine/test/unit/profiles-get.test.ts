@@ -52,7 +52,25 @@ beforeEach(() => {
 describe('profiles.get', () => {
   it('names an identity without a profile by its DPNS label', async () => {
     const profile = await profiles.get('@alice')
-    expect(profile).toMatchObject({ id: ALICE, username: 'alice', displayName: 'alice', hasProfile: false })
+    expect(profile).toMatchObject({ id: ALICE, username: 'alice', displayName: 'alice', hasProfile: false, hasDisplayName: false })
+  })
+
+  it('names an identity whose profile has no displayName by its DPNS label', async () => {
+    m.getProfile.mockResolvedValue({
+      id: ALICE, username: 'alice.dash', displayName: '', avatar: 'https://example.com/a.jpg',
+      followers: 0, following: 0, joinedAt: new Date(1),
+    })
+    const profile = await profiles.get('@alice')
+    expect(profile).toMatchObject({ id: ALICE, username: 'alice', displayName: 'alice', hasProfile: true, hasDisplayName: false })
+  })
+
+  it('keeps an explicitly set profile displayName and marks hasDisplayName true', async () => {
+    m.getProfile.mockResolvedValue({
+      id: ALICE, username: 'alice.dash', displayName: 'Alice A.', avatar: 'https://example.com/a.jpg',
+      followers: 0, following: 0, joinedAt: new Date(1),
+    })
+    const profile = await profiles.get('@alice')
+    expect(profile).toMatchObject({ id: ALICE, username: 'alice', displayName: 'Alice A.', hasProfile: true, hasDisplayName: true })
   })
 
   it('rejects when the name read fails, rather than showing the profile without a name', async () => {

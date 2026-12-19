@@ -82,7 +82,7 @@ async function searchUsers(query: string): Promise<UserResult[]> {
     return {
       id: ownerId,
       username: primaryUsername,
-      displayName: profile?.displayName || primaryUsername,
+      displayName: profile?.displayName || primaryUsername.replace(/\.dash$/i, ''),
       bio: profile?.bio
     }
   })

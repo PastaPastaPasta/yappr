@@ -225,8 +225,8 @@ function ContactRow({
   isFollowing: boolean
   onFollow: () => void
 }) {
-  const displayName = contact.displayName || contact.username || contact.identityId.slice(0, 8) + '...'
-  const username = contact.username?.replace('.dash', '')
+  const username = contact.username?.replace(/\.dash$/i, '')
+  const displayName = contact.displayName || username || contact.identityId.slice(0, 8) + '...'
 
   return (
     <div className="p-4 hover:bg-gray-50 dark:hover:bg-gray-950 transition-colors">

@@ -71,7 +71,7 @@ export function LikesModal({ isOpen, onClose, postId }: LikesModalProps) {
         return {
           ...like,
           username: username || null,
-          displayName: profileDisplayName || username || `User ${like.$ownerId.slice(-6)}`,
+          displayName: profileDisplayName || username?.replace(/\.dash$/i, '') || `User ${like.$ownerId.slice(-6)}`,
           hasDpnsName: !!username,
           hasProfile: !!profileDisplayName
         }

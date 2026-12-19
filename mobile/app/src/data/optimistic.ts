@@ -303,7 +303,7 @@ export function setFollowing(authorId: string, follows: boolean): () => void {
 export type ProfileChange = Partial<
   Pick<
     ProfileDTO,
-    'displayName' | 'bio' | 'location' | 'website' | 'pronouns' | 'bannerUrl' | 'nsfw' | 'avatar' | 'hasProfile' | 'socialLinks'
+    'displayName' | 'bio' | 'location' | 'website' | 'pronouns' | 'bannerUrl' | 'nsfw' | 'avatar' | 'hasProfile' | 'hasDisplayName' | 'socialLinks'
   >
 >;
 

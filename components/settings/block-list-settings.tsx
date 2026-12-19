@@ -1,6 +1,7 @@
 'use client'
 
 import { logger } from '@/lib/logger';
+import { dpnsRoot } from '@/lib/author-name'
 import { useState, useEffect, useCallback } from 'react'
 import { useAuth } from '@/contexts/auth-context'
 import { UserAvatar } from '@/components/ui/avatar-image'
@@ -71,7 +72,7 @@ export function BlockListSettings() {
           return {
             id: followingId,
             username: username || undefined,
-            displayName: profile?.displayName || username || `User ${followingId.slice(-6)}`,
+            displayName: profile?.displayName || dpnsRoot(username) || `User ${followingId.slice(-6)}`,
             isFollowingBlocks: blockFollowSet.has(followingId),
             hasDpns: !!username
           }

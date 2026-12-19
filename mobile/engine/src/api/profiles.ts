@@ -96,7 +96,13 @@ function postsTab(id: string, cursor: string | null | undefined): Promise<Page<P
 /** Everything `id` reposted (off v10). Reposts decorate the tab: a failed read shows none, as on web. */
 async function userReposts(id: string): Promise<Post[]> {
   return repostService.getUserReposts(id)
-    .then(async found => resolveUserReposts(id, found, (await unifiedProfileService.getProfile(id))?.displayName || `User ${id.slice(-6)}`))
+    .then(async found => {
+      const profile = await unifiedProfileService.getProfile(id)
+      const username = profile?.displayName
+        ? null
+        : await dpnsService.getAllUsernamesSortedBatch([id]).then(names => names.get(id)?.[0] ?? null).catch(() => null)
+      return resolveUserReposts(id, found, profile?.displayName || username?.replace(/\.dash$/i, '') || `User ${id.slice(-6)}`)
+    })
     .catch(() => [])
 }
 

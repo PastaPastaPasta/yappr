@@ -76,6 +76,7 @@ function Field({ label, htmlFor, children }: { label: string; htmlFor: string; c
 interface ProfileEditFormProps {
   fields: ProfileFields
   onFieldsChange: (fields: ProfileFields) => void
+  displayNamePlaceholder?: string
   links: Keyed<SocialLink>[]
   onLinksChange: (links: Keyed<SocialLink>[]) => void
   linkErrors: (string | null)[]
@@ -91,7 +92,7 @@ interface ProfileEditFormProps {
 
 /** The fields of the edit-profile dialog; the dialog owns the state and saves it. */
 export function ProfileEditForm({
-  fields, onFieldsChange, links, onLinksChange, linkErrors, tips, onTipsChange, tipErrors,
+  fields, onFieldsChange, displayNamePlaceholder, links, onLinksChange, linkErrors, tips, onTipsChange, tipErrors,
   showAllErrors, extrasOpen, onExtrasOpenChange, disabled,
 }: ProfileEditFormProps) {
   const id = useId()
@@ -118,7 +119,7 @@ export function ProfileEditForm({
   return (
     <div className="space-y-4">
       <Field label="Name" htmlFor={`${id}-name`}>
-        <LimitedInput limits={{ maxLength: limits.displayName }} id={`${id}-name`} type="text" value={fields.displayName} onChange={(e) => set('displayName', e.target.value)} disabled={disabled} className={FIELD} />
+        <LimitedInput limits={{ maxLength: limits.displayName }} id={`${id}-name`} type="text" value={fields.displayName} placeholder={displayNamePlaceholder} onChange={(e) => set('displayName', e.target.value)} disabled={disabled} className={FIELD} />
       </Field>
       <Field label="Bio" htmlFor={`${id}-bio`}>
         <LimitedTextarea limits={{ maxLength: limits.bio }} id={`${id}-bio`} value={fields.bio} onChange={(e) => set('bio', e.target.value)} disabled={disabled} className={cn(FIELD, 'min-h-[88px] resize-none')} rows={3} />
