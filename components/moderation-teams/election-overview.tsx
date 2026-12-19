@@ -7,57 +7,11 @@ import { useAuth } from '@/contexts/auth-context'
 import { useLoginModal } from '@/hooks/use-login-modal'
 import { moderatedContract, type ModeratedContractKey } from '@/lib/moderated-contracts'
 import { electionView, type ElectionStatus } from '@/lib/services/moderation-election-service'
-import { electionStage, proposalStanding, type ElectionStage } from '@/lib/moderation-charters/team-flow'
-import { DEPOSIT_TEXT } from '@/lib/moderation-charters/costs'
+import { electionStage } from '@/lib/moderation-charters/team-flow'
 import { masternodeVoteUrl, teamsHref } from '@/lib/moderation-charters/links'
 import { CHARTERS_CONTRACT_ID } from '@/lib/moderation-charters/rules.mjs'
-import { CharterTerms, IdentityName, Notice, Section, StageBadge, formatDuration, formatWhen, formatWindow, useChainNow } from './shared'
-
-const STANDING_LABEL = { gathering: 'Gathering members', contending: 'Applied', seated: 'Seated', 'not-seated': 'Not seated' } as const
-
-/** What the stage means for someone who wants to stand, in a sentence or two. */
-function StageExplainer({ stage, status, now }: { stage: ElectionStage; status: ElectionStatus; now: number }) {
-  const { joinWindowSeconds, voteWindowSeconds } = status.declaration
-  switch (stage.kind) {
-    case 'not-open':
-      return (
-        <p>
-          Applications open on <strong>{formatWhen(stage.opensAtMs)}</strong> (in {formatDuration(stage.opensAtMs - now)}).
-          Until then, leaders can propose teams and members can ask to join them.
-        </p>
-      )
-    case 'open':
-      return (
-        <p>
-          No team has applied yet. The first application opens a {formatWindow(joinWindowSeconds)} window for others to apply.
-          If nobody else does, that team is seated when the window closes; otherwise masternodes vote for {formatWindow(voteWindowSeconds)}.
-        </p>
-      )
-    case 'joining':
-      return (
-        <p>
-          Applications close on <strong>{formatWhen(stage.joinClosesAtMs)}</strong> (in {formatDuration(stage.joinClosesAtMs - now)}).{' '}
-          {stage.contenders === 1
-            ? 'If no other team applies by then, the applicant is seated without a vote.'
-            : `Then masternodes vote until ${formatWhen(stage.votingEndsAtMs)}.`}
-        </p>
-      )
-    case 'voting':
-      return (
-        <p>
-          Masternodes are voting between {stage.contenders} teams
-          {stage.votingEndsAtMs ? <> until <strong>{formatWhen(stage.votingEndsAtMs)}</strong> (in {formatDuration(stage.votingEndsAtMs - now)})</> : null}.
-          A tie goes to the team that applied first.
-        </p>
-      )
-    case 'deciding':
-      return <p>The contest is over. The winning team is seated with the next block.</p>
-    case 'seated':
-      return <p>This contract has its moderation team. The seat stays with it: challenges are not possible yet.</p>
-    case 'unknown':
-      return <p>Part of the election could not be read, so its stage isn&apos;t shown. Refresh to try again.</p>
-  }
-}
+import { LaunchStatus, LaunchTimeline, StartTeamSteps, TeamList, useRefreshWhenDue } from './launch'
+import { CharterTerms, IdentityName, Notice, Section, StageBadge, useChainNow } from './shared'
 
 /**
  * A contract's election, as someone thinking of standing sees it: where it
@@ -75,7 +29,9 @@ export function ElectionOverview({ contract, election }: {
   const declared = moderatedContract(contract)
   const seatedProposal = status?.seated ? status.proposals.find((p) => p.id === status.seated?.submittedCharterId) ?? null : null
   const { error } = electionView(status, failed)
-  if (!status) {
+  const stage = status ? electionStage(status, now) : null
+  useRefreshWhenDue(stage, now, refresh)
+  if (!status || !stage) {
     return (
       <Section>
         {error ? (
@@ -86,7 +42,6 @@ export function ElectionOverview({ contract, election }: {
       </Section>
     )
   }
-  const stage = electionStage(status, now)
   const contest = status.contest
 
   return (
@@ -101,13 +56,18 @@ export function ElectionOverview({ contract, election }: {
             <ArrowPathIcon className="h-4 w-4" /> {loading ? 'Loading…' : 'Refresh'}
           </Button>
         </div>
-        <div className="text-sm text-gray-700 dark:text-gray-300 space-y-2">
-          <StageExplainer stage={stage} status={status} now={now} />
-          <p className="text-gray-500">
-            Masternodes elect each contract&apos;s team. A leader proposes a charter (what the team moderates, the reasons it may act on and how rewards are paid),
-            gathers members, then applies with a {DEPOSIT_TEXT} contest deposit.
-          </p>
-        </div>
+        {stage.kind === 'seated' ? (
+          <p className="text-sm text-gray-700 dark:text-gray-300">This contract has its moderation team. The seat stays with it: challenges are not possible yet.</p>
+        ) : stage.kind === 'unknown' ? (
+          <p className="text-sm text-gray-700 dark:text-gray-300">Part of the election could not be read, so its stage isn&apos;t shown. Refresh to try again.</p>
+        ) : (
+          <>
+            <LaunchStatus stage={stage} status={status} now={now} />
+            <div className="border-t border-gray-200 pt-4 dark:border-gray-800">
+              <LaunchTimeline stage={stage} status={status} />
+            </div>
+          </>
+        )}
         {error && <Notice tone="warn">{error}</Notice>}
         {stage.kind !== 'seated' && stage.kind !== 'deciding' && (
           <div className="flex flex-wrap gap-2">
@@ -119,6 +79,12 @@ export function ElectionOverview({ contract, election }: {
           </div>
         )}
       </Section>
+
+      {stage.kind !== 'seated' && stage.kind !== 'deciding' && (
+        <Section title="How to start a team" testId="start-team-guide">
+          <StartTeamSteps />
+        </Section>
+      )}
 
       {status.seated && (
         <Section title="Seated team" testId="seated-team">
@@ -155,39 +121,14 @@ export function ElectionOverview({ contract, election }: {
           {(stage.kind === 'voting' || (stage.kind === 'joining' && stage.contenders > 1)) && (
             <a className="inline-flex items-center gap-1 text-sm text-yappr-700 dark:text-yappr-400 hover:underline"
               href={masternodeVoteUrl(status.targetContractId, CHARTERS_CONTRACT_ID)} target="_blank" rel="noopener noreferrer">
-              Masternode owners vote on EvoVote <ArrowTopRightOnSquareIcon className="h-4 w-4" />
+              Vote as a masternode owner <ArrowTopRightOnSquareIcon className="h-4 w-4" />
             </a>
           )}
         </Section>
       )}
 
-      <Section title={`Proposals (${status.proposals.length})`} testId="election-proposals">
-        {status.proposals.length === 0 ? (
-          <p className="text-sm text-gray-500">{status.failures.includes('proposals') ? 'The proposals could not be read.' : 'No team has been proposed yet.'}</p>
-        ) : (
-          <ul className="space-y-3">
-            {[...status.proposals].reverse().map((proposal) => {
-              const standing = proposalStanding(proposal, status)
-              return (
-                <li key={proposal.id}>
-                  <Link href={teamsHref(contract, { proposal: proposal.id })}
-                    className="block rounded-lg border border-gray-200 dark:border-gray-800 p-3 hover:bg-gray-50 dark:hover:bg-gray-950">
-                    <div className="flex items-center justify-between gap-2 text-sm">
-                      <span>Led by <IdentityName id={proposal.leaderId} /></span>
-                      <span className="text-xs text-gray-500">{STANDING_LABEL[standing]}</span>
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-sm text-gray-700 dark:text-gray-300 break-words">{proposal.description}</p>
-                    <p className="mt-1 text-xs text-gray-500">
-                      {proposal.reasonIds.length} reason{proposal.reasonIds.length === 1 ? '' : 's'}
-                      {proposal.moderatorsShare !== null && ` · ${proposal.moderatorsShare}% share`}
-                      {proposal.createdAt ? ` · proposed ${formatWhen(proposal.createdAt)}` : ''}
-                    </p>
-                  </Link>
-                </li>
-              )
-            })}
-          </ul>
-        )}
+      <Section title={`Teams (${status.proposals.length})`} testId="election-proposals">
+        <TeamList contract={contract} status={status} />
       </Section>
     </div>
   )

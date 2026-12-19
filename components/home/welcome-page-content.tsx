@@ -9,8 +9,11 @@ import { PageShell } from '@/components/layout/page-shell'
 import { LegalLinks } from '@/components/layout/legal-links'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/contexts/auth-context'
+import { useSdk } from '@/contexts/sdk-context'
 import { useHomepageData } from '@/hooks/use-homepage-data'
+import { useElectionsAnswered, usePostingClosed } from '@/hooks/use-moderator-elections'
 import { PlatformStats, FeaturedPosts, TopCreators } from '@/components/home'
+import { LaunchPanel, LaunchPanelReserve } from './launch-panel'
 import { useLoginModal } from '@/hooks/use-login-modal'
 
 interface WelcomePageContentProps {
@@ -21,7 +24,9 @@ interface WelcomePageContentProps {
 /**
  * The landing page: hero, a row of platform counts, top creators and popular
  * posts, all in the centre column; the right rail is the app's usual search
- * and trending. Everything on it reads without an account. Rendered at `/`
+ * and trending. While posting waits for the first moderation team, the launch
+ * panel (the clock, the steps and the teams) stands where the counts and posts
+ * would. Everything on it reads without an account. Rendered at `/`
  * (bouncing logged-in viewers to `/feed`) and at `/welcome` (never bouncing,
  * so the sidebar logo can always reach it).
  */
@@ -30,6 +35,9 @@ export function WelcomePageContent({ redirectAuthenticated = false }: WelcomePag
   const { user } = useAuth()
   const openLoginModal = useLoginModal((s) => s.open)
   const { platformStats, featuredPosts, topUsers, refresh } = useHomepageData({ skipSignedIn: redirectAuthenticated })
+  const electionsAnswered = useElectionsAnswered()
+  const postingClosed = usePostingClosed()
+  const { error: sdkError } = useSdk()
 
   // Auth state comes from local storage, so the first client render can
   // differ from the static HTML; hold the sign-in button's place until hydrated.
@@ -41,7 +49,7 @@ export function WelcomePageContent({ redirectAuthenticated = false }: WelcomePag
   }, [redirectAuthenticated, user, router])
 
   return (
-    <PageShell reserveElectionBannerSlot>
+    <PageShell>
       <section className="px-4 pb-8 pt-10 text-center md:pb-10 md:pt-14">
         <h1 className="mb-4 text-3xl font-bold md:text-5xl">
           Welcome to <Wordmark />
@@ -75,27 +83,35 @@ export function WelcomePageContent({ redirectAuthenticated = false }: WelcomePag
         </div>
       </section>
 
-      <div className="px-4">
-        <PlatformStats
-          totalPosts={platformStats.totalPosts}
-          authorCount={platformStats.authorCount}
-          authorCountCapped={platformStats.authorCountCapped}
-          postsToday={platformStats.postsToday}
-          loading={platformStats.loading}
-          error={platformStats.error}
-        />
-      </div>
+      {!electionsAnswered ? (
+        <LaunchPanelReserve trouble={Boolean(sdkError)} />
+      ) : postingClosed ? (
+        <LaunchPanel />
+      ) : (
+        <>
+          <div className="px-4">
+            <PlatformStats
+              totalPosts={platformStats.totalPosts}
+              authorCount={platformStats.authorCount}
+              authorCountCapped={platformStats.authorCountCapped}
+              postsToday={platformStats.postsToday}
+              loading={platformStats.loading}
+              error={platformStats.error}
+            />
+          </div>
 
-      <TopCreators users={topUsers.users} loading={topUsers.loading} error={topUsers.error} />
+          <TopCreators users={topUsers.users} loading={topUsers.loading} error={topUsers.error} />
 
-      <div className="pb-12">
-        <FeaturedPosts
-          posts={featuredPosts.posts}
-          loading={featuredPosts.loading}
-          error={featuredPosts.error}
-          onRetry={refresh}
-        />
-      </div>
+          <div className="pb-12">
+            <FeaturedPosts
+              posts={featuredPosts.posts}
+              loading={featuredPosts.loading}
+              error={featuredPosts.error}
+              onRetry={refresh}
+            />
+          </div>
+        </>
+      )}
 
       {/* From tablet width up the sidebar carries these links. */}
       <footer className="px-4 pb-8 md:hidden">

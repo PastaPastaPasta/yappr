@@ -4,6 +4,7 @@ import { Toaster } from 'react-hot-toast'
 import { DpnsRegistrationWizard } from '@/components/dpns/registration-wizard'
 import { ComposeModal } from '@/components/compose/compose-modal'
 import { ModerationTeamsView } from '@/components/moderation-teams/moderation-teams-view'
+import { LaunchPanel } from '@/components/home/launch-panel'
 import { useDpnsRegistration } from '@/hooks/use-dpns-registration'
 import { useAppStore } from '@/lib/store'
 import { bindCurrentIdentity } from '@/lib/auth/active-identity'
@@ -56,7 +57,7 @@ const root = document.getElementById('root')
 if (!root) throw new Error('Fixture root is missing')
 createRoot(root).render(
   <>
-    {fixture === 'dpns' ? <DpnsFixture /> : fixture === 'compose' ? <ComposeFixture /> : <ModerationTeamsView />}
+    {fixture === 'dpns' ? <DpnsFixture /> : fixture === 'compose' ? <ComposeFixture /> : fixture === 'launch' ? <LaunchPanel /> : <ModerationTeamsView />}
     <Toaster toastOptions={{ duration: Infinity }} />
   </>
 )
