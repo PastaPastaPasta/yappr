@@ -54,20 +54,26 @@ export function LaunchPanelReserve({ trouble }: { trouble: boolean }) {
  * chain has not confirmed yet), the card says what the banner would.
  */
 export function LaunchPanel() {
-  const { live, unopened } = useElectionAtLaunch('social')
+  const { live, unopened, failing, retry } = useElectionAtLaunch('social')
   const pending = useModeratorElections()
-  const now = useChainNow(live)
-  const status = live ?? (unopened && electionUnopened(unopened, now) ? unopened : null)
+  // This device's clock, moved by the offset the shared read recorded when it took its status.
+  const now = useChainNow(null) + (live?.offsetMs ?? 0)
+  const status = live?.status ?? (unopened && electionUnopened(unopened, now) ? unopened : null)
   const stage = status ? electionStage(status, now) : null
 
   if (!status || !stage || stage.kind === 'unknown') {
     const remembered = pending ? electionBanner(pending.filter((election) => election.contract === 'social')) : null
     return (
-      <section data-testid="launch-panel-pending" className={`px-4 pb-10 ${LAUNCH_PANEL_RESERVE}`} aria-busy={!remembered}>
+      <section data-testid="launch-panel-pending" className={`px-4 pb-10 ${LAUNCH_PANEL_RESERVE}`} aria-busy={!remembered && !failing}>
         {remembered ? (
           <div className={`${CARD} space-y-2 text-center`}>
             <p className="text-2xl font-bold text-gray-900 dark:text-gray-50">{remembered.headline}</p>
             <p className="text-sm text-gray-700 dark:text-gray-300">{remembered.detail}</p>
+          </div>
+        ) : failing ? (
+          <div data-testid="launch-panel-unread" className={`${CARD} text-center text-sm text-gray-600 dark:text-gray-400`}>
+            The launch details couldn&apos;t be loaded.{' '}
+            <Button variant="outline" size="sm" className="ml-2" onClick={retry}>Try again</Button>
           </div>
         ) : <LaunchPanelPlaceholder />}
       </section>
@@ -96,7 +102,7 @@ export function LaunchPanel() {
           <Link href={teamsHref('social')}>Start a moderation team</Link>
         </Button>
         {live
-          ? <TeamList contract="social" status={live} limit={3} />
+          ? <TeamList contract="social" status={live.status} limit={3} />
           : <div data-testid="team-list-loading" aria-hidden="true" className={`${BAR} h-5 w-64 animate-pulse`} />}
       </div>
     </section>

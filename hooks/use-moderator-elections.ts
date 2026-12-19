@@ -71,6 +71,8 @@ const listeners = new Set<() => void>()
  */
 const unopened = new Map<ModeratedContractKey, ElectionStatus>()
 let unopenedRead: Promise<void> | null = null
+/** Whether the last finished read cycle failed for a contract: a page with nothing to show can say so. */
+let readFailing = false
 /** Contracts read open (a team is seated): a seat is never lifted, so they are not read again. */
 const settledOpen = new Set<ModeratedContractKey>()
 /** `until`: when a status read before applications opened stops being shared (the opening: only then is its contest read). */
@@ -168,8 +170,12 @@ async function readElections(): Promise<boolean> {
     if (pending.length > 0) writeScoped(CACHE_KEY, serializeElections(pending, Date.now()))
     else removeScoped(CACHE_KEY)
   }
+  const failing = results.includes('failed')
   // The first finished cycle answers even when nothing changed (or a read failed).
-  if (!answered || !sameSources(sources, next)) publish(next)
+  if (!answered || failing !== readFailing || !sameSources(sources, next)) {
+    readFailing = failing
+    publish(next)
+  }
   return allOpen
 }
 
@@ -289,18 +295,31 @@ export function usePostingClosed(): boolean {
 }
 
 /**
- * The election status of `contract` for a page that shows more than the
- * banner (the landing page's launch panel), without a read of its own:
- * `live` is the shared read's status once it has one; `unopened` is the
- * status the build's snapshot gives while applications have not opened
- * (check `electionUnopened` against the clock before showing it).
+ * The election of `contract` for a page that shows more than the banner (the
+ * landing page's launch panel), without a read of its own:
+ * - `live`: the shared read's status once it has one, with the offset of
+ *   chain time from this device's clock taken when it was read (a shared
+ *   status can be minutes old);
+ * - `unopened`: the status the build's snapshot gives while applications
+ *   have not opened (check `electionUnopened` against the clock first);
+ * - `failing`: the last read cycle failed; `retry` reads again now.
  */
-export function useElectionAtLaunch(contract: ModeratedContractKey): { live: ElectionStatus | null; unopened: ElectionStatus | null } {
+export function useElectionAtLaunch(contract: ModeratedContractKey): {
+  live: { status: ElectionStatus; offsetMs: number } | null
+  unopened: ElectionStatus | null
+  failing: boolean
+  retry: () => void
+} {
   useElectionsRead()
   const live = useSyncExternalStore(subscribe, () => {
     const source = sources.get(contract)
-    return source && 'live' in source ? source.live.status : null
+    return source && 'live' in source ? source.live : null
   }, () => null)
   const known = useSyncExternalStore(subscribe, () => unopened.get(contract) ?? null, () => null)
-  return { live, unopened: known }
+  const failing = useSyncExternalStore(subscribe, () => readFailing, () => false)
+  return { live, unopened: known, failing, retry: retryElections }
+}
+
+function retryElections() {
+  readElections().catch((error: unknown) => logger.warn('Moderator elections: the retried read failed', error))
 }

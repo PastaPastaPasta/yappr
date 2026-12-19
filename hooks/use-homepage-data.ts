@@ -120,6 +120,8 @@ export function useHomepageData({ skipSignedIn = false, skip = false }: { skipSi
       // Read across a sign-in, sign-out or account switch: read it again for the session now.
       if (!stillCurrent()) {
         if (activeRef.current) return load(forceRefresh)
+        // Dropped while switched off: the next time it is switched on reads afresh.
+        hasLoadedRef.current = false
         return
       }
       cache = { data: snapshot, timestamp: Date.now(), allLanes, session }
