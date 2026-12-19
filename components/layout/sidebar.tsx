@@ -50,7 +50,7 @@ import { notificationService } from '@/lib/services'
 import { directMessageService } from '@/lib/services/direct-message-service'
 import { useDmV5Badge } from '@/components/messages/use-dm-engine'
 import { startVisibilityPolling } from '@/lib/poll-scheduling'
-import { dmIsV5 } from '@/lib/constants'
+import { dmIsV5, messagesAreAvailable } from '@/lib/constants'
 import { productIsAvailable } from '@/lib/feature-flags'
 import { useLoginModal } from '@/hooks/use-login-modal'
 import { InlineLegalLinks, LegalLinksMenu } from './legal-links'
@@ -78,7 +78,7 @@ const getNavigation = (isLoggedIn: boolean, userId?: string) => {
     { name: 'Messages', href: '/messages', icon: EnvelopeIcon, activeIcon: EnvelopeIconSolid },
     { name: 'Bookmarks', href: '/bookmarks', icon: BookmarkIcon, activeIcon: BookmarkIconSolid },
     { name: 'Profile', href: `/user?id=${userId}`, icon: UserIcon, activeIcon: UserIconSolid },
-  ].filter((item) => !item.beta || productIsAvailable(item.beta))
+  ].filter((item) => (!item.beta || productIsAvailable(item.beta)) && (item.href !== '/messages' || messagesAreAvailable()))
 }
 
 const NOTIFICATION_POLL_INTERVAL = 30000 // 30 seconds
@@ -167,6 +167,8 @@ export function Sidebar() {
   // Under DM v5 the badge follows the v5 engine, which also runs the background poll (§6.3).
   const dmV5 = dmIsV5()
   useDmV5Badge(user?.identityId, dmV5)
+  // The legacy unread total is read only where the legacy contract is the inbox.
+  const readsLegacyUnread = !dmV5 && messagesAreAvailable()
 
   const [isHydrated, setIsHydrated] = useState(false)
   const [isRefreshingBalance, setIsRefreshingBalance] = useState(false)
@@ -250,7 +252,7 @@ export function Sidebar() {
           isInitial
             ? notificationService.getInitialNotifications(userId, readIds)
             : notificationService.pollNewNotifications(userId, store.lastFetchTimestamp, readIds, store.windowCursor),
-          (dmV5 ? Promise.resolve(null) : directMessageService.getUnreadTotal(userId)).then((total) => {
+          (readsLegacyUnread ? directMessageService.getUnreadTotal(userId) : Promise.resolve(null)).then((total) => {
             // `null` is "could not tell": hold the previous badge rather than
             // blinking it off for 30s and reading as "all caught up".
             if (!cancelled && total !== null) store.setDmUnreadCount(total)
@@ -300,7 +302,7 @@ export function Sidebar() {
       cancelled = true
       stopPolling()
     }
-  }, [user?.identityId, dmV5, onNotificationsPage])
+  }, [user?.identityId, readsLegacyUnread, onNotificationsPage])
   
   // Get navigation based on auth status (use safe defaults during SSR)
   const navigation = getNavigation(isHydrated ? !!user : false, user?.identityId)

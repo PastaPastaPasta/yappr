@@ -7,7 +7,7 @@
  * Pollr web app in their text, so those are hydrated by pattern-matching the URL.
  */
 
-import { POLLR_APP_CONTRACT_ID, POLLR_APP_URL, POLLR_CONTRACT_ID, POLLR_DOCUMENT_TYPES, pollrPollsDeletable } from '@/lib/constants';
+import { POLLR_APP_CONTRACT_ID, POLLR_APP_URL, POLLR_CONTRACT_ID, POLLR_DOCUMENT_TYPES, pollrIsConfigured, pollrPollsDeletable } from '@/lib/constants';
 import { identifierToBase58 } from '@/lib/services/sdk-helpers';
 import type { Post } from '@/lib/types';
 
@@ -48,8 +48,9 @@ export function buildPollEmbed(pollId: string): PostEmbed {
   return { contractId: POLLR_CONTRACT_ID, docType: POLLR_DOCUMENT_TYPES.POLL, id: pollId };
 }
 
-/** The poll id a post natively embeds, or null when it embeds something else. */
+/** The poll id a post natively embeds, or null when it embeds something else or this build has no polls. */
 export function getEmbeddedPollId(post: Post): string | null {
+  if (!pollrIsConfigured()) return null;
   if (post.embedDocType !== POLLR_DOCUMENT_TYPES.POLL) return null;
   if (post.embedContractId !== POLLR_CONTRACT_ID) return null;
   return post.embedId || null;
@@ -89,8 +90,9 @@ const POLLR_POLL_LINK_PATTERN = new RegExp(
   `${escapeRegExp(POLLR_APP_URL)}/poll/?\\?id=([1-9A-HJ-NP-Za-km-z]{32,44})(?![1-9A-HJ-NP-Za-km-z])`
 );
 
-/** Find a Pollr poll link in post text. */
+/** Find a Pollr poll link in post text. Null on a build without polls: the link then stays a link. */
 export function findPollrPollLink(content: string): { url: string; pollId: string } | null {
+  if (!pollrIsConfigured()) return null;
   const match = content.match(POLLR_POLL_LINK_PATTERN);
   if (!match) return null;
   return { url: match[0], pollId: match[1] };

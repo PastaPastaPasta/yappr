@@ -25,6 +25,8 @@ export const YAPPR_BLOCKS_CONTRACT_ID = process.env.NEXT_PUBLIC_YAPPR_BLOCKS_CON
  * deployment has none: passkey sign-in is then not offered.
  */
 export const YAPPR_PASSKEY_VAULT_CONTRACT_ID = process.env.NEXT_PUBLIC_YAPPR_PASSKEY_VAULT_CONTRACT_ID ?? ''
+/** False where the deployment has no passkey vault: no passkey is offered, added or asked for. */
+export const passkeyVaultIsAvailable = (): boolean => contractIdIsConfigured(YAPPR_PASSKEY_VAULT_CONTRACT_ID)
 
 // The SYSTEM token-history contract, which the monitoring config watches.
 // System contracts share an id across chains, so this is hardcoded;
@@ -67,7 +69,13 @@ export const DM_TOPOLOGY: DmTopology =
 export const dmIsV4 = () => DM_TOPOLOGY !== 'v3'
 export const YAPPR_DM_V5_CONTRACT_ID = process.env.NEXT_PUBLIC_YAPPR_DM_V5_CONTRACT_ID ?? ''
 /** New conversations use DM v5. Needs both the flag and a v5 contract id, so a half-configured build stays on v4. */
-export const dmIsV5 = () => DM_TOPOLOGY === 'v5' && YAPPR_DM_V5_CONTRACT_ID !== ''
+export const dmIsV5 = () => DM_TOPOLOGY === 'v5' && contractIdIsConfigured(YAPPR_DM_V5_CONTRACT_ID)
+/**
+ * False where the deployment has no messaging contract at all: DM v5 is not
+ * registered yet and the legacy contract is blank (every release build blanks
+ * it). Nothing then offers messages, and nothing reads or writes them.
+ */
+export const messagesAreAvailable = (): boolean => dmIsV5() || contractIdIsConfigured(YAPPR_DM_CONTRACT_ID)
 // ---- end DM topology block ----
 // DPNS is a system contract, so its id is normally identical on every chain.
 // Overridable all the same: a freshly genesised devnet can be brought up with a
@@ -379,7 +387,7 @@ export const pollrHasEditableBallots = pollrIsV7OrLater
 /** v7 and v8: a poll's owner may delete it until its first ballot. */
 export const pollrPollsDeletable = pollrIsV7OrLater
 /** False when the deployment blanks NEXT_PUBLIC_POLLR_CONTRACT_ID: polls are off (no embeds read, no polls created). */
-export const pollrIsConfigured = () => POLLR_CONTRACT_ID !== ''
+export const pollrIsConfigured = (): boolean => contractIdIsConfigured(POLLR_CONTRACT_ID)
 // Two superseded pollr contracts were abandoned in place (v1 stored options as
 // JSON in byte arrays; v2 had a single `vote` doctype whose uniqueness rule could
 // not enforce single-choice ballots). Their ids are recorded in git history and

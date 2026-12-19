@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Post } from './types'
 
 const APP_CONTRACT = 'GBCR8JqtXNMZa4B16ZAYm3RkNHrPcU3D36jcAoYWvr8E'
 const DEVNET_CONTRACT = 'BX94nj87AZ61KpU2Vqv4oPUu5N4b4YrKrvHvfB833Q3z'
@@ -29,5 +30,27 @@ describe('pollMissingMeansDeleted', () => {
   it('never says deleted on v3, where polls are permanent', async () => {
     const missingMeansDeleted = await load('v3', DEVNET_CONTRACT)
     expect(missingMeansDeleted(true)).toBe(false)
+  })
+})
+
+describe('poll embeds on a build without a polls contract', () => {
+  const pollId = '9hZwi4W3qqNtHFygjkgDvgud4EmE3dUxQUk5NjTYsdqN'
+  const link = `https://pastapastapasta.github.io/pollr/poll?id=${pollId}`
+
+  it('shows a native embed and a legacy link as a poll where polls exist', async () => {
+    vi.stubEnv('NEXT_PUBLIC_POLLR_CONTRACT_ID', DEVNET_CONTRACT)
+    const { getEmbeddedPollId, findPollrPollLink } = await import('./poll-embed')
+    const post = { embedContractId: DEVNET_CONTRACT, embedDocType: 'poll', embedId: pollId } as Post
+    expect(getEmbeddedPollId(post)).toBe(pollId)
+    expect(findPollrPollLink(`vote here ${link}`)).toEqual({ url: link, pollId })
+  })
+
+  it.each(['', '  '])('names no poll for any post when the contract id is %j', async (blank) => {
+    vi.stubEnv('NEXT_PUBLIC_POLLR_CONTRACT_ID', blank)
+    const { getEmbeddedPollId, findPollrPollLink } = await import('./poll-embed')
+    for (const embedContractId of [DEVNET_CONTRACT, blank, undefined]) {
+      expect(getEmbeddedPollId({ embedContractId, embedDocType: 'poll', embedId: pollId } as Post)).toBeNull()
+    }
+    expect(findPollrPollLink(`vote here ${link}`)).toBeNull()
   })
 })
