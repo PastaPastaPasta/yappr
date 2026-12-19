@@ -17,8 +17,9 @@ import { logger } from '@/lib/logger'
 import { moderatedContract, type ModeratedContractKey } from '@/lib/moderated-contracts'
 import { watchModeratedTypeOpen } from '@/lib/moderated-type-gate'
 import { electedContracts } from '@/lib/moderation-charters/links'
-import { chainOffsetMs, electionStage } from '@/lib/moderation-charters/team-flow'
+import { chainOffsetMs, electionStage, electionUnopened, unopenedElection } from '@/lib/moderation-charters/team-flow'
 import { readScoped, removeScoped, writeScoped } from '@/lib/storage-scope'
+import { bundledElectionFacts } from '@/lib/services/bundled-election'
 import { moderationElectionService, type ElectionStatus } from '@/lib/services/moderation-election-service'
 import { moderationServiceFor } from '@/lib/services/moderation-service'
 
@@ -63,9 +64,19 @@ let sources: Sources = EMPTY
 /** Whether this tab knows if a banner is due: nothing to elect, every team remembered seated, a remembered answer, or a finished read. */
 let answered = CANDIDATES.length === 0 || readScoped(ALL_OPEN_KEY) === CANDIDATE_IDS
 const listeners = new Set<() => void>()
+/**
+ * Elections known not to have opened, from the build's own contract snapshot
+ * (no read): they paint the banner and the launch panel at once on a first
+ * visit, and the chain read then confirms them.
+ */
+const unopened = new Map<ModeratedContractKey, ElectionStatus>()
+let unopenedRead: Promise<void> | null = null
+/** Whether the last finished read cycle failed for a contract: a page with nothing to show can say so. */
+let readFailing = false
 /** Contracts read open (a team is seated): a seat is never lifted, so they are not read again. */
 const settledOpen = new Set<ModeratedContractKey>()
-const statusReads = new Map<ModeratedContractKey, { at: number; answer: Promise<ClosedElection> }>()
+/** `until`: when a status read before applications opened stops being shared (the opening: only then is its contest read). */
+const statusReads = new Map<ModeratedContractKey, { at: number; until?: number; answer: Promise<ClosedElection> }>()
 /** Bumped by every read cycle: a cycle that settles after a newer one started publishes nothing. */
 let generation = 0
 let watchers = 0
@@ -100,13 +111,15 @@ const sameSources = (a: Sources, b: Sources) =>
  */
 function loadStatus(contract: ModeratedContractKey): Promise<ClosedElection> {
   const shared = statusReads.get(contract)
-  if (shared && Date.now() - shared.at < STATUS_SHARE_MS) return shared.answer
-  const entry = {
+  if (shared && Date.now() - shared.at < STATUS_SHARE_MS && !(shared.until !== undefined && Date.now() >= shared.until)) return shared.answer
+  const entry: { at: number; until?: number; answer: Promise<ClosedElection> } = {
     at: Date.now(),
     answer: moderationElectionService.getStatus(moderatedContract(contract).contractId).then((status) => {
       if (!status) throw new Error('the contract does not elect its moderators')
       const election = { status, offsetMs: chainOffsetMs(status) }
       if (!status.seated && livePhase(election, Date.now()) === null) throw new Error(`incomplete read (${status.failures.join(', ')})`)
+      const { electionOpensAtMs, chainTimeMs } = status
+      if (electionOpensAtMs !== null && chainTimeMs !== null && chainTimeMs < electionOpensAtMs) entry.until = electionOpensAtMs - election.offsetMs
       return election
     }),
   }
@@ -121,7 +134,9 @@ function loadStatus(contract: ModeratedContractKey): Promise<ClosedElection> {
 async function readContract(contract: ModeratedContractKey): Promise<ElectionAnswer<ClosedElection>> {
   try {
     const docType = Object.keys(moderatedContract(contract).elected()?.moderatedDocumentTypes ?? {})[0]
-    if (!docType || await moderationServiceFor(contract).moderatedTypeOpen(docType)) return 'open'
+    if (!docType) return 'open'
+    const known = unopened.get(contract)
+    if (!(known && electionUnopened(known, Date.now())) && await moderationServiceFor(contract).moderatedTypeOpen(docType)) return 'open'
     const election = await loadStatus(contract)
     return election.status.seated ? 'open' : election
   } catch (error) {
@@ -155,8 +170,12 @@ async function readElections(): Promise<boolean> {
     if (pending.length > 0) writeScoped(CACHE_KEY, serializeElections(pending, Date.now()))
     else removeScoped(CACHE_KEY)
   }
+  const failing = results.includes('failed')
   // The first finished cycle answers even when nothing changed (or a read failed).
-  if (!answered || !sameSources(sources, next)) publish(next)
+  if (!answered || failing !== readFailing || !sameSources(sources, next)) {
+    readFailing = failing
+    publish(next)
+  }
   return allOpen
 }
 
@@ -184,6 +203,27 @@ function subscribe(listener: () => void) {
 const getSnapshot = () => sources
 const getServerSnapshot = () => EMPTY
 
+/** Reads the build's snapshot once and seeds every election it shows has not opened; a chain or remembered answer wins. */
+function seedUnopenedElections(): Promise<void> {
+  if (readScoped(ALL_OPEN_KEY) === CANDIDATE_IDS) return Promise.resolve()
+  unopenedRead ??= Promise.all(CANDIDATES.map(async (contract) => {
+    const contractId = moderatedContract(contract).contractId
+    const facts = await bundledElectionFacts(contractId)
+    const status = facts && unopenedElection(facts, contractId, Date.now())
+    if (status) unopened.set(contract, status)
+  })).then(() => {
+    if (unopened.size === 0) return
+    const seeded = new Map(sources)
+    for (const [contract, status] of unopened) {
+      if (seeded.has(contract) || settledOpen.has(contract)) continue
+      const phase = livePhase({ status, offsetMs: 0 }, Date.now())
+      if (phase) seeded.set(contract, { remembered: phase })
+    }
+    publish(seeded.size > sources.size ? seeded : sources)
+  })
+  return unopenedRead
+}
+
 /** Paints what was remembered, then keeps the shared read going while mounted. */
 function useElectionsRead() {
   const { isReady: sdkReady } = useSdk()
@@ -192,6 +232,7 @@ function useElectionsRead() {
     if (CANDIDATES.length === 0 || sources !== EMPTY) return
     const cached = parseCachedElections(readScoped(CACHE_KEY), Date.now())
     if (cached) publish(new Map(cached.map(({ contract, phase }) => [contract, { remembered: phase }])))
+    seedUnopenedElections().catch((error: unknown) => logger.warn('Moderator elections: the contract snapshot could not seed the elections', error))
   }, [])
 
   useEffect(() => {
@@ -242,11 +283,43 @@ export function useElectionsAnswered(): boolean {
 
 /**
  * Whether posting is closed right now (social still waits for its first
- * team), through the same shared read. False while it is not known, so a
- * page never claims a closure the chain has not confirmed. Empty states use
- * it to stop inviting posts. It changes only when the answer does.
+ * team), through the same shared read. False while it is not known. It is
+ * true ahead of the chain's answer only from what was remembered, or while
+ * the build's contract snapshot shows applications have not opened (nobody
+ * can be seated before they do). Empty states use it to stop inviting posts.
+ * It changes only when the answer does.
  */
 export function usePostingClosed(): boolean {
   useElectionsRead()
   return useSyncExternalStore(subscribe, () => sources.has('social'), () => false)
+}
+
+/**
+ * The election of `contract` for a page that shows more than the banner (the
+ * landing page's launch panel), without a read of its own:
+ * - `live`: the shared read's status once it has one, with the offset of
+ *   chain time from this device's clock taken when it was read (a shared
+ *   status can be minutes old);
+ * - `unopened`: the status the build's snapshot gives while applications
+ *   have not opened (check `electionUnopened` against the clock first);
+ * - `failing`: the last read cycle failed; `retry` reads again now.
+ */
+export function useElectionAtLaunch(contract: ModeratedContractKey): {
+  live: { status: ElectionStatus; offsetMs: number } | null
+  unopened: ElectionStatus | null
+  failing: boolean
+  retry: () => void
+} {
+  useElectionsRead()
+  const live = useSyncExternalStore(subscribe, () => {
+    const source = sources.get(contract)
+    return source && 'live' in source ? source.live : null
+  }, () => null)
+  const known = useSyncExternalStore(subscribe, () => unopened.get(contract) ?? null, () => null)
+  const failing = useSyncExternalStore(subscribe, () => readFailing, () => false)
+  return { live, unopened: known, failing, retry: retryElections }
+}
+
+function retryElections() {
+  readElections().catch((error: unknown) => logger.warn('Moderator elections: the retried read failed', error))
 }

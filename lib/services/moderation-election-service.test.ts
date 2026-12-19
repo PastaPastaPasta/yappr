@@ -5,10 +5,10 @@ const sdk = vi.hoisted(() => ({
   voting: { contestedResourceVoteState: vi.fn(), votePollsByEndDate: vi.fn() },
   moderationCharters: { submittedCharters: vi.fn(), team: vi.fn(), submittedCharter: vi.fn() },
   documents: { get: vi.fn() },
-  contracts: { fetch: vi.fn() },
+  contracts: { fetch: vi.fn(), fetchWithProof: undefined as undefined | ReturnType<typeof vi.fn> },
 }));
 vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => sdk }));
-import { MODERATION_CHARTERS_CONTRACT_ID, contestEndFromPolls, contestVotePoll, moderationElectionService, toProposal, toReason } from './moderation-election-service';
+import { MODERATION_CHARTERS_CONTRACT_ID, contestEndFromPolls, contestVotePoll, electionFactsOf, moderationElectionService, toProposal, toReason } from './moderation-election-service';
 
 const target = bs58.encode(new Uint8Array(32).fill(9));
 const leader = bs58.encode(new Uint8Array(32).fill(1));
@@ -287,5 +287,72 @@ describe('electionView', () => {
     expect(electionView({ ...base, seated, failures: ['proposals'] }, false)).toMatchObject({ phase: 'Seated', emptyStateKnown: false });
     expect(electionView(null, true)).toMatchObject({ phase: 'Unknown', error: 'Could not read the election state.' });
     expect(electionView({ ...base, seated }, true)).toMatchObject({ phase: 'Seated', error: 'Could not refresh the election state. Showing the last successful read.' });
+  });
+});
+
+describe('an election that has not opened is read without its contest or team', () => {
+  const CREATED = 1_792_697_540_319;
+  const OPENS = CREATED + 1_500_000;
+  const contract = () => ({ config: { moderation: { moderators: { ...registered.moderators, electionDelay: 1500 } } }, toJSON: () => ({ createdAt: CREATED }), free: vi.fn() });
+  const readAt = (timeMs: number | undefined, data: object = contract()) => {
+    sdk.contracts.fetchWithProof = vi.fn().mockResolvedValue({ data, metadata: timeMs === undefined ? {} : { timeMs } });
+    return moderationElectionService.getStatus(target);
+  };
+  beforeEach(() => {
+    for (const fn of [sdk.voting.contestedResourceVoteState, sdk.voting.votePollsByEndDate, sdk.moderationCharters.submittedCharters, sdk.moderationCharters.team]) fn.mockReset();
+    sdk.voting.contestedResourceVoteState.mockResolvedValue({ contenders: [], abstainVoteTally: 0, lockVoteTally: 0, winner: undefined, free: vi.fn() });
+    sdk.voting.votePollsByEndDate.mockResolvedValue([]);
+    sdk.moderationCharters.submittedCharters.mockResolvedValue(new Map());
+    sdk.moderationCharters.team.mockResolvedValue(undefined);
+    return () => { sdk.contracts.fetchWithProof = undefined; };
+  });
+
+  it('asks for neither while chain time is before the opening, and still reads the proposals', async () => {
+    const status = await readAt(OPENS - 1);
+    expect(status).toMatchObject({ electionOpensAtMs: OPENS, chainTimeMs: OPENS - 1, contest: null, seated: null, failures: [] });
+    expect(sdk.moderationCharters.submittedCharters).toHaveBeenCalledTimes(1);
+    expect(sdk.voting.contestedResourceVoteState).not.toHaveBeenCalled();
+    expect(sdk.moderationCharters.team).not.toHaveBeenCalled();
+  });
+
+  it('reads both from the opening on', async () => {
+    await readAt(OPENS);
+    expect(sdk.voting.contestedResourceVoteState).toHaveBeenCalledTimes(1);
+    expect(sdk.moderationCharters.team).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads both when the chain time or the opening is not known', async () => {
+    await readAt(undefined);
+    expect(sdk.voting.contestedResourceVoteState).toHaveBeenCalledTimes(1);
+    await readAt(OPENS - 1, { config: { moderation: registered }, toJSON: () => ({ createdAt: CREATED }), free: vi.fn() });
+    expect(sdk.voting.contestedResourceVoteState).toHaveBeenCalledTimes(2);
+    expect(sdk.moderationCharters.team).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves no unhandled proposals read behind a failed contract read', async () => {
+    sdk.moderationCharters.submittedCharters.mockRejectedValue(new Error('offline'));
+    sdk.contracts.fetchWithProof = vi.fn().mockRejectedValue(new Error('no contract'));
+    await expect(moderationElectionService.getStatus(target)).rejects.toThrow('no contract');
+  });
+});
+
+describe('electionFactsOf', () => {
+  type Registered = Parameters<typeof electionFactsOf>[0];
+  const facts = (contract: object) => electionFactsOf(contract as unknown as Registered);
+
+  it("reads the creation time from the contract's JSON and the registered declaration", () => {
+    expect(facts({ config: { moderation: registered }, toJSON: () => ({ createdAt: 1_792_697_540_319 }) }))
+      .toMatchObject({ createdAtMs: 1_792_697_540_319, declaration: { joinWindowSeconds: 86400, interim: 'notYetUsable' } });
+  });
+
+  it('has no creation time when the contract carries none or one that is not a number', () => {
+    expect(facts({ config: { moderation: registered } }).createdAtMs).toBeNull();
+    expect(facts({ config: { moderation: registered }, toJSON: () => ({ createdAt: 'soon' }) }).createdAtMs).toBeNull();
+  });
+
+  it('fills omitted windows with the protocol defaults, and declares nothing when moderators are not elected', () => {
+    const omitted = { moderators: { ...registered.moderators, joinWindow: undefined, voteWindow: undefined } };
+    expect(facts({ config: { moderation: omitted } }).declaration).toMatchObject({ joinWindowSeconds: 604800, voteWindowSeconds: 604800 });
+    expect(facts({ config: {} }).declaration).toBeNull();
   });
 });

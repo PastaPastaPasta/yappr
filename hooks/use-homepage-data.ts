@@ -51,10 +51,10 @@ const CACHE_TTL = 2 * 60 * 1000 // 2 minutes
  * them to the feed) reads nothing for them, and waits for the stored session
  * to be checked before reading anything.
  */
-export function useHomepageData({ skipSignedIn = false }: { skipSignedIn?: boolean } = {}): HomepageData {
+export function useHomepageData({ skipSignedIn = false, skip = false }: { skipSignedIn?: boolean; skip?: boolean } = {}): HomepageData {
   const { isReady: sdkReady } = useSdk()
   const { user, isAuthRestoring } = useAuth()
-  const enabled = sdkReady && !(skipSignedIn && (isAuthRestoring || user))
+  const enabled = sdkReady && !skip && !(skipSignedIn && (isAuthRestoring || user))
 
   const [platformStats, setPlatformStats] = useState<PlatformStats>({
     totalPosts: 0,
@@ -120,6 +120,8 @@ export function useHomepageData({ skipSignedIn = false }: { skipSignedIn?: boole
       // Read across a sign-in, sign-out or account switch: read it again for the session now.
       if (!stillCurrent()) {
         if (activeRef.current) return load(forceRefresh)
+        // Dropped while switched off: the next time it is switched on reads afresh.
+        hasLoadedRef.current = false
         return
       }
       cache = { data: snapshot, timestamp: Date.now(), allLanes, session }

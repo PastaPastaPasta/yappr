@@ -2,18 +2,31 @@
 
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
-import { LaunchStatus, LaunchTimeline, TeamList, useRefreshWhenDue } from '@/components/moderation-teams/launch'
-import { formatWhen, useChainNow, useElectionStatus } from '@/components/moderation-teams/shared'
-import { moderatedContract } from '@/lib/moderated-contracts'
+import { LaunchStatus, LaunchTimeline, TeamList } from '@/components/moderation-teams/launch'
+import { formatWhen, useChainNow } from '@/components/moderation-teams/shared'
+import { useElectionAtLaunch, useModeratorElections } from '@/hooks/use-moderator-elections'
+import { electionBanner } from '@/lib/election-banner'
 import { teamsHref } from '@/lib/moderation-charters/links'
-import { electionStage } from '@/lib/moderation-charters/team-flow'
+import { electionStage, electionUnopened } from '@/lib/moderation-charters/team-flow'
 
 /** The room the panel takes, held while the election is read so nothing below it moves. */
 const LAUNCH_PANEL_RESERVE = 'min-h-[640px] sm:min-h-[520px]'
+const CARD = 'rounded-2xl border border-gray-200 bg-gray-50 p-5 dark:border-gray-800 dark:bg-gray-900 md:p-6'
+const BAR = 'rounded bg-gray-200 dark:bg-gray-800'
 
-/** The panel's card as a quiet placeholder, for the moments before the election is read. */
+/** The panel's card in outline (a label, the clock's four tiles, two lines), for the moments before the election is known. */
 function LaunchPanelPlaceholder() {
-  return <div aria-hidden="true" className="h-[420px] animate-pulse rounded-2xl bg-gray-100 dark:bg-gray-900 sm:h-[340px]" />
+  return (
+    <div aria-hidden="true" className={`${CARD} flex animate-pulse flex-col items-center gap-3`}>
+      <div className={`${BAR} h-4 w-56`} />
+      <div className="grid w-full max-w-sm grid-cols-4 gap-2">
+        {[0, 1, 2, 3].map((tile) => <div key={tile} className="h-[76px] rounded-xl bg-gray-200 dark:bg-gray-800 md:h-[84px]" />)}
+      </div>
+      <div className={`${BAR} h-4 w-48`} />
+      <div className={`${BAR} h-4 w-full max-w-md`} />
+      <div className={`${BAR} mt-6 h-24 w-full`} />
+    </div>
+  )
 }
 
 /**
@@ -33,22 +46,34 @@ export function LaunchPanelReserve({ trouble }: { trouble: boolean }) {
 /**
  * The landing page while posting waits for the first moderation team: the
  * clock, the steps from here to posting, and the teams standing so far.
+ *
+ * It reads nothing itself. Before applications open the build's own contract
+ * snapshot says where the election stands, so the clock is there at once; the
+ * app's shared election read then brings the teams, and takes over once the
+ * election has opened. If neither has the status (a remembered election the
+ * chain has not confirmed yet), the card says what the banner would.
  */
 export function LaunchPanel() {
-  const election = useElectionStatus(moderatedContract('social').contractId)
-  const { status } = election
-  const now = useChainNow(status)
+  const { live, unopened, failing, retry } = useElectionAtLaunch('social')
+  const pending = useModeratorElections()
+  // This device's clock, moved by the offset the shared read recorded when it took its status.
+  const now = useChainNow(null) + (live?.offsetMs ?? 0)
+  const status = live?.status ?? (unopened && electionUnopened(unopened, now) ? unopened : null)
   const stage = status ? electionStage(status, now) : null
-  useRefreshWhenDue(stage, now, election.refresh)
 
   if (!status || !stage || stage.kind === 'unknown') {
-    const unread = election.failed || stage?.kind === 'unknown'
+    const remembered = pending ? electionBanner(pending.filter((election) => election.contract === 'social')) : null
     return (
-      <section className={`px-4 pb-10 ${LAUNCH_PANEL_RESERVE}`} aria-busy={!unread}>
-        {unread ? (
-          <div data-testid="launch-panel-unread" className="rounded-2xl border border-gray-200 p-5 text-center text-sm text-gray-600 dark:border-gray-800 dark:text-gray-400">
+      <section data-testid="launch-panel-pending" className={`px-4 pb-10 ${LAUNCH_PANEL_RESERVE}`} aria-busy={!remembered && !failing}>
+        {remembered ? (
+          <div className={`${CARD} space-y-2 text-center`}>
+            <p className="text-2xl font-bold text-gray-900 dark:text-gray-50">{remembered.headline}</p>
+            <p className="text-sm text-gray-700 dark:text-gray-300">{remembered.detail}</p>
+          </div>
+        ) : failing ? (
+          <div data-testid="launch-panel-unread" className={`${CARD} text-center text-sm text-gray-600 dark:text-gray-400`}>
             The launch details couldn&apos;t be loaded.{' '}
-            <Button variant="outline" size="sm" className="ml-2" onClick={() => election.refresh()} disabled={election.loading}>Try again</Button>
+            <Button variant="outline" size="sm" className="ml-2" onClick={retry}>Try again</Button>
           </div>
         ) : <LaunchPanelPlaceholder />}
       </section>
@@ -57,7 +82,7 @@ export function LaunchPanel() {
 
   return (
     <section data-testid="launch-panel" className={`px-4 pb-10 ${LAUNCH_PANEL_RESERVE}`}>
-      <div className="rounded-2xl border border-gray-200 bg-gray-50 p-5 dark:border-gray-800 dark:bg-gray-900 md:p-6">
+      <div className={CARD}>
         <LaunchStatus stage={stage} status={status} now={now} centered audience="visitors" />
         <div className="mt-6 border-t border-gray-200 pt-5 dark:border-gray-800">
           <LaunchTimeline stage={stage} status={status} />
@@ -73,10 +98,12 @@ export function LaunchPanel() {
           Masternodes elect the team that moderates posts. Anyone can stand.
           {stage.kind === 'not-open' && <> Teams can apply from {formatWhen(stage.opensAtMs)}.</>}
         </p>
-        <TeamList contract="social" status={status} limit={3} />
         <Button variant="outline" asChild>
           <Link href={teamsHref('social')}>Start a moderation team</Link>
         </Button>
+        {live
+          ? <TeamList contract="social" status={live.status} limit={3} />
+          : <div data-testid="team-list-loading" aria-hidden="true" className={`${BAR} h-5 w-64 animate-pulse`} />}
       </div>
     </section>
   )
