@@ -95,7 +95,7 @@ function WalletSignView({ request }: { request: WalletSignRequest }) {
   const close = () => settleWalletSignRequest(request, 'closed')
 
   return (
-    <Modal open onOpenChange={(open) => { if (!open) close() }} className="w-[420px] max-w-[90vw]">
+    <Modal open onOpenChange={(open) => { if (!open) close() }} className="w-[420px] max-w-[90vw] max-h-[90vh] overflow-y-auto">
       <ModalTitle>
         <DevicePhoneMobileIcon className="h-6 w-6 text-yappr-500" />
         {prompt.title}
@@ -116,7 +116,7 @@ function WalletSignView({ request }: { request: WalletSignRequest }) {
       )}
       {(view.kind === 'waiting' || view.kind === 'quiet') && (
         <>
-          <KeyExchangeQR uri={view.uri} size={220} />
+          <KeyExchangeQR uri={view.uri} />
           {view.kind === 'waiting' ? (
             <p role="status" data-testid="wallet-sign-waiting" className="mt-4 flex items-center justify-center gap-2 text-sm text-gray-500 dark:text-gray-400">
               <Spinner size="xs" />
