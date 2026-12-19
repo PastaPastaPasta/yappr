@@ -408,7 +408,7 @@ export function SetUpMessaging({
             </div>
           ) : phase.uri ? (
             <>
-              <KeyExchangeQR uri={phase.uri} size={200} />
+              <KeyExchangeQR uri={phase.uri} />
               <p role="status" className="mt-4 flex items-center justify-center gap-2 text-sm text-gray-500 dark:text-gray-400">
                 <Spinner size="xs" />
                 Waiting for your wallet…

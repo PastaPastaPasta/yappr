@@ -162,7 +162,7 @@ export function AppConnectLoginPanel({ onGrant, onComplete, identityHint, recove
         <div className="flex flex-col items-center gap-4" role="status" aria-live="polite">
           {notices}
           {state.uris.length > 1 && <CarrierSwitch uris={state.uris} value={shown.carrier} onChange={setCarrier} />}
-          <KeyExchangeQR uri={shown.uri} size={208} />
+          <KeyExchangeQR uri={shown.uri} />
         </div>
       )
     }

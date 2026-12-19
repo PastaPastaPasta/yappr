@@ -117,7 +117,7 @@ export function AppConnectSessionNotices() {
         </div>
       )}
 
-      <Modal open={dialogOpen} onOpenChange={(next) => { if (!next) closeRenew() }} className="w-[420px] max-w-[90vw]">
+      <Modal open={dialogOpen} onOpenChange={(next) => { if (!next) closeRenew() }} className="w-[420px] max-w-[90vw] max-h-[90vh] overflow-y-auto">
         <ModalTitle>
           <KeyRound className="h-6 w-6 text-yappr-500" />
           Renew in your wallet

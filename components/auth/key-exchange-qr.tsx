@@ -6,13 +6,13 @@ import { ClipboardIcon, CheckIcon, ArrowTopRightOnSquareIcon } from '@heroicons/
 import { buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-/** The most bytes a QR code holds at error correction M (version 40); a longer link is offered without one. */
-const QR_MAX_BYTES = 2331
+/** The most bytes a QR code holds at error correction L (version 40); a longer link is offered without one. */
+const QR_MAX_BYTES = 2953
 
 interface KeyExchangeQRProps {
   /** The dashpay://connect, dashpay://sign, dash-key: or dash-st: URI to display */
   uri: string
-  /** Size of the QR code in pixels (default: 200) */
+  /** Maximum size of the QR code in pixels (default: 272); shrinks cleanly inside narrow viewports. */
   size?: number
 }
 
@@ -33,7 +33,7 @@ interface KeyExchangeQRProps {
  * polling budget, and surfacing it made users wonder what happens at zero.
  * Callers render their own "check again" state when the request expires.
  */
-export function KeyExchangeQR({ uri, size = 200 }: KeyExchangeQRProps) {
+export function KeyExchangeQR({ uri, size = 272 }: KeyExchangeQRProps) {
   const scannable = new TextEncoder().encode(uri).length <= QR_MAX_BYTES
   const [copied, setCopied] = useState(false)
   const [isTouchDevice, setIsTouchDevice] = useState<boolean | null>(null)
@@ -61,7 +61,7 @@ export function KeyExchangeQR({ uri, size = 200 }: KeyExchangeQRProps) {
   }
 
   return (
-    <div className="flex flex-col items-center gap-4">
+    <div className="w-full flex flex-col items-center gap-4">
       {/* Deep link into a wallet registered for the scheme on this device */}
       <a
         href={uri}
@@ -75,15 +75,19 @@ export function KeyExchangeQR({ uri, size = 200 }: KeyExchangeQRProps) {
 
       {/* QR tile */}
       {scannable && (
-        <div className="p-4 bg-white rounded-2xl ring-1 ring-gray-200 dark:ring-neutral-700 shadow-sm">
+        <div
+          className="w-full p-4 bg-white rounded-2xl ring-1 ring-gray-200 dark:ring-neutral-700 shadow-sm"
+          style={{ maxWidth: `calc(${size}px + 2rem)` }}
+        >
           <QRCodeSVG
             value={uri}
             title="QR code to scan with your Dash wallet"
             size={size}
-            level="M"
+            level="L"
             includeMargin={false}
             fgColor="#000000"
             bgColor="#FFFFFF"
+            className="block w-full h-auto"
           />
         </div>
       )}
