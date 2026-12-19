@@ -23,6 +23,11 @@
  * writes a QA build's own snapshot instead (QA_BUILDS in release-config.cjs):
  * exactly the contracts its env file names, always pruned, which is what
  * `assertSnapshotPins` requires of it at build time.
+ *
+ * A mainnet snapshot holds exactly the members `.env.mainnet` names (an
+ * optional member left blank there is not registered yet) and is written only
+ * if the group on chain has exactly those members, its pinned owner and no
+ * admins, by proved reads.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -33,6 +38,8 @@ import { DASHPAY_CONTRACT_ID, SEEDED_TOPOLOGIES } from './seed/seed-lib.mjs';
 import { snapshotContractIds, snapshotEnvFiles } from './snapshot-contract-config.mjs';
 import releaseConfig from './release-config.cjs';
 import { networkPlatformVersion } from '../lib/platform-version.mjs';
+import { checkAppConnectGroup } from './monitoring/chain.mjs';
+import { thresholds } from './monitoring/config.mjs';
 
 const qaAt = process.argv.indexOf('--qa');
 const qa = qaAt === -1 ? null : releaseConfig.QA_BUILDS[process.argv[qaAt + 1]];
@@ -82,7 +89,17 @@ for (const id of ids) {
 }
 bundle.contracts = Object.fromEntries(Object.entries(bundle.contracts).sort(([a], [b]) => a.localeCompare(b)));
 bundle.generatedAt = new Date().toISOString();
-if (net === 'mainnet') releaseConfig.assertSnapshotPins(bundle, envs[0]);
+if (net === 'mainnet') {
+  releaseConfig.assertSnapshotPins(bundle, envs[0]);
+  // The app refuses new sign-ins while the group holds a member its build does
+  // not pin (lib/app-connect/group-trust.ts). A member registered since the
+  // pins were written must stop the snapshot, not reach the site.
+  try {
+    console.log(`Group ${envs[0].NEXT_PUBLIC_APP_CONNECT_GROUP_ID}: ${await checkAppConnectGroup(sdk, envs[0], thresholds({}))}`);
+  } catch (error) {
+    throw new Error(`The mainnet group does not match NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS; snapshot unchanged: ${error.message}`);
+  }
+}
 writeFileSync(outPath, `${JSON.stringify(bundle, null, 2)}\n`);
 console.log(`${refreshed}/${ids.length} contracts written to ${outPath} (${Object.keys(bundle.contracts).length} in bundle)`);
 process.exit(0);
