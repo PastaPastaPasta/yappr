@@ -91,12 +91,20 @@ export function IpfsImage({
   const safeIndex = Math.max(0, Math.min(currentIndex, candidateUrls.length - 1))
   const unavailable = candidateUrls.length === 0
 
-  // Reset state when src changes; cleanup also cancels any pending retry.
-  useEffect(() => {
+  // Start over when src changes. Done while rendering, not in an effect: an
+  // image the browser already has can load before effects run, and a reset
+  // after that would hide it for good.
+  const [shownSrc, setShownSrc] = useState(src)
+  if (shownSrc !== src) {
+    setShownSrc(src)
     setCurrentIndex(0)
     setRetryRound(0)
     setLoaded(false)
     setFailed(false)
+  }
+
+  // A pending retry belongs to the src it was scheduled for.
+  useEffect(() => {
     return () => {
       if (retryTimerRef.current) {
         clearTimeout(retryTimerRef.current)
