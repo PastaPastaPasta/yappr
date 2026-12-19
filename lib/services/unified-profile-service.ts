@@ -17,6 +17,7 @@ import {
   mergeV10ProfileRecords,
   placeholderAvatar,
   planV10ProfileWrite,
+  YapprProfileClosedError,
   dashpayKeyBoundsRefusal,
   profileExtensionSource,
   profileSources,
@@ -1117,17 +1118,30 @@ class UnifiedProfileService extends BaseDocumentService<User> {
     if (socialLinks) assertListLimits(socialLinks, LIST_LIMITS.profileSocialLinks);
     const patch: V10ProfilePatch = { ...data, paymentUris, socialLinks };
 
-    const [stored, extensionWritable] = await Promise.all([this.getV10ProfileDocuments(ownerId), this.yapprProfileOpen()]);
+    const [stored, extensionOpen] = await Promise.all([this.getV10ProfileDocuments(ownerId), this.yapprProfileOpen()]);
     // A first save of only an avatar or a banner still has to name the new DashPay profile.
     if (!stored.base && !patch.displayName?.trim()) patch.displayName = await this.defaultDisplayName(ownerId);
     const digestUrl = avatarNeedingDigest(stored.base, patch);
-    const plan = planV10ProfileWrite({
+    const planned = {
       ...stored,
       patch,
       avatarDigest: digestUrl ? await this.imageDigestOrUndefined(digestUrl) : undefined,
       fallbackAvatar: placeholderAvatar(ownerId),
-      extensionWritable,
-    });
+    };
+    const planWith = (extensionWritable: boolean) => planV10ProfileWrite({ ...planned, extensionWritable });
+    let plan: ReturnType<typeof planV10ProfileWrite>;
+    if (extensionOpen !== 'unknown') {
+      plan = planWith(extensionOpen);
+    } else {
+      // Not known to be open: an edit that leaves the extension alone writes DashPay only, so
+      // nothing can be refused after it; one that needs the extension goes ahead and finds out.
+      try {
+        plan = planWith(false);
+      } catch (error) {
+        if (!(error instanceof YapprProfileClosedError)) throw error;
+        plan = planWith(true);
+      }
+    }
 
     const total = (plan.base ? 1 : 0) + (plan.extension ? 1 : 0);
     let step = 0;
@@ -1170,10 +1184,9 @@ class UnifiedProfileService extends BaseDocumentService<User> {
   /**
    * Whether the extension can be written now: false while its type waits for
    * the first moderation team (a `notYetUsable` interim), when the save keeps
-   * to the DashPay profile. A read that fails counts as open; the write is
-   * then refused with the reason if it is not.
+   * to the DashPay profile; `unknown` when that could not be read.
    */
-  private async yapprProfileOpen(): Promise<boolean> {
+  private async yapprProfileOpen(): Promise<boolean | 'unknown'> {
     const extension = profileExtensionSource();
     if (!extension) return true;
     try {
@@ -1181,7 +1194,7 @@ class UnifiedProfileService extends BaseDocumentService<User> {
       return await moderationServiceFor('social').moderatedTypeOpen(extension.documentType);
     } catch (error) {
       logger.warn('UnifiedProfileService: could not tell whether the Yappr profile is open:', error);
-      return true;
+      return 'unknown';
     }
   }
 
@@ -1193,7 +1206,7 @@ class UnifiedProfileService extends BaseDocumentService<User> {
   async getAvatarSources(ownerId: string): Promise<{ dash: string | null; yappr: string | null } | null> {
     if (!profileExtensionSource()) return null;
     const { base, extension } = await this.getV10ProfileDocuments(ownerId);
-    return avatarSourcesOf(base, extension, ownerId);
+    return avatarSourcesOf(base, extension);
   }
 
   /**

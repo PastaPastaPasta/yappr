@@ -198,15 +198,23 @@ describe('v10 profile writes', () => {
     expect(progress).toEqual([{ step: 1, total: 1 }]);
   });
 
-  it('fingerprints a new image avatar into DashPay, and takes away the avatar chosen for Yappr alone that would cover it', async () => {
+  it('fingerprints a new image avatar into DashPay and keeps the stored recipe as the fallback', async () => {
     const profiles = await service();
     await profiles.updateProfile(ownerId, { avatar: 'ipfs://avatar' });
     expect(imageDigestForUrl).toHaveBeenCalledExactlyOnceWith('ipfs://avatar');
-    expect(updateDocument).toHaveBeenCalledTimes(2);
-    expect(updateDocument).toHaveBeenNthCalledWith(1, DASHPAY_CONTRACT_ID, 'profile', 'dashpay-doc', ownerId, {
+    expect(updateDocument).toHaveBeenCalledExactlyOnceWith(DASHPAY_CONTRACT_ID, 'profile', 'dashpay-doc', ownerId, {
       displayName: 'Ava', publicMessage: 'hi', avatarUrl: 'ipfs://avatar',
       avatarHash: new Uint8Array(32).fill(1), avatarFingerprint: new Uint8Array(8).fill(2),
     }, 2);
+    // The stored seed-first recipe stays, and the picture shows over it.
+    expect((await profiles.getProfile(ownerId))?.avatar).toContain('ipfs');
+  });
+
+  it('takes away an avatar chosen for Yappr alone when a picture goes to DashPay, so the picture shows', async () => {
+    stored[YAPPR_CONTRACT_ID] = [{ ...extension, avatar: 'ipfs://own' }];
+    const profiles = await service();
+    await profiles.updateProfile(ownerId, { avatar: 'ipfs://avatar', avatarTarget: 'dash' });
+    expect(updateDocument).toHaveBeenCalledTimes(2);
     expect(updateDocument).toHaveBeenNthCalledWith(2, YAPPR_CONTRACT_ID, 'yapprProfile', 'ext-doc', ownerId, { location: 'Lisbon' }, 1);
   });
 
@@ -248,11 +256,17 @@ describe('v10 profile writes', () => {
     expect(updateDocument).not.toHaveBeenCalled();
   });
 
-  it('treats the Yappr profile as open when that cannot be read', async () => {
+  it('when it cannot tell whether the Yappr profile is open, writes DashPay alone unless the edit needs the extension', async () => {
     moderatedTypeOpen.mockRejectedValue(new Error('DAPI timeout'));
+    stored[YAPPR_CONTRACT_ID] = [];
     const profiles = await service();
+    // Nothing for the extension: no placeholder is created that a closed contract would refuse after DashPay landed.
+    await profiles.updateProfile(ownerId, { displayName: 'Ava B' });
+    expect(createDocument).not.toHaveBeenCalled();
+    expect(updateDocument).toHaveBeenCalledExactlyOnceWith(DASHPAY_CONTRACT_ID, 'profile', 'dashpay-doc', ownerId, { displayName: 'Ava B', publicMessage: 'hi' }, 2);
+    // An edit that is the extension's goes ahead.
     await profiles.updateProfile(ownerId, { location: 'Porto' });
-    expect(updateDocument).toHaveBeenCalledExactlyOnceWith(YAPPR_CONTRACT_ID, 'yapprProfile', 'ext-doc', ownerId, expect.objectContaining({ location: 'Porto' }), 1);
+    expect(createDocument).toHaveBeenCalledExactlyOnceWith(YAPPR_CONTRACT_ID, 'yapprProfile', ownerId, { location: 'Porto' });
   });
 
   it('keeps an image it cannot fingerprint in the extension rather than failing the save', async () => {

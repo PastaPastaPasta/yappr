@@ -220,6 +220,7 @@ test.describe('the avatar editor once the Yappr profile is open', () => {
     await expect(page.getByTestId('avatar-generated-note')).toHaveText('A generated avatar shows only on Yappr. Your Dash profile keeps the picture it has.')
     await page.getByRole('button', { name: 'Save Avatar' }).click()
     await expect(page.getByText('Avatar saved!')).toBeVisible()
+    // The hook sends the recipe; the save writes it style first, which marks it as chosen for Yappr.
     expect(await saves(page)).toEqual([{ avatar: '{"seed":"fixture-alice","style":"thumbs"}', avatarTarget: 'yappr' }])
   })
 
@@ -240,6 +241,31 @@ test.describe('the avatar editor once the Yappr profile is open', () => {
     await page.getByRole('button', { name: 'Use my Dash profile picture' }).click()
     await expect(page.getByText('Now showing your Dash profile picture')).toBeVisible()
     expect(await saves(page)).toEqual([{ avatar: '', avatarTarget: 'yappr' }])
+  })
+})
+
+test.describe('the avatar editor when this sign-in cannot edit the Dash profile', () => {
+  test('says why, keeps a new image only on Yappr, and offers no save for a picture it did not change', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=1&dash=1&dashkey=wallet')
+    await page.getByRole('button', { name: 'Custom Image' }).click()
+    await expect(page.getByTestId('avatar-target-dash')).toContainText("Yappr wasn't given access to your Dash profile. Sign in again and allow it to use this.")
+    await expect(page.getByTestId('avatar-target-dash').getByRole('radio')).toBeDisabled()
+    await expect(page.getByTestId('avatar-target-yappr').getByRole('radio')).toBeChecked()
+    // The Dash profile's picture is on show and nothing was chosen: there is nothing to save.
+    await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
+    await pasteCustomImage(page, { replaces: true })
+    await page.getByRole('button', { name: 'Save Avatar' }).click()
+    await expect(page.getByText('Avatar saved!')).toBeVisible()
+    expect(await saves(page)).toEqual([{ avatar: PICTURE, avatarTarget: 'yappr' }])
+  })
+
+  test('asks for a renewal when the access has run out, and promises nothing while the Yappr profile is closed too', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=0&dashkey=renew')
+    await pasteCustomImage(page)
+    await expect(page.getByTestId('avatar-target-dash')).toContainText('Renew Yappr in your Dash wallet to use this.')
+    await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
+    await page.getByRole('button', { name: 'Generated' }).click()
+    await expect(page.getByTestId('avatar-generated-closed')).toHaveText('Generated avatars open with posting.')
   })
 })
 

@@ -128,7 +128,10 @@ export function usePathname() {
 
 /** The Dash profile's picture (`dash=1`) and an avatar chosen for Yappr alone (`own=1`), as the avatar editor reads them. */
 const dashPicture = params.get('dash') === '1' ? 'https://images.example/dash-picture.png' : null
-const ownAvatar = params.get('own') === '1' ? '{"seed":"s","style":"bottts"}' : null
+const ownAvatar = params.get('own') === '1' ? '{"style":"bottts","seed":"s"}' : null
+/** `dashkey=renew|wallet`: why this sign-in can't edit the Dash profile; without it, it can. */
+const dashKey = params.get('dashkey')
+export const dashProfileSigning: 'ok' | 'renew' | 'wallet' = dashKey === 'renew' || dashKey === 'wallet' ? dashKey : 'ok'
 /** Every profile save the fixture was asked for, in order. */
 export const profileSaves: UpdateUnifiedProfileData[] = []
 

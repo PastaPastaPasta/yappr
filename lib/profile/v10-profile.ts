@@ -132,27 +132,45 @@ export const DEFAULT_RECIPE_STYLE = 'thumbs' as const
 
 /**
  * The recipe an extension is given when it would otherwise be empty
- * (`minProperties: 1`): the owner as the seed, the default style, seed first.
- * It draws what the owner has with no avatar at all, and is nobody's choice.
+ * (`minProperties: 1`): the owner as the seed, the default style. It draws
+ * what the owner has with no avatar at all, and is nobody's choice.
  */
 export function placeholderAvatar(ownerId: string): string {
   return JSON.stringify({ seed: ownerId, style: DEFAULT_RECIPE_STYLE })
 }
 
 /**
- * The avatar the owner chose for Yappr alone (an image or a recipe in the
- * extension), or null when the extension holds none or only the placeholder.
+ * A recipe the owner chose for Yappr alone is written style first; one
+ * written seed first (the placeholder, and every recipe from before a
+ * picture could be kept apart from DashPay's) gives way to DashPay's picture.
  */
-export function ownAvatarOf(extension: PlainDocument | null, ownerId: string | undefined): string | null {
+const CHOSEN_RECIPE_PREFIX = '{"style"'
+
+/** `recipe` style first: the same avatar, marked as chosen for Yappr alone. Anything that is not a recipe comes back as it is. */
+function chosenRecipe(recipe: string): string {
+  try {
+    const { seed, style } = JSON.parse(recipe) as { seed?: unknown; style?: unknown }
+    return typeof seed === 'string' && typeof style === 'string' ? JSON.stringify({ style, seed }) : recipe
+  } catch {
+    return recipe
+  }
+}
+
+/**
+ * The avatar the owner chose for Yappr alone, which Yappr shows in place of
+ * DashPay's picture: an image in the extension, or a recipe written style
+ * first. Null when the extension holds none, or a seed-first recipe.
+ */
+export function ownAvatarOf(extension: PlainDocument | null): string | null {
   const avatar = extension ? contentOf(extension).avatar : undefined
   if (typeof avatar !== 'string' || !avatar) return null
-  return ownerId !== undefined && avatar === placeholderAvatar(ownerId) ? null : avatar
+  return isImageAvatar(avatar) || avatar.startsWith(CHOSEN_RECIPE_PREFIX) ? avatar : null
 }
 
 /** DashPay's picture, and the avatar chosen for Yappr alone (which Yappr shows in its place). */
-export function avatarSourcesOf(base: PlainDocument | null, extension: PlainDocument | null, ownerId: string): { dash: string | null; yappr: string | null } {
+export function avatarSourcesOf(base: PlainDocument | null, extension: PlainDocument | null): { dash: string | null; yappr: string | null } {
   const picture = base ? contentOf(base).avatarUrl : undefined
-  return { dash: typeof picture === 'string' && picture ? picture : null, yappr: ownAvatarOf(extension, ownerId) }
+  return { dash: typeof picture === 'string' && picture ? picture : null, yappr: ownAvatarOf(extension) }
 }
 
 /**
@@ -180,10 +198,7 @@ export function mergeV10ProfileRecords(base: PlainDocument | null, extension: Pl
   }
   merged.displayName = typeof baseContent.displayName === 'string' ? baseContent.displayName : ''
   if (typeof baseContent.publicMessage === 'string') merged.bio = baseContent.publicMessage
-  const ownerId = merged.$ownerId
-  if (typeof baseContent.avatarUrl === 'string' && baseContent.avatarUrl && !ownAvatarOf(extension, typeof ownerId === 'string' ? ownerId : undefined)) {
-    merged.avatar = baseContent.avatarUrl
-  }
+  if (typeof baseContent.avatarUrl === 'string' && baseContent.avatarUrl && !ownAvatarOf(extension)) merged.avatar = baseContent.avatarUrl
   return merged
 }
 
@@ -205,7 +220,7 @@ export class AvatarUnreadableError extends ListLimitError {
 /** The edit changes the extension, which is closed until the first moderation team is seated. */
 export class YapprProfileClosedError extends ListLimitError {
   constructor() {
-    super('That part of your profile opens with posting. Your name, bio and picture can be changed now.')
+    super('That part of your profile opens with posting.')
     this.name = 'YapprProfileClosedError'
   }
 }
@@ -383,7 +398,7 @@ export function planV10ProfileWrite({ base, extension, patch, avatarDigest, fall
     const target = patch.avatarTarget
     // An avatar chosen for Yappr alone would cover DashPay's picture, so it goes when DashPay takes one.
     const dropOwnAvatar = () => {
-      if (nextExtension.avatar !== fallbackAvatar) delete nextExtension.avatar
+      if (ownAvatarOf(nextExtension)) delete nextExtension.avatar
     }
     const dropDashImage = () => {
       // All three fields travel together.
@@ -392,9 +407,8 @@ export function planV10ProfileWrite({ base, extension, patch, avatarDigest, fall
       delete nextBase.avatarFingerprint
     }
     if (target === 'yappr') {
-      // DashPay's picture stays. The placeholder's own recipe, chosen on purpose, is written style first to tell them apart.
-      if (avatar === fallbackAvatar) nextExtension.avatar = chosenRecipe(avatar)
-      else if (avatar) nextExtension.avatar = avatar
+      // DashPay's picture stays as it is.
+      if (avatar) nextExtension.avatar = isImageAvatar(avatar) ? avatar : chosenRecipe(avatar)
       else delete nextExtension.avatar
     } else if (avatar && isImageAvatar(avatar)) {
       if (!avatarNeedingDigest(base, { avatar })) {
@@ -411,14 +425,16 @@ export function planV10ProfileWrite({ base, extension, patch, avatarDigest, fall
         dropDashImage()
         nextExtension.avatar = avatar
       }
+    } else if (target === 'dash' && avatar) {
+      throw new ListLimitError('A generated avatar can only be kept on Yappr.')
     } else {
-      // A recipe or no avatar, with no target: DashPay's image goes.
+      // A recipe with no target, or no avatar: DashPay's image goes.
       dropDashImage()
       if (avatar) nextExtension.avatar = avatar
       else delete nextExtension.avatar
     }
   }
-  if (!extensionWritable && !sameContent(storedExtension, nextExtension)) throw new YapprProfileClosedError()
+  if (!extensionWritable && !sameContent(meaningOf(storedExtension), meaningOf(nextExtension))) throw new YapprProfileClosedError()
   if (extensionWritable && Object.keys(nextExtension).length === 0) nextExtension.avatar = fallbackAvatar
 
   const writeBase = !base || !sameContent(storedBase, nextBase)
@@ -457,10 +473,10 @@ export function planV10ProfileWrite({ base, extension, patch, avatarDigest, fall
   }
 }
 
-/** A recipe with its style first: the same avatar as the seed-first form, and never the placeholder. */
-function chosenRecipe(recipe: string): string {
-  const { seed, style } = JSON.parse(recipe) as { seed: string; style: string }
-  return JSON.stringify({ style, seed })
+/** Extension content with what says nothing left out: "not adult content" is the same as no setting. */
+function meaningOf(content: PlainDocument): PlainDocument {
+  const { nsfw, ...rest } = content
+  return nsfw === true ? content : rest
 }
 
 /** `ContractBoundedKeyOutOfBoundsError`: the signing key is bound to another contract. */

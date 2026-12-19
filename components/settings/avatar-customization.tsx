@@ -14,7 +14,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { avatarSeedMaxLength, isImageAvatar, profileBaseSource, profileExtensionSource, type AvatarTarget } from '@/lib/profile/v10-profile'
 import { useModeratedTypeOpen } from '@/hooks/use-moderated-type-open'
-import { sessionCanSign } from '@/lib/auth/signing-keys'
+import { sessionSigning } from '@/lib/auth/signing-keys'
 import { documentSigningRequest } from '@/lib/app-connect/signing-plan'
 import { cn } from '@/lib/utils'
 import { logger } from '@/lib/logger'
@@ -31,22 +31,30 @@ type AvatarSource = 'generated' | 'custom'
 /** DashPay's own limit on a picture's address, which is longer than the Yappr profile's. */
 const DASH_PICTURE_URL_LIMITS = { maxLength: 2048, maxBytes: 2048 }
 
+/** Why the Dash profile can't be edited from this sign-in, in the words shown under its choice. */
+const DASH_PROFILE_UNAVAILABLE = {
+  renew: 'Yappr\'s access to your Dash profile has run out. Renew Yappr in your Dash wallet to use this.',
+  wallet: 'Yappr wasn\'t given access to your Dash profile. Sign in again and allow it to use this.',
+  'signed-out': 'Sign in again to use this.',
+} as const
+
 /**
- * Whether this session may edit the Dash profile (a wallet can be asked for
- * that key and decline it). True until it is known, and when it can't be told.
+ * Why this session can't edit the Dash profile (a wallet can be asked for
+ * that key and decline it, and the key runs out), or null when it can.
+ * Null until it is known, and when it can't be told.
  */
-function useCanEditDashProfile(identityId: string | undefined): boolean {
-  const [refused, setRefused] = useState<string | null>(null)
+function useDashProfileRefusal(identityId: string | undefined): string | null {
+  const [refusal, setRefusal] = useState<{ identityId: string; reason: string } | null>(null)
   useEffect(() => {
     if (!identityId) return
     let live = true
     const { contractId, documentType } = profileBaseSource()
-    sessionCanSign(identityId, documentSigningRequest(contractId, documentType))
-      .then((able) => { if (live) setRefused(able ? null : identityId) })
+    sessionSigning(identityId, documentSigningRequest(contractId, documentType))
+      .then((answer) => { if (live) setRefusal(answer === 'ok' ? null : { identityId, reason: DASH_PROFILE_UNAVAILABLE[answer] }) })
       .catch((error: unknown) => logger.warn('AvatarCustomization: could not tell whether the Dash profile can be edited:', error))
     return () => { live = false }
   }, [identityId])
-  return refused === null || refused !== identityId
+  return refusal && refusal.identityId === identityId ? refusal.reason : null
 }
 
 /** One choice of where a custom image shows. */
@@ -91,7 +99,8 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   const split = profileExtensionSource() !== null
   // The Yappr profile opens with posting; until then only the Dash profile can be changed.
   const yapprOpen = useModeratedTypeOpen('yapprProfile')
-  const canEditDash = useCanEditDashProfile(user?.identityId)
+  const dashRefusal = useDashProfileRefusal(user?.identityId)
+  const canEditDash = dashRefusal === null
   // Where the stored custom image is kept: an image chosen for Yappr alone, else the Dash profile.
   const storedTarget: AvatarTarget = sources?.yappr && isImageAvatar(sources.yappr) ? 'yappr' : 'dash'
   const [chosenTarget, setChosenTarget] = useState<AvatarTarget | null>(null)
@@ -99,6 +108,14 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   const preferred = chosenTarget ?? storedTarget
   const target: AvatarTarget = available(preferred) ? preferred : preferred === 'dash' ? 'yappr' : 'dash'
   const [problem, setProblem] = useState<string | null>(null)
+  const chooseTarget = (next: AvatarTarget) => {
+    setProblem(null)
+    setChosenTarget(next)
+  }
+  const showTab = (next: AvatarSource) => {
+    setProblem(null)
+    setAvatarSource(next)
+  }
 
   // Tab state - determine initial tab based on current avatar type
   const [avatarSource, setAvatarSource] = useState<AvatarSource>('generated')
@@ -138,8 +155,8 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   // Track changes
   useEffect(() => {
     if (avatarSource === 'custom') {
-      // For custom images, check if the URL or where it shows changed
-      const isChanged = customUrl !== customImageUrl || (split && isCustomImage && target !== storedTarget)
+      // For custom images, check if the URL changed, or the user chose another place for it
+      const isChanged = customUrl !== customImageUrl || (split && isCustomImage && chosenTarget !== null && chosenTarget !== storedTarget)
       setHasChanges(isChanged)
     } else {
       // For generated avatars
@@ -155,7 +172,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
         setHasChanges(isChanged)
       }
     }
-  }, [style, seed, settings, user?.identityId, avatarSource, customUrl, customImageUrl, isCustomImage, split, target, storedTarget])
+  }, [style, seed, settings, user?.identityId, avatarSource, customUrl, customImageUrl, isCustomImage, split, chosenTarget, storedTarget])
 
   // Preview URL
   const previewUrl = useMemo(() => {
@@ -188,7 +205,9 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
       onSave?.()
       return
     }
-    const message = outcome.unreadable && yapprOpen ? `${outcome.message} Or choose "Only on Yappr".` : outcome.message
+    // "Only on Yappr" is a way out only where it is open and the address fits there.
+    const fitsYappr = (customUrl?.length ?? 0) <= (fieldLimits('social', 'yapprProfile', 'avatar').maxLength ?? Infinity)
+    const message = outcome.unreadable && yapprOpen && fitsYappr ? `${outcome.message} Or choose "Only on Yappr".` : outcome.message
     setProblem(message)
     toast.error(message)
   }
@@ -217,10 +236,12 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   }
 
   const handleCustomImageUpload = (ipfsUrl: string) => {
+    setProblem(null)
     setCustomUrl(ipfsUrl)
   }
 
   const handleClearCustomImage = () => {
+    setProblem(null)
     setCustomUrl(null)
   }
 
@@ -255,7 +276,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
       {/* Source Tabs */}
       <div className="flex border-b border-gray-200 dark:border-gray-700">
         <button
-          onClick={() => setAvatarSource('generated')}
+          onClick={() => showTab('generated')}
           className={`flex-1 py-2 px-4 text-sm font-medium transition-colors relative ${
             avatarSource === 'generated'
               ? 'text-yappr-600 dark:text-yappr-400'
@@ -271,7 +292,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
           )}
         </button>
         <button
-          onClick={() => setAvatarSource('custom')}
+          onClick={() => showTab('custom')}
           className={`flex-1 py-2 px-4 text-sm font-medium transition-colors relative ${
             avatarSource === 'custom'
               ? 'text-yappr-600 dark:text-yappr-400'
@@ -303,7 +324,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
             </p>
           ) : (
             <p role="status" data-testid="avatar-generated-closed" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
-              Generated avatars open with posting. A custom image can be saved now: it goes to your Dash profile.
+              Generated avatars open with posting.{canEditDash && ' A custom image can be saved now: it goes to your Dash profile.'}
             </p>
           ))}
           {/* Preview */}
@@ -403,16 +424,16 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
               <TargetChoice
                 value="dash"
                 selected={target === 'dash'}
-                onSelect={setChosenTarget}
+                onSelect={chooseTarget}
                 title="Everywhere on Dash"
                 detail="Saved to your Dash profile. Yappr, Dash wallets and other Dash apps show it."
-                unavailable={canEditDash ? undefined : 'Yappr wasn\'t given access to your Dash profile. Sign in again and allow it to use this.'}
+                unavailable={dashRefusal ?? undefined}
                 disabled={saving}
               />
               <TargetChoice
                 value="yappr"
                 selected={target === 'yappr'}
-                onSelect={setChosenTarget}
+                onSelect={chooseTarget}
                 title="Only on Yappr"
                 detail="Your Dash profile keeps the picture it has."
                 unavailable={yapprOpen ? undefined : 'Opens with posting.'}

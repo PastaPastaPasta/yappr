@@ -14,6 +14,7 @@ export default defineConfig({
     alias: [
       ...['next/navigation', '@/contexts/auth-context', '@/contexts/sdk-context'].map((name) => ({ find: exact(name), replacement: mocks })),
       ...services.map((name) => ({ find: exact(`@/lib/services/${name}`), replacement: fromHere(`./boundaries/${name}.ts`) })),
+      { find: exact('@/lib/auth/signing-keys'), replacement: fromHere('./boundaries/signing-keys.ts') },
       { find: '@', replacement: fromHere('../../') },
     ],
     dedupe: ['react', 'react-dom'],
