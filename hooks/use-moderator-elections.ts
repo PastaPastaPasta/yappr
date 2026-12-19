@@ -81,7 +81,8 @@ const chainClock = ({ offsetMs }: ClosedElection, nowMs: number) => nowMs + offs
 
 function livePhase(election: ClosedElection, nowMs: number): BannerPhase | null {
   const chainNow = chainClock(election, nowMs)
-  return bannerPhase(electionStage(election.status, chainNow), chainNow, election.status.declaration.joinWindowSeconds * 1000)
+  const { joinWindowSeconds, voteWindowSeconds } = election.status.declaration
+  return bannerPhase(electionStage(election.status, chainNow), chainNow, { joinMs: joinWindowSeconds * 1000, voteMs: voteWindowSeconds * 1000 })
 }
 
 const sameSources = (a: Sources, b: Sources) =>
