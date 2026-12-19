@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 import type { ModeratedContractKey } from '@/lib/moderated-contracts'
 import type { ElectionStatus } from '@/lib/services/moderation-election-service'
 import { proposalStanding, type ElectionStage } from '@/lib/moderation-charters/team-flow'
-import { LAUNCH_STEPS, countdownParts, launchClock, launchDetail, launchHeadline, launchSteps, visitorClock, visitorDetail, visitorHeadline, type LaunchStep, type StepState } from '@/lib/moderation-charters/launch'
+import { LAUNCH_STEPS, countdownParts, launchClock, launchDetail, launchHeadline, launchSteps, visitorClock, visitorDates, visitorDetail, visitorHeadline, type LaunchStep, type StepState } from '@/lib/moderation-charters/launch'
 import { CONTEST_FUND_CREDITS } from '@/lib/moderation-charters/rules.mjs'
 import { formatDash } from '@/lib/moderation-charters/costs'
 import { teamsHref } from '@/lib/moderation-charters/links'
@@ -66,7 +66,9 @@ export function LaunchStatus({ stage, status, now, centered = false, audience = 
   audience?: 'visitors' | 'teams'
 }) {
   const forVisitors = audience === 'visitors'
-  const clock = forVisitors ? visitorClock(stage, status.declaration.joinWindowSeconds * 1000) : launchClock(stage)
+  const windowsMs = { joinMs: status.declaration.joinWindowSeconds * 1000, voteMs: status.declaration.voteWindowSeconds * 1000 }
+  const clock = forVisitors ? visitorClock(stage, windowsMs.joinMs) : launchClock(stage)
+  const dates = forVisitors ? visitorDates(stage, windowsMs) : null
   const headline = forVisitors ? visitorHeadline(stage) : launchHeadline(stage)
   const detail = (forVisitors ? visitorDetail : launchDetail)(stage, windowsOf(status))
   if (!clock && !headline) return null
@@ -76,7 +78,18 @@ export function LaunchStatus({ stage, status, now, centered = false, audience = 
         <>
           <p className="text-sm font-semibold uppercase tracking-wide text-yappr-700 dark:text-yappr-400">{clock.label}</p>
           <Countdown untilMs={clock.untilMs} now={now} />
-          <p className="text-sm text-gray-500 dark:text-gray-400"><time dateTime={new Date(clock.untilMs).toISOString()}>{formatWhen(clock.untilMs)}</time></p>
+          {dates ? (
+            <dl data-testid="launch-dates" className="grid grid-cols-[auto_auto] gap-x-3 gap-y-1 text-left text-sm text-gray-500 dark:text-gray-400">
+              {([['Earliest', dates.earliestMs], ['Latest', dates.latestMs]] as const).map(([label, ms]) => (
+                <div key={label} className="contents">
+                  <dt className="font-semibold text-gray-700 dark:text-gray-300">{label}</dt>
+                  <dd><time dateTime={new Date(ms).toISOString()}>{formatWhen(ms)}</time></dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p className="text-sm text-gray-500 dark:text-gray-400"><time dateTime={new Date(clock.untilMs).toISOString()}>{formatWhen(clock.untilMs)}</time></p>
+          )}
         </>
       ) : (
         <p className="text-2xl font-bold text-gray-900 dark:text-gray-50">{headline}</p>

@@ -4,6 +4,7 @@ import {
   bannerPhase,
   electionBanner,
   formatTimeLeft,
+  formatTimeLeftRange,
   mergeElectionAnswers,
   parseCachedElections,
   pendingElections,
@@ -24,17 +25,19 @@ describe('bannerPhase', () => {
     expect(bannerPhase({ kind: 'open' }, NOW)).toEqual({ kind: 'waiting', opensAtMs: null })
     expect(bannerPhase({ kind: 'not-open', opensAtMs: NOW + HOUR }, NOW)).toEqual({ kind: 'waiting', opensAtMs: NOW + HOUR })
     expect(bannerPhase({ kind: 'joining', joinClosesAtMs: NOW + HOUR, contenders: 1, votingEndsAtMs: NOW + 2 * HOUR }, NOW))
-      .toEqual({ kind: 'applications', untilMs: NOW + HOUR, applicants: 1, launchAtMs: NOW + HOUR })
+      .toEqual({ kind: 'applications', untilMs: NOW + HOUR, applicants: 1, launchAtMs: NOW + HOUR, latestLaunchAtMs: NOW + 2 * HOUR })
     expect(bannerPhase({ kind: 'voting', votingEndsAtMs: NOW + 3 * HOUR, contenders: 2 }, NOW)).toEqual({ kind: 'voting', untilMs: NOW + 3 * HOUR })
     expect(bannerPhase({ kind: 'voting', votingEndsAtMs: null, contenders: 2 }, NOW)).toEqual({ kind: 'voting', untilMs: null })
     expect(bannerPhase({ kind: 'deciding' }, NOW)).toEqual({ kind: 'deciding' })
   })
 
   it('dates the launch: a join window after the opening, a sole applicant\'s close, else the end of the vote', () => {
-    expect(bannerPhase({ kind: 'not-open', opensAtMs: NOW + HOUR }, NOW, 5 * HOUR)).toEqual({ kind: 'waiting', opensAtMs: NOW + HOUR, launchAtMs: NOW + 6 * HOUR })
-    expect(bannerPhase({ kind: 'joining', joinClosesAtMs: NOW + HOUR, contenders: 2, votingEndsAtMs: NOW + 3 * HOUR }, NOW, 5 * HOUR))
+    const windows = { joinMs: 5 * HOUR, voteMs: 2 * HOUR }
+    expect(bannerPhase({ kind: 'not-open', opensAtMs: NOW + HOUR }, NOW, windows))
+      .toEqual({ kind: 'waiting', opensAtMs: NOW + HOUR, launchAtMs: NOW + 6 * HOUR, latestLaunchAtMs: NOW + 8 * HOUR })
+    expect(bannerPhase({ kind: 'joining', joinClosesAtMs: NOW + HOUR, contenders: 2, votingEndsAtMs: NOW + 3 * HOUR }, NOW, windows))
       .toEqual({ kind: 'applications', untilMs: NOW + HOUR, applicants: 2, launchAtMs: NOW + 3 * HOUR })
-    expect(bannerPhase({ kind: 'open' }, NOW, 5 * HOUR)).toEqual({ kind: 'waiting', opensAtMs: null })
+    expect(bannerPhase({ kind: 'open' }, NOW, windows)).toEqual({ kind: 'waiting', opensAtMs: null })
   })
 
   it('never says masternodes vote until a time that has passed', () => {
@@ -91,6 +94,18 @@ describe('electionBanner', () => {
       .toBe('Yappr launches once its moderators are elected. Masternodes are voting on its moderation team.')
     expect(say({ kind: 'deciding' }))
       .toBe('Yappr launches any minute now. The new moderation team starts shortly.')
+  })
+
+  it('gives the launch as a span while a vote may still come: an estimate before anyone applies, a bound once one has', () => {
+    const DAY = 24 * HOUR
+    const lead = (phase: PendingElection['phase']) => electionBanner([{ contract: 'social', phase, nowMs: NOW }], at)?.headline
+    expect(lead({ kind: 'waiting', opensAtMs: NOW + 56 * HOUR, launchAtMs: NOW + 56 * HOUR + 7 * DAY, latestLaunchAtMs: NOW + 56 * HOUR + 14 * DAY }))
+      .toBe('Yappr launches in about 9 to 16 days')
+    expect(lead({ kind: 'applications', untilMs: NOW + 6 * DAY, applicants: 1, launchAtMs: NOW + 6 * DAY, latestLaunchAtMs: NOW + 13 * DAY }))
+      .toBe('Yappr launches in 6 to 13 days')
+    expect(lead({ kind: 'applications', untilMs: NOW + 3 * HOUR, applicants: 1, launchAtMs: NOW + 3 * HOUR, latestLaunchAtMs: NOW + 5 * HOUR }))
+      .toBe('Yappr launches in 3 hours to 5 hours')
+    expect(formatTimeLeftRange(2 * DAY, 9 * DAY + HOUR)).toBe('2 to 9 days')
   })
 
   it('counts nothing down without a clock or past the date, and keeps the countdown out of the signature', () => {

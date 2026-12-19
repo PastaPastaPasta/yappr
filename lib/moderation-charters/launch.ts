@@ -71,9 +71,28 @@ export function visitorClock(stage: ElectionStage, joinWindowMs: number): Launch
     case 'not-open':
       return { label: 'Yappr launches in as little as', untilMs: stage.opensAtMs + joinWindowMs }
     case 'joining':
-      return { label: 'Yappr launches in', untilMs: stage.contenders === 1 ? stage.joinClosesAtMs : stage.votingEndsAtMs }
+      return stage.contenders === 1
+        ? { label: 'Yappr launches in as little as', untilMs: stage.joinClosesAtMs }
+        : { label: 'Yappr launches in', untilMs: stage.votingEndsAtMs }
     case 'voting':
       return stage.votingEndsAtMs === null ? null : { label: 'Yappr launches in', untilMs: stage.votingEndsAtMs }
+    default:
+      return null
+  }
+}
+
+/**
+ * The two dates the launch lies between while a vote may still come, or null
+ * when the election has one date (or none): the earliest is a sole applicant
+ * seated when the join window closes, the latest adds the vote between several.
+ * Before applications open both count from a team applying as they do.
+ */
+export function visitorDates(stage: ElectionStage, windows: { joinMs: number; voteMs: number }): { earliestMs: number; latestMs: number } | null {
+  switch (stage.kind) {
+    case 'not-open':
+      return { earliestMs: stage.opensAtMs + windows.joinMs, latestMs: stage.opensAtMs + windows.joinMs + windows.voteMs }
+    case 'joining':
+      return stage.contenders === 1 ? { earliestMs: stage.joinClosesAtMs, latestMs: stage.votingEndsAtMs } : null
     default:
       return null
   }
@@ -98,12 +117,12 @@ export function visitorHeadline(stage: ElectionStage): string | null {
 export function visitorDetail(stage: ElectionStage, windows: { join: string; vote: string }): string | null {
   switch (stage.kind) {
     case 'not-open':
-      return 'Posting opens when masternodes have elected the first moderation team.'
+      return `Posting opens when masternodes have elected the first moderation team. The earliest date is one team applying as soon as applications open; the latest is several applying and masternodes voting for ${windows.vote}.`
     case 'open':
       return `Posting opens ${windows.join} after the first moderation team applies, or after a vote if more than one does.`
     case 'joining':
       return stage.contenders === 1
-        ? `One moderation team has applied. If another applies first, masternodes vote for ${windows.vote} before the launch.`
+        ? `One moderation team has applied. If no other does, it is seated on the earliest date; if one does, masternodes vote for ${windows.vote} first.`
         : `${stage.contenders} moderation teams have applied. Masternodes vote on them for ${windows.vote}.`
     case 'voting':
       return `Masternodes are choosing between ${stage.contenders} moderation teams.`

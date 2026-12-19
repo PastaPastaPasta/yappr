@@ -149,6 +149,7 @@ test('the landing launch panel counts down to the launch and links to the teams 
   // Visitors are told when Yappr launches: the 7 day join window after the opening, 25 h away.
   await expect(panel.getByText('Yappr launches in as little as')).toBeVisible()
   await expect(panel.getByTestId('launch-countdown')).toHaveAccessibleName(/^8 days, 0 hours and 59 minutes left$/)
+  await expect(panel.getByTestId('launch-dates')).toContainText(/Earliest.*Latest/s)
   await expect(panel.getByText(/Teams can apply from/)).toBeVisible()
   await expect(panel.getByTestId('launch-timeline').getByRole('listitem')).toHaveCount(4)
   await expect(panel.getByRole('link', { name: 'Start a moderation team' })).toHaveAttribute('href', /\/moderation-teams/)

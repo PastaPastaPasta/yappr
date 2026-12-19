@@ -14,14 +14,16 @@ import type { ElectionStage } from '@/lib/moderation-charters/team-flow'
 export type BannerPhase =
   /**
    * Nobody has applied. `opensAtMs`: applications open then (the election delay), else they already can.
-   * `launchAtMs`: the earliest a team can be seated (a sole applicant's window, from the opening).
+   * `launchAtMs`: the earliest a team can be seated (a sole applicant's window, from the opening);
+   * `latestLaunchAtMs`: the same with a vote between several teams after it.
    */
-  | { kind: 'waiting'; opensAtMs: number | null; launchAtMs?: number | null }
+  | { kind: 'waiting'; opensAtMs: number | null; launchAtMs?: number | null; latestLaunchAtMs?: number | null }
   /**
    * Teams are applying until `untilMs`; with two or more applicants masternodes then vote.
-   * `launchAtMs`: when the team is seated as things stand (the window's close, or the vote's end).
+   * `launchAtMs`: when the team is seated as things stand (the window's close, or the vote's end);
+   * `latestLaunchAtMs`: the end of the vote a second applicant would bring, while there is one.
    */
-  | { kind: 'applications'; untilMs: number; applicants: number; launchAtMs?: number | null }
+  | { kind: 'applications'; untilMs: number; applicants: number; launchAtMs?: number | null; latestLaunchAtMs?: number | null }
   /** Masternodes vote until `untilMs` (null when the end could not be read). */
   | { kind: 'voting'; untilMs: number | null }
   /** The contest is over (or a sole applicant's window closed); the team is seated with the next block. */
@@ -38,17 +40,21 @@ export interface PendingElection {
  * The banner's phase for an election stage at `nowMs` (chain time); null when
  * there is nothing to announce (seated, or a read failed). A vote whose end
  * has passed is deciding: the stage only learns of the winner on a re-read.
- * `joinWindowMs` (the election's join window) dates the earliest launch of an
- * election that has not opened.
+ * `windows` (the election's join and vote windows) date the earliest and the
+ * latest launch of an election that has not opened.
  */
-export function bannerPhase(stage: ElectionStage, nowMs: number, joinWindowMs?: number): BannerPhase | null {
+export function bannerPhase(stage: ElectionStage, nowMs: number, windows?: { joinMs: number; voteMs: number }): BannerPhase | null {
   switch (stage.kind) {
-    case 'not-open':
-      return { kind: 'waiting', opensAtMs: stage.opensAtMs, ...(joinWindowMs === undefined ? {} : { launchAtMs: stage.opensAtMs + joinWindowMs }) }
+    case 'not-open': {
+      const earliest = windows && stage.opensAtMs + windows.joinMs
+      return { kind: 'waiting', opensAtMs: stage.opensAtMs, ...(windows && earliest !== undefined ? { launchAtMs: earliest, latestLaunchAtMs: earliest + windows.voteMs } : {}) }
+    }
     case 'open':
       return { kind: 'waiting', opensAtMs: null }
     case 'joining':
-      return { kind: 'applications', untilMs: stage.joinClosesAtMs, applicants: stage.contenders, launchAtMs: stage.contenders === 1 ? stage.joinClosesAtMs : stage.votingEndsAtMs }
+      return stage.contenders === 1
+        ? { kind: 'applications', untilMs: stage.joinClosesAtMs, applicants: 1, launchAtMs: stage.joinClosesAtMs, latestLaunchAtMs: stage.votingEndsAtMs }
+        : { kind: 'applications', untilMs: stage.joinClosesAtMs, applicants: stage.contenders, launchAtMs: stage.votingEndsAtMs }
     case 'voting':
       return stage.votingEndsAtMs !== null && stage.votingEndsAtMs <= nowMs ? { kind: 'deciding' } : { kind: 'voting', untilMs: stage.votingEndsAtMs }
     case 'deciding':
@@ -127,18 +133,39 @@ export function formatTimeLeft(ms: number): string {
   return mins > 0 ? plural(mins, 'minute') : 'less than a minute'
 }
 
-/** When posting opens as the election stands, and whether that is only the earliest it can. */
-function launchDate(phase: BannerPhase): { atMs: number; earliest: boolean } | null {
+const DAY_MS = 86_400_000
+
+/** A span of time left: whole days from two days out ("9 to 16 days"), else each end in full. */
+export function formatTimeLeftRange(fromMs: number, toMs: number): string {
+  return fromMs >= 2 * DAY_MS
+    ? `${Math.floor(fromMs / DAY_MS)} to ${plural(Math.floor(toMs / DAY_MS), 'day')}`
+    : `${formatTimeLeft(fromMs)} to ${formatTimeLeft(toMs)}`
+}
+
+/**
+ * When posting opens as the election stands. `latestMs`: the later date a
+ * vote would bring, when one may still come. `assumed`: both dates count from
+ * a team applying the moment applications open, which nobody has yet.
+ */
+function launchDate(phase: BannerPhase): { atMs: number; latestMs: number | null; assumed: boolean } | null {
+  const latestMs = (phase.kind === 'waiting' || phase.kind === 'applications') && typeof phase.latestLaunchAtMs === 'number' ? phase.latestLaunchAtMs : null
   switch (phase.kind) {
     case 'waiting':
-      return typeof phase.launchAtMs === 'number' ? { atMs: phase.launchAtMs, earliest: true } : null
+      return typeof phase.launchAtMs === 'number' ? { atMs: phase.launchAtMs, latestMs, assumed: true } : null
     case 'applications':
-      return typeof phase.launchAtMs === 'number' ? { atMs: phase.launchAtMs, earliest: false } : null
+      return typeof phase.launchAtMs === 'number' ? { atMs: phase.launchAtMs, latestMs, assumed: false } : null
     case 'voting':
-      return phase.untilMs === null ? null : { atMs: phase.untilMs, earliest: false }
+      return phase.untilMs === null ? null : { atMs: phase.untilMs, latestMs: null, assumed: false }
     case 'deciding':
       return null
   }
+}
+
+/** "9 to 16 days" while a vote may still come (an estimate until a team has applied), else the one date's time left. */
+function launchTimeLeft(launch: { atMs: number; latestMs: number | null; assumed: boolean }, nowMs: number): string {
+  const left = launch.atMs - nowMs
+  if (launch.latestMs !== null && launch.latestMs > launch.atMs) return `${launch.assumed ? 'about ' : ''}${formatTimeLeftRange(left, launch.latestMs - nowMs)}`
+  return `${launch.assumed ? 'as little as ' : ''}${formatTimeLeft(left)}`
 }
 
 /**
@@ -148,12 +175,11 @@ function launchDate(phase: BannerPhase): { atMs: number; earliest: boolean } | n
  */
 function launchSummary({ phase, nowMs }: PendingElection, formatTime: (ms: number) => string): Pick<ElectionBannerContent, 'headline' | 'detail'> {
   const launch = launchDate(phase)
-  const left = launch && nowMs !== undefined ? launch.atMs - nowMs : null
-  const headline = phase.kind === 'deciding' || (left !== null && left <= 0)
+  const headline = phase.kind === 'deciding' || (launch && nowMs !== undefined && launch.atMs <= nowMs)
     ? 'Yappr launches any minute now'
-    : left === null || !launch
+    : !launch || nowMs === undefined
       ? 'Yappr launches once its moderators are elected'
-      : `Yappr launches in ${launch.earliest ? 'as little as ' : ''}${formatTimeLeft(left)}`
+      : `Yappr launches in ${launchTimeLeft(launch, nowMs)}`
   switch (phase.kind) {
     case 'waiting':
       return { headline, detail: phase.opensAtMs === null ? 'Moderation teams can apply now.' : `Moderation teams can apply from ${formatTime(phase.opensAtMs)}.` }
@@ -221,16 +247,17 @@ const CONTRACTS = new Set<string>(ORDER)
  */
 export function phaseAt(value: unknown, nowMs: number): BannerPhase | null {
   if (typeof value !== 'object' || value === null) return null
-  const { kind, untilMs, opensAtMs, launchAtMs } = value as Record<string, unknown>
+  const { kind, untilMs, opensAtMs, launchAtMs, latestLaunchAtMs } = value as Record<string, unknown>
+  const launch = () => ({ ...(future(launchAtMs) ? { launchAtMs } : {}), ...(future(launchAtMs) && future(latestLaunchAtMs) ? { latestLaunchAtMs } : {}) })
   const future = (ms: unknown): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms > nowMs
   switch (kind) {
     case 'waiting':
       // Past the opening the earliest launch moves with the first application, so it is dropped with it.
-      return future(opensAtMs) ? { kind, opensAtMs, ...(future(launchAtMs) ? { launchAtMs } : {}) } : { kind, opensAtMs: null }
+      return future(opensAtMs) ? { kind, opensAtMs, ...launch() } : { kind, opensAtMs: null }
     case 'applications': {
       // A remembered deadline that has passed says nothing about what came next.
       const { applicants } = value as { applicants?: unknown }
-      return future(untilMs) && typeof applicants === 'number' && applicants > 0 ? { kind, untilMs, applicants, ...(future(launchAtMs) ? { launchAtMs } : {}) } : null
+      return future(untilMs) && typeof applicants === 'number' && applicants > 0 ? { kind, untilMs, applicants, ...launch() } : null
     }
     case 'voting':
       if (untilMs === null || future(untilMs)) return { kind, untilMs }
