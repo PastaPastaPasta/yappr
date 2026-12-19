@@ -19,11 +19,13 @@ fields, references and every other type are exactly v20's.
 `scripts/recoverable-contracts.test.mjs` and `lib/contract-topology.test.ts`
 compare the two files.
 
-**Status: the release set's social contract since 2026-12-18**
-(`scripts/app-connect-entries.cjs`, `scripts/release-config.cjs`), and
-registered on testnet that day, with `keepsHistory` true, as
+**Status: superseded as the release cut by [v22](SOCIAL_V22.md) on
+2026-12-19.** v21 lets a post be created already retracted, which
+`noBannedTags` never judges, and lets it be liked; v22 refuses both. v21 was
+the release set's social contract for a day, from 2026-12-18, and its testnet
+registrations stay: with `keepsHistory` true, as
 `BtrwNwQRLVBbyQpYMr4VzxHyhUyx9Ek5A5hzDhZMeUvs` in the six-member set
-`.env.testnet` names (two earlier registrations the same day,
+`.env.testnet` named until v22 (two earlier registrations the same day,
 `7JpeR4wEqjstDmmS1WivkvT6gnwWS7EqAQrqEEiyghLu` without history and
 `DnTyhDJGeFQ5nJAfpofwUfReeiPyAYfcqxhz8xKZgVh6` in a set whose anchor kept
 history too, are retired;

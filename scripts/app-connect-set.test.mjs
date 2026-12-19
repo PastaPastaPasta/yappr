@@ -6,7 +6,7 @@ import { REGISTERED_TESTNET_MAKER, testnetAppendProblem } from './app-connect-jo
 const MAKER = '11111111111111111111111111111112';
 const PINS = [
   ['app', 'yappr-app-contract.json', 'd3acd888168f6ee074d2eb7f73442917b255aa0be3b6417698d637844ce41f41'],
-  ['social', 'yappr-social-contract-v21.json', 'a4090fefe353b5b38641b28423bb7718c19490c60640142c2fb0b07517157315'],
+  ['social', 'yappr-social-contract-v22.json', 'ef9ec892bcf4bc1439d606a099c1a0eb27aaf5b2cea37366417ea63e18f8c4ef'],
   ['blocks', 'yappr-blocks-contract.json', 'ba0ef67a458cae5c702612a096a6b71fb0098fa370b3861da6da735dd80d3677'],
   ['dmV5', 'yappr-dm-contract-v5.json', '4fe2b3f46447d8aff30efcafc0e6235bee97724e34e7c96130951a59b0037c21'],
   ['pollr', 'pollr-contract.json', 'a77afe5f27ad97d80e530551bbd5561ab02b1c622698b1a583a4893b03bd2347'],
@@ -18,7 +18,7 @@ const run = (network, extra = []) => spawnSync(process.execPath, ['scripts/regis
 });
 
 describe('the default release set', () => {
-  it('pins exactly the six release files (social v21, no blog and no storefront), matching their bytes', () => {
+  it('pins exactly the six release files (social v22, no blog and no storefront), matching their bytes', () => {
     expect(APP_CONNECT_ENTRIES.map(({ name, file, sha256 }) => [name, file, sha256])).toEqual(PINS);
     for (const entry of APP_CONNECT_ENTRIES) expect(fileSha256(entry.file)).toBe(entry.sha256);
   });

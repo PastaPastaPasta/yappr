@@ -83,7 +83,7 @@ import { signerService } from './signer-service';
  *   what it was;
  * - **settled documents** (`deleteWithin` + `deleteSettled`): one moderator
  *   deletes a post or reply alone for its window after it was written (a
- *   day on v17 and v19 to v21 since D39, a week on v11–v16; 41116 past that); after that
+ *   day on v17 and v19 to v22 since D39, a week on v11–v16; 41116 past that); after that
  *   only the seated team does, together: a member
  *   proposes (`moderatorDeleteSettledDocument`, its own approval) and the
  *   others approve (`moderatorApproveTeamAction`) until the leader and enough

@@ -1,5 +1,5 @@
 /**
- * The six-member release set, in nonce order: anchor, social v21, blocks,
+ * The six-member release set, in nonce order: anchor, social v22, blocks,
  * DM v5, pollr v8 and passkey vault. This is the set selected by default for
  * fresh registrations on every network, mainnet included (owner decision
  * 2026-12-18: the release ships social only). Blog and the storefront are not
@@ -9,7 +9,7 @@
  */
 const APP_CONNECT_ENTRIES = [
   { name: 'app', file: 'yappr-app-contract.json', envKey: 'NEXT_PUBLIC_APP_CONNECT_APP_ID', sha256: 'd3acd888168f6ee074d2eb7f73442917b255aa0be3b6417698d637844ce41f41' },
-  { name: 'social', file: 'yappr-social-contract-v21.json', envKey: 'NEXT_PUBLIC_YAPPR_CONTRACT_ID', sha256: 'a4090fefe353b5b38641b28423bb7718c19490c60640142c2fb0b07517157315' },
+  { name: 'social', file: 'yappr-social-contract-v22.json', envKey: 'NEXT_PUBLIC_YAPPR_CONTRACT_ID', sha256: 'ef9ec892bcf4bc1439d606a099c1a0eb27aaf5b2cea37366417ea63e18f8c4ef' },
   { name: 'blocks', file: 'yappr-blocks-contract.json', envKey: 'NEXT_PUBLIC_YAPPR_BLOCKS_CONTRACT_ID', sha256: 'ba0ef67a458cae5c702612a096a6b71fb0098fa370b3861da6da735dd80d3677' },
   { name: 'dmV5', file: 'yappr-dm-contract-v5.json', envKey: 'NEXT_PUBLIC_YAPPR_DM_V5_CONTRACT_ID', sha256: '4fe2b3f46447d8aff30efcafc0e6235bee97724e34e7c96130951a59b0037c21' },
   { name: 'pollr', file: 'pollr-contract.json', envKey: 'NEXT_PUBLIC_POLLR_CONTRACT_ID', sha256: 'a77afe5f27ad97d80e530551bbd5561ab02b1c622698b1a583a4893b03bd2347' },

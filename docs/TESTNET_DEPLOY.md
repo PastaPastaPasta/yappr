@@ -54,8 +54,9 @@ contract roles fail. Retired DM v3/v4, key exchange, password vault, old vault
 and key backup IDs, plus all devnet endpoint overrides, must be explicitly
 blank. Release mode also requires a non-empty storage epoch and the D23 product
 flags (Store/Blog `beta`, credit tips `off`). Since 2026-12-18 the release set
-is six members with social v21: the store and blog contract ids must be
-explicitly blank, and there is no YAPP token id to pin (v21 has no token). The
+is six members, with social v22 since 2026-12-19 (v21 for the day before): the
+store and blog contract ids must be explicitly blank, and there is no YAPP
+token id to pin (neither cut has a token). The
 build gate validates syntax and configuration consistency, not on-chain
 ownership or schemas; `verify-appconnect` and registration readback remain
 mandatory.

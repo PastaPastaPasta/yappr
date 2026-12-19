@@ -7,8 +7,11 @@
  *   ban        the --moderator (CRITICAL key 1) bans the tag with an ordinary create
  *   twice      a second row for the same tag is refused (40105, `byTag` is unique)
  *   refused    a new post naming the tag is refused on `noBannedTags` (10422)
- *   other      a post naming another tag lands
- *   tombstone  the author retracts the post written before the ban
+ *   born       on v22, a post created already retracted, naming the tag, is refused
+ *              on `notBornRetracted` (v21 stored it, and it could then be liked)
+ *   other      a post naming another tag lands, and the moderator likes it
+ *   tombstone  the author retracts the post written before the ban; on v22 a
+ *              like of that retracted post is refused (a like names a live post)
  *   lift       the moderator flips the row to state 2, citing --reason-doc
  *   after      a post naming the tag lands again
  *   again      the moderator flips the row back to state 1, and the tag is refused again
@@ -23,13 +26,14 @@
  * bans a fresh tag. Refuses NETWORK=mainnet and any contract without `bannedTag`.
  */
 import { randomBytes } from 'node:crypto';
+import bs58 from 'bs58';
 import { renameSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { network } from './sdk-env.mjs';
 import { describeErr, resolveKeyFileOwner, signerFor } from './owner-keys.mjs';
 import { describeValue, feeAgreement, manualCreate, settle } from './social-battery-lib.mjs';
 import { actionFeeOf, socialShapes } from './social-shapes.mjs';
-import { attemptReplace, connectNetworkSdk, readback } from './verify-lib.mjs';
+import { PROPERTY_MISMATCH, attemptReplace, buildDocument, connectNetworkSdk, randomIdBytes, readback } from './verify-lib.mjs';
 import { CHARTERS_CONTRACT_ID } from '../lib/moderation-charters/rules.mjs';
 
 const AUTHOR_KEY_ID = 2;
@@ -38,6 +42,7 @@ const REQUIRED = ['contract', 'author', 'moderator', 'reason-doc', 'out'];
 const BANNED = /\bcode"?\s*[=:]\s*10422\b|noBannedTags/i;
 const DUPLICATE = /\bcode"?\s*[=:]\s*40105\b|duplicate unique/i;
 const NOT_A_MODERATOR = /\bcode"?\s*[=:]\s*41124\b|moderatorsOnly/i;
+const BORN_RETRACTED = /notBornRetracted/i;
 
 const { values } = parseArgs({ options: Object.fromEntries(REQUIRED.map((name) => [name, { type: 'string' }])) });
 if (network() === 'mainnet') throw new Error('prove-v21-banned-tags writes; it never runs on mainnet');
@@ -121,6 +126,29 @@ async function create(key, who, docType, data) {
 const landed = (label, entry) => verdict(label, entry.ok, entry.ok ? `${entry.id}, paid ${entry.paid}` : (entry.error ?? '').slice(0, 400));
 const refused = (label, entry, pattern) => verdict(label, !entry.ok && pattern.test(entry.error ?? ''), entry.ok ? `landed ${entry.id}` : (entry.error ?? '').slice(0, 400));
 const postNaming = (tags, text) => SOCIAL.post({ content: `${text} ${tags.map((name) => `#${name}`).join(' ')}`, tags });
+// What v22 adds to v21: a post can't be created already retracted, and a like names a live post.
+const refusesBornRetracted = Boolean(schemas.post.propertyConstraints.notBornRetracted);
+const likesNeedLivePost = schemas.like?.properties?.postId?.refersTo?.where?.live !== undefined;
+
+/** The moderator's like of the author's post (an author can't like their own). Decided by the broadcast: a like is index entries only. */
+async function like(key, postId, tags) {
+  const { document } = buildDocument({ contractId: values.contract, docType: 'like', ownerId: moderator.ownerId,
+    data: { postId: bs58.decode(postId), ...(tags.length > 0 ? { tags } : {}), postAuthor: bs58.decode(author.ownerId) }, entropy: randomIdBytes() });
+  const before = await balanceOf(moderator.ownerId);
+  let error = null;
+  try {
+    await sdk.documents.create({ document, identityKey: moderator.identityKey, signer: moderator.signer });
+  } catch (e) {
+    error = describeErr(e);
+  }
+  await settle();
+  await settle();
+  const entry = { key, docType: 'like', signer: moderator.ownerId, ok: error === null, id: null, error, paid: String(before - await balanceOf(moderator.ownerId)) };
+  evidence.writes.push(entry);
+  save();
+  console.log(`${key}: ${entry.ok ? 'landed' : 'refused'}; paid ${entry.paid} credits`);
+  return entry;
+}
 
 /** The tag's row as stored (null when there is none). */
 async function row() {
@@ -160,7 +188,22 @@ verdict('the row is in force and stamped with its moderator', banned?.state === 
 refused('a second row for the same tag is refused', await create('twice', moderator, 'bannedTag', { tag, state: 1, reason: 'v21 proof: a second row' }), DUPLICATE);
 
 refused(`a new post naming #${tag} is refused on noBannedTags`, await create('refused', author, 'post', postNaming(['dash', tag], 'v21 proof: banned')), BANNED);
-landed('a post naming another tag lands', await create('other', author, 'post', postNaming(['dash'], 'v21 proof: another tag')));
+if (refusesBornRetracted) {
+  refused(`a post created already retracted, naming #${tag}, is refused on notBornRetracted`, await create('born', author, 'post', { deleted: true, tags: [tag] }), BORN_RETRACTED);
+}
+const other = await create('other', author, 'post', postNaming(['dash'], 'v21 proof: another tag'));
+landed('a post naming another tag lands', other);
+if (other.ok) {
+  const liked = await like('like-live', other.id, ['dash']);
+  verdict('the moderator likes that live post', liked.ok, liked.ok ? `paid ${liked.paid}` : (liked.error ?? '').slice(0, 400));
+}
+const untagged = await create('untagged', author, 'post', SOCIAL.post({ content: 'v21 proof: no tag' }));
+if (untagged.ok) {
+  const liked = await like('like-untagged', untagged.id, []);
+  verdict('the moderator likes a live post that has no tag', liked.ok, liked.ok ? `paid ${liked.paid}` : (liked.error ?? '').slice(0, 400));
+} else {
+  verdict('the moderator likes a live post that has no tag', false, 'the untagged post did not land');
+}
 
 if (before.ok) {
   const stored = await readback(() => sdk.documents.get(values.contract, 'post', before.id));
@@ -168,6 +211,10 @@ if (before.ok) {
     data: { deleted: true, tags: [tag] }, revision: BigInt(stored.revision) }).catch((e) => ({ ok: false, error: describeErr(e) }));
   const retracted = (await readback(() => sdk.documents.get(values.contract, 'post', before.id)))?.toJSON();
   verdict('the author retracts the post written before the ban', retracted?.deleted === true, describeValue({ tombstone, retracted }).slice(0, 400));
+  if (likesNeedLivePost && retracted?.deleted === true) {
+    const liked = await like('like-retracted', before.id, [tag]);
+    refused(`a like of the retracted post, naming #${tag}, is refused on its post's live condition`, liked, PROPERTY_MISMATCH);
+  }
 } else {
   verdict('the author retracts the post written before the ban', false, 'the post before the ban did not land');
 }

@@ -126,7 +126,7 @@ const SIGNATURE_ALLOWANCE = 100;
  * Protocol version 15 (Platform 5.1) checks a registration natively instead of
  * with this document, which v5.1.0 ships unchanged, and admits one form the
  * document does not have: a `countOf`/`sumOf` filter value `{ "in": "<typed
- * array>" }`, a key matching any element of a list (social v21's
+ * array>" }`, a key matching any element of a list (social v21's and v22's
  * `noBannedTags`). `metaSchemaProblems` reads such a value as the plain
  * property path it names, so the rest of the type is still checked here; the
  * form itself is judged by the wasm-dpp2 parse.

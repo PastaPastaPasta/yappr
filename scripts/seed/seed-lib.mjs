@@ -72,7 +72,7 @@ export const YAPP_TOKEN_POSITION = 0;
  * owner-mint top-ups of provision-seed-identities.mjs and feature-seed-lib.mjs are refused there.
  * All take their profiles from DashPay plus `yapprProfile`.
  */
-export const SEEDED_TOPOLOGIES = ['v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'v19', 'v20', 'v21'];
+export const SEEDED_TOPOLOGIES = ['v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'v19', 'v20', 'v21', 'v22'];
 /** The social contract the seeder writes (the configured topology's file), read once: every limit and cost below comes from it. */
 const SOCIAL_CONTRACT = JSON.parse(readFileSync(join(REPO_ROOT,
   `contracts/yappr-social-contract-${SEEDED_TOPOLOGIES.includes(envValue('NEXT_PUBLIC_CONTRACT_TOPOLOGY')) ? envValue('NEXT_PUBLIC_CONTRACT_TOPOLOGY') : 'v10'}.json`), 'utf8'));
@@ -87,7 +87,7 @@ export const SOCIAL_SHAPES = socialShapes(SOCIAL_CONTRACT);
  */
 export const TOKEN_COST = Object.fromEntries(['post', 'reply', 'like', 'likeReply']
   .map((docType) => [docType, SOCIAL_DOCUMENT_SCHEMAS[docType].tokenCost?.create.amount ?? 0]));
-/** v21 has no YAPP: every write pays credits, and nothing is granted or minted. */
+/** v21 and v22 have no YAPP: every write pays credits, and nothing is granted or minted. */
 const YAPP_TOKEN = SOCIAL_CONTRACT.tokens?.['0'];
 /** The once-per-identity YAPP starter grant a persona may claim. */
 export const STARTER_GRANT = BigInt(YAPP_TOKEN?.distributionRules.oncePerIdentityDistribution.amount ?? 0);

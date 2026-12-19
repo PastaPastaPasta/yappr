@@ -461,14 +461,14 @@ describe('release build configuration', () => {
     expect(scripts[`build:${name}`]).toBe(`BASE_PATH=${build.basePath} node scripts/build-release.mjs ${build.envFile}`)
   })
 
-  it('requires social v21 without store or blog for fresh release sets, while the eight-member groups keep theirs', () => {
+  it('requires social v22 without store or blog for fresh release sets, while the eight-member groups keep theirs', () => {
     const fresh = completeEnv()
-    expect(fresh.NEXT_PUBLIC_CONTRACT_TOPOLOGY).toBe('v21')
+    expect(fresh.NEXT_PUBLIC_CONTRACT_TOPOLOGY).toBe('v22')
     expect(fresh.NEXT_PUBLIC_BLOG_TOPOLOGY).toBe('v11')
     expect(fresh.NEXT_PUBLIC_STOREFRONT_TOPOLOGY).toBe('v12')
     expect(() => assertReleaseConfig({ ...fresh, NEXT_PUBLIC_BLOG_TOPOLOGY: 'v10' })).toThrow('must be v11')
     expect(() => assertReleaseConfig({ ...fresh, NEXT_PUBLIC_STOREFRONT_TOPOLOGY: 'v11' })).toThrow('must be v12')
-    for (const cut of ['v17', 'v18', 'v19', 'v20']) expect(() => assertReleaseConfig({ ...fresh, NEXT_PUBLIC_CONTRACT_TOPOLOGY: cut })).toThrow('must be v21')
+    for (const cut of ['v17', 'v18', 'v19', 'v20', 'v21']) expect(() => assertReleaseConfig({ ...fresh, NEXT_PUBLIC_CONTRACT_TOPOLOGY: cut })).toThrow('must be v22')
     // A fresh set registers no store and no blog: naming either is refused, and so is leaving the variable out.
     for (const key of ['NEXT_PUBLIC_YAPPR_STOREFRONT_CONTRACT_ID', 'NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID']) {
       expect(fresh[key]).toBe('')
@@ -486,9 +486,9 @@ describe('release build configuration', () => {
     for (const key of ['NEXT_PUBLIC_YAPPR_STOREFRONT_CONTRACT_ID', 'NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID']) {
       expect(() => assertReleaseConfig({ ...registered, [key]: '' })).toThrow(`${key} must be a base58 identifier`)
     }
-    // Another group or owner is a fresh set: v21, and its store and blog are refused.
+    // Another group or owner is a fresh set: v22, and its store and blog are refused.
     for (const key of ['NEXT_PUBLIC_APP_CONNECT_GROUP_ID', 'NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER']) {
-      expect(() => assertReleaseConfig({ ...registered, [key]: fresh[key] })).toThrow('must be v21')
+      expect(() => assertReleaseConfig({ ...registered, [key]: fresh[key] })).toThrow('must be v22')
       expect(() => assertReleaseConfig({ ...registered, [key]: fresh[key] })).toThrow('NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID must be explicitly empty')
     }
     // On that group, another anchor or social contract is not the registered v19 member: it selects v20.
@@ -503,7 +503,7 @@ describe('release build configuration', () => {
     const withoutV19 = appended.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS.split(',').filter(pin => !pin.startsWith(registered.NEXT_PUBLIC_YAPPR_CONTRACT_ID)).join(',')
     expect(() => assertReleaseConfig({ ...appended, NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS: withoutV19 })).toThrow(`must pin ${registered.NEXT_PUBLIC_YAPPR_CONTRACT_ID}`)
     expect(() => assertReleaseConfig({ ...appended, NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v19' })).toThrow('must be v20')
-    expect(() => assertReleaseConfig({ ...appended, NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v21' })).toThrow('must be v20')
+    for (const cut of ['v21', 'v22']) expect(() => assertReleaseConfig({ ...appended, NEXT_PUBLIC_CONTRACT_TOPOLOGY: cut })).toThrow('must be v20')
     expect(() => assertReleaseConfig({ ...registered, NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS: appended.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS })).toThrow(`unexpected member ${v20}`)
     // The mobile write suite's set (.env.testnet-e2e) is the other eight-member group: social v20, with its store and blog.
     const e2e = parseEnv(readFileSync(new URL('../.env.testnet-e2e', import.meta.url), 'utf8'))
@@ -513,7 +513,7 @@ describe('release build configuration', () => {
     // The retired 2026-10-21 v17 set (group 4MjVAxDY…) no longer builds.
     const retired = { ...registered, NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v17', NEXT_PUBLIC_BLOG_TOPOLOGY: 'v9', NEXT_PUBLIC_STOREFRONT_TOPOLOGY: 'v10',
       NEXT_PUBLIC_APP_CONNECT_GROUP_ID: '4MjVAxDYjCdQqFBT48gzdvCsbVwFwtZzALEMWjns33pv', NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER: 'hbGEcFcXKJ2W9Di24ekiozTWfFszrjqkxbjfEep3D8A' }
-    expect(() => assertReleaseConfig(retired)).toThrow('must be v21')
+    expect(() => assertReleaseConfig(retired)).toThrow('must be v22')
   })
 
   it('the checked-in .env.testnet is the complete registered release, and `build` uses it', () => {

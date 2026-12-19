@@ -37,7 +37,7 @@ describe('mainnet release', () => {
   it('accepts the registrar mainnet release plan with explicit versions, refusing missing or reordered members', () => {
     const env = completeMainnet()
     expect(env.NEXT_PUBLIC_NETWORK).toBe('mainnet')
-    expect(env.NEXT_PUBLIC_CONTRACT_TOPOLOGY).toBe('v21')
+    expect(env.NEXT_PUBLIC_CONTRACT_TOPOLOGY).toBe('v22')
     expect(memberKeys).toHaveLength(6)
     for (const key of storeAndBlogKeys) expect(env[key], key).toBe('')
     expect(() => releaseConfig.assertReleaseConfig(env)).not.toThrow()

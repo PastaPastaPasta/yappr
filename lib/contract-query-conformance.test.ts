@@ -167,6 +167,7 @@ import socialV18 from '@/contracts/yappr-social-contract-v18.json'
 import socialV19 from '@/contracts/yappr-social-contract-v19.json'
 import socialV20 from '@/contracts/yappr-social-contract-v20.json'
 import socialV21 from '@/contracts/yappr-social-contract-v21.json'
+import socialV22 from '@/contracts/yappr-social-contract-v22.json'
 import blogV11 from '@/contracts/yappr-blog-contract-v11.json'
 import storefrontV12 from '@/contracts/yappr-storefront-contract-v12.json'
 import blogV10 from '@/contracts/yappr-blog-contract-v10.json'
@@ -222,10 +223,16 @@ const RELEASE_SETS: readonly { name: string; env: Record<string, string>; models
     models: { social: parseContract(socialV20), blog: parseContract(blogV11), storefront: parseContract(storefrontV12), ...SHARED_MODELS },
   },
   {
-    // v20 with the moderators' table of banned tags (docs/SOCIAL_V21.md); no release set selects it yet.
+    // v20 with the moderators' table of banned tags (docs/SOCIAL_V21.md); the release cut until v22.
     name: 'the v21 cut',
     env: { NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v21', NEXT_PUBLIC_BLOG_TOPOLOGY: 'v11', NEXT_PUBLIC_STOREFRONT_TOPOLOGY: 'v12' },
     models: { social: parseContract(socialV21), blog: parseContract(blogV11), storefront: parseContract(storefrontV12), ...SHARED_MODELS },
+  },
+  {
+    // v21 with two write rules and the same indexes (docs/SOCIAL_V22.md): the release set's social contract.
+    name: 'the v22 release cut',
+    env: { NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v22', NEXT_PUBLIC_BLOG_TOPOLOGY: 'v11', NEXT_PUBLIC_STOREFRONT_TOPOLOGY: 'v12' },
+    models: { social: parseContract(socialV22), blog: parseContract(blogV11), storefront: parseContract(storefrontV12), ...SHARED_MODELS },
   },
   {
     // "Hide, don't delete" (docs/SOCIAL_V18.md): every listing pins the listed lane.

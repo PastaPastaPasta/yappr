@@ -7,8 +7,10 @@ or deploy the site. `npm run build` still loads `.env.testnet`.
 
 Copy `.env.mainnet.template` to `.env.mainnet`. Fill the Yappr contract and the
 App Connect app, group and owner ids from the completed mainnet registration
-and its verified readback. Use social **v21** ([SOCIAL_V21.md](SOCIAL_V21.md):
-no token, banned tags; registered on testnet on 2026-12-18, not on mainnet),
+and its verified readback. Use social **v22** ([SOCIAL_V22.md](SOCIAL_V22.md):
+[v21](SOCIAL_V21.md)'s no token and banned tags, plus two rules that close a
+way around a ban; registered on testnet and on mainnet on 2026-12-19, see
+[MAINNET_V20_CHECKLIST.md](MAINNET_V20_CHECKLIST.md#14-the-six-member-v21-set-2026-12-18)),
 Pollr **v8**, DM **v5** and DashPay profile **v2**. Credit tips stay `off`.
 
 The release ships social only (owner decision 2026-12-18). Blog and the
@@ -23,7 +25,7 @@ Pin exactly the registrar's six release members, in registration order, as
 vault. Profile and system contracts are separate grants. Use the registered
 versions, including an explicit `:1`. Do not copy ids from another network or
 publish a journal (it contains signed transitions). Confirm the group
-membership through read-only SDK queries. Social v21 has no token, so there is
+membership through read-only SDK queries. Social v22 has no token, so there is
 no YAPP id to pin.
 
 Set `NEXT_PUBLIC_MASTERNODE_VOTE_URL` to the reviewed HTTPS mainnet voting

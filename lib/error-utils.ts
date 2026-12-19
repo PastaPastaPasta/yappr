@@ -729,6 +729,8 @@ const PROPERTY_RULE_COPY: ReadonlyMap<string, string> = new Map([
   ['otherHasNote', OTHER_NEEDS_NOTE],
   // v21: the composer asks first (lib/services/banned-tag-service.ts); this is the ban that landed in between.
   ['noBannedTags', 'The moderators have banned one of this post\'s tags. Remove it to post.'],
+  // v22: a post is deleted by an edit, never created deleted. The composer writes no `deleted`.
+  ['notBornRetracted', 'A new post can\'t start out deleted. Reload the app and try again.'],
 ])
 
 /** The 10419 (`distinctFrom`) member of {@link isDocumentPropertyRuleError}. */

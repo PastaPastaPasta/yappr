@@ -98,7 +98,7 @@ try {
   const entries = [...APP_CONNECT_ENTRIES, ...EIGHT_MEMBER_ENTRIES.filter((member) => !APP_CONNECT_ENTRIES.some((release) => release.name === member.name))];
   const entry = entries.find((candidate) => candidate.name === args.entry);
   if (!entry) throw new Error(`no App Connect entry named ${args.entry} (${entries.map((e) => e.name).join(', ')})`);
-  const cut = { social: ['CONTRACT', 'v21'], blog: ['BLOG', 'v11'], storefront: ['STOREFRONT', 'v12'] }[entry.name];
+  const cut = { social: ['CONTRACT', 'v22'], blog: ['BLOG', 'v11'], storefront: ['STOREFRONT', 'v12'] }[entry.name];
   if (cut) {
     const topologyKey = `NEXT_PUBLIC_${cut[0]}_TOPOLOGY`;
     const topology = envValue(topologyKey);
