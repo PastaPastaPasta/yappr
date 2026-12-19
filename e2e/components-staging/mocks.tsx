@@ -127,8 +127,8 @@ export function usePathname() {
 }
 
 /** The Dash profile's picture (`dash=1`) and an avatar chosen for Yappr alone (`own=1`), as the avatar editor reads them. */
-const dashPicture = params.get('dash') === '1' ? 'https://images.example/dash-picture.png' : null
-const ownAvatar = params.get('own') === '1' ? '{"style":"bottts","seed":"s"}' : null
+let dashPicture = params.get('dash') === '1' ? 'https://images.example/dash-picture.png' : null
+let ownAvatar = params.get('own') === '1' ? '{"style":"bottts","seed":"s"}' : null
 /** `dashkey=renew|wallet`: why this sign-in can't edit the Dash profile; without it, it can. */
 const dashKey = params.get('dashkey')
 export const dashProfileSigning: 'ok' | 'renew' | 'wallet' = dashKey === 'renew' || dashKey === 'wallet' ? dashKey : 'ok'
@@ -144,6 +144,11 @@ export const profileMock = {
   async updateProfile(_ownerId: string, update: UpdateUnifiedProfileData) {
     profileSaves.push(update)
     if (params.get('unreadable') === '1' && update.avatarTarget === 'dash') throw new AvatarUnreadableError()
+    // A saved avatar is what the editor reads back, as on chain.
+    if (update.avatar !== undefined) {
+      if (update.avatarTarget === 'dash') [dashPicture, ownAvatar] = [update.avatar, null]
+      else ownAvatar = update.avatar || null
+    }
     return null
   },
 }
