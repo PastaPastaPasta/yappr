@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import bs58 from 'bs58'
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -55,3 +56,79 @@ describe('optional product availability', () => {
     expect(getEvoSdk).not.toHaveBeenCalled()
   }, 15_000)
 })
+
+describe('optional release members', () => {
+  const id = (fill: number) => bs58.encode(new Uint8Array(32).fill(fill))
+
+  /** A release build's social cut and messaging topology, with the four optional members as given. */
+  function stubRelease(members: { blocks: string; dm: string; polls: string; passkeys: string }) {
+    vi.stubEnv('NEXT_PUBLIC_CONTRACT_TOPOLOGY', 'v22')
+    vi.stubEnv('NEXT_PUBLIC_YAPPR_CONTRACT_ID', id(1))
+    vi.stubEnv('NEXT_PUBLIC_DM_TOPOLOGY', 'v5')
+    vi.stubEnv('NEXT_PUBLIC_YAPPR_DM_CONTRACT_ID', '')
+    vi.stubEnv('NEXT_PUBLIC_YAPPR_BLOCKS_CONTRACT_ID', members.blocks)
+    vi.stubEnv('NEXT_PUBLIC_YAPPR_DM_V5_CONTRACT_ID', members.dm)
+    vi.stubEnv('NEXT_PUBLIC_POLLR_CONTRACT_ID', members.polls)
+    vi.stubEnv('NEXT_PUBLIC_YAPPR_PASSKEY_VAULT_CONTRACT_ID', members.passkeys)
+  }
+
+  async function availability() {
+    const constants = await import('./constants')
+    const { blocksAreAvailable } = await import('./contract-topology')
+    return {
+      blocks: blocksAreAvailable(),
+      messages: constants.messagesAreAvailable(),
+      polls: constants.pollrIsConfigured(),
+      passkeys: constants.passkeyVaultIsAvailable(),
+    }
+  }
+
+  it('offers every feature whose contract the build names', async () => {
+    stubRelease({ blocks: id(2), dm: id(3), polls: id(4), passkeys: id(5) })
+    expect(await availability()).toEqual({ blocks: true, messages: true, polls: true, passkeys: true })
+  })
+
+  it.each(['', ' '])('offers none of them while their contract ids are %j', async (blank) => {
+    stubRelease({ blocks: blank, dm: blank, polls: blank, passkeys: blank })
+    expect(await availability()).toEqual({ blocks: false, messages: false, polls: false, passkeys: false })
+  })
+
+  it('switches each feature off on its own', async () => {
+    stubRelease({ blocks: id(2), dm: '', polls: id(4), passkeys: '' })
+    expect(await availability()).toEqual({ blocks: true, messages: false, polls: true, passkeys: false })
+  })
+
+  it('never falls back to the retired messaging contract on a release build, and keeps it where a build still names one', async () => {
+    stubRelease({ blocks: '', dm: '', polls: '', passkeys: '' })
+    const release = await import('./constants')
+    expect(release.dmIsV5()).toBe(false)
+    expect(release.messagesAreAvailable()).toBe(false)
+
+    vi.resetModules()
+    vi.stubEnv('NEXT_PUBLIC_YAPPR_DM_CONTRACT_ID', id(6))
+    expect((await import('./constants')).messagesAreAvailable()).toBe(true)
+  })
+
+  it('keeps blocks in the social contract on the cuts that hold them there', async () => {
+    vi.stubEnv('NEXT_PUBLIC_CONTRACT_TOPOLOGY', 'v2')
+    vi.stubEnv('NEXT_PUBLIC_YAPPR_BLOCKS_CONTRACT_ID', '')
+    const { blocksAreAvailable } = await import('./contract-topology')
+    expect(blocksAreAvailable()).toBe(true)
+  })
+
+  it('reads and writes nothing for a member that is not registered', async () => {
+    stubRelease({ blocks: '', dm: '', polls: '', passkeys: '' })
+    const { blockService } = await import('./services/block-service')
+    const sdkService = await import('./services/evo-sdk-service')
+    const getEvoSdk = vi.spyOn(sdkService, 'getEvoSdk')
+
+    expect(await blockService.isBlocked(id(7), id(8))).toBe(false)
+    expect(await blockService.getUserBlocks(id(8))).toEqual([])
+    expect(await blockService.getBlockFollows(id(8))).toEqual([])
+    expect(await blockService.checkBlockedBatch(id(8), [id(7)])).toEqual(new Map([[id(7), false]]))
+    expect((await blockService.blockUser(id(8), id(7))).success).toBe(false)
+    expect((await blockService.followUserBlocks(id(8), id(7))).success).toBe(false)
+    expect(getEvoSdk).not.toHaveBeenCalled()
+  }, 15_000)
+})
+

@@ -25,7 +25,7 @@
  * app believes it is talking to part-way through a session.
  */
 
-import { CONTRACT_TOPOLOGIES, HIDE_MODERATION_CUTS, DASHPAY_CONTRACT_ID, YAPPR_BLOCKS_CONTRACT_ID, YAPPR_CONTRACT_ID, getContractTopology, type ContractTopology } from './constants'
+import { CONTRACT_TOPOLOGIES, HIDE_MODERATION_CUTS, DASHPAY_CONTRACT_ID, YAPPR_BLOCKS_CONTRACT_ID, YAPPR_CONTRACT_ID, contractIdIsConfigured, getContractTopology, type ContractTopology } from './constants'
 import socialContractV9 from '@/contracts/yappr-social-contract-v9.json'
 import socialContractV10 from '@/contracts/yappr-social-contract-v10.json'
 import socialContractV11 from '@/contracts/yappr-social-contract-v11.json'
@@ -934,7 +934,12 @@ export function isLiveMarker(value: unknown): boolean {
  */
 export function blocksContractId(): string | null {
   if (!isAtLeast('v13')) return YAPPR_CONTRACT_ID
-  return YAPPR_BLOCKS_CONTRACT_ID || null
+  return contractIdIsConfigured(YAPPR_BLOCKS_CONTRACT_ID) ? YAPPR_BLOCKS_CONTRACT_ID : null
+}
+
+/** False where the deployment has no contract for blocks: nothing offers blocking or a block list. */
+export function blocksAreAvailable(): boolean {
+  return blocksContractId() !== null
 }
 
 /** How reply documents name their parents on this topology. */

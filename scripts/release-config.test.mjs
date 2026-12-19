@@ -31,6 +31,22 @@ function completeEnv() {
   return env
 }
 
+const optionalMemberKeys = ['YAPPR_BLOCKS', 'YAPPR_DM_V5', 'POLLR', 'YAPPR_PASSKEY_VAULT'].map(name => `NEXT_PUBLIC_${name}_CONTRACT_ID`)
+
+/** `env`'s group pins without the members `keys` name. */
+function pinsWithout(env, keys) {
+  const dropped = new Set(keys.map(key => env[key]))
+  return env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS.split(',').filter(pin => !dropped.has(pin.split(':')[0])).join(',')
+}
+
+/** {@link completeEnv} before `keys` are registered: each explicitly blank, and unpinned. */
+function withoutMembers(keys) {
+  const env = completeEnv()
+  env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS = pinsWithout(env, keys)
+  for (const key of keys) env[key] = ''
+  return env
+}
+
 /** {@link completeEnv} with a store and a blog as well: the shape of the QA builds and the groups registered from the eight-member set. */
 function completeEightMemberEnv() {
   const env = completeEnv()
@@ -95,9 +111,50 @@ describe('release build configuration', () => {
     key.startsWith('NEXT_PUBLIC_FEATURE_')))(
     'rejects missing or malformed %s', key => {
       for (const value of [undefined, '', 'placeholder', '  ', bs58.encode(new Uint8Array(31))]) {
-        expect(() => assertReleaseConfig({ ...completeEnv(), [key]: value })).toThrow(key)
+        // An optional member left blank is "not registered yet": what is refused then is its pin.
+        const expected = value === '' && optionalMemberKeys.includes(key) ? `unexpected member ${base[key]}` : key
+        expect(() => assertReleaseConfig({ ...completeEnv(), [key]: value })).toThrow(expected)
       }
     })
+
+  it('lets a fresh set leave any of blocks, DM v5, pollr and the passkey vault explicitly blank, pinning exactly the rest', () => {
+    const full = completeEnv()
+    const subsets = [...optionalMemberKeys.map(key => [key]), optionalMemberKeys.slice(0, 2), optionalMemberKeys.slice(2), optionalMemberKeys]
+    for (const blank of subsets) {
+      const env = withoutMembers(blank)
+      expect(env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS.split(',')).toHaveLength(6 - blank.length)
+      expect(() => assertReleaseConfig(env), blank.join()).not.toThrow()
+      // The topologies stay the release's, whichever members are missing.
+      expect(() => assertReleaseConfig({ ...env, NEXT_PUBLIC_DM_TOPOLOGY: 'v4' })).toThrow('NEXT_PUBLIC_DM_TOPOLOGY must be v5')
+      // A blank member is never pinned, and a named one always is.
+      expect(() => assertReleaseConfig({ ...env, NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS: full.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS }))
+        .toThrow(`unexpected member ${full[blank[0]]}`)
+      for (const key of optionalMemberKeys.filter(name => !blank.includes(name))) {
+        expect(() => assertReleaseConfig({ ...withoutMembers(blank), [key]: full[key],
+          NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS: pinsWithout(full, [...blank, key]) })).toThrow(`must pin ${key}`)
+      }
+      // Blank means the empty string: unset or whitespace is still a missing id.
+      for (const value of [undefined, ' ']) {
+        expect(() => assertReleaseConfig({ ...env, [blank[0]]: value })).toThrow(`${blank[0]} must be a base58 identifier`)
+      }
+    }
+    // The anchor and social are never optional.
+    for (const key of ['NEXT_PUBLIC_APP_CONNECT_APP_ID', 'NEXT_PUBLIC_YAPPR_CONTRACT_ID']) {
+      expect(() => assertReleaseConfig({ ...full, [key]: '', NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS: pinsWithout(full, [key]) }))
+        .toThrow(`${key} must be a base58 identifier`)
+    }
+  })
+
+  it('keeps every member of a registered eight-member group and of a QA build required', () => {
+    const e2e = parseEnv(readFileSync(new URL('../.env.testnet-e2e', import.meta.url), 'utf8'))
+    const beta = { ...qaEnv('beta'), YAPPR_QA_BUILD: 'beta', BASE_PATH: '/beta' }
+    for (const env of [e2e, beta]) {
+      for (const key of optionalMemberKeys) {
+        expect(() => assertReleaseConfig({ ...env, [key]: '', NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS: pinsWithout(env, [key]) }))
+          .toThrow(`${key} must be a base58 identifier`)
+      }
+    }
+  })
 
   it.each(['', 'devnet', 'typo'])('refuses an unset or unsupported release network (%s)', network => {
     expect(() => assertReleaseConfig({ ...completeEnv(), NEXT_PUBLIC_NETWORK: network })).toThrow('NEXT_PUBLIC_NETWORK')
@@ -521,6 +578,9 @@ describe('release build configuration', () => {
     expect(Object.keys(release).sort()).toEqual(Object.keys(template).sort())
     expect(() => assertReleaseConfig(release)).not.toThrow()
     expect(release.NEXT_PUBLIC_RELEASE).toBe('1')
+    // Testnet registered all six members: none is left blank there.
+    for (const key of optionalMemberKeys) expect(release[key], key).not.toBe('')
+    expect(release.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS.split(',')).toHaveLength(6)
     // A cut-over to another contract set bumps the epoch (D21), so it is read from the file, never pinned here.
     expect(release.STORAGE_EPOCH).toMatch(/^testnet-release-[1-9][0-9]*$/)
     expect(storageScope('/staging', release.STORAGE_EPOCH)).toBe(`${release.STORAGE_EPOCH}:staging`)

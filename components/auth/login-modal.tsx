@@ -12,7 +12,7 @@ import { Wordmark } from '@/components/brand/brand'
 import { useAuth } from '@/contexts/auth-context'
 import { currentIdentityId } from '@/lib/auth/active-identity'
 import { useLoginModal } from '@/hooks/use-login-modal'
-import { getConfiguredNetwork } from '@/lib/constants'
+import { getConfiguredNetwork, messagesAreAvailable } from '@/lib/constants'
 import { COMMUNITY_RULES_HREF } from '@/lib/legal'
 import { Button } from '@/components/ui/button'
 import { AppConnectLoginPanel } from './app-connect-login-panel'
@@ -236,9 +236,8 @@ export function LoginModal() {
               disabled={signingIn}
             >
               <p className="mb-4 text-xs text-gray-500 dark:text-gray-400">
-                {phraseAvailable
-                  ? 'Messages, orders and private feeds need your Dash wallet or recovery phrase.'
-                  : 'Messages, orders and private feeds need your Dash wallet.'}
+                {messagesAreAvailable() ? 'Messages, orders and private feeds' : 'Private feeds'}
+                {phraseAvailable ? ' need your Dash wallet or recovery phrase.' : ' need your Dash wallet.'}
               </p>
               <KeyLoginForm onComplete={close} onBusyChange={setSigningIn} />
             </Disclosure>

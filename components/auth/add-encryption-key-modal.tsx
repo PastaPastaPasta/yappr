@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/contexts/auth-context'
 import toast from 'react-hot-toast'
-import { YAPPR_CONTRACT_ID, keyNetwork } from '@/lib/constants'
+import { YAPPR_CONTRACT_ID, keyNetwork, messagesAreAvailable } from '@/lib/constants'
 import { WalletEncryptionKeyPrompt, useWalletSession } from './wallet-encryption-key-prompt'
 import { SetUpMessaging, type MessagingSetupContext } from './set-up-messaging'
 import { MessagingSignInPrompt } from './messaging-sign-in-prompt'
@@ -111,7 +111,8 @@ function KeyEntryAddEncryptionKeyModal({
     },
   }
 
-  const messages = contextMessages[context]
+  // Without messaging, the key is for private feeds whichever screen asked for it.
+  const messages = contextMessages[context === 'generic' && !messagesAreAvailable() ? 'private-feed' : context]
   const [step, setStep] = useState<Step>('checking')
   const [privateKeyWif, setPrivateKeyWif] = useState<string>('')
   const [privateKeyBytes, setPrivateKeyBytes] = useState<Uint8Array | null>(null)
@@ -426,7 +427,7 @@ function KeyEntryAddEncryptionKeyModal({
     ? (isEnterExistingPath ? 'Messaging unlocked' : 'Messaging is set up')
     : (isEnterExistingPath ? 'Encryption Key Restored' : 'Encryption Key Added')
   const successText = appConnect
-    ? 'You can now send and receive private messages on this device.'
+    ? (messagesAreAvailable() ? 'You can now send and receive private messages on this device.' : 'Private feeds are ready to use on this device.')
     : isEnterExistingPath
       ? 'Your encryption key has been saved for this session and is ready to use.'
       : 'Your encryption key has been added to your identity and is now ready to use.'

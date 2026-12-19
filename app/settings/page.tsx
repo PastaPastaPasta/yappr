@@ -52,7 +52,7 @@ import { ContractModerationSections, useModeratedContracts } from '@/components/
 import { OwnWarningsNotice } from '@/components/moderation/own-warnings-notice'
 import { ModeratorViewSettings } from '@/components/moderation/moderator-view'
 import { DeveloperSettings } from '@/components/settings/developer-settings'
-import { moderatorsCannotDelete, postsHaveLanguage, privateFeedClientSupported } from '@/lib/contract-topology'
+import { blocksAreAvailable, moderatorsCannotDelete, postsHaveLanguage, privateFeedClientSupported } from '@/lib/contract-topology'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useDashPayContactsModal } from '@/hooks/use-dashpay-contacts-modal'
 import { useCopy } from '@/hooks/use-copy'
@@ -61,7 +61,7 @@ import { LINK_PREVIEW_SERVICES } from '@/lib/link-preview/fetch'
 import { UsernameModal } from '@/components/dpns/username-modal'
 import { LegalLinks } from '@/components/layout/legal-links'
 import { SOURCE_URL } from '@/lib/legal'
-import { blogIsAvailable, storefrontIsAvailable } from '@/lib/constants'
+import { blogIsAvailable, messagesAreAvailable, passkeyVaultIsAvailable, storefrontIsAvailable } from '@/lib/constants'
 
 type SettingsSection = 'main' | 'account' | 'contacts' | 'notifications' | 'privacy' | 'privateFeed' | 'storage' | 'appearance' | 'developer' | 'about' | 'moderation'
 const VALID_SECTIONS: SettingsSection[] = ['main', 'account', 'contacts', 'notifications', 'privacy', 'privateFeed', 'storage', 'appearance', 'developer', 'about', 'moderation']
@@ -76,11 +76,21 @@ const MODERATION_SECTION = {
     : 'Ban, suspend and remove content (moderators only)',
 }
 
+/** What the Privacy & Security row promises, from what this build has under it. */
+function privacyDescription(): string {
+  const passkeys = passkeyVaultIsAvailable()
+  const blocks = blocksAreAvailable()
+  if (passkeys && blocks) return 'Passkeys, blocking and what you see'
+  if (passkeys) return 'Passkeys and what you see'
+  if (blocks) return 'Blocking and what you see'
+  return 'Your keys and what you see'
+}
+
 const settingsSections = [
   { id: 'account', label: 'Account', icon: UserIcon, description: 'Manage your account details' },
   { id: 'contacts', label: 'Contacts', icon: UserGroupIcon, description: 'Find people you know from DashPay' },
   { id: 'notifications', label: 'Notifications', icon: BellIcon, description: 'Control your notification preferences' },
-  { id: 'privacy', label: 'Privacy & Security', icon: ShieldCheckIcon, description: 'Passkeys, blocking and what you see' },
+  { id: 'privacy', label: 'Privacy & Security', icon: ShieldCheckIcon, description: privacyDescription() },
   { id: 'privateFeed', label: 'Private Feed', icon: LockClosedIcon, description: 'Posts only followers you approve can read' },
   { id: 'storage', label: 'Storage', icon: CloudArrowUpIcon, description: 'Where your image uploads are stored' },
   { id: 'appearance', label: 'Appearance', icon: PaintBrushIcon, description: 'Customize how Yappr looks' },
@@ -464,21 +474,23 @@ function SettingsPage() {
         </div>
       </div>
 
-      <div>
-        <h3 className="font-semibold mb-4">Messages</h3>
-        <div className="flex items-center justify-between">
-          <div>
-            <label htmlFor="settings-read-receipts" className="block font-medium cursor-pointer">Read receipts</label>
-            <p id="settings-read-receipts-description" className="text-sm text-gray-500">Let others see when you&apos;ve read their messages</p>
+      {messagesAreAvailable() && (
+        <div>
+          <h3 className="font-semibold mb-4">Messages</h3>
+          <div className="flex items-center justify-between">
+            <div>
+              <label htmlFor="settings-read-receipts" className="block font-medium cursor-pointer">Read receipts</label>
+              <p id="settings-read-receipts-description" className="text-sm text-gray-500">Let others see when you&apos;ve read their messages</p>
+            </div>
+            <SettingsSwitch
+              id="settings-read-receipts"
+              aria-describedby="settings-read-receipts-description"
+              checked={sendReadReceipts}
+              onCheckedChange={setSendReadReceipts}
+            />
           </div>
-          <SettingsSwitch
-            id="settings-read-receipts"
-            aria-describedby="settings-read-receipts-description"
-            checked={sendReadReceipts}
-            onCheckedChange={setSendReadReceipts}
-          />
         </div>
-      </div>
+      )}
 
       {/* Sensitive Content Section */}
       <div className="border-t border-gray-200 dark:border-gray-800 pt-6">
@@ -529,20 +541,22 @@ function SettingsPage() {
         </div>
       )}
 
-      {/* Block Lists Section */}
-      <div className="border-t border-gray-200 dark:border-gray-800 pt-6">
-        <BlockListSettings />
-      </div>
+      {blocksAreAvailable() && (
+        <>
+          <div className="border-t border-gray-200 dark:border-gray-800 pt-6">
+            <BlockListSettings />
+          </div>
+          <div className="border-t border-gray-200 dark:border-gray-800 pt-6">
+            <BlockedUsersSettings />
+          </div>
+        </>
+      )}
 
-      {/* Blocked Users Section */}
-      <div className="border-t border-gray-200 dark:border-gray-800 pt-6">
-        <BlockedUsersSettings />
-      </div>
-
-      {/* Saved Addresses Section */}
-      <div className="border-t border-gray-200 dark:border-gray-800 pt-6">
-        {storefrontIsAvailable() && <SavedAddressesSettings encryptionKeyVersion={encryptionKeyVersion} />}
-      </div>
+      {storefrontIsAvailable() && (
+        <div className="border-t border-gray-200 dark:border-gray-800 pt-6">
+          <SavedAddressesSettings encryptionKeyVersion={encryptionKeyVersion} />
+        </div>
+      )}
     </div>
   )
 

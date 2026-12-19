@@ -15,6 +15,7 @@ import { followService } from '@/lib/services/follow-service'
 import { dpnsService } from '@/lib/services/dpns-service'
 import { loadUserStats } from '@/lib/services/social-stats-service'
 import { authorName } from '@/lib/author-name'
+import { messagesAreAvailable } from '@/lib/constants'
 import toast from 'react-hot-toast'
 
 interface ProfileHoverCardProps {
@@ -412,15 +413,17 @@ export function ProfileHoverCard({
                     </>
                   )}
                 </Button>
-                <Button
-                  onClick={handleMessageClick}
-                  variant="outline"
-                  size="sm"
-                  className="flex-1"
-                >
-                  <EnvelopeIcon className="h-4 w-4 mr-1.5" />
-                  Message
-                </Button>
+                {messagesAreAvailable() && (
+                  <Button
+                    onClick={handleMessageClick}
+                    variant="outline"
+                    size="sm"
+                    className="flex-1"
+                  >
+                    <EnvelopeIcon className="h-4 w-4 mr-1.5" />
+                    Message
+                  </Button>
+                )}
               </div>
             )}
           </div>

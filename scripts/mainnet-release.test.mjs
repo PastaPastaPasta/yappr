@@ -9,6 +9,8 @@ import { parseEnv } from 'node:util'
 import releaseConfig from './release-config.cjs'
 import { snapshotContractIds, snapshotEnvFiles } from './snapshot-contract-config.mjs'
 import { APP_CONNECT_ENTRIES, appConnectEnvLines, planAppConnectSet } from './app-connect-set.mjs'
+import { checkAppConnectGroup } from './monitoring/chain.mjs'
+import { thresholds } from './monitoring/config.mjs'
 
 const read = file => parseEnv(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'))
 const template = read('.env.mainnet.template')
@@ -26,6 +28,17 @@ const plannedEnv = parseEnv(appConnectEnvLines(plan).join('\n'))
 function completeMainnet() {
   const env = { ...template, ...plannedEnv, NEXT_PUBLIC_MASTERNODE_VOTE_URL: 'https://vote.example.org/#/m/{contract}' }
   env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS = plannedEnv.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS.split(',').map(id => `${id}:1`).join(',')
+  return env
+}
+
+const optionalMemberKeys = memberKeys.slice(2)
+
+/** {@link completeMainnet} before `keys` are registered: each explicitly blank, the rest pinned in registrar order. */
+function partialMainnet(keys) {
+  const env = completeMainnet()
+  const blank = new Set(keys.map(key => env[key]))
+  env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS = env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS.split(',').filter(pin => !blank.has(pin.split(':')[0])).join(',')
+  for (const key of keys) env[key] = ''
   return env
 }
 
@@ -73,8 +86,51 @@ describe('mainnet release', () => {
 
   it.each([...idKeys, ...systemKeys])('refuses missing or malformed %s', key => {
     for (const value of [undefined, '', 'placeholder', bs58.encode(new Uint8Array(31))]) {
-      expect(() => releaseConfig.assertReleaseConfig({ ...completeMainnet(), [key]: value })).toThrow(key)
+      // An optional member left blank is "not registered yet": what is refused then is its pin.
+      const expected = value === '' && optionalMemberKeys.includes(key) ? `unexpected member ${completeMainnet()[key]}` : key
+      expect(() => releaseConfig.assertReleaseConfig({ ...completeMainnet(), [key]: value })).toThrow(expected)
     }
+  })
+
+  it('accepts a set still being registered: the anchor and social, then any of the other four, pinned in registrar order', () => {
+    expect(optionalMemberKeys).toEqual(['YAPPR_BLOCKS', 'YAPPR_DM_V5', 'POLLR', 'YAPPR_PASSKEY_VAULT'].map(name => `NEXT_PUBLIC_${name}_CONTRACT_ID`))
+    const full = completeMainnet()
+    const subsets = [optionalMemberKeys, ...optionalMemberKeys.map(key => [key]), [optionalMemberKeys[0], optionalMemberKeys[2]], optionalMemberKeys.slice(1)]
+    for (const blank of subsets) {
+      const env = partialMainnet(blank)
+      const pins = env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS.split(',')
+      expect(pins.map(pin => pin.split(':')[0])).toEqual(memberKeys.filter(key => !blank.includes(key)).map(key => full[key]))
+      expect(() => releaseConfig.assertReleaseConfig(env), blank.join()).not.toThrow()
+      // Registrar order holds for the members that are there.
+      expect(() => releaseConfig.assertReleaseConfig({ ...env, NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS: pins.toReversed().join(',') })).toThrow('registrar release order')
+      // No pin for a member the build leaves blank, and none missing for one it names.
+      expect(() => releaseConfig.assertReleaseConfig({ ...env, NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS: `${pins.join(',')},${full[blank[0]]}:1` }))
+        .toThrow(`unexpected member ${full[blank[0]]}`)
+      expect(() => releaseConfig.assertReleaseConfig({ ...env, NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS: full.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS }))
+        .toThrow(`unexpected member ${full[blank[0]]}`)
+      expect(() => releaseConfig.assertReleaseConfig({ ...env, NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS: pins.slice(0, -1).join(',') })).toThrow('must pin')
+      // Unset is not blank, and a blank member never excuses the store and blog rule or an id from another network.
+      expect(() => releaseConfig.assertReleaseConfig({ ...env, [blank[0]]: undefined })).toThrow(`${blank[0]} must be a base58 identifier`)
+      expect(() => releaseConfig.assertReleaseConfig({ ...env, NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID: bs58.encode(new Uint8Array(32).fill(121)) })).toThrow('must be explicitly empty')
+      expect(() => releaseConfig.assertReleaseConfig({ ...env, NEXT_PUBLIC_YAPPR_CONTRACT_ID: read('.env.testnet').NEXT_PUBLIC_YAPPR_CONTRACT_ID })).toThrow('NEXT_PUBLIC_YAPPR_CONTRACT_ID names a testnet/devnet')
+    }
+    // The anchor and social are the release: neither may be blank.
+    for (const key of memberKeys.slice(0, 2)) {
+      const env = partialMainnet([key])
+      expect(() => releaseConfig.assertReleaseConfig(env)).toThrow(`${key} must be a base58 identifier`)
+    }
+  })
+
+  it('snapshots a set still being registered from exactly the members it names', () => {
+    const env = partialMainnet(optionalMemberKeys)
+    const ids = snapshotContractIds([env], '', env.NEXT_PUBLIC_YAPPR_PROFILE_CONTRACT_ID, ['v20'])
+    expect(ids).toEqual([env.NEXT_PUBLIC_APP_CONNECT_APP_ID, env.NEXT_PUBLIC_YAPPR_CONTRACT_ID, ...systemKeys.map(key => template[key])].sort())
+    const snapshot = { network: 'mainnet', contracts: Object.fromEntries(ids.map(id => [id, { version: 1, bytes: 'fixture' }])) }
+    expect(() => releaseConfig.assertSnapshotPins(snapshot, env)).not.toThrow()
+    // A snapshot taken for more members, or fewer, than the build pins is not this build's.
+    const blocks = completeMainnet().NEXT_PUBLIC_YAPPR_BLOCKS_CONTRACT_ID
+    expect(() => releaseConfig.assertSnapshotPins({ ...snapshot, contracts: { ...snapshot.contracts, [blocks]: { version: 1, bytes: 'fixture' } } }, env)).toThrow('exact contract pins')
+    expect(() => releaseConfig.assertSnapshotPins(snapshot, partialMainnet(optionalMemberKeys.slice(1)))).toThrow('exact contract pins')
   })
 
   it.each(otherFiles)('rejects every non-system id from %s in every mainnet registration slot', file => {
@@ -155,6 +211,28 @@ describe('mainnet release', () => {
     expect(() => releaseConfig.assertSnapshotPins(snapshot, env)).toThrow('exact contract pins')
     delete snapshot.contracts[social]
     expect(() => releaseConfig.assertSnapshotPins(snapshot, env)).toThrow('exact contract pins')
+  })
+
+  it('the snapshot\'s group check passes only while the group on chain holds exactly the pinned members', async () => {
+    const env = partialMainnet(optionalMemberKeys)
+    const full = completeMainnet()
+    const metadata = { timeMs: Date.now(), protocolVersion: 15 }
+    const group = onChain => ({ contractGroups: {
+      infoWithProof: async () => ({ metadata, data: { ownerId: env.NEXT_PUBLIC_APP_CONNECT_GROUP_OWNER, adminIds: [], free() {} } }),
+      membersWithProof: async ({ kind }) => ({ metadata, data: { kind, [kind]: kind === 'contracts' ? onChain : [] } }),
+    } })
+    const registered = [env.NEXT_PUBLIC_APP_CONNECT_APP_ID, env.NEXT_PUBLIC_YAPPR_CONTRACT_ID]
+    await expect(checkAppConnectGroup(group(registered), env, thresholds({}))).resolves.toContain('2 exact pinned members')
+    // A member registered after the pins were written: the app would refuse new sign-ins, so the snapshot refuses first.
+    await expect(checkAppConnectGroup(group([...registered, full.NEXT_PUBLIC_YAPPR_BLOCKS_CONTRACT_ID]), env, thresholds({})))
+      .rejects.toThrow(`unexpected-members: [{"kind":"contract","contractId":"${full.NEXT_PUBLIC_YAPPR_BLOCKS_CONTRACT_ID}"}]`)
+    // A pin for a member the group does not hold yet.
+    await expect(checkAppConnectGroup(group(registered), partialMainnet(optionalMemberKeys.slice(1)), thresholds({}))).rejects.toThrow('missing-members')
+    const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    expect(scripts['contracts:snapshot']).toBe('node scripts/snapshot-contracts.mjs')
+    const script = readFileSync(new URL('./snapshot-contracts.mjs', import.meta.url), 'utf8')
+    expect(script.indexOf('checkAppConnectGroup(sdk, envs[0]')).toBeGreaterThan(-1)
+    expect(script.indexOf('checkAppConnectGroup(sdk, envs[0]')).toBeLessThan(script.indexOf('writeFileSync(outPath'))
   })
 
   it('next.config.js refuses a mainnet release build without a snapshot matching its pins', () => {

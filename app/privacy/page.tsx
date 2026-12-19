@@ -7,7 +7,7 @@ import { SupportEmailLink } from '@/components/layout/legal-links'
 import { IPFS_GATEWAYS } from '@/lib/utils/ipfs-gateway'
 import { LEGAL_UPDATED, orderStatusPrivacyDisclosure } from '@/lib/legal'
 import { moderationHidesOnly } from '@/lib/moderated-contracts'
-import { YAPPR_DM_CONTRACT_ID, dmIsV5 } from '@/lib/constants'
+import { YAPPR_DM_CONTRACT_ID, dmIsV5, messagesAreAvailable } from '@/lib/constants'
 
 const PUBLIC_DATA = [
   'Your username, identity ID and credit balance',
@@ -124,7 +124,8 @@ export default function PrivacyPage() {
         <Prose className="space-y-4">
           <div>
             <p className="font-medium text-gray-700 dark:text-gray-300">Direct messages</p>
-            {dmIsV5() ? (
+            {/* Without a messaging contract yet, the policy describes the messaging this build is made for, never the retired one. */}
+            {dmIsV5() || !messagesAreAvailable() ? (
               <>
                 <p className="mt-1">
                   Message content, and who you are talking to, are hidden from people reading the network. Some things still show:

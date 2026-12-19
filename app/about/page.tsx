@@ -2,7 +2,7 @@
 
 import type { ComponentType } from 'react'
 import Link from 'next/link'
-import { contentLimits } from '@/lib/contract-topology'
+import { blocksAreAvailable, contentLimits } from '@/lib/contract-topology'
 import {
   InformationCircleIcon,
   GlobeAltIcon,
@@ -22,7 +22,7 @@ import { InfoPage, InfoSection, Prose } from '@/components/layout/info-page'
 import { SupportEmailLink } from '@/components/layout/legal-links'
 import { COMMUNITY_RULES_HREF, ISSUES_URL, LEGAL_UPDATED, SOURCE_URL } from '@/lib/legal'
 import { moderationHidesOnly } from '@/lib/moderated-contracts'
-import { blogIsAvailable, storefrontIsAvailable } from '@/lib/constants'
+import { blogIsAvailable, messagesAreAvailable, pollrIsConfigured, storefrontIsAvailable } from '@/lib/constants'
 
 const GITHUB_PATH =
   'M12 2C6.477 2 2 6.477 2 12c0 4.42 2.87 8.17 6.84 9.5.5.08.66-.23.66-.5v-1.69c-2.77.6-3.36-1.34-3.36-1.34-.46-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.87 1.52 2.34 1.07 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.92 0-1.11.38-2 1.03-2.71-.1-.25-.45-1.29.1-2.64 0 0 .84-.27 2.75 1.02.79-.22 1.65-.33 2.5-.33.85 0 1.71.11 2.5.33 1.91-1.29 2.75-1.02 2.75-1.02.55 1.35.2 2.39.1 2.64.65.71 1.03 1.6 1.03 2.71 0 3.82-2.34 4.66-4.57 4.91.36.31.69.92.69 1.85V21c0 .27.16.59.67.5C19.14 20.16 22 16.42 22 12A10 10 0 0012 2z'
@@ -39,15 +39,17 @@ const FEATURES: Feature[] = [
   { title: 'Profiles', desc: 'Customize your name, bio, avatar, and banner' },
   { title: 'Follow', desc: 'Build your network and see updates from people you follow' },
   { title: 'Likes & Reposts', desc: 'Engage with content you enjoy' },
-  { title: 'Polls', desc: 'Ask a question and let people vote' },
-  { title: 'Encrypted Messages', desc: 'One-to-one and group conversations, encrypted end-to-end' },
+  ...(pollrIsConfigured() ? [{ title: 'Polls', desc: 'Ask a question and let people vote' }] : []),
+  ...(messagesAreAvailable() ? [{ title: 'Encrypted Messages', desc: 'One-to-one and group conversations, encrypted end-to-end' }] : []),
   { title: 'Private Feeds', desc: 'Encrypted posts for the followers you approve', href: '/about/private-feeds', icon: LockClosedIcon },
   ...(storefrontIsAvailable() ? [{ title: 'Store', desc: 'Create a storefront, list items, and get paid directly', href: '/store', icon: ShoppingBagIcon }] : []),
   ...(blogIsAvailable() ? [{ title: 'Blog', desc: 'Write long-form posts with your own blog', href: '/blog', icon: BookOpenIcon }] : []),
   { title: 'Tips', desc: 'Send tips straight to the people you appreciate', icon: CurrencyDollarIcon },
   { title: 'Notifications', desc: 'Tabbed alerts with unread indicators and preferences', icon: BellIcon },
   { title: 'Bookmarks', desc: 'Save posts to revisit later (bookmarks are public)' },
-  { title: 'Blocking & Reporting', desc: 'Control what you see, and report what breaks the rules', icon: FlagIcon },
+  blocksAreAvailable()
+    ? { title: 'Blocking & Reporting', desc: 'Control what you see, and report what breaks the rules', icon: FlagIcon }
+    : { title: 'Reporting', desc: 'Report what breaks the rules', icon: FlagIcon },
 ]
 
 const RESOURCES = [
@@ -134,7 +136,7 @@ export default function AboutPage() {
               : 'Moderators can remove content and warn, suspend or ban accounts, but only for a reason listed in their team’s published charter, and every removal, warning, suspension or ban leaves a public record.'}
           </p>
           <p>
-            Use Report where available to publish a report for the elected team, or block anyone to control what you see.
+            Use Report where available to publish a report for the elected team{blocksAreAvailable() ? ', or block anyone to control what you see' : ''}.
             Read the{' '}
             <Link href={COMMUNITY_RULES_HREF} className="underline">Community Rules</Link>.
           </p>

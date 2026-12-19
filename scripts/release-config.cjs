@@ -10,6 +10,18 @@ const { APP_CONNECT_ENTRIES } = require('./app-connect-entries.cjs')
 const RELEASE_MEMBER_KEYS = APP_CONNECT_ENTRIES.map(entry => entry.envKey)
 /** Blog and the storefront are not part of the release set: a release build names neither. */
 const STORE_AND_BLOG_KEYS = ['NEXT_PUBLIC_YAPPR_STOREFRONT_CONTRACT_ID', 'NEXT_PUBLIC_YAPPR_BLOG_CONTRACT_ID']
+/**
+ * The members a release build may leave explicitly blank until they are
+ * registered: blocks, DM v5, pollr and the passkey vault. The anchor and
+ * social are always required. A blank one is "not registered yet": the build
+ * pins the members it names and no others, and the app offers nothing that
+ * needs the missing contract (lib/constants.ts). Group membership is
+ * append-only, so a member joins later by filling its id and extending the
+ * pins, right after it is registered: until then the group holds a member the
+ * deployed build does not pin, which blocks new wallet sign-ins.
+ */
+const REQUIRED_MEMBER_KEYS = ['NEXT_PUBLIC_APP_CONNECT_APP_ID', 'NEXT_PUBLIC_YAPPR_CONTRACT_ID']
+const OPTIONAL_MEMBER_KEYS = RELEASE_MEMBER_KEYS.filter(key => !REQUIRED_MEMBER_KEYS.includes(key))
 
 const CONTRACT_KEYS = [
   'NEXT_PUBLIC_YAPPR_CONTRACT_ID',
@@ -217,9 +229,12 @@ function assertReleaseConfig(env) {
   const mainnet = env.NEXT_PUBLIC_NETWORK === 'mainnet'
   // The QA builds and the groups registered from the eight-member set keep the store and the blog.
   const eightMembers = !mainnet && (qa !== null || onEightMemberGroup(env))
-  const contractKeys = mainnet
+  // A registered eight-member group holds every member: only the six-member set may still be filling up.
+  const notRegistered = eightMembers ? [] : OPTIONAL_MEMBER_KEYS.filter(key => env[key] === '')
+  const contractKeys = (mainnet
     ? [...RELEASE_MEMBER_KEYS.filter(key => key !== 'NEXT_PUBLIC_APP_CONNECT_APP_ID'), 'NEXT_PUBLIC_YAPPR_PROFILE_CONTRACT_ID']
     : CONTRACT_KEYS.filter(key => eightMembers || !STORE_AND_BLOG_KEYS.includes(key))
+  ).filter(key => !notRegistered.includes(key))
   const identifierKeys = [...contractKeys, ...IDENTIFIER_KEYS]
   if (mainnet) errors.push(...mainnetErrors(env, identifierKeys))
   if (env.NEXT_PUBLIC_RELEASE !== '1') errors.push('NEXT_PUBLIC_RELEASE must be 0 or 1')
@@ -271,7 +286,7 @@ function assertReleaseConfig(env) {
     members.add(id)
   }
   // Profile and system contracts are separately granted, not group members.
-  const expected = mainnet ? RELEASE_MEMBER_KEYS
+  const expected = mainnet ? RELEASE_MEMBER_KEYS.filter(key => !notRegistered.includes(key))
     : ['NEXT_PUBLIC_APP_CONNECT_APP_ID', ...contractKeys.filter(key => key !== 'NEXT_PUBLIC_YAPPR_PROFILE_CONTRACT_ID')]
   for (const key of expected) {
     if (isIdentifier(env[key]) && !members.has(env[key])) errors.push(`NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS must pin ${key}`)
