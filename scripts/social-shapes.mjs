@@ -812,7 +812,7 @@ async function selfTest() {
     for (const [label, ok] of builderExpectations(shapes, version)) report(ok, `${version} ${label}`);
     let contract;
     try {
-      contract = DataContract.fromJSON({ $formatVersion: '1', id: placeholder, ownerId: placeholder, version: 1, documentSchemas: source.documentSchemas, config: source.config, tokens: source.tokens }, true, platformVersion);
+      contract = DataContract.fromJSON({ $formatVersion: '1', id: placeholder, ownerId: placeholder, version: 1, documentSchemas: source.documentSchemas, config: source.config, ...(source.tokens ? { tokens: source.tokens } : {}) }, true, platformVersion);
     } catch (e) {
       // v14 needs the 5.0.0-beta.3 SDK (countPresent, deleteConstraints, a derived skip property),
       // v15 the 5.0.0-beta.4 one (shorthands, a non-transferable token).
@@ -825,16 +825,24 @@ async function selfTest() {
       }
       continue;
     }
+    // A tombstone replaces a stored document, so it is judged at revision 2 against
+    // one: v22 refuses a post created already retracted.
+    const documentOf = (docType, data, revision = data.deleted === undefined ? 1n : 2n) => Document.fromObject({
+      $formatVersion: '0', $id: new Uint8Array(32).fill(9), $ownerId: new Uint8Array(32).fill(8), $dataContractId: contract.id.toBytes(), $type: docType,
+      $revision: revision, $createdAt: Date.now(), $updatedAt: Date.now(), ...fixtureHeights(source.documentSchemas[docType]), ...data,
+    }, platformVersion);
+    const storedOf = (docType, { deleted, ...kept }) => (deleted === undefined ? null : documentOf(docType, { ...kept, content: 'stored', live: true }, 1n));
+    if (source.documentSchemas.post.propertyConstraints?.notBornRetracted) {
+      const born = contract.checkDocumentPropertyConstraints(documentOf('post', shapes.post({ deleted: true, ...shapes.tags(['selftest']) }), 1n), null)?.rule ?? null;
+      report(born === 'notBornRetracted', `${version} post created already retracted`, born === 'notBornRetracted' ? `10422 ${born}` : `rules ${born}`);
+    }
     for (const [label, docType, data, expected] of writesFor(shapes)) {
       const problems = shapes.check(docType, data);
       let violation = null;
       let serializes = true;
       try {
-        const document = Document.fromObject({
-          $formatVersion: '0', $id: new Uint8Array(32).fill(9), $ownerId: new Uint8Array(32).fill(8), $dataContractId: contract.id.toBytes(), $type: docType,
-          $revision: 1n, $createdAt: Date.now(), $updatedAt: Date.now(), ...fixtureHeights(source.documentSchemas[docType]), ...data,
-        }, platformVersion);
-        violation = contract.checkDocumentPropertyConstraints(document)?.rule ?? null;
+        const document = documentOf(docType, data);
+        violation = contract.checkDocumentPropertyConstraints(document, storedOf(docType, data))?.rule ?? null;
         if (expected === null) document.toBytes(contract, platformVersion);
       } catch (e) {
         serializes = false;

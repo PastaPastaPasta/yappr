@@ -149,6 +149,13 @@ On the testnet registration of 2026-12-19, `prove-v21-banned-tags.mjs` passed
 - once the author has retracted the post written before the ban (revision 2),
   a like of it is refused (1,339,320 credits).
 
+That run (00:28Z) judged a refusal by the write failing. The script was then
+tightened so each refusal must name its rule, and it was run again on the same
+contract at 01:30Z: **17/17** again, the created-retracted post refused on
+`notBornRetracted` (10422) and the like of the retracted post on its post's
+`live` condition. The fees were within 8% of the first run's (the likes
+21,535,180 and 16,458,400 credits, the refused like 1,346,400).
+
 Not done: removing a like placed before its post was retracted, a moderator's
 restore of a removed post that had been retracted, and the app itself against
 this set.
