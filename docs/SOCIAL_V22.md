@@ -87,9 +87,8 @@ so the whole reference reads:
   condition is read when a like is written.
 - **Replies are untouched.** A reply has no tags and `likeReply` names its reply
   as before.
-- **Cost.** A like costs what it did: 15,327,880 credits (≈0.92¢) for an
-  untagged post and 20,216,560 (≈1.21¢) for a tagged one on the registered
-  contract, the same as measured on v21.
+- **Cost.** Measured on the registered contract: a like of an untagged post
+  cost 15,327,880 credits (≈0.92¢), and of a tagged one 20,216,560 (≈1.21¢).
 
 ## The file
 

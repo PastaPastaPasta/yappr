@@ -33,7 +33,7 @@ import { network } from './sdk-env.mjs';
 import { describeErr, resolveKeyFileOwner, signerFor } from './owner-keys.mjs';
 import { describeValue, feeAgreement, manualCreate, settle } from './social-battery-lib.mjs';
 import { actionFeeOf, socialShapes } from './social-shapes.mjs';
-import { attemptReplace, buildDocument, connectNetworkSdk, randomIdBytes, readback } from './verify-lib.mjs';
+import { PROPERTY_MISMATCH, attemptReplace, buildDocument, connectNetworkSdk, randomIdBytes, readback } from './verify-lib.mjs';
 import { CHARTERS_CONTRACT_ID } from '../lib/moderation-charters/rules.mjs';
 
 const AUTHOR_KEY_ID = 2;
@@ -42,7 +42,7 @@ const REQUIRED = ['contract', 'author', 'moderator', 'reason-doc', 'out'];
 const BANNED = /\bcode"?\s*[=:]\s*10422\b|noBannedTags/i;
 const DUPLICATE = /\bcode"?\s*[=:]\s*40105\b|duplicate unique/i;
 const NOT_A_MODERATOR = /\bcode"?\s*[=:]\s*41124\b|moderatorsOnly/i;
-const BORN_RETRACTED = /\bcode"?\s*[=:]\s*10422\b|notBornRetracted/i;
+const BORN_RETRACTED = /notBornRetracted/i;
 
 const { values } = parseArgs({ options: Object.fromEntries(REQUIRED.map((name) => [name, { type: 'string' }])) });
 if (network() === 'mainnet') throw new Error('prove-v21-banned-tags writes; it never runs on mainnet');
@@ -213,7 +213,7 @@ if (before.ok) {
   verdict('the author retracts the post written before the ban', retracted?.deleted === true, describeValue({ tombstone, retracted }).slice(0, 400));
   if (likesNeedLivePost && retracted?.deleted === true) {
     const liked = await like('like-retracted', before.id, [tag]);
-    verdict(`a like of the retracted post, naming #${tag}, is refused`, !liked.ok, liked.ok ? `landed, paid ${liked.paid}` : (liked.error ?? '').slice(0, 400));
+    refused(`a like of the retracted post, naming #${tag}, is refused on its post's live condition`, liked, PROPERTY_MISMATCH);
   }
 } else {
   verdict('the author retracts the post written before the ban', false, 'the post before the ban did not land');

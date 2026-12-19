@@ -115,9 +115,7 @@ describe('recoverable removal contract cuts', () => {
     const v22 = read('yappr-social-contract-v22.json');
     expect(createHash('sha256').update(v22).digest('hex')).toBe('ef9ec892bcf4bc1439d606a099c1a0eb27aaf5b2cea37366417ea63e18f8c4ef');
     expect(JSON.parse(v22)).toEqual(expected);
-    // A tombstone carries no `live` (the `live` rule: exactly one of the two), which is what the like's condition reads.
-    expect(expected.documentSchemas.post.propertyConstraints.live).toBeDefined();
-    // Replies are untouched: likeReply names its reply as on v21.
-    expect(JSON.parse(v22).documentSchemas.likeReply).toEqual(JSON.parse(v21).documentSchemas.likeReply);
+    // What the like's condition reads: a post carries exactly one of `deleted` and `live`, so a tombstone has no `live`.
+    expect(expected.documentSchemas.post.propertyConstraints.live).toEqual({ equal: [{ countPresent: ['deleted', 'live'] }, 1] });
   });
 });

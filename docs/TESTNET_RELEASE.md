@@ -33,7 +33,7 @@ Once a contract is registered, the shape of its existing document types cannot c
 
 - **D1, moderation interim and election windows.** Social, blog and storefront register with the interim set to `notYetUsable`, the same mechanics as mainnet. Nobody can post or claim the moderation pot until an elected team is seated.
   - Testnet uses its own election windows: join 86400 s and vote 86400 s. The first charter also waits **86400 s after the contract creation block** (`electionDelay`), so posting opens about two days after registration for an uncontested team, or about three days if contested.
-  - Mainnet uses `electionDelay: 259200` (three days, owner decision 2026-12-18; seven days from 2026-11-04 until then, three before) with one-week join and vote windows, a 60-day challenge cool-down and `maxAddedModerators` 8 (the files and every testnet set carry 10). `scripts/registration-policy.mjs` refuses any other mainnet delay or cap.
+  - Mainnet uses `electionDelay: 259200` (three days, owner decision 2026-12-18; seven days from 2026-11-04 until then, three before) with one-week join and vote windows, a 60-day challenge cool-down and `maxAddedModerators` 8 (the files and every testnet set carry 10, except the 2026-12-19 social v22 set, registered with 8). `scripts/registration-policy.mjs` refuses any other mainnet delay or cap.
 - **D3, YAPP authorities.** Manual mint, manual burn, freeze, unfreeze and destroy-frozen-funds are all set to `noOne`. YAPP supply comes only from the 100-YAPP once-per-identity claim. YAPP is non-transferable and bans already stop spending, so the owner needs none of these powers. The "Mainnet TODO" line at `lib/constants.ts:24` is removed if it concerns this.
 - **D4, sponsorship.** Unchanged: post, reply, like and like-reply cost 10, 3, 1 and 1 YAPP with gas paid by the contract owner, and no size changes are made for this purpose. Storage refunds going to the document owner is by design in rc.3. Exposure is bounded at roughly 74 to 132¢ per identity because the 100-YAPP grant cannot be topped up. The maker balance is monitored.
 - **D5, settled deletion.** Post and reply kept `leader: true, approvals: 3`; D41 lowers it to 2. The owner extended the same window and settled rule to blog posts and comments on 2026-10-17; storefront stays unchanged. Yappr's charters always elect the leader plus at least two members, so three approvals is reachable.
@@ -382,7 +382,6 @@ the value mainnet registers. Fees are in credits (1M credits ≈ 0.06¢).
   - a like of a live untagged post lands (15,327,880 credits, ≈0.92¢);
   - once the author has retracted the post written before the ban (revision 2), a like of it is refused (1,339,320 credits, ≈0.08¢).
 
-  Like fees match the earlier measurements.
 - **References and recoverable removal** (`prove-v20-references.mjs`): running against this set when this was written; no result is recorded here.
 - **Not exercised here:** removing a like placed before its post was retracted, a moderator's restore of a removed post that had been retracted, a signed-in browser session and wallet sign-in against this set, DMs, polls and the passkey vault.
 

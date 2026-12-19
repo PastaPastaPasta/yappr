@@ -614,6 +614,6 @@ registration, so a registered v21 can't be updated to carry them.
 - **Testnet:** the six were registered again on 2026-12-19 with
   `--max-added-moderators 8`, the value mainnet registers, for
   **161,015,581,480 credits** (≈1.61 DASH, ≈9,661¢); social cost 76,197,481,090
-  (≈4,572¢), 4.0M credits more than v21
+  (≈4,572¢), 4.0M credits (≈0.24¢) more than v21
   ([record](TESTNET_RELEASE.md#registration-record-the-social-v22-set-2026-12-19)).
 - **Not registered on mainnet when this was written.**

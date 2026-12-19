@@ -1500,10 +1500,8 @@ describe('contract topology', () => {
         m.liveValueFor('post', false), m.liveValueFor('reply', false), m.postListingsCarryLiveMarker(), m.privateFeedClientSupported(),
       ]
       expect(read(v22)).toEqual(read(await topologyModule('v21')))
-      expect(v22.tagsCanBeBanned()).toBe(true)
-      // A retraction is a replace that drops `live` and sets `deleted`: never a create, so the new rule never meets it.
-      expect(v22.deletesAreTombstones()).toBe(true)
-      expect(v22.liveValueFor('post', false)).toBe(true)
+      // A retraction stays a tombstone replace, and a new post is written live: the new rules meet neither.
+      expect([v22.tagsCanBeBanned(), v22.deletesAreTombstones(), v22.liveValueFor('post', false)]).toEqual([true, true, true])
     })
   })
 
