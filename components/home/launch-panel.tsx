@@ -63,7 +63,7 @@ export function LaunchPanel() {
   if (!status || !stage || stage.kind === 'unknown') {
     const remembered = pending ? electionBanner(pending.filter((election) => election.contract === 'social')) : null
     return (
-      <section data-testid="launch-panel-pending" className={`px-4 pb-10 ${LAUNCH_PANEL_RESERVE}`} aria-busy="true">
+      <section data-testid="launch-panel-pending" className={`px-4 pb-10 ${LAUNCH_PANEL_RESERVE}`} aria-busy={!remembered}>
         {remembered ? (
           <div className={`${CARD} space-y-2 text-center`}>
             <p className="text-2xl font-bold text-gray-900 dark:text-gray-50">{remembered.headline}</p>
@@ -92,12 +92,12 @@ export function LaunchPanel() {
           Masternodes elect the team that moderates posts. Anyone can stand.
           {stage.kind === 'not-open' && <> Teams can apply from {formatWhen(stage.opensAtMs)}.</>}
         </p>
-        {live
-          ? <TeamList contract="social" status={live} limit={3} />
-          : <div data-testid="team-list-loading" aria-hidden="true" className={`${BAR} h-5 w-64 animate-pulse`} />}
         <Button variant="outline" asChild>
           <Link href={teamsHref('social')}>Start a moderation team</Link>
         </Button>
+        {live
+          ? <TeamList contract="social" status={live} limit={3} />
+          : <div data-testid="team-list-loading" aria-hidden="true" className={`${BAR} h-5 w-64 animate-pulse`} />}
       </div>
     </section>
   )

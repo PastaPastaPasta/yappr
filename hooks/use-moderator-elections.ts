@@ -73,7 +73,8 @@ const unopened = new Map<ModeratedContractKey, ElectionStatus>()
 let unopenedRead: Promise<void> | null = null
 /** Contracts read open (a team is seated): a seat is never lifted, so they are not read again. */
 const settledOpen = new Set<ModeratedContractKey>()
-const statusReads = new Map<ModeratedContractKey, { at: number; answer: Promise<ClosedElection> }>()
+/** `until`: when a status read before applications opened stops being shared (the opening: only then is its contest read). */
+const statusReads = new Map<ModeratedContractKey, { at: number; until?: number; answer: Promise<ClosedElection> }>()
 /** Bumped by every read cycle: a cycle that settles after a newer one started publishes nothing. */
 let generation = 0
 let watchers = 0
@@ -108,13 +109,15 @@ const sameSources = (a: Sources, b: Sources) =>
  */
 function loadStatus(contract: ModeratedContractKey): Promise<ClosedElection> {
   const shared = statusReads.get(contract)
-  if (shared && Date.now() - shared.at < STATUS_SHARE_MS) return shared.answer
-  const entry = {
+  if (shared && Date.now() - shared.at < STATUS_SHARE_MS && !(shared.until !== undefined && Date.now() >= shared.until)) return shared.answer
+  const entry: { at: number; until?: number; answer: Promise<ClosedElection> } = {
     at: Date.now(),
     answer: moderationElectionService.getStatus(moderatedContract(contract).contractId).then((status) => {
       if (!status) throw new Error('the contract does not elect its moderators')
       const election = { status, offsetMs: chainOffsetMs(status) }
       if (!status.seated && livePhase(election, Date.now()) === null) throw new Error(`incomplete read (${status.failures.join(', ')})`)
+      const { electionOpensAtMs, chainTimeMs } = status
+      if (electionOpensAtMs !== null && chainTimeMs !== null && chainTimeMs < electionOpensAtMs) entry.until = electionOpensAtMs - election.offsetMs
       return election
     }),
   }
@@ -130,7 +133,6 @@ async function readContract(contract: ModeratedContractKey): Promise<ElectionAns
   try {
     const docType = Object.keys(moderatedContract(contract).elected()?.moderatedDocumentTypes ?? {})[0]
     if (!docType) return 'open'
-    // An election the snapshot shows has not opened has no team to look for: the status read confirms it by chain time.
     const known = unopened.get(contract)
     if (!(known && electionUnopened(known, Date.now())) && await moderationServiceFor(contract).moderatedTypeOpen(docType)) return 'open'
     const election = await loadStatus(contract)
@@ -197,6 +199,7 @@ const getServerSnapshot = () => EMPTY
 
 /** Reads the build's snapshot once and seeds every election it shows has not opened; a chain or remembered answer wins. */
 function seedUnopenedElections(): Promise<void> {
+  if (readScoped(ALL_OPEN_KEY) === CANDIDATE_IDS) return Promise.resolve()
   unopenedRead ??= Promise.all(CANDIDATES.map(async (contract) => {
     const contractId = moderatedContract(contract).contractId
     const facts = await bundledElectionFacts(contractId)
@@ -210,7 +213,6 @@ function seedUnopenedElections(): Promise<void> {
       const phase = livePhase({ status, offsetMs: 0 }, Date.now())
       if (phase) seeded.set(contract, { remembered: phase })
     }
-    // Listeners hear of the snapshot's statuses even when a read already answered.
     publish(seeded.size > sources.size ? seeded : sources)
   })
   return unopenedRead
@@ -275,9 +277,11 @@ export function useElectionsAnswered(): boolean {
 
 /**
  * Whether posting is closed right now (social still waits for its first
- * team), through the same shared read. False while it is not known, so a
- * page never claims a closure the chain has not confirmed. Empty states use
- * it to stop inviting posts. It changes only when the answer does.
+ * team), through the same shared read. False while it is not known. It is
+ * true ahead of the chain's answer only from what was remembered, or while
+ * the build's contract snapshot shows applications have not opened (nobody
+ * can be seated before they do). Empty states use it to stop inviting posts.
+ * It changes only when the answer does.
  */
 export function usePostingClosed(): boolean {
   useElectionsRead()

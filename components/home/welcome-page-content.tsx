@@ -36,7 +36,6 @@ export function WelcomePageContent({ redirectAuthenticated = false }: WelcomePag
   const openLoginModal = useLoginModal((s) => s.open)
   const electionsAnswered = useElectionsAnswered()
   const postingClosed = usePostingClosed()
-  // While posting is closed there are no posts to count or show, so none are asked for.
   const { platformStats, featuredPosts, topUsers, refresh } = useHomepageData({ skipSignedIn: redirectAuthenticated, skip: postingClosed })
   const { error: sdkError } = useSdk()
 

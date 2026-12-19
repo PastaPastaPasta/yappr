@@ -470,7 +470,6 @@ class ModerationElectionService {
    */
   async getStatus(targetContractId = YAPPR_CONTRACT_ID): Promise<ElectionStatus | null> {
     const sdk = await getEvoSdk();
-    // The proposals need nothing from the contract, so they are read beside it rather than after it.
     const proposalsRead = this.getProposals(targetContractId);
     proposalsRead.catch(() => undefined);
     const fetched = sdk.contracts.fetchWithProof
