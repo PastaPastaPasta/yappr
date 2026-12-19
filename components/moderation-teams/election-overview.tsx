@@ -43,6 +43,9 @@ export function ElectionOverview({ contract, election }: {
     )
   }
   const contest = status.contest
+  const startTeam = user
+    ? <Button asChild className="gap-1"><Link href={teamsHref(contract, { start: true })}><PlusIcon className="h-4 w-4" /> Start a team</Link></Button>
+    : <Button onClick={() => openLogin()} className="gap-1"><PlusIcon className="h-4 w-4" /> Sign in to start a team</Button>
 
   return (
     <div data-testid="election-overview">
@@ -61,23 +64,16 @@ export function ElectionOverview({ contract, election }: {
         ) : stage.kind === 'unknown' ? (
           <p className="text-sm text-gray-700 dark:text-gray-300">Part of the election could not be read, so its stage isn&apos;t shown. Refresh to try again.</p>
         ) : (
-          <>
-            <LaunchStatus stage={stage} status={status} now={now} />
-            <div className="border-t border-gray-200 pt-4 dark:border-gray-800">
+          <div data-testid="election-card" className="rounded-2xl border border-gray-200 bg-gray-50 p-5 dark:border-gray-800 dark:bg-gray-900 md:p-6">
+            <LaunchStatus stage={stage} status={status} now={now} centered />
+            <div className="mt-6 border-t border-gray-200 pt-5 dark:border-gray-800">
               <LaunchTimeline stage={stage} status={status} />
             </div>
-          </>
-        )}
-        {error && <Notice tone="warn">{error}</Notice>}
-        {stage.kind !== 'seated' && stage.kind !== 'deciding' && (
-          <div className="flex flex-wrap gap-2">
-            {user ? (
-              <Button asChild className="gap-1"><Link href={teamsHref(contract, { start: true })}><PlusIcon className="h-4 w-4" /> Start a team</Link></Button>
-            ) : (
-              <Button onClick={() => openLogin()} className="gap-1"><PlusIcon className="h-4 w-4" /> Sign in to start a team</Button>
-            )}
+            {stage.kind !== 'deciding' && <div className="mt-6 flex justify-center">{startTeam}</div>}
           </div>
         )}
+        {error && <Notice tone="warn">{error}</Notice>}
+        {stage.kind === 'unknown' && <div>{startTeam}</div>}
       </Section>
 
       {stage.kind !== 'seated' && stage.kind !== 'deciding' && (
