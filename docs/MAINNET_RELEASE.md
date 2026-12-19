@@ -30,9 +30,10 @@ election notice and on Moderation teams, and links the masternode vote at
 
 ## Public configuration
 
-Copy `.env.mainnet.template` to `.env.mainnet`. Fill the Yappr contract and the
-App Connect app, group and owner ids from the completed mainnet registration
-and its verified readback. Use social **v22** ([SOCIAL_V22.md](SOCIAL_V22.md):
+`.env.mainnet` is checked in. It was made from `.env.mainnet.template`, which
+stays the blank form: the Yappr contract and the App Connect app, group and
+owner ids come from the completed mainnet registration and its verified
+readback. Use social **v22** ([SOCIAL_V22.md](SOCIAL_V22.md):
 [v21](SOCIAL_V21.md)'s no token and banned tags, plus two rules that close a
 way around a ban; registered on testnet and on mainnet on 2026-12-19, see
 [MAINNET_V20_CHECKLIST.md](MAINNET_V20_CHECKLIST.md#14-the-six-member-v21-set-2026-12-18)),
@@ -161,12 +162,33 @@ pins fails there. Neither reads mainnet: only `contracts:snapshot` does.
 Production monitoring checks root against `.env.mainnet` on mainnet's nodes
 ([MONITORING.md](MONITORING.md)).
 
-Two mirrors build outside this repository and still run `npm run build`, the
-testnet release, until their command is changed to `npm run build:mainnet`:
-the Cloudflare Pages project **yappr** (`https://yappr.pages.dev`, which the
-monitor compares with root) and the IPFS publisher (`ipfs/entrypoint.sh`).
-
 Wallet sign-in on mainnet is not covered by any automated check.
+
+### What the switch does not change by itself
+
+- **The Cloudflare Pages mirror** (`https://yappr.pages.dev`, project
+  **yappr**) builds with the command set in its dashboard, `npm run build`:
+  the testnet release. The monitor compares the mirror with root, so
+  `site/mirror` fails on every run until the command builds mainnet. Set it
+  at or before the merge to
+  `if [ -f .env.mainnet ]; then npm run build:mainnet; else npm run build; fi`,
+  which is right on both sides of the merge and never falls back to testnet
+  when a mainnet build fails.
+- **The IPFS publisher** (`ipfs/entrypoint.sh`, baked into its image) still
+  runs `npm run build`, so it publishes the testnet release.
+- **Yappr Beta**, the testnet mobile variant, opens and shares web links under
+  `https://yap.pr` (`mobile/app/src/variants.ts`). Those now land on the
+  mainnet site, which has none of testnet's posts or profiles. Installed
+  builds cannot be changed; a later Beta build can point at
+  `https://yap.pr/staging`.
+- **Monitoring variables.** Mainnet's social contract allows only its owner
+  as charter leader until `MONITOR_CHARTER_LEADERS` names `production`
+  leaders, so a team that applies (possible from 2026-12-22T00:49:36Z) raises
+  `chain/production/charter/…` until it is listed. `MONITOR_THRESHOLDS` now
+  applies to a mainnet set at root. Incidents still open for the testnet ids
+  root used to serve do not close on their own. Between the merge and its
+  deploy the monitor checks the previous (testnet) deploy with the new rules
+  and may raise a charter alert that the deploy clears.
 
 ### Adding the remaining contracts
 
@@ -200,6 +222,10 @@ until the site pins it the deployed site refuses **new wallet sign-ins**
   prints a warning. Browser storage is scoped by `STORAGE_EPOCH`, so that
   build reads nothing a visitor stored on mainnet, and they are signed out
   there until root is mainnet again.
+
+Once another member is registered, an older mainnet ref pins fewer members
+than the group holds: the site it builds refuses new wallet sign-ins, as
+[above](#adding-the-remaining-contracts).
 
 A rollback holds until the next master CI run deploys master. To keep mainnet
 off root for longer, revert the activation commit on master.

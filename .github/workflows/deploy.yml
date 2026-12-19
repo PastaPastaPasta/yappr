@@ -172,19 +172,24 @@ jobs:
 
       # Root is the mainnet release. Only a rollback ref from before mainnet
       # lacks .env.mainnet: it builds its testnet release instead (see the
-      # header), never a mainnet build from files it does not have.
+      # header), never a mainnet build from files it does not have. Any other
+      # run without the file stops here rather than put testnet on yap.pr.
       - name: Build production
         working-directory: master
         run: |
           npm ci
           if [ -f .env.mainnet ]; then
             npm run build:mainnet
-          else
+          elif [ "$ROLLBACK" = true ]; then
             echo "::warning::$(git rev-parse --short HEAD) has no .env.mainnet: yap.pr is being built from this ref's TESTNET release (npm run build)."
             echo "Root: TESTNET release of a ref from before mainnet (no .env.mainnet)" >> "$GITHUB_STEP_SUMMARY"
             npm run build
+          else
+            echo "::error::.env.mainnet is missing from $(git rev-parse --short HEAD), which is not a rollback ref: refusing to build yap.pr from the testnet release."
+            exit 1
           fi
         env:
+          ROLLBACK: ${{ steps.production.outputs.site_ref != steps.production.outputs.ref }}
           # Set BASE_PATH via GitHub repository variables
           # Leave unset for root deployments (custom domains), set to /repo-name for subpath deployments
           BASE_PATH: ${{ vars.BASE_PATH }}
