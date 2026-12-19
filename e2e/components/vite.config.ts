@@ -6,6 +6,7 @@ const mocks = fromHere('./private-feed-mocks.ts')
 const blogEditorMocks = fromHere('./blog-editor-mocks.ts')
 const passkeyMocks = fromHere('./passkey-mocks.ts')
 const tipMocks = fromHere('./tip-modal-mocks.ts')
+const dashPayContactsMocks = fromHere('./dashpay-contacts-modal-mocks.ts')
 
 export default defineConfig({
   root: fromHere('./'),
@@ -29,6 +30,7 @@ export default defineConfig({
       { find: /^@\/lib\/auth\/passkey-vault$/, replacement: passkeyMocks },
       { find: /^@\/lib\/services\/messaging-key-service$/, replacement: fromHere('./set-up-messaging-mocks.ts') },
       { find: /^@\/lib\/services\/(tip-service|unified-profile-service)$/, replacement: tipMocks },
+      { find: /^@\/lib\/services\/(dashpay-contacts-service|follow-service)$/, replacement: dashPayContactsMocks },
       { find: '@', replacement: fromHere('../../') },
     ],
     dedupe: ['react', 'react-dom'],
