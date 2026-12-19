@@ -115,3 +115,38 @@ test('the moderation-teams page shows no seated team while none is seated', asyn
   await expect(page.getByTestId('seated-team')).toHaveCount(0)
   await expect(page.getByRole('link', { name: /Start a team/ })).toBeVisible()
 })
+
+test('before applications open, the teams page counts down and says how to start a team', async ({ page }) => {
+  await page.goto('/moderation-teams?contract=social&seated=0&opens=90000')
+  const overview = page.getByTestId('election-overview')
+  await expect(overview.getByText('Team applications open in')).toBeVisible()
+  await expect(overview.getByTestId('launch-countdown')).toHaveAccessibleName(/^1 day, 0 hours and 59 minutes left$/)
+  const steps = overview.getByTestId('launch-timeline').getByRole('listitem')
+  await expect(steps).toHaveCount(4)
+  await expect(steps.first()).toHaveAttribute('aria-current', 'step')
+  await expect(steps.nth(2)).toContainText('If one does, masternodes vote')
+  await expect(page.getByTestId('start-team-guide').getByRole('listitem')).toHaveCount(4)
+  await expect(page.getByText('No team yet. Yours could be the first.')).toBeVisible()
+})
+
+test('once applications are open, the teams page drops the clock and keeps the guide', async ({ page }) => {
+  await page.goto('/moderation-teams?contract=social&seated=0')
+  await expect(page.getByText('Team applications are open')).toBeVisible()
+  await expect(page.getByTestId('launch-countdown')).toHaveCount(0)
+  await expect(page.getByTestId('start-team-guide')).toBeVisible()
+})
+
+test('with a team seated, the teams page shows no launch steps or guide', async ({ page }) => {
+  await page.goto('/moderation-teams?contract=social&seated=1')
+  await expect(page.getByTestId('seated-team')).toBeVisible()
+  await expect(page.getByTestId('launch-timeline')).toHaveCount(0)
+  await expect(page.getByTestId('start-team-guide')).toHaveCount(0)
+})
+
+test('the landing launch panel counts down to applications and links to the teams page', async ({ page }) => {
+  await page.goto('/?fixture=launch&seated=0&opens=90000')
+  const panel = page.getByTestId('launch-panel')
+  await expect(panel.getByTestId('launch-countdown')).toBeVisible()
+  await expect(panel.getByTestId('launch-timeline').getByRole('listitem')).toHaveCount(4)
+  await expect(panel.getByRole('link', { name: 'Start a moderation team' })).toHaveAttribute('href', /\/moderation-teams/)
+})

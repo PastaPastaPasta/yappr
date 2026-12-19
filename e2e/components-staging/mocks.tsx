@@ -17,6 +17,8 @@ const SCALAR_ONE_PUBLIC_KEY = Uint8Array.from(
 
 const params = new URLSearchParams(window.location.search)
 export const seatedTeam = params.get('seated') === '1'
+/** Seconds until applications open (`opens=`); absent, the election has no opening date. */
+const opensInSeconds = params.get('opens')
 /** How often the composer's gate has been told whether a team is seated. */
 export const gate = { answers: 0 }
 
@@ -91,8 +93,8 @@ export const electionMock = {
       declaration: { ...declaration, interim: 'notYetUsable' },
       failures: [],
       seatedReasons: [],
-      electionOpensAtMs: null,
-      chainTimeMs: null,
+      electionOpensAtMs: opensInSeconds === null ? null : Date.now() + Number(opensInSeconds) * 1000,
+      chainTimeMs: opensInSeconds === null ? null : Date.now(),
       seated: seatedTeam
         ? { leaderId: STAGING_LEADER, members: STAGING_MEMBERS, electedCharterId: ELECTED_CHARTER, submittedCharterId: SUBMITTED_CHARTER }
         : null,

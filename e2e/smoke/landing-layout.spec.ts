@@ -9,22 +9,17 @@ test('the mobile landing page holds its layout while its reads land', async ({ p
   await expect(heading).toBeVisible()
   const firstTop = (await heading.boundingBox())?.y
 
-  // Top creators settles to its chips or its empty line, in the same footprint.
+  // Below the hero sits the launch panel while posting waits for moderators,
+  // else the counts and posts: Top creators settles to its chips or its empty
+  // line, in the same footprint.
+  const launch = page.getByTestId('launch-panel')
   const creators = page.getByRole('region', { name: 'Top creators' })
-  await expect(creators.locator('[aria-hidden="true"] .animate-pulse')).toHaveCount(0, { timeout: 60_000 })
+  await expect(launch.or(creators)).toBeVisible({ timeout: 60_000 })
+  if (await launch.count() === 0) {
+    await expect(creators.locator('[aria-hidden="true"] .animate-pulse')).toHaveCount(0, { timeout: 60_000 })
+  }
 
-  // The election banner slot stops holding room once the answer is known,
-  // and never leaves an empty band: it is as tall as the banner it holds.
-  const slot = page.locator('[data-reserve-election-slot]')
-  await expect(slot).toHaveAttribute('data-reserve-election-slot', 'released', { timeout: 60_000 })
-  const banner = page.getByTestId('election-banner')
-  const slotHeight = (await slot.boundingBox())?.height ?? 0
-  const bannerHeight = (await banner.count()) > 0 ? (await banner.boundingBox())?.height ?? 0 : 0
-  expect(slotHeight).toBe(bannerHeight)
-
-  // With no banner due (this build elects no moderators), nothing above the hero moved.
-  if (bannerHeight === 0) expect((await heading.boundingBox())?.y).toBe(firstTop)
-
-  await page.goto(appUrl('/feed/'))
-  await expect(page.locator('[data-reserve-election-slot]')).toHaveCount(0)
+  // No banner stands above the hero here (the panel says it), so nothing moved it.
+  await expect(page.getByTestId('election-banner')).toHaveCount(0)
+  expect((await heading.boundingBox())?.y).toBe(firstTop)
 })
