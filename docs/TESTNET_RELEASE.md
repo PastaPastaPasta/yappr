@@ -296,6 +296,11 @@ each landed on its first broadcast at its planned nonce and id, between
 
 ### Registration record: keepsHistory on the six-member set (2026-12-18)
 
+> Superseded on 2026-12-19 for `.env.testnet` by the social v22 set in
+> [the next section](#registration-record-the-social-v22-set-2026-12-19). This
+> section stays as the record of the `keepsHistory` registrations; where it
+> says "the set `.env.testnet` names", read "named until 2026-12-19".
+
 `keepsHistory` can never change once a contract is registered. The owners
 decided on 2026-12-18 that mainnet registers the five members with it true and
 the App Connect anchor with false (the anchor is the contract wallets read at
@@ -342,6 +347,44 @@ nonces 7–12, 21:55Z–21:56Z). This is the set `.env.testnet` names.
 - **References and recoverable removal** (`prove-v20-references.mjs`): 16/16 PASS on this set, and `recover-deleted.mjs` rebuilt both moderator-deleted replies (2/2 hash-verified; `verify` returned VERIFIED for both). Two earlier runs stopped on a write that got no answer within 30 s: Platform testnet produced no block between 22:16:31Z (height 810878) and 22:27:13Z (810879), where the validator quorum changed (`000000483bb8…` to `0000005832d7…`). The writes left waiting were processed normally in block 810879.
 - **Multisig:** the exported proposals for both shapes were rebuilt with dash-threshold-identity's own builder to the same signable hashes. The owners' 2-of-3 testnet group (`JpQztcng…`) registered its anchor with `keepsHistory` false through multisig.dashhq.org the same evening, at the id and group the registrar planned.
 - **Not exercised here:** a signed-in browser session and wallet sign-in against this set, likes, DMs, polls and the passkey vault, and a contract update on a contract that keeps history.
+
+### Registration record: the social v22 set (2026-12-19)
+
+Social v21 let a post be created already retracted, which its banned-tag rule
+never judges, and let that post be liked, so a banned tag could still gain
+likes in the hashtag rankings. Social v22 refuses both
+([SOCIAL_V22.md](SOCIAL_V22.md)). Neither rule can be added to a registered
+contract, so the six were registered once more, from branch
+`feat/social-v22-not-born-retracted`, by the same maker as the set above,
+`94SYnjpDys2wGGfE8bZxbfPU3JEb5bs6kPqM5fwTJaNk`, with policy
+`--interim notYetUsable --election-windows 180,180 --election-delay 60 --challenge-cool-down 1209600 --max-added-moderators 8 --keeps-history social,blocks,dmV5,pollr,passkeyVault`.
+Every create landed on its first broadcast at its planned id. This is the set
+`.env.testnet` names, and the first testnet set with `maxAddedModerators` 8,
+the value mainnet registers. Fees are in credits (1M credits ≈ 0.06¢).
+
+| Nonce | Entry | keepsHistory | Contract id | Fee, credits (≈¢) |
+| ---: | --- | --- | --- | ---: |
+| 13 | app anchor | false | `2k28A2fi5hTpjknN2UEBw5TSupqcvRWX6o8fzoAGyWhq` | 13,105,953,040 (≈786¢) |
+| 14 | social v22 | true | `9Rjf3zu7MiRnxEbGejr8Li82ocptU3Ji2EybV8m9xQru` | 76,197,481,090 (≈4,572¢) |
+| 15 | blocks | true | `35EGoQZ5wnM1eoGbFcNJxBWAu2J1Nry7gxM6c3p6nkmR` | 19,149,668,630 (≈1,149¢) |
+| 16 | DM v5 | true | `EGayufsWkXxhwXDXR3a5RNFV9kRyDGkxnuoB2APodNTG` | 22,233,807,380 (≈1,334¢) |
+| 17 | pollr v8 | true | `6PpJQyeKyGYDyFfv53Yjon4TzZwN5dYgporMooQLdEco` | 17,213,135,960 (≈1,033¢) |
+| 18 | passkey vault | true | `6ZrhSVXVaQtyd17hMXL7vTTEF9aHgqTXLTz1F2he1gCD` | 13,115,535,380 (≈787¢) |
+| | **Total** | | | **161,015,581,480 (≈1.61 DASH, ≈9,661¢)** |
+
+- **Group:** `4vzZ1CBMoDcrvkUk6LhEv6FMJBLdtY2kAPzqxJ5WZrhZ`, owner the maker, exactly these six members at version 1. The maker now owns three groups; a group is fixed by its anchor's nonce.
+- **Verification:** `verify-appconnect.mjs --only g3 … --history <social id>` passed on the anchor and social: the anchor keeps no history, social does. The six ids are the ones the registrar plans for this maker from nonce 13, and the social contract read back from the chain carries both additions and `maxAddedModerators` 8.
+- **Cut-over:** `.env.testnet` names this set with `NEXT_PUBLIC_CONTRACT_TOPOLOGY=v22` and `STORAGE_EPOCH=testnet-release-6`; the bundled snapshot holds its six contracts in place of the set above. That set (group `3CugQ3hn…`, social `BtrwNwQR…`) is retired from the file; its contracts and its seated team stay on chain.
+- **Team:** the same leader and three members as the earlier sets. The sole contender seated at about 00:28Z, three minutes after its application, when the 180 s join window closed.
+- **Banned tags and the two new rules** (`prove-v21-banned-tags.mjs`): **17/17 PASS** on this set's social contract. The thirteen checks of the sections above, and four more:
+  - a post created already retracted, naming the banned tag, is refused at broadcast on `notBornRetracted` (10422), with nothing paid;
+  - the moderator's like of a live tagged post lands (20,216,560 credits, ≈1.21¢);
+  - a like of a live untagged post lands (15,327,880 credits, ≈0.92¢);
+  - once the author has retracted the post written before the ban (revision 2), a like of it is refused (1,339,320 credits, ≈0.08¢).
+
+  Like fees match the earlier measurements.
+- **References and recoverable removal** (`prove-v20-references.mjs`): running against this set when this was written; no result is recorded here.
+- **Not exercised here:** removing a like placed before its post was retracted, a moderator's restore of a removed post that had been retracted, a signed-in browser session and wallet sign-in against this set, DMs, polls and the passkey vault.
 
 ### Charter preparation, filing, and masternode votes
 

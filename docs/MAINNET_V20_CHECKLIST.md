@@ -4,6 +4,8 @@
 > with social **v21** and no blog or storefront, and the mainnet maker is a
 > multisig identity. [Section 14](#14-the-six-member-v21-set-2026-12-18) says
 > what changes; where it and the sections before it disagree, section 14 wins.
+> Since 2026-12-19 the social contract of that set is **v22**
+> ([section 14, "Social v22"](#social-v22-2026-12-19)).
 > The file keeps its name so existing links hold.
 
 **Status: preparation only. Nothing here has run on mainnet.** On
@@ -509,7 +511,8 @@ and mainnet are unaffected.
 Owner decisions on 2026-12-18:
 
 - **Social only.** The release registers the App Connect anchor, social
-  **v21** ([SOCIAL_V21.md](SOCIAL_V21.md): no YAPP token, banned tags), blocks,
+  **v21** ([SOCIAL_V21.md](SOCIAL_V21.md): no YAPP token, banned tags; **v22**
+  since 2026-12-19, [below](#social-v22-2026-12-19)), blocks,
   DM v5, pollr v8 and the passkey vault. Blog and the storefront are not
   registered; they join the group later as new members. One charter team is
   needed at launch (social), not three.
@@ -536,12 +539,12 @@ What this changes in the sections above:
 
 | Section | Was | Now |
 | --- | --- | --- |
-| 1 | eight members, ≈275.6e9 credits | six members: anchor, social v21, blocks, DM v5, pollr, passkey vault. Testnet cost on 2026-12-18: **160,975,643,560 credits** (≈1.61 DASH, ≈9,659¢): app 13.11e9, social 76.19e9, blocks 19.14e9, DM v5 22.23e9, pollr 17.21e9, passkey vault 13.11e9 |
+| 1 | eight members, ≈275.6e9 credits | six members: anchor, social v22, blocks, DM v5, pollr, passkey vault. Testnet cost with social v21 on 2026-12-18: **160,975,643,560 credits** (≈1.61 DASH, ≈9,659¢): app 13.11e9, social 76.19e9, blocks 19.14e9, DM v5 22.23e9, pollr 17.21e9, passkey vault 13.11e9 |
 | 2 | moderated types of social, blog, storefront | social only: `post`, `reply`, `report`, `yapprProfile`, `bannedTag` |
-| 3 | maker with a CRITICAL key in a 0600 file; a sponsorship float; three charter leaders | a multisig maker funded with at least 2 DASH; **no float** (v21 has no token, so the owner pays nobody's gas); one charter leader with ≥ 0.51 DASH |
+| 3 | maker with a CRITICAL key in a 0600 file; a sponsorship float; three charter leaders | a multisig maker funded with at least 2 DASH; **no float** (social has no token from v21 on, so the owner pays nobody's gas); one charter leader with ≥ 0.51 DASH |
 | 5 | `--signed-dry-run` and `--live` from the maker's key file | `--plan`, then `--dry-run --export-proposals <dir>`; the multisig group approves and executes the six proposals in nonce order with nothing in between (below) |
 | 6 | three charters | one, for social |
-| 7 | eight `id:1` pins, YAPP ids, topology v20 | six `id:1` pins, no YAPP ids, topology v21, blog and storefront ids blank |
+| 7 | eight `id:1` pins, YAPP ids, topology v20 | six `id:1` pins, no YAPP ids, topology v22, blog and storefront ids blank |
 | 10, 11 | sponsorship float; payment nonce handling (#929) | both moot: no token and no owner-paid gas |
 
 ### Registering from a multisig maker
@@ -592,3 +595,25 @@ deploy, and anything on mainnet.
 
 `read-contract-indexes.mjs` reads a registrar journal, which a multisig
 registration does not produce.
+
+### Social v22 (2026-12-19)
+
+The set's social contract is **v22** ([SOCIAL_V22.md](SOCIAL_V22.md)): v21 with
+a post never created already retracted and a like needing a live post. v21 let
+both through, so a banned tag could still gain likes. Both rules are fixed at
+registration, so a registered v21 can't be updated to carry them.
+
+- **What changes for the steps above:** only the social file and its hash. The
+  registrar's default set already names `yappr-social-contract-v22.json`
+  (`ef9ec892…e18f8c4ef`), and `.env.mainnet` takes
+  `NEXT_PUBLIC_CONTRACT_TOPOLOGY=v22`. Members, order, policy flags,
+  `--keeps-history` and the multisig path are as written.
+- **Proposals exported before the change are stale:** a file exported while the
+  set held v21 carries the v21 contract. Export again and compare
+  `expected.signableSha256` before anyone signs.
+- **Testnet:** the six were registered again on 2026-12-19 with
+  `--max-added-moderators 8`, the value mainnet registers, for
+  **161,015,581,480 credits** (≈1.61 DASH, ≈9,661¢); social cost 76,197,481,090
+  (≈4,572¢), 4.0M credits more than v21
+  ([record](TESTNET_RELEASE.md#registration-record-the-social-v22-set-2026-12-19)).
+- **Not registered on mainnet when this was written.**
