@@ -44,6 +44,12 @@ The app switches a feature off with its contract: no blocking or block lists
 without blocks, no Messages without DM v5, no polls without Pollr, no passkeys
 without the vault. Nothing reads or writes a missing contract.
 
+Registering a member adds it to the group at once, and the app refuses new
+wallet sign-ins while the group holds a member its build does not pin
+(sessions already signed in keep working). The snapshot can only be taken
+once the member is on chain, so there is always a gap: fill the id, extend
+the pins, re-snapshot and deploy right after registering.
+
 The same rule holds for a fresh testnet set. The checked-in `.env.testnet`
 names all six, and the groups registered from the eight-member set and the QA
 builds keep every member required.

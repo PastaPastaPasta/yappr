@@ -16,7 +16,9 @@ const STORE_AND_BLOG_KEYS = ['NEXT_PUBLIC_YAPPR_STOREFRONT_CONTRACT_ID', 'NEXT_P
  * social are always required. A blank one is "not registered yet": the build
  * pins the members it names and no others, and the app offers nothing that
  * needs the missing contract (lib/constants.ts). Group membership is
- * append-only, so a member joins later by filling its id and extending the pins.
+ * append-only, so a member joins later by filling its id and extending the
+ * pins, right after it is registered: until then the group holds a member the
+ * deployed build does not pin, which blocks new wallet sign-ins.
  */
 const REQUIRED_MEMBER_KEYS = ['NEXT_PUBLIC_APP_CONNECT_APP_ID', 'NEXT_PUBLIC_YAPPR_CONTRACT_ID']
 const OPTIONAL_MEMBER_KEYS = RELEASE_MEMBER_KEYS.filter(key => !REQUIRED_MEMBER_KEYS.includes(key))
