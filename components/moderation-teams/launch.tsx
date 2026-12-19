@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 import type { ModeratedContractKey } from '@/lib/moderated-contracts'
 import type { ElectionStatus } from '@/lib/services/moderation-election-service'
 import { proposalStanding, type ElectionStage } from '@/lib/moderation-charters/team-flow'
-import { LAUNCH_STEPS, countdownParts, launchClock, launchDetail, launchHeadline, launchSteps, type LaunchStep, type StepState } from '@/lib/moderation-charters/launch'
+import { LAUNCH_STEPS, countdownParts, launchClock, launchDetail, launchHeadline, launchSteps, visitorClock, visitorDetail, visitorHeadline, type LaunchStep, type StepState } from '@/lib/moderation-charters/launch'
 import { CONTEST_FUND_CREDITS } from '@/lib/moderation-charters/rules.mjs'
 import { formatDash } from '@/lib/moderation-charters/costs'
 import { teamsHref } from '@/lib/moderation-charters/links'
@@ -57,10 +57,18 @@ const windowsOf = (status: ElectionStatus) => ({
  * stage's headline when no date is known) and what happens next. Renders
  * nothing when the stage can't be told.
  */
-export function LaunchStatus({ stage, status, now, centered = false }: { stage: ElectionStage; status: ElectionStatus; now: number; centered?: boolean }) {
-  const clock = launchClock(stage)
-  const headline = launchHeadline(stage)
-  const detail = launchDetail(stage, windowsOf(status))
+export function LaunchStatus({ stage, status, now, centered = false, audience = 'teams' }: {
+  stage: ElectionStage
+  status: ElectionStatus
+  now: number
+  centered?: boolean
+  /** Who reads it: `visitors` wait to post and are told when Yappr launches; `teams` follow the election's own dates. */
+  audience?: 'visitors' | 'teams'
+}) {
+  const forVisitors = audience === 'visitors'
+  const clock = forVisitors ? visitorClock(stage, status.declaration.joinWindowSeconds * 1000) : launchClock(stage)
+  const headline = forVisitors ? visitorHeadline(stage) : launchHeadline(stage)
+  const detail = (forVisitors ? visitorDetail : launchDetail)(stage, windowsOf(status))
   if (!clock && !headline) return null
   return (
     <div data-testid="launch-status" className={cn('flex flex-col gap-3', centered && 'items-center text-center')}>

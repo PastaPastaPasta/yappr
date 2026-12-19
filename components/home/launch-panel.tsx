@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { LaunchStatus, LaunchTimeline, TeamList, useRefreshWhenDue } from '@/components/moderation-teams/launch'
-import { useChainNow, useElectionStatus } from '@/components/moderation-teams/shared'
+import { formatWhen, useChainNow, useElectionStatus } from '@/components/moderation-teams/shared'
 import { moderatedContract } from '@/lib/moderated-contracts'
 import { teamsHref } from '@/lib/moderation-charters/links'
 import { electionStage } from '@/lib/moderation-charters/team-flow'
@@ -58,7 +58,7 @@ export function LaunchPanel() {
   return (
     <section data-testid="launch-panel" className={`px-4 pb-10 ${LAUNCH_PANEL_RESERVE}`}>
       <div className="rounded-2xl border border-gray-200 bg-gray-50 p-5 dark:border-gray-800 dark:bg-gray-900 md:p-6">
-        <LaunchStatus stage={stage} status={status} now={now} centered />
+        <LaunchStatus stage={stage} status={status} now={now} centered audience="visitors" />
         <div className="mt-6 border-t border-gray-200 pt-5 dark:border-gray-800">
           <LaunchTimeline stage={stage} status={status} />
         </div>
@@ -69,7 +69,10 @@ export function LaunchPanel() {
           <h2 className="text-xl font-bold">Moderation teams</h2>
           <Link href={teamsHref('social')} className="text-sm font-semibold text-yappr-700 hover:underline dark:text-yappr-400">How teams work</Link>
         </div>
-        <p className="text-sm text-gray-600 dark:text-gray-400">Masternodes elect the team that moderates posts. Anyone can stand.</p>
+        <p className="text-sm text-gray-600 dark:text-gray-400">
+          Masternodes elect the team that moderates posts. Anyone can stand.
+          {stage.kind === 'not-open' && <> Teams can apply from {formatWhen(stage.opensAtMs)}.</>}
+        </p>
         <TeamList contract="social" status={status} limit={3} />
         <Button variant="outline" asChild>
           <Link href={teamsHref('social')}>Start a moderation team</Link>

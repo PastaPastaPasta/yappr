@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countdownParts, launchClock, launchDetail, launchHeadline, launchSteps } from './launch'
+import { countdownParts, launchClock, launchDetail, launchHeadline, launchSteps, visitorClock, visitorDetail, visitorHeadline } from './launch'
 import type { ElectionStage } from './team-flow'
 
 const WINDOWS = { join: '7 days', vote: '7 days' }
@@ -54,5 +54,33 @@ describe('the four launch steps', () => {
 
   it('claims nothing when the stage is unknown', () => {
     expect(states({ kind: 'unknown' })).toEqual(['upcoming', 'upcoming', 'upcoming', 'upcoming'])
+  })
+})
+
+describe('the launch as a visitor reads it', () => {
+  const JOIN = 1000
+
+  it('counts to when posting opens: the earliest date before applications, else the close or the end of the vote', () => {
+    expect(visitorClock({ kind: 'not-open', opensAtMs: 5000 }, JOIN)).toEqual({ label: 'Yappr launches in as little as', untilMs: 6000 })
+    expect(visitorClock({ kind: 'joining', joinClosesAtMs: 7000, contenders: 1, votingEndsAtMs: 9000 }, JOIN)).toEqual({ label: 'Yappr launches in', untilMs: 7000 })
+    expect(visitorClock({ kind: 'joining', joinClosesAtMs: 7000, contenders: 2, votingEndsAtMs: 9000 }, JOIN)).toEqual({ label: 'Yappr launches in', untilMs: 9000 })
+    expect(visitorClock({ kind: 'voting', votingEndsAtMs: 9000, contenders: 2 }, JOIN)).toEqual({ label: 'Yappr launches in', untilMs: 9000 })
+  })
+
+  it('has a headline wherever it has no clock', () => {
+    const noClock: ElectionStage[] = [{ kind: 'open' }, { kind: 'voting', votingEndsAtMs: null, contenders: 2 }, { kind: 'deciding' }, { kind: 'seated' }]
+    for (const stage of noClock) {
+      expect(visitorClock(stage, JOIN)).toBeNull()
+      expect(visitorHeadline(stage)).not.toBeNull()
+    }
+    expect(visitorClock({ kind: 'unknown' }, JOIN)).toBeNull()
+    expect(visitorHeadline({ kind: 'unknown' })).toBeNull()
+  })
+
+  it('says what the launch waits for', () => {
+    expect(visitorDetail({ kind: 'not-open', opensAtMs: 5000 }, WINDOWS)).toBe('Posting opens when masternodes have elected the first moderation team.')
+    expect(visitorDetail({ kind: 'joining', joinClosesAtMs: 7000, contenders: 1, votingEndsAtMs: 9000 }, WINDOWS)).toContain('If another applies first, masternodes vote for 7 days')
+    expect(visitorDetail({ kind: 'joining', joinClosesAtMs: 7000, contenders: 3, votingEndsAtMs: 9000 }, WINDOWS)).toContain('3 moderation teams have applied')
+    expect(visitorDetail({ kind: 'seated' }, WINDOWS)).toBeNull()
   })
 })

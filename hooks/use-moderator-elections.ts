@@ -77,9 +77,11 @@ function publish(next: Sources) {
   for (const listener of listeners) listener()
 }
 
-function livePhase({ status, offsetMs }: ClosedElection, nowMs: number): BannerPhase | null {
-  const chainNow = nowMs + offsetMs
-  return bannerPhase(electionStage(status, chainNow), chainNow)
+const chainClock = ({ offsetMs }: ClosedElection, nowMs: number) => nowMs + offsetMs
+
+function livePhase(election: ClosedElection, nowMs: number): BannerPhase | null {
+  const chainNow = chainClock(election, nowMs)
+  return bannerPhase(electionStage(election.status, chainNow), chainNow, election.status.declaration.joinWindowSeconds * 1000)
 }
 
 const sameSources = (a: Sources, b: Sources) =>
@@ -148,7 +150,7 @@ async function readElections(): Promise<boolean> {
   const answers = new Map(contracts.map((contract, index) => [contract, results[index]]))
   const next = mergeElectionAnswers(CANDIDATES, answers, sources, settledOpen)
   if (!results.includes('failed')) {
-    const pending = pendingElections(next, Date.now(), livePhase)
+    const pending = pendingElections(next, Date.now(), livePhase, chainClock)
     if (pending.length > 0) writeScoped(CACHE_KEY, serializeElections(pending, Date.now()))
     else removeScoped(CACHE_KEY)
   }
@@ -223,7 +225,7 @@ export function useModeratorElections(): readonly PendingElection[] | null {
   }, [ticking])
 
   return useMemo(() => {
-    const pending = pendingElections(current, now, livePhase)
+    const pending = pendingElections(current, now, livePhase, chainClock)
     return pending.length > 0 ? pending : null
   }, [current, now])
 }

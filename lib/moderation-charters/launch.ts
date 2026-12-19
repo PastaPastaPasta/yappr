@@ -61,6 +61,59 @@ export function launchDetail(stage: ElectionStage, windows: { join: string; vote
   }
 }
 
+/**
+ * The clock for someone waiting to post: when Yappr launches as the election
+ * stands. Before applications open that is the earliest a team can be seated,
+ * a join window (`joinWindowMs`) after the opening.
+ */
+export function visitorClock(stage: ElectionStage, joinWindowMs: number): LaunchClock | null {
+  switch (stage.kind) {
+    case 'not-open':
+      return { label: 'Yappr launches in as little as', untilMs: stage.opensAtMs + joinWindowMs }
+    case 'joining':
+      return { label: 'Yappr launches in', untilMs: stage.contenders === 1 ? stage.joinClosesAtMs : stage.votingEndsAtMs }
+    case 'voting':
+      return stage.votingEndsAtMs === null ? null : { label: 'Yappr launches in', untilMs: stage.votingEndsAtMs }
+    default:
+      return null
+  }
+}
+
+/** The visitor's headline for a stage that has no clock; null when nothing can be claimed. */
+export function visitorHeadline(stage: ElectionStage): string | null {
+  switch (stage.kind) {
+    case 'open':
+    case 'voting':
+      return 'Yappr launches once its moderators are elected'
+    case 'deciding':
+      return 'Yappr launches any minute now'
+    case 'seated':
+      return 'Yappr is open'
+    default:
+      return null
+  }
+}
+
+/** What the launch waits for, said to someone who wants to post. */
+export function visitorDetail(stage: ElectionStage, windows: { join: string; vote: string }): string | null {
+  switch (stage.kind) {
+    case 'not-open':
+      return 'Posting opens when masternodes have elected the first moderation team.'
+    case 'open':
+      return `Posting opens ${windows.join} after the first moderation team applies, or after a vote if more than one does.`
+    case 'joining':
+      return stage.contenders === 1
+        ? `One moderation team has applied. If another applies first, masternodes vote for ${windows.vote} before the launch.`
+        : `${stage.contenders} moderation teams have applied. Masternodes vote on them for ${windows.vote}.`
+    case 'voting':
+      return `Masternodes are choosing between ${stage.contenders} moderation teams.`
+    case 'deciding':
+      return 'The election is over. The winning team is being seated.'
+    default:
+      return null
+  }
+}
+
 export interface CountdownParts {
   days: number
   hours: number

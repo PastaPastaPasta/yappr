@@ -12,10 +12,16 @@ import type { ElectionStage } from '@/lib/moderation-charters/team-flow'
 
 /** Where a pending election stands, as the banner says it. */
 export type BannerPhase =
-  /** Nobody has applied. `opensAtMs`: applications open then (the election delay), else they already can. */
-  | { kind: 'waiting'; opensAtMs: number | null }
-  /** Teams are applying until `untilMs`; with two or more applicants masternodes then vote. */
-  | { kind: 'applications'; untilMs: number; applicants: number }
+  /**
+   * Nobody has applied. `opensAtMs`: applications open then (the election delay), else they already can.
+   * `launchAtMs`: the earliest a team can be seated (a sole applicant's window, from the opening).
+   */
+  | { kind: 'waiting'; opensAtMs: number | null; launchAtMs?: number | null }
+  /**
+   * Teams are applying until `untilMs`; with two or more applicants masternodes then vote.
+   * `launchAtMs`: when the team is seated as things stand (the window's close, or the vote's end).
+   */
+  | { kind: 'applications'; untilMs: number; applicants: number; launchAtMs?: number | null }
   /** Masternodes vote until `untilMs` (null when the end could not be read). */
   | { kind: 'voting'; untilMs: number | null }
   /** The contest is over (or a sole applicant's window closed); the team is seated with the next block. */
@@ -24,21 +30,25 @@ export type BannerPhase =
 export interface PendingElection {
   contract: ModeratedContractKey
   phase: BannerPhase
+  /** The clock the phase was judged at (chain time for a live read); the banner counts down from it. */
+  nowMs?: number
 }
 
 /**
  * The banner's phase for an election stage at `nowMs` (chain time); null when
  * there is nothing to announce (seated, or a read failed). A vote whose end
  * has passed is deciding: the stage only learns of the winner on a re-read.
+ * `joinWindowMs` (the election's join window) dates the earliest launch of an
+ * election that has not opened.
  */
-export function bannerPhase(stage: ElectionStage, nowMs: number): BannerPhase | null {
+export function bannerPhase(stage: ElectionStage, nowMs: number, joinWindowMs?: number): BannerPhase | null {
   switch (stage.kind) {
     case 'not-open':
-      return { kind: 'waiting', opensAtMs: stage.opensAtMs }
+      return { kind: 'waiting', opensAtMs: stage.opensAtMs, ...(joinWindowMs === undefined ? {} : { launchAtMs: stage.opensAtMs + joinWindowMs }) }
     case 'open':
       return { kind: 'waiting', opensAtMs: null }
     case 'joining':
-      return { kind: 'applications', untilMs: stage.joinClosesAtMs, applicants: stage.contenders }
+      return { kind: 'applications', untilMs: stage.joinClosesAtMs, applicants: stage.contenders, launchAtMs: stage.contenders === 1 ? stage.joinClosesAtMs : stage.votingEndsAtMs }
     case 'voting':
       return stage.votingEndsAtMs !== null && stage.votingEndsAtMs <= nowMs ? { kind: 'deciding' } : { kind: 'voting', untilMs: stage.votingEndsAtMs }
     case 'deciding':
@@ -106,10 +116,66 @@ function phaseDate(phase: BannerPhase): number | null {
   }
 }
 
+const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`
+
+/** Time left as people say it, two units at most: "9 days 8 hours", "8 hours 12 minutes", "12 minutes". */
+export function formatTimeLeft(ms: number): string {
+  const minutes = Math.floor(ms / 60_000)
+  const [days, hours, mins] = [Math.floor(minutes / 1440), Math.floor((minutes % 1440) / 60), minutes % 60]
+  if (days > 0) return hours > 0 ? `${plural(days, 'day')} ${plural(hours, 'hour')}` : plural(days, 'day')
+  if (hours > 0) return mins > 0 ? `${plural(hours, 'hour')} ${plural(mins, 'minute')}` : plural(hours, 'hour')
+  return mins > 0 ? plural(mins, 'minute') : 'less than a minute'
+}
+
+/** When posting opens as the election stands, and whether that is only the earliest it can. */
+function launchDate(phase: BannerPhase): { atMs: number; earliest: boolean } | null {
+  switch (phase.kind) {
+    case 'waiting':
+      return typeof phase.launchAtMs === 'number' ? { atMs: phase.launchAtMs, earliest: true } : null
+    case 'applications':
+      return typeof phase.launchAtMs === 'number' ? { atMs: phase.launchAtMs, earliest: false } : null
+    case 'voting':
+      return phase.untilMs === null ? null : { atMs: phase.untilMs, earliest: false }
+    case 'deciding':
+      return null
+  }
+}
+
+/**
+ * The social election as its two audiences read it: first when Yappr
+ * launches, for everyone waiting to post; then where the election stands,
+ * for the teams standing in it.
+ */
+function launchSummary({ phase, nowMs }: PendingElection, formatTime: (ms: number) => string): Pick<ElectionBannerContent, 'headline' | 'detail'> {
+  const launch = launchDate(phase)
+  const left = launch && nowMs !== undefined ? launch.atMs - nowMs : null
+  const headline = phase.kind === 'deciding' || (left !== null && left <= 0)
+    ? 'Yappr launches any minute now'
+    : left === null || !launch
+      ? 'Yappr launches once its moderators are elected'
+      : `Yappr launches in ${launch.earliest ? 'as little as ' : ''}${formatTimeLeft(left)}`
+  switch (phase.kind) {
+    case 'waiting':
+      return { headline, detail: phase.opensAtMs === null ? 'Moderation teams can apply now.' : `Moderation teams can apply from ${formatTime(phase.opensAtMs)}.` }
+    case 'applications':
+      return {
+        headline,
+        detail: phase.applicants === 1
+          ? `One moderation team has applied. Applications close ${formatTime(phase.untilMs)}.`
+          : `${phase.applicants} moderation teams have applied. Masternodes vote once applications close ${formatTime(phase.untilMs)}.`,
+      }
+    case 'voting':
+      return { headline, detail: phase.untilMs === null ? 'Masternodes are voting on its moderation team.' : `Masternodes are voting on its moderation team until ${formatTime(phase.untilMs)}.` }
+    case 'deciding':
+      return { headline, detail: 'The new moderation team starts shortly.' }
+  }
+}
+
 /** One election names what it keeps closed and its phase; several are summed up, contracts in the same phase named together. */
 function summarize(sorted: readonly PendingElection[], formatTime: (ms: number) => string): Pick<ElectionBannerContent, 'headline' | 'detail'> {
   if (sorted.length === 1) {
     const { contract, phase } = sorted[0]
+    if (contract === 'social') return launchSummary(sorted[0], formatTime)
     return {
       headline: `${OPENS[contract]} once moderators are elected`,
       detail: `${capitalize(phaseClause(phase, formatTime))}.`,
@@ -155,15 +221,16 @@ const CONTRACTS = new Set<string>(ORDER)
  */
 export function phaseAt(value: unknown, nowMs: number): BannerPhase | null {
   if (typeof value !== 'object' || value === null) return null
-  const { kind, untilMs, opensAtMs } = value as Record<string, unknown>
+  const { kind, untilMs, opensAtMs, launchAtMs } = value as Record<string, unknown>
   const future = (ms: unknown): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms > nowMs
   switch (kind) {
     case 'waiting':
-      return { kind, opensAtMs: future(opensAtMs) ? opensAtMs : null }
+      // Past the opening the earliest launch moves with the first application, so it is dropped with it.
+      return future(opensAtMs) ? { kind, opensAtMs, ...(future(launchAtMs) ? { launchAtMs } : {}) } : { kind, opensAtMs: null }
     case 'applications': {
       // A remembered deadline that has passed says nothing about what came next.
       const { applicants } = value as { applicants?: unknown }
-      return future(untilMs) && typeof applicants === 'number' && applicants > 0 ? { kind, untilMs, applicants } : null
+      return future(untilMs) && typeof applicants === 'number' && applicants > 0 ? { kind, untilMs, applicants, ...(future(launchAtMs) ? { launchAtMs } : {}) } : null
     }
     case 'voting':
       if (untilMs === null || future(untilMs)) return { kind, untilMs }
@@ -234,14 +301,19 @@ export function mergeElectionAnswers<T>(
   return merged
 }
 
-/** The pending elections at `nowMs`: live ones through `livePhase`, remembered ones re-derived against the clock. */
+/**
+ * The pending elections at `nowMs`: live ones through `livePhase`, remembered
+ * ones re-derived against the clock. `liveClock` is the clock a live phase is
+ * judged at (chain time), which its countdown runs from.
+ */
 export function pendingElections<T>(
   sources: ReadonlyMap<ModeratedContractKey, ElectionSource<T>>,
   nowMs: number,
-  livePhase: (live: T, nowMs: number) => BannerPhase | null
+  livePhase: (live: T, nowMs: number) => BannerPhase | null,
+  liveClock: (live: T, nowMs: number) => number = (_live, now) => now
 ): PendingElection[] {
   return [...sources].flatMap(([contract, source]) => {
     const phase = 'live' in source ? livePhase(source.live, nowMs) : phaseAt(source.remembered, nowMs)
-    return phase ? [{ contract, phase }] : []
+    return phase ? [{ contract, phase, nowMs: 'live' in source ? liveClock(source.live, nowMs) : nowMs }] : []
   })
 }
