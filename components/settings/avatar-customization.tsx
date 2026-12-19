@@ -107,15 +107,6 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   const available = (candidate: AvatarTarget) => (candidate === 'dash' ? canEditDash : yapprOpen)
   const preferred = chosenTarget ?? storedTarget
   const target: AvatarTarget = available(preferred) ? preferred : preferred === 'dash' ? 'yappr' : 'dash'
-  const [problem, setProblem] = useState<string | null>(null)
-  const chooseTarget = (next: AvatarTarget) => {
-    setProblem(null)
-    setChosenTarget(next)
-  }
-  const showTab = (next: AvatarSource) => {
-    setProblem(null)
-    setAvatarSource(next)
-  }
 
   // Tab state - determine initial tab based on current avatar type
   const [avatarSource, setAvatarSource] = useState<AvatarSource>('generated')
@@ -187,7 +178,6 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   const handleSave = async () => {
     if (!user?.identityId) return
 
-    setProblem(null)
     const toDash = split && avatarSource === 'custom' && target === 'dash'
     const outcome = avatarSource === 'custom' && customUrl
       ? await saveCustomUrl(customUrl, target)
@@ -208,12 +198,10 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
     // "Only on Yappr" is a way out only where it is open and the address fits there.
     const fitsYappr = (customUrl?.length ?? 0) <= (fieldLimits('social', 'yapprProfile', 'avatar').maxLength ?? Infinity)
     const message = outcome.unreadable && yapprOpen && fitsYappr ? `${outcome.message} Or choose "Only on Yappr".` : outcome.message
-    setProblem(message)
-    toast.error(message)
+    toast.error(message, { duration: 8000 })
   }
 
   const handleUseDashPicture = async () => {
-    setProblem(null)
     finish(await showDashPicture(), 'Now showing your Dash profile picture')
   }
 
@@ -236,12 +224,10 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   }
 
   const handleCustomImageUpload = (ipfsUrl: string) => {
-    setProblem(null)
     setCustomUrl(ipfsUrl)
   }
 
   const handleClearCustomImage = () => {
-    setProblem(null)
     setCustomUrl(null)
   }
 
@@ -276,7 +262,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
       {/* Source Tabs */}
       <div className="flex border-b border-gray-200 dark:border-gray-700">
         <button
-          onClick={() => showTab('generated')}
+          onClick={() => setAvatarSource('generated')}
           className={`flex-1 py-2 px-4 text-sm font-medium transition-colors relative ${
             avatarSource === 'generated'
               ? 'text-yappr-600 dark:text-yappr-400'
@@ -292,7 +278,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
           )}
         </button>
         <button
-          onClick={() => showTab('custom')}
+          onClick={() => setAvatarSource('custom')}
           className={`flex-1 py-2 px-4 text-sm font-medium transition-colors relative ${
             avatarSource === 'custom'
               ? 'text-yappr-600 dark:text-yappr-400'
@@ -424,7 +410,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
               <TargetChoice
                 value="dash"
                 selected={target === 'dash'}
-                onSelect={chooseTarget}
+                onSelect={setChosenTarget}
                 title="Everywhere on Dash"
                 detail="Saved to your Dash profile. Yappr, Dash wallets and other Dash apps show it."
                 unavailable={dashRefusal ?? undefined}
@@ -433,7 +419,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
               <TargetChoice
                 value="yappr"
                 selected={target === 'yappr'}
-                onSelect={chooseTarget}
+                onSelect={setChosenTarget}
                 title="Only on Yappr"
                 detail="Your Dash profile keeps the picture it has."
                 unavailable={yapprOpen ? undefined : 'Opens with posting.'}
@@ -442,12 +428,6 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
             </fieldset>
           )}
         </div>
-      )}
-
-      {problem && (
-        <p role="alert" data-testid="avatar-problem" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
-          {problem}
-        </p>
       )}
 
       {/* Action Buttons */}

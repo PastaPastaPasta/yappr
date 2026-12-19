@@ -200,7 +200,7 @@ test.describe('the avatar editor while the Yappr profile is closed', () => {
     await openAvatarEditor(page, 'seated=0&unreadable=1')
     await pasteCustomImage(page)
     await page.getByRole('button', { name: 'Save Avatar' }).click()
-    await expect(page.getByTestId('avatar-problem')).toHaveText("Yappr couldn't read this image from its host, so it can't be added to your Dash profile. Try an image from another host, or upload it.")
+    await expect(page.getByText("Yappr couldn't read this image from its host, so it can't be added to your Dash profile. Try an image from another host, or upload it.", { exact: true })).toBeVisible()
   })
 })
 
@@ -228,7 +228,7 @@ test.describe('the avatar editor once the Yappr profile is open', () => {
     await openAvatarEditor(page, 'seated=1&unreadable=1')
     await pasteCustomImage(page)
     await page.getByRole('button', { name: 'Save Avatar' }).click()
-    await expect(page.getByTestId('avatar-problem')).toContainText('Or choose "Only on Yappr".')
+    await expect(page.getByText('Or choose "Only on Yappr".')).toBeVisible()
     await page.getByTestId('avatar-target-yappr').getByRole('radio').check()
     await page.getByRole('button', { name: 'Save Avatar' }).click()
     await expect(page.getByText('Avatar saved!')).toBeVisible()
