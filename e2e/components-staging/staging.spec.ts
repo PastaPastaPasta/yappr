@@ -154,3 +154,114 @@ test('the landing launch panel counts down to the launch and links to the teams 
   await expect(panel.getByTestId('launch-timeline').getByRole('listitem')).toHaveCount(4)
   await expect(panel.getByRole('link', { name: 'Start a moderation team' })).toHaveAttribute('href', /\/moderation-teams/)
 })
+
+// The avatar editor and the edit-profile dialog. The name, bio and picture are the Dash profile's;
+// the rest is the Yappr profile, closed until a moderation team is seated (`seated=0`, mainnet at launch).
+const PICTURE = 'https://images.example/me.png'
+const saves = (page: Page) => page.evaluate(() => window.fixture.profileSaves)
+
+/** Opens the avatar editor. Image previews go through the image proxy, which is answered here. */
+async function openAvatarEditor(page: Page, query: string) {
+  await page.route(/^https:\/\/wsrv\.nl\//, (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>' }))
+  await page.goto(`/?fixture=avatar&${query}`)
+}
+
+/** Replaces the custom image with a pasted address. */
+async function pasteCustomImage(page: Page, { replaces = false } = {}) {
+  await page.getByRole('button', { name: 'Custom Image' }).click()
+  if (replaces) await page.getByRole('button', { name: 'Remove image' }).click()
+  await page.getByRole('button', { name: 'Paste image URL' }).click()
+  await page.getByPlaceholder('https://example.com/image.jpg').fill(PICTURE)
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+}
+
+test.describe('the avatar editor while the Yappr profile is closed', () => {
+  test('saves a custom image to the Dash profile, and offers nothing that would fail', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=0')
+    await pasteCustomImage(page)
+    await expect(page.getByTestId('avatar-target-dash').getByRole('radio')).toBeChecked()
+    await expect(page.getByTestId('avatar-target-dash')).toContainText('Dash wallets and other Dash apps show it')
+    await expect(page.getByTestId('avatar-target-yappr').getByRole('radio')).toBeDisabled()
+    await expect(page.getByTestId('avatar-target-yappr')).toContainText('Opens with posting.')
+    await page.getByRole('button', { name: 'Save Avatar' }).click()
+    await expect(page.getByText('Saved to your Dash profile', { exact: true })).toBeVisible()
+    expect(await saves(page)).toEqual([{ avatar: PICTURE, avatarTarget: 'dash' }])
+  })
+
+  test('says generated avatars open with posting and does not save one', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=0&dash=1')
+    await page.getByRole('button', { name: 'Generated' }).click()
+    await expect(page.getByTestId('avatar-generated-closed')).toContainText('A custom image can be saved now')
+    await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
+    expect(await saves(page)).toEqual([])
+  })
+
+  test('says why an image the Dash profile cannot take was not saved, without pointing at a closed choice', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=0&unreadable=1')
+    await pasteCustomImage(page)
+    await page.getByRole('button', { name: 'Save Avatar' }).click()
+    await expect(page.getByTestId('avatar-problem')).toHaveText("Yappr couldn't read this image from its host, so it can't be added to your Dash profile. Try an image from another host, or upload it.")
+  })
+})
+
+test.describe('the avatar editor once the Yappr profile is open', () => {
+  test('keeps a custom image only on Yappr when asked to', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=1&dash=1')
+    await pasteCustomImage(page, { replaces: true })
+    await page.getByTestId('avatar-target-yappr').getByRole('radio').check()
+    await page.getByRole('button', { name: 'Save Avatar' }).click()
+    await expect(page.getByText('Avatar saved!')).toBeVisible()
+    expect(await saves(page)).toEqual([{ avatar: PICTURE, avatarTarget: 'yappr' }])
+  })
+
+  test('saves a generated avatar for Yappr alone and says the Dash profile keeps its picture', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=1&dash=1')
+    await page.getByRole('button', { name: 'Generated' }).click()
+    await expect(page.getByTestId('avatar-generated-note')).toHaveText('A generated avatar shows only on Yappr. Your Dash profile keeps the picture it has.')
+    await page.getByRole('button', { name: 'Save Avatar' }).click()
+    await expect(page.getByText('Avatar saved!')).toBeVisible()
+    expect(await saves(page)).toEqual([{ avatar: '{"seed":"fixture-alice","style":"thumbs"}', avatarTarget: 'yappr' }])
+  })
+
+  test('offers Only on Yappr for an image the Dash profile cannot take', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=1&unreadable=1')
+    await pasteCustomImage(page)
+    await page.getByRole('button', { name: 'Save Avatar' }).click()
+    await expect(page.getByTestId('avatar-problem')).toContainText('Or choose "Only on Yappr".')
+    await page.getByTestId('avatar-target-yappr').getByRole('radio').check()
+    await page.getByRole('button', { name: 'Save Avatar' }).click()
+    await expect(page.getByText('Avatar saved!')).toBeVisible()
+    expect((await saves(page)).map((save) => save.avatarTarget)).toEqual(['dash', 'yappr'])
+  })
+
+  test("goes back to the Dash profile's picture from an avatar chosen only for Yappr", async ({ page }) => {
+    await openAvatarEditor(page, 'seated=1&dash=1&own=1')
+    await expect(page.getByTestId('avatar-own-on-yappr')).toContainText('Your Dash profile has its own picture.')
+    await page.getByRole('button', { name: 'Use my Dash profile picture' }).click()
+    await expect(page.getByText('Now showing your Dash profile picture')).toBeVisible()
+    expect(await saves(page)).toEqual([{ avatar: '', avatarTarget: 'yappr' }])
+  })
+})
+
+test.describe('the edit-profile dialog', () => {
+  test('while the Yappr profile is closed, saves the name and bio and holds the rest', async ({ page }) => {
+    await page.goto('/?fixture=profile&seated=0')
+    await expect(page.getByTestId('profile-dash-note')).toHaveText('Your name, bio and picture are your Dash profile. Dash wallets and other Dash apps show them too.')
+    await expect(page.getByTestId('profile-yappr-closed')).toContainText('The rest of your profile opens with posting')
+    for (const label of ['Pronouns', 'Location', 'Website']) await expect(page.getByLabel(label)).toBeDisabled()
+    await expect(page.getByRole('switch')).toBeDisabled()
+    await page.getByLabel('Name').fill('Alice B')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    expect(await page.evaluate(() => window.fixture.savedDrafts.map((draft) => draft.displayName))).toEqual(['Alice B'])
+
+    await page.getByRole('button', { name: 'Change banner' }).click()
+    await expect(page.getByTestId('banner-closed')).toHaveText('Banners open with posting. Your name, bio and picture can be changed now.')
+  })
+
+  test('once it is open, every field can be edited', async ({ page }) => {
+    await page.goto('/?fixture=profile&seated=1')
+    await expect(page.getByTestId('profile-dash-note')).toBeVisible()
+    await expect(page.getByTestId('profile-yappr-closed')).toHaveCount(0)
+    for (const label of ['Name', 'Bio', 'Pronouns', 'Location', 'Website']) await expect(page.getByLabel(label)).toBeEnabled()
+  })
+})

@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import type { AuthUser } from '@/contexts/auth-context'
 import type { ElectionStatus } from '@/lib/services/moderation-election-service'
+import type { UpdateUnifiedProfileData } from '@/lib/services/unified-profile-service'
+import { AvatarUnreadableError } from '@/lib/profile/v10-profile'
 import { moderatedContract } from '@/lib/moderated-contracts'
 
 /** The /staging social v20 team as recorded in #963 / #1002. */
@@ -122,4 +124,23 @@ export function useSearchParams() {
 }
 export function usePathname() {
   return window.location.pathname
+}
+
+/** The Dash profile's picture (`dash=1`) and an avatar chosen for Yappr alone (`own=1`), as the avatar editor reads them. */
+const dashPicture = params.get('dash') === '1' ? 'https://images.example/dash-picture.png' : null
+const ownAvatar = params.get('own') === '1' ? '{"seed":"s","style":"bottts"}' : null
+/** Every profile save the fixture was asked for, in order. */
+export const profileSaves: UpdateUnifiedProfileData[] = []
+
+export const profileMock = {
+  getStoredAvatar: async () => ownAvatar ?? dashPicture ?? undefined,
+  getAvatarSources: async () => ({ dash: dashPicture, yappr: ownAvatar }),
+  getAvatarUrl: async () => dashPicture ?? '',
+  getProfile: async () => null,
+  // `unreadable=1`: the image can't be fetched from its host to fingerprint it for the Dash profile.
+  async updateProfile(_ownerId: string, update: UpdateUnifiedProfileData) {
+    profileSaves.push(update)
+    if (params.get('unreadable') === '1' && update.avatarTarget === 'dash') throw new AvatarUnreadableError()
+    return null
+  },
 }

@@ -3,9 +3,10 @@ import { DASHPAY_CONTRACT_ID, YAPPR_CONTRACT_ID } from '../constants';
 
 // v10 profiles (docs/archive/SOCIAL_V10.md): the DashPay `profile` plus the social
 // `yapprProfile` extension, behind the same service the v2/v9 profile uses.
-const { query, createDocument, updateDocument, imageDigestForUrl } = vi.hoisted(() => ({
-  query: vi.fn(), createDocument: vi.fn(), updateDocument: vi.fn(), imageDigestForUrl: vi.fn(),
+const { query, createDocument, updateDocument, imageDigestForUrl, moderatedTypeOpen } = vi.hoisted(() => ({
+  query: vi.fn(), createDocument: vi.fn(), updateDocument: vi.fn(), imageDigestForUrl: vi.fn(), moderatedTypeOpen: vi.fn(),
 }));
+vi.mock('./moderation-service', () => ({ moderationServiceFor: () => ({ moderatedTypeOpen }) }));
 vi.mock('./evo-sdk-service', () => ({ getEvoSdk: async () => ({ documents: { query } }) }));
 vi.mock('./state-transition-service', () => ({ stateTransitionService: { createDocument, updateDocument } }));
 vi.mock('./dpns-service', () => ({ dpnsService: { resolveUsername: async () => null } }));
@@ -35,6 +36,7 @@ beforeEach(() => {
     success: true, document: { $id: id, $ownerId: owner, $revision: revision + 1, ...data },
   }));
   imageDigestForUrl.mockReset().mockResolvedValue({ hash: new Uint8Array(32).fill(1), fingerprint: new Uint8Array(8).fill(2) });
+  moderatedTypeOpen.mockReset().mockResolvedValue(true);
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -196,14 +198,61 @@ describe('v10 profile writes', () => {
     expect(progress).toEqual([{ step: 1, total: 1 }]);
   });
 
-  it('fingerprints a new image avatar into DashPay and keeps the recipe as the fallback', async () => {
+  it('fingerprints a new image avatar into DashPay, and takes away the avatar chosen for Yappr alone that would cover it', async () => {
     const profiles = await service();
     await profiles.updateProfile(ownerId, { avatar: 'ipfs://avatar' });
     expect(imageDigestForUrl).toHaveBeenCalledExactlyOnceWith('ipfs://avatar');
-    expect(updateDocument).toHaveBeenCalledExactlyOnceWith(DASHPAY_CONTRACT_ID, 'profile', 'dashpay-doc', ownerId, {
+    expect(updateDocument).toHaveBeenCalledTimes(2);
+    expect(updateDocument).toHaveBeenNthCalledWith(1, DASHPAY_CONTRACT_ID, 'profile', 'dashpay-doc', ownerId, {
       displayName: 'Ava', publicMessage: 'hi', avatarUrl: 'ipfs://avatar',
       avatarHash: new Uint8Array(32).fill(1), avatarFingerprint: new Uint8Array(8).fill(2),
     }, 2);
+    expect(updateDocument).toHaveBeenNthCalledWith(2, YAPPR_CONTRACT_ID, 'yapprProfile', 'ext-doc', ownerId, { location: 'Lisbon' }, 1);
+  });
+
+  it('refuses an image meant for the Dash profile that it cannot fingerprint, writing nothing', async () => {
+    imageDigestForUrl.mockRejectedValueOnce(new Error('CORS'));
+    const profiles = await service();
+    await expect(profiles.updateProfile(ownerId, { avatar: 'https://no-cors.example/a.png', avatarTarget: 'dash' })).rejects.toThrow(/couldn't read this image/);
+    expect(updateDocument).not.toHaveBeenCalled();
+    expect(createDocument).not.toHaveBeenCalled();
+  });
+
+  it("keeps an avatar for Yappr alone in the extension without fingerprinting it or touching DashPay", async () => {
+    stored[DASHPAY_CONTRACT_ID] = [{ ...dashpay, avatarUrl: 'ipfs://dash', avatarHash: [1], avatarFingerprint: [2] }];
+    const profiles = await service();
+    await profiles.updateProfile(ownerId, { avatar: 'ipfs://own', avatarTarget: 'yappr' });
+    expect(imageDigestForUrl).not.toHaveBeenCalled();
+    expect(updateDocument).toHaveBeenCalledExactlyOnceWith(YAPPR_CONTRACT_ID, 'yapprProfile', 'ext-doc', ownerId, { location: 'Lisbon', avatar: 'ipfs://own' }, 1);
+    // Read back through the save just made, though the stored extension still has the earlier recipe.
+    expect(await profiles.getAvatarSources(ownerId)).toEqual({ dash: 'ipfs://dash', yappr: 'ipfs://own' });
+  });
+
+  it('saves the name, bio and picture to DashPay alone while the Yappr profile is closed, creating no extension', async () => {
+    moderatedTypeOpen.mockResolvedValue(false);
+    stored[YAPPR_CONTRACT_ID] = [];
+    const profiles = await service();
+    await profiles.updateProfile(ownerId, { displayName: 'Ava B', avatar: 'ipfs://avatar', avatarTarget: 'dash' });
+    expect(moderatedTypeOpen).toHaveBeenCalledWith('yapprProfile');
+    expect(createDocument).not.toHaveBeenCalled();
+    expect(updateDocument).toHaveBeenCalledExactlyOnceWith(DASHPAY_CONTRACT_ID, 'profile', 'dashpay-doc', ownerId, {
+      displayName: 'Ava B', publicMessage: 'hi', avatarUrl: 'ipfs://avatar',
+      avatarHash: new Uint8Array(32).fill(1), avatarFingerprint: new Uint8Array(8).fill(2),
+    }, 2);
+  });
+
+  it('refuses a Yappr-profile edit while it is closed before writing the DashPay half', async () => {
+    moderatedTypeOpen.mockResolvedValue(false);
+    const profiles = await service();
+    await expect(profiles.updateProfile(ownerId, { displayName: 'Ava B', location: 'Porto' })).rejects.toThrow(/opens with posting/);
+    expect(updateDocument).not.toHaveBeenCalled();
+  });
+
+  it('treats the Yappr profile as open when that cannot be read', async () => {
+    moderatedTypeOpen.mockRejectedValue(new Error('DAPI timeout'));
+    const profiles = await service();
+    await profiles.updateProfile(ownerId, { location: 'Porto' });
+    expect(updateDocument).toHaveBeenCalledExactlyOnceWith(YAPPR_CONTRACT_ID, 'yapprProfile', 'ext-doc', ownerId, expect.objectContaining({ location: 'Porto' }), 1);
   });
 
   it('keeps an image it cannot fingerprint in the extension rather than failing the save', async () => {

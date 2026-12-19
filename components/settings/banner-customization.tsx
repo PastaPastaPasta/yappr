@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/button'
 import { invalidateBannerCache } from '@/components/ui/banner-image'
 import { ProfileImageUpload } from '@/components/ui/profile-image-upload'
 import { fieldLimits } from '@/lib/field-limits'
+import { useModeratedTypeOpen } from '@/hooks/use-moderated-type-open'
+import { profileSaveMessage } from '@/lib/profile/save-message'
 import { Loader2, ImagePlus, Trash2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -32,6 +34,9 @@ export function BannerCustomization({ onSave, initialBannerUrl }: BannerCustomiz
   const [loading, setLoading] = useState(initialBannerUrl === undefined)
   const [imageLoading, setImageLoading] = useState(false)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+
+  // The banner is kept in the Yappr profile, which opens with posting.
+  const bannersOpen = useModeratedTypeOpen('yapprProfile')
 
   const { upload, isUploading, progress, error, isProviderConnected, checkProvider, clearError } = useImageUpload()
 
@@ -141,7 +146,7 @@ export function BannerCustomization({ onSave, initialBannerUrl }: BannerCustomiz
       onSave?.(bannerUrl)
     } catch (error) {
       logger.error('Failed to save banner:', error)
-      toast.error('Failed to save banner')
+      toast.error(profileSaveMessage(error, 'save your banner'))
     } finally {
       setSaving(false)
     }
@@ -173,6 +178,14 @@ export function BannerCustomization({ onSave, initialBannerUrl }: BannerCustomiz
           <div className="aspect-[3/1] rounded-xl bg-gray-200 dark:bg-gray-800" />
         </div>
       </div>
+    )
+  }
+
+  if (!bannersOpen) {
+    return (
+      <p role="status" data-testid="banner-closed" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+        Banners open with posting. Your name, bio and picture can be changed now.
+      </p>
     )
   }
 

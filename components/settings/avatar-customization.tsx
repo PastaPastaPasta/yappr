@@ -12,7 +12,12 @@ import {
   type DiceBearStyle,
 } from '@/lib/services/unified-profile-service'
 import { Button } from '@/components/ui/button'
-import { avatarSeedMaxLength } from '@/lib/profile/v10-profile'
+import { avatarSeedMaxLength, isImageAvatar, profileBaseSource, profileExtensionSource, type AvatarTarget } from '@/lib/profile/v10-profile'
+import { useModeratedTypeOpen } from '@/hooks/use-moderated-type-open'
+import { sessionCanSign } from '@/lib/auth/signing-keys'
+import { documentSigningRequest } from '@/lib/app-connect/signing-plan'
+import { cn } from '@/lib/utils'
+import { logger } from '@/lib/logger'
 import { fieldLimits } from '@/lib/field-limits'
 import { ProfileImageUpload } from '@/components/ui/profile-image-upload'
 import { IpfsImage } from '@/components/ui/ipfs-image'
@@ -23,6 +28,57 @@ import toast from 'react-hot-toast'
 
 type AvatarSource = 'generated' | 'custom'
 
+/** DashPay's own limit on a picture's address, which is longer than the Yappr profile's. */
+const DASH_PICTURE_URL_LIMITS = { maxLength: 2048, maxBytes: 2048 }
+
+/**
+ * Whether this session may edit the Dash profile (a wallet can be asked for
+ * that key and decline it). True until it is known, and when it can't be told.
+ */
+function useCanEditDashProfile(identityId: string | undefined): boolean {
+  const [refused, setRefused] = useState<string | null>(null)
+  useEffect(() => {
+    if (!identityId) return
+    let live = true
+    const { contractId, documentType } = profileBaseSource()
+    sessionCanSign(identityId, documentSigningRequest(contractId, documentType))
+      .then((able) => { if (live) setRefused(able ? null : identityId) })
+      .catch((error: unknown) => logger.warn('AvatarCustomization: could not tell whether the Dash profile can be edited:', error))
+    return () => { live = false }
+  }, [identityId])
+  return refused === null || refused !== identityId
+}
+
+/** One choice of where a custom image shows. */
+function TargetChoice({ value, selected, onSelect, title, detail, unavailable, disabled }: {
+  value: AvatarTarget
+  selected: boolean
+  onSelect: (value: AvatarTarget) => void
+  title: string
+  detail: string
+  /** Why it can't be chosen now; shown in place of `detail`. */
+  unavailable?: string
+  disabled: boolean
+}) {
+  const off = disabled || unavailable !== undefined
+  return (
+    <label
+      data-testid={`avatar-target-${value}`}
+      className={cn(
+        'flex items-start gap-3 rounded-lg border p-3 text-sm',
+        selected && !off ? 'border-yappr-500 bg-yappr-50 dark:bg-yappr-950/20' : 'border-gray-200 dark:border-gray-700',
+        off ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+      )}
+    >
+      <input type="radio" name="avatar-target" value={value} checked={selected && !off} onChange={() => onSelect(value)} disabled={off} className="mt-0.5 h-4 w-4 accent-yappr-600" />
+      <span className="min-w-0">
+        <span className="block font-medium text-gray-900 dark:text-gray-100">{title}</span>
+        <span className="block text-gray-600 dark:text-gray-400">{unavailable ?? detail}</span>
+      </span>
+    </label>
+  )
+}
+
 interface AvatarCustomizationProps {
   onSave?: () => void
   compact?: boolean
@@ -30,7 +86,19 @@ interface AvatarCustomizationProps {
 
 export function AvatarCustomization({ onSave, compact = false }: AvatarCustomizationProps) {
   const { user } = useAuth()
-  const { settings, isCustomImage, customImageUrl, loading: loadingSettings, saving, save, saveCustomUrl } = useAvatarSettings(user?.identityId || '')
+  const { settings, isCustomImage, customImageUrl, sources, loading: loadingSettings, saving, save, saveCustomUrl, showDashPicture } = useAvatarSettings(user?.identityId || '')
+  // The name, bio and picture live in the Dash profile, the rest in the Yappr profile; other builds keep one profile.
+  const split = profileExtensionSource() !== null
+  // The Yappr profile opens with posting; until then only the Dash profile can be changed.
+  const yapprOpen = useModeratedTypeOpen('yapprProfile')
+  const canEditDash = useCanEditDashProfile(user?.identityId)
+  // Where the stored custom image is kept: an image chosen for Yappr alone, else the Dash profile.
+  const storedTarget: AvatarTarget = sources?.yappr && isImageAvatar(sources.yappr) ? 'yappr' : 'dash'
+  const [chosenTarget, setChosenTarget] = useState<AvatarTarget | null>(null)
+  const available = (candidate: AvatarTarget) => (candidate === 'dash' ? canEditDash : yapprOpen)
+  const preferred = chosenTarget ?? storedTarget
+  const target: AvatarTarget = available(preferred) ? preferred : preferred === 'dash' ? 'yappr' : 'dash'
+  const [problem, setProblem] = useState<string | null>(null)
 
   // Tab state - determine initial tab based on current avatar type
   const [avatarSource, setAvatarSource] = useState<AvatarSource>('generated')
@@ -70,8 +138,8 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   // Track changes
   useEffect(() => {
     if (avatarSource === 'custom') {
-      // For custom images, check if URL changed
-      const isChanged = customUrl !== customImageUrl
+      // For custom images, check if the URL or where it shows changed
+      const isChanged = customUrl !== customImageUrl || (split && isCustomImage && target !== storedTarget)
       setHasChanges(isChanged)
     } else {
       // For generated avatars
@@ -87,7 +155,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
         setHasChanges(isChanged)
       }
     }
-  }, [style, seed, settings, user?.identityId, avatarSource, customUrl, customImageUrl, isCustomImage])
+  }, [style, seed, settings, user?.identityId, avatarSource, customUrl, customImageUrl, isCustomImage, split, target, storedTarget])
 
   // Preview URL
   const previewUrl = useMemo(() => {
@@ -102,24 +170,32 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   const handleSave = async () => {
     if (!user?.identityId) return
 
-    let success: boolean
+    setProblem(null)
+    const toDash = split && avatarSource === 'custom' && target === 'dash'
+    const outcome = avatarSource === 'custom' && customUrl
+      ? await saveCustomUrl(customUrl, target)
+      : await save(style, seed)
+    finish(outcome, toDash ? 'Saved to your Dash profile' : 'Avatar saved!')
+  }
 
-    if (avatarSource === 'custom' && customUrl) {
-      // Save custom image URL
-      success = await saveCustomUrl(customUrl)
-    } else {
-      // Save generated avatar settings
-      success = await save(style, seed)
-    }
-
-    if (success) {
+  const finish = (outcome: Awaited<ReturnType<typeof save>>, saved: string) => {
+    if (!user?.identityId) return
+    if (outcome.ok) {
       // Invalidate cache to refresh avatars across the app
       invalidateAvatarImageCache(user.identityId)
-      toast.success('Avatar saved!')
+      setChosenTarget(null)
+      toast.success(saved)
       onSave?.()
-    } else {
-      toast.error('Failed to save avatar')
+      return
     }
+    const message = outcome.unreadable && yapprOpen ? `${outcome.message} Or choose "Only on Yappr".` : outcome.message
+    setProblem(message)
+    toast.error(message)
+  }
+
+  const handleUseDashPicture = async () => {
+    setProblem(null)
+    finish(await showDashPicture(), 'Now showing your Dash profile picture')
   }
 
   const handleReset = () => {
@@ -212,8 +288,24 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
         </button>
       </div>
 
+      {split && sources?.dash && sources.yappr && (
+        <div data-testid="avatar-own-on-yappr" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg border border-gray-200 p-3 text-sm text-gray-700 dark:border-gray-700 dark:text-gray-300">
+          <span className="min-w-0 flex-1">Yappr is showing an avatar you chose only for Yappr. Your Dash profile has its own picture.</span>
+          <Button variant="outline" size="sm" onClick={handleUseDashPicture} disabled={saving || !yapprOpen}>Use my Dash profile picture</Button>
+        </div>
+      )}
+
       {avatarSource === 'generated' ? (
         <>
+          {split && (yapprOpen ? (
+            <p data-testid="avatar-generated-note" className="text-sm text-gray-600 dark:text-gray-400">
+              A generated avatar shows only on Yappr. Your Dash profile keeps the picture it has.
+            </p>
+          ) : (
+            <p role="status" data-testid="avatar-generated-closed" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+              Generated avatars open with posting. A custom image can be saved now: it goes to your Dash profile.
+            </p>
+          ))}
           {/* Preview */}
           <div className="flex justify-center">
             <IpfsImage
@@ -293,7 +385,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
       ) : (
         /* Custom Image Tab */
         <div className="space-y-4">
-          <ProfileImageUpload urlLimits={fieldLimits('social', 'yapprProfile', 'avatar')}
+          <ProfileImageUpload urlLimits={split && target === 'dash' ? DASH_PICTURE_URL_LIMITS : fieldLimits('social', 'yapprProfile', 'avatar')}
             currentUrl={customUrl || undefined}
             onUpload={handleCustomImageUpload}
             onClear={handleClearCustomImage}
@@ -305,7 +397,36 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
           <p className="text-xs text-gray-500 text-center">
             Upload a custom image for your avatar. Recommended: square image, at least 200x200px.
           </p>
+          {split && (
+            <fieldset data-testid="avatar-target" className="space-y-2">
+              <legend className="mb-2 text-sm font-medium">Where it shows</legend>
+              <TargetChoice
+                value="dash"
+                selected={target === 'dash'}
+                onSelect={setChosenTarget}
+                title="Everywhere on Dash"
+                detail="Saved to your Dash profile. Yappr, Dash wallets and other Dash apps show it."
+                unavailable={canEditDash ? undefined : 'Yappr wasn\'t given access to your Dash profile. Sign in again and allow it to use this.'}
+                disabled={saving}
+              />
+              <TargetChoice
+                value="yappr"
+                selected={target === 'yappr'}
+                onSelect={setChosenTarget}
+                title="Only on Yappr"
+                detail="Your Dash profile keeps the picture it has."
+                unavailable={yapprOpen ? undefined : 'Opens with posting.'}
+                disabled={saving}
+              />
+            </fieldset>
+          )}
         </div>
+      )}
+
+      {problem && (
+        <p role="alert" data-testid="avatar-problem" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
+          {problem}
+        </p>
       )}
 
       {/* Action Buttons */}
@@ -322,7 +443,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
         )}
         <Button
           onClick={handleSave}
-          disabled={saving || !hasChanges || (avatarSource === 'generated' && !seed) || (avatarSource === 'custom' && !customUrl)}
+          disabled={saving || !hasChanges || (avatarSource === 'generated' && (!seed || (split && !yapprOpen))) || (avatarSource === 'custom' && (!customUrl || (split && !available(target))))}
           className="flex-1"
         >
           {saving ? (

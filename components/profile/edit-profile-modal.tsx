@@ -31,6 +31,8 @@ interface EditProfileModalProps {
   isSaving: boolean
   /** No profile exists yet, so Save writes one even with nothing changed. */
   createsProfile: boolean
+  /** The Yappr profile is closed until posting opens: only the name, bio and picture can change. */
+  yapprClosed: boolean
   onCancel: () => void
   onSave: (draft: ProfileDraft) => void
   onAvatarSaved: () => void
@@ -75,7 +77,7 @@ function fieldsOf({ displayName, bio, location, website, pronouns, nsfw }: Profi
 }
 
 function EditProfileDialog({
-  initial, requestCloseRef, userId, displayNamePlaceholder, bannerUri, avatarKey, bannerKey, isSaving, createsProfile, onCancel, onSave, onAvatarSaved, onBannerSaved,
+  initial, requestCloseRef, userId, displayNamePlaceholder, bannerUri, avatarKey, bannerKey, isSaving, createsProfile, yapprClosed, onCancel, onSave, onAvatarSaved, onBannerSaved,
 }: Omit<EditProfileModalProps, 'initial'> & { initial: ProfileDraft; requestCloseRef: MutableRefObject<() => void> }) {
   const [fields, setFields] = useState<ProfileFields>(() => fieldsOf(initial))
   const [links, setLinks] = useState<Keyed<SocialLink>[]>(() => initial.socialLinks.map((link) => ({ key: rowKey(), ...link })))
@@ -201,6 +203,7 @@ function EditProfileDialog({
                   extrasOpen={extrasOpen}
                   onExtrasOpenChange={setExtrasOpen}
                   disabled={isSaving}
+                  yapprClosed={yapprClosed}
                 />
               </div>
             </>

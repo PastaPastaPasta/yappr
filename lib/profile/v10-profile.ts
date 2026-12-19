@@ -127,11 +127,40 @@ function systemField(doc: PlainDocument, field: typeof SYSTEM_FIELDS[number]): u
   return doc[field] ?? doc[field.slice(1)]
 }
 
+/** The style of the generated avatar someone has who chose none. */
+export const DEFAULT_RECIPE_STYLE = 'thumbs' as const
+
+/**
+ * The recipe an extension is given when it would otherwise be empty
+ * (`minProperties: 1`): the owner as the seed, the default style, seed first.
+ * It draws what the owner has with no avatar at all, and is nobody's choice.
+ */
+export function placeholderAvatar(ownerId: string): string {
+  return JSON.stringify({ seed: ownerId, style: DEFAULT_RECIPE_STYLE })
+}
+
+/**
+ * The avatar the owner chose for Yappr alone (an image or a recipe in the
+ * extension), or null when the extension holds none or only the placeholder.
+ */
+export function ownAvatarOf(extension: PlainDocument | null, ownerId: string | undefined): string | null {
+  const avatar = extension ? contentOf(extension).avatar : undefined
+  if (typeof avatar !== 'string' || !avatar) return null
+  return ownerId !== undefined && avatar === placeholderAvatar(ownerId) ? null : avatar
+}
+
+/** DashPay's picture, and the avatar chosen for Yappr alone (which Yappr shows in its place). */
+export function avatarSourcesOf(base: PlainDocument | null, extension: PlainDocument | null, ownerId: string): { dash: string | null; yappr: string | null } {
+  const picture = base ? contentOf(base).avatarUrl : undefined
+  return { dash: typeof picture === 'string' && picture ? picture : null, yappr: ownAvatarOf(extension, ownerId) }
+}
+
 /**
  * One profile record in the profile contract's shape, from a v10 DashPay
  * profile and extension (either may be missing; null when both are). The
- * name and bio come from DashPay; the avatar is DashPay's image when it has
- * one, else the extension's recipe; everything else is the extension's.
+ * name and bio come from DashPay. The avatar is the one the owner chose for
+ * Yappr alone when there is one ({@link ownAvatarOf}), else DashPay's image,
+ * else the extension's placeholder; everything else is the extension's.
  * System fields are the extension's (when the user joined Yappr), falling
  * back to DashPay's.
  */
@@ -151,8 +180,34 @@ export function mergeV10ProfileRecords(base: PlainDocument | null, extension: Pl
   }
   merged.displayName = typeof baseContent.displayName === 'string' ? baseContent.displayName : ''
   if (typeof baseContent.publicMessage === 'string') merged.bio = baseContent.publicMessage
-  if (typeof baseContent.avatarUrl === 'string' && baseContent.avatarUrl) merged.avatar = baseContent.avatarUrl
+  const ownerId = merged.$ownerId
+  if (typeof baseContent.avatarUrl === 'string' && baseContent.avatarUrl && !ownAvatarOf(extension, typeof ownerId === 'string' ? ownerId : undefined)) {
+    merged.avatar = baseContent.avatarUrl
+  }
   return merged
+}
+
+/**
+ * Where an avatar edit goes. `dash`: an image, to the DashPay profile, which
+ * Dash wallets and other apps show too. `yappr`: to the extension, which only
+ * Yappr reads; DashPay's picture stays as it is.
+ */
+export type AvatarTarget = 'dash' | 'yappr'
+
+/** The image could not be read here, so it has no hash and fingerprint for the DashPay profile. */
+export class AvatarUnreadableError extends ListLimitError {
+  constructor() {
+    super('Yappr couldn\'t read this image from its host, so it can\'t be added to your Dash profile. Try an image from another host, or upload it.')
+    this.name = 'AvatarUnreadableError'
+  }
+}
+
+/** The edit changes the extension, which is closed until the first moderation team is seated. */
+export class YapprProfileClosedError extends ListLimitError {
+  constructor() {
+    super('That part of your profile opens with posting. Your name, bio and picture can be changed now.')
+    this.name = 'YapprProfileClosedError'
+  }
 }
 
 /** The sha256 of the bytes at an image URL and the dHash of the decoded image. */
@@ -170,6 +225,12 @@ export interface V10ProfilePatch {
   displayName?: string
   bio?: string
   avatar?: string
+  /**
+   * Where `avatar` goes. Without it (the mobile engine) an image goes to
+   * DashPay when it can be fingerprinted and to the extension when not, and a
+   * recipe replaces DashPay's image.
+   */
+  avatarTarget?: AvatarTarget
   location?: string
   website?: string
   bannerUri?: string
@@ -190,8 +251,14 @@ export interface V10ProfileWrite {
    * the URI then goes in the extension, and DashPay keeps no image.
    */
   readonly avatarDigest?: ImageDigest
-  /** The recipe written when the extension would otherwise be empty (`minProperties: 1`). */
+  /** The recipe written when the extension would otherwise be empty (`minProperties: 1`): {@link placeholderAvatar}. */
   readonly fallbackAvatar: string
+  /**
+   * False while the extension's type is closed (a `notYetUsable` interim with
+   * no team seated): it is then neither created nor changed, and an edit that
+   * needs it is refused with {@link YapprProfileClosedError}.
+   */
+  readonly extensionWritable?: boolean
 }
 
 /** The documents to write, DashPay first; null leaves that document as it is. */
@@ -200,9 +267,9 @@ export interface V10ProfileWritePlan {
   readonly extension: PlainDocument | null
 }
 
-/** The image avatar URI the patch sets and DashPay does not already store, if any. */
+/** The image avatar URI the patch sets for DashPay and DashPay does not already store, if any. */
 export function avatarNeedingDigest(base: PlainDocument | null, patch: V10ProfilePatch): string | null {
-  if (patch.avatar === undefined || !isImageAvatar(patch.avatar)) return null
+  if (patch.avatar === undefined || patch.avatarTarget === 'yappr' || !isImageAvatar(patch.avatar)) return null
   const stored = base ? contentOf(base).avatarUrl : undefined
   return stored === patch.avatar ? null : patch.avatar
 }
@@ -289,7 +356,7 @@ function extensionModeratorFieldsFrom(extension: PlainDocument | null): PlainDoc
  * the extension. Refuses, with a message for the user, what either contract
  * would refuse after signing.
  */
-export function planV10ProfileWrite({ base, extension, patch, avatarDigest, fallbackAvatar }: V10ProfileWrite): V10ProfileWritePlan {
+export function planV10ProfileWrite({ base, extension, patch, avatarDigest, fallbackAvatar, extensionWritable = true }: V10ProfileWrite): V10ProfileWritePlan {
   const storedBase = baseContentFrom(base)
   const storedExtension = extensionContentFrom(extension)
   const nextBase: PlainDocument = { ...storedBase }
@@ -313,22 +380,46 @@ export function planV10ProfileWrite({ base, extension, patch, avatarDigest, fall
 
   if (patch.avatar !== undefined) {
     const avatar = patch.avatar.trim()
-    if (avatar && isImageAvatar(avatar) && avatarDigest && avatarNeedingDigest(base, { avatar })) {
-      nextBase.avatarUrl = avatar
-      nextBase.avatarHash = avatarDigest.hash
-      nextBase.avatarFingerprint = avatarDigest.fingerprint
-    } else if (!avatar || !isImageAvatar(avatar) || avatarNeedingDigest(base, { avatar })) {
-      // A recipe, no avatar, or an image that could not be fingerprinted:
-      // DashPay's image (all three fields travel together) goes, and the
-      // extension holds the value.
+    const target = patch.avatarTarget
+    // An avatar chosen for Yappr alone would cover DashPay's picture, so it goes when DashPay takes one.
+    const dropOwnAvatar = () => {
+      if (nextExtension.avatar !== fallbackAvatar) delete nextExtension.avatar
+    }
+    const dropDashImage = () => {
+      // All three fields travel together.
       delete nextBase.avatarUrl
       delete nextBase.avatarHash
       delete nextBase.avatarFingerprint
+    }
+    if (target === 'yappr') {
+      // DashPay's picture stays. The placeholder's own recipe, chosen on purpose, is written style first to tell them apart.
+      if (avatar === fallbackAvatar) nextExtension.avatar = chosenRecipe(avatar)
+      else if (avatar) nextExtension.avatar = avatar
+      else delete nextExtension.avatar
+    } else if (avatar && isImageAvatar(avatar)) {
+      if (!avatarNeedingDigest(base, { avatar })) {
+        dropOwnAvatar()
+      } else if (avatarDigest) {
+        nextBase.avatarUrl = avatar
+        nextBase.avatarHash = avatarDigest.hash
+        nextBase.avatarFingerprint = avatarDigest.fingerprint
+        dropOwnAvatar()
+      } else if (target === 'dash') {
+        throw new AvatarUnreadableError()
+      } else {
+        // No target and an image that could not be fingerprinted: the extension holds it.
+        dropDashImage()
+        nextExtension.avatar = avatar
+      }
+    } else {
+      // A recipe or no avatar, with no target: DashPay's image goes.
+      dropDashImage()
       if (avatar) nextExtension.avatar = avatar
       else delete nextExtension.avatar
     }
   }
-  if (Object.keys(nextExtension).length === 0) nextExtension.avatar = fallbackAvatar
+  if (!extensionWritable && !sameContent(storedExtension, nextExtension)) throw new YapprProfileClosedError()
+  if (extensionWritable && Object.keys(nextExtension).length === 0) nextExtension.avatar = fallbackAvatar
 
   const writeBase = !base || !sameContent(storedBase, nextBase)
   if (writeBase) {
@@ -353,15 +444,23 @@ export function planV10ProfileWrite({ base, extension, patch, avatarDigest, fall
     }
   }
   assertMaxLength(nextExtension.avatar, EXTENSION_AVATAR_MAX_LENGTH, typeof nextExtension.avatar === 'string' && isImageAvatar(nextExtension.avatar)
-    ? `The avatar image could not be read to fingerprint it, and its address is over ${EXTENSION_AVATAR_MAX_LENGTH} characters; try uploading it instead`
+    ? patch.avatarTarget === 'yappr'
+      ? `This image's address is over ${EXTENSION_AVATAR_MAX_LENGTH} characters, too long to keep only on Yappr. Upload the image instead.`
+      : `The avatar image could not be read to fingerprint it, and its address is over ${EXTENSION_AVATAR_MAX_LENGTH} characters; try uploading it instead`
     : `The avatar settings must be at most ${EXTENSION_AVATAR_MAX_LENGTH} characters; try a shorter seed`)
 
   // The moderators' fields go back as stored, after every check and outside
   // the comparison: they decide nothing about whether the author changed it.
   return {
     base: writeBase ? nextBase : null,
-    extension: extension && sameContent(storedExtension, nextExtension) ? null : { ...nextExtension, ...extensionModeratorFieldsFrom(extension) },
+    extension: !extensionWritable || (extension && sameContent(storedExtension, nextExtension)) ? null : { ...nextExtension, ...extensionModeratorFieldsFrom(extension) },
   }
+}
+
+/** A recipe with its style first: the same avatar as the seed-first form, and never the placeholder. */
+function chosenRecipe(recipe: string): string {
+  const { seed, style } = JSON.parse(recipe) as { seed: string; style: string }
+  return JSON.stringify({ style, seed })
 }
 
 /** `ContractBoundedKeyOutOfBoundsError`: the signing key is bound to another contract. */

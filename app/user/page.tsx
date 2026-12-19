@@ -49,10 +49,10 @@ import { ProfileModerationPanel } from '@/components/profile/profile-moderation-
 import { useIsSeatedModerator } from '@/hooks/use-moderator-view'
 import { EditProfileModal } from '@/components/profile/edit-profile-modal'
 import type { ProfileDraft } from '@/components/profile/profile-edit-form'
-import { ListLimitError } from '@/lib/typed-array-codecs'
 import { isPublishedBlogPost } from '@/lib/blog/content-utils'
 import { authorName, dpnsRoot } from '@/lib/author-name'
-import { profileTextLimits } from '@/lib/profile/v10-profile'
+import { profileExtensionSource, profileTextLimits } from '@/lib/profile/v10-profile'
+import { profileSaveMessage } from '@/lib/profile/save-message'
 import { blogIsAvailable, storefrontIsAvailable } from '@/lib/constants'
 
 const PAGE_SIZE = 50
@@ -570,23 +570,25 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
 
   const handleSaveProfile = async (draft: ProfileDraft) => {
     if (!viewerId) return
-    // Mainnet v13 (`notYetUsable`): the profile extension waits for the first seated team.
-    if (!profileWritable) {
+    // A `notYetUsable` contract (mainnet): the Yappr profile waits for the first seated team.
+    // The name and bio are the Dash profile's and save now; a profile kept in one document waits whole.
+    if (!profileWritable && !profileExtensionSource()) {
       toast.error(POSTING_CLOSED_COPY)
       return
     }
     setIsSaving(true)
     try {
       const { unifiedProfileService } = await import('@/lib/services')
-      const saved = await unifiedProfileService.updateProfile(viewerId, draft)
+      const { paymentUris, ...rest } = draft
+      const update = profileWritable ? draft : { displayName: draft.displayName, bio: draft.bio }
+      const saved = await unifiedProfileService.updateProfile(viewerId, update)
       setProfile((prev) =>
         prev
           ? {
               ...prev,
-              ...draft,
+              ...(profileWritable ? { ...rest, paymentUris: paymentUris.map((uri) => ({ scheme: paymentUriScheme(uri), uri })) } : update),
               // A blank name was filled in by the service on a first save.
               displayName: saved?.displayName || draft.displayName || prev.displayName,
-              paymentUris: draft.paymentUris.map((uri) => ({ scheme: paymentUriScheme(uri), uri })),
             }
           : null
       )
@@ -595,7 +597,7 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
       toast.success('Profile updated!')
     } catch (error) {
       logger.error('Failed to update profile:', error)
-      toast.error(error instanceof ListLimitError ? error.message : 'Failed to update profile')
+      toast.error(profileSaveMessage(error, 'update your profile'))
     } finally {
       setIsSaving(false)
     }
@@ -781,6 +783,7 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
         bannerKey={bannerKey}
         isSaving={isSaving}
         createsProfile={profileDocumentMissing}
+        yapprClosed={!profileWritable}
         onCancel={cancelEdit}
         onSave={(draft) => {
           handleSaveProfile(draft).catch((err) => logger.error('Failed to save profile:', err))
