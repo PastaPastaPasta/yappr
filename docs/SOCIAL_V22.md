@@ -19,8 +19,14 @@ registered on testnet that day, with `keepsHistory` true, as
 `9Rjf3zu7MiRnxEbGejr8Li82ocptU3Ji2EybV8m9xQru` in the six-member set
 `.env.testnet` names
 ([TESTNET_RELEASE.md](TESTNET_RELEASE.md#registration-record-the-social-v22-set-2026-12-19)).
-Not registered on mainnet when this was written. Like v21 it needs protocol
-version 15 (Platform 5.1).
+Registered on mainnet on 2026-12-19 (00:49:36Z) as
+`2rPUcHxGxY9mN3BmcWywUEBtjv6jHzet33dif2cXfhqG`, read back with proofs and equal
+to this file with mainnet's policy rendered: the second member of the group
+`9sfdNJzHy2dFRfax2JhmRaq5i9jVyf2xhK7M9gSq7wm8` its anchor
+`8wdd7V5bnmh87KJb4Uhk1Vb1K5HbaHjj6ETLVAXUfxf7` registered, both from the
+multisig identity `PA37TfAeTWv2yKrPNPVZiGt3yhMEF1ijLZdCRULS7wn`. Blocks, DM v5,
+pollr and the passkey vault were not registered on mainnet when this was
+written. Like v21 it needs protocol version 15 (Platform 5.1).
 
 ## Why
 
@@ -98,7 +104,7 @@ so the whole reference reads:
 | SHA-256 | `ef9ec892bcf4bc1439d606a099c1a0eb27aaf5b2cea37366417ea63e18f8c4ef` |
 | Document types | 13, as v21 |
 | Signed create estimate | **18,708 B**, testnet and mainnet, 5.1.2 SDK (v21: 18,613 B); 1,292 B under the 20,000 B budget |
-| Registered | Testnet, 2026-12-19: 76,197,481,090 credits (≈4,572¢). Not on mainnet when this was written. |
+| Registered | Testnet, 2026-12-19: 76,197,481,090 credits (≈4,572¢). Mainnet, 2026-12-19: 76,197,121,470 credits (≈4,572¢). |
 
 `propertyConstraints` and a reference's `where` are fixed once a contract is
 registered, so no update adds either to a registered v21. Testnet therefore

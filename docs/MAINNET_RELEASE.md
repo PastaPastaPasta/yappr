@@ -9,8 +9,8 @@ Copy `.env.mainnet.template` to `.env.mainnet`. Fill the Yappr contract and the
 App Connect app, group and owner ids from the completed mainnet registration
 and its verified readback. Use social **v22** ([SOCIAL_V22.md](SOCIAL_V22.md):
 [v21](SOCIAL_V21.md)'s no token and banned tags, plus two rules that close a
-way around a ban; registered on testnet on 2026-12-19, not registered on
-mainnet when this was written),
+way around a ban; registered on testnet and on mainnet on 2026-12-19, see
+[MAINNET_V20_CHECKLIST.md](MAINNET_V20_CHECKLIST.md#14-the-six-member-v21-set-2026-12-18)),
 Pollr **v8**, DM **v5** and DashPay profile **v2**. Credit tips stay `off`.
 
 The release ships social only (owner decision 2026-12-18). Blog and the

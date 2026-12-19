@@ -616,4 +616,4 @@ registration, so a registered v21 can't be updated to carry them.
   **161,015,581,480 credits** (≈1.61 DASH, ≈9,661¢); social cost 76,197,481,090
   (≈4,572¢), 4.0M credits (≈0.24¢) more than v21
   ([record](TESTNET_RELEASE.md#registration-record-the-social-v22-set-2026-12-19)).
-- **Not registered on mainnet when this was written.**
+- **Mainnet, 2026-12-19:** the anchor (`8wdd7V5bnmh87KJb4Uhk1Vb1K5HbaHjj6ETLVAXUfxf7`, 23:53:34Z on 2026-12-18) and social v22 (`2rPUcHxGxY9mN3BmcWywUEBtjv6jHzet33dif2cXfhqG`, 00:49:36Z, 76,197,121,470 credits, ≈4,572¢) are registered from the multisig identity `PA37TfAeTWv2yKrPNPVZiGt3yhMEF1ijLZdCRULS7wn` through multisig.dashhq.org, in group `9sfdNJzHy2dFRfax2JhmRaq5i9jVyf2xhK7M9gSq7wm8`. Read back with proofs: the group has exactly these two members and no admins, the anchor keeps no history, social does and carries the section 2 policy (`verify-appconnect --only g1,g2,g3,a1 --history <social id>`, 22/0). The first election can be called from 2026-12-22T00:49:36Z. Blocks, DM v5, pollr and the passkey vault are not registered yet.
