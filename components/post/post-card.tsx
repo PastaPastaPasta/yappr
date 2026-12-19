@@ -37,7 +37,7 @@ import { useCanReplyToPrivate } from '@/hooks/use-can-reply-to-private'
 import { usePostEngagement } from '@/hooks/use-post-engagement'
 import { isSensitivePost, shouldGateSensitive } from '@/lib/sensitive-content'
 import { findPollrPollLink, getEmbeddedPollId, stripPollrPollLink } from '@/lib/poll-embed'
-import { authorDeletesLeaveHoles, contractTakesReports, deletesAreTombstones, moderatorDeletableTypes, referencesMayDangle, repostsAreQuotes, selfLikesAreRefused, targetKindOf, tombstonesAreHidden, type TargetKind } from '@/lib/contract-topology'
+import { authorDeletesLeaveHoles, blocksAreAvailable, contractTakesReports, deletesAreTombstones, moderatorDeletableTypes, referencesMayDangle, repostsAreQuotes, selfLikesAreRefused, targetKindOf, tombstonesAreHidden, type TargetKind } from '@/lib/contract-topology'
 import { quoteTargetOf } from '@/lib/feed/quote-targets'
 import { isBareRepost } from '@/lib/feed/quote-reposts'
 import { marksFor, postMarks, type ViewerMarks } from '@/lib/feed/viewer-marks'
@@ -791,7 +791,7 @@ function PostCardView({
                         Delete {isReply ? 'reply' : 'post'}
                       </DropdownMenu.Item>
                     )}
-                    {!isOwnPost && (
+                    {!isOwnPost && blocksAreAvailable() && (
                       <DropdownMenu.Item onClick={(e) => stopAndRun(e, toggleBlock)} disabled={blockLoading} className={cn(CARD_MENU_ITEM, 'text-red-500 disabled:opacity-50')}>
                         {isBlocked ? 'Unblock' : 'Block'} {authorLabel}
                       </DropdownMenu.Item>

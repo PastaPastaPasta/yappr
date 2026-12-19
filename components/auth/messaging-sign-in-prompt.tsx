@@ -8,12 +8,15 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import type { MessagingSetupContext } from './set-up-messaging'
 import { recoveryPhraseOffered } from '@/lib/auth/recovery-phrase'
-import { getConfiguredNetwork } from '@/lib/constants'
+import { getConfiguredNetwork, messagesAreAvailable } from '@/lib/constants'
 
+const PRIVATE_FEED_INTRO = 'Private feeds are encrypted. To use them, sign in with your Dash wallet'
 const INTRO: Record<MessagingSetupContext, string> = {
-  generic: 'Messages, store orders and private feeds are end-to-end encrypted. To use them, sign in with your Dash wallet',
+  generic: messagesAreAvailable()
+    ? 'Messages, store orders and private feeds are end-to-end encrypted. To use them, sign in with your Dash wallet'
+    : PRIVATE_FEED_INTRO,
   store: 'Buyers send their shipping details privately. To receive orders, sign in with your Dash wallet',
-  'private-feed': 'Private feeds are encrypted. To use them, sign in with your Dash wallet',
+  'private-feed': PRIVATE_FEED_INTRO,
 }
 
 /**

@@ -24,6 +24,7 @@ import { getSocialLinkUrl, isValidHttpUrl } from '@/lib/profile-links'
 import { useCopy } from '@/hooks/use-copy'
 import { useReportPostModal } from '@/hooks/use-report-post-modal'
 import { profilesAreReportable } from '@/lib/contract-topology'
+import { messagesAreAvailable } from '@/lib/constants'
 import { Button } from '@/components/ui/button'
 import { UserAvatar } from '@/components/ui/avatar-image'
 import { BannerImage } from '@/components/ui/banner-image'
@@ -183,9 +184,11 @@ export function ProfileHeader({
                 >
                   <CurrencyDollarIcon className="h-4 w-4 group-hover:text-amber-500" />
                 </TooltipButton>
-                <TooltipButton label="Message" aria-label={subject ? `Message ${subject}` : 'Message'} onClick={() => router.push(`/messages?startConversation=${userId}`)}>
-                  <EnvelopeIcon className="h-4 w-4" />
-                </TooltipButton>
+                {messagesAreAvailable() && (
+                  <TooltipButton label="Message" aria-label={subject ? `Message ${subject}` : 'Message'} onClick={() => router.push(`/messages?startConversation=${userId}`)}>
+                    <EnvelopeIcon className="h-4 w-4" />
+                  </TooltipButton>
+                )}
                 <Button variant={isFollowing ? 'outline' : 'default'} onClick={onFollow} disabled={followLoading} className="font-bold px-5">
                   {isFollowing ? 'Following' : 'Follow'}
                 </Button>

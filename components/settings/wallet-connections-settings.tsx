@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { logger } from '@/lib/logger'
 import { useAuth } from '@/contexts/auth-context'
-import { CREDITS_PER_DASH } from '@/lib/constants'
+import { CREDITS_PER_DASH, messagesAreAvailable } from '@/lib/constants'
 import { appConnectPins } from '@/lib/app-connect/config'
 import { walletKeyRows, type WalletKeyRow } from '@/lib/app-connect/wallet-keys'
 import { appConnectPlatformPort } from '@/lib/app-connect/platform-port'
@@ -23,7 +23,7 @@ function formatDate(ms: number): string {
 }
 
 const SCOPE_COPY = {
-  yappr: 'Post, like, follow and message',
+  yappr: messagesAreAvailable() ? 'Post, like, follow and message' : 'Post, like and follow',
   'dash-profile': 'Edit your Dash profile',
 } as const
 

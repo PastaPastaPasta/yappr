@@ -20,13 +20,39 @@ refuses a value there, and the app offers neither product. Their topologies
 (`v11`, `v12`) and Beta labels stay in the file for when the contracts join
 the group as new members.
 
-Pin exactly the registrar's six release members, in registration order, as
+Pin exactly the release members the group holds, in registration order, as
 `id:version`: the App Connect anchor, social, blocks, DM v5, Pollr and passkey
 vault. Profile and system contracts are separate grants. Use the registered
 versions, including an explicit `:1`. Do not copy ids from another network or
 publish a journal (it contains signed transitions). Confirm the group
 membership through read-only SDK queries. Social v22 has no token, so there is
 no YAPP id to pin.
+
+### A set still being registered
+
+The anchor and social are required. Blocks, DM v5, Pollr and the passkey vault
+may each be left **explicitly blank** (`NEXT_PUBLIC_YAPPR_BLOCKS_CONTRACT_ID=`,
+`NEXT_PUBLIC_YAPPR_DM_V5_CONTRACT_ID=`, `NEXT_PUBLIC_POLLR_CONTRACT_ID=`,
+`NEXT_PUBLIC_YAPPR_PASSKEY_VAULT_CONTRACT_ID=`) while that contract is not
+registered. `NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS` then lists exactly the
+members that are named, in the same order with the blank ones skipped. The
+build refuses a pin for a blank member, a named member without a pin, an unset
+variable and any other order. Topologies stay as above whichever members are
+missing.
+
+The app switches a feature off with its contract: no blocking or block lists
+without blocks, no Messages without DM v5, no polls without Pollr, no passkeys
+without the vault. Nothing reads or writes a missing contract.
+
+Registering a member adds it to the group at once, and the app refuses new
+wallet sign-ins while the group holds a member its build does not pin
+(sessions already signed in keep working). The snapshot can only be taken
+once the member is on chain, so there is always a gap: fill the id, extend
+the pins, re-snapshot and deploy right after registering.
+
+The same rule holds for a fresh testnet set. The checked-in `.env.testnet`
+names all six, and the groups registered from the eight-member set and the QA
+builds keep every member required.
 
 Set `NEXT_PUBLIC_MASTERNODE_VOTE_URL` to the reviewed HTTPS mainnet voting
 site; it supports `{contract}`, `{charters}`, `{documentType}` and `{index}`.
@@ -75,8 +101,12 @@ After copying the journal's verified public pins into `.env.mainnet`, run
 alternative public env path). This reads contracts from mainnet with the SDK
 and writes `lib/contracts/bundled/mainnet.json`; it never signs or broadcasts.
 The script always prunes on mainnet, rejects `CONTRACT_IDS` overrides, and
-checks the exact release membership and versions before writing. A missing
-contract leaves the previous file intact. Review and commit the public env
+checks the exact release membership and versions before writing. It then
+reads the group with proofs and writes nothing unless the group has the pinned
+owner, no admins and exactly the pinned members: the app refuses new sign-ins
+while the group holds a member its build does not pin, so a contract registered
+since the pins were written stops the snapshot instead of reaching the site. A
+missing contract leaves the previous file intact. Review and commit the public env
 and snapshot together. A mainnet release build refuses to start without the
 snapshot, checks it against its env pins and loads it as the SDK cache. The
 config checks only reject ids the repo knows from other networks, so the

@@ -35,6 +35,7 @@ import { cn } from '@/lib/utils'
 import { BetaPill } from '@/components/ui/beta-pill'
 import type { BetaProduct } from '@/lib/feature-flags'
 import { productIsAvailable } from '@/lib/feature-flags'
+import { messagesAreAvailable } from '@/lib/constants'
 import { useLoginModal } from '@/hooks/use-login-modal'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { LegalLinks } from './legal-links'
@@ -121,14 +122,14 @@ export function MobileBottomNav() {
       match: (path: string) => path === '/notifications',
       badge: isHydrated ? unreadNotificationCount : 0,
     }] : []),
-    {
+    ...(messagesAreAvailable() ? [{
       name: 'Messages',
       href: '/messages',
       icon: EnvelopeIcon,
       activeIcon: EnvelopeIconSolid,
       match: (path: string) => path.startsWith('/messages'),
       badge: isHydrated && user ? unreadMessageCount : 0,
-    },
+    }] : []),
   ]
 
   // More menu items - Store first for prominence, then user-specific items

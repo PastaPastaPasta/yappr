@@ -24,14 +24,18 @@ import {
 import { criticalKeySession, sessionIsLive } from '@/lib/auth/critical-key'
 import { IDENTITY_UPDATE_UNLOCKED, crossTabLocks } from '@/lib/identity-write-lock'
 import { STALE_IDENTITY_ERROR } from '@/lib/services/identity-service'
+import { messagesAreAvailable } from '@/lib/constants'
 import { KeyExchangeQR } from './key-exchange-qr'
 
 export type MessagingSetupContext = 'private-feed' | 'store' | 'generic'
 
+const PRIVATE_FEED_INTRO = 'Private feeds are encrypted. Set up messaging once to use them.'
 const INTRO: Record<MessagingSetupContext, string> = {
-  generic: 'Messages, store orders and private feeds are end-to-end encrypted. Set up messaging once to send and receive them.',
+  generic: messagesAreAvailable()
+    ? 'Messages, store orders and private feeds are end-to-end encrypted. Set up messaging once to send and receive them.'
+    : PRIVATE_FEED_INTRO,
   store: 'Buyers send their shipping details privately. Set up messaging once so they can place orders.',
-  'private-feed': 'Private feeds are encrypted. Set up messaging once to use them.',
+  'private-feed': PRIVATE_FEED_INTRO,
 }
 
 /** How long the wallet has to approve before "Check again"; deliberately never shown as a countdown. */

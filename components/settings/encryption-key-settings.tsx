@@ -10,6 +10,7 @@ import { KeyIcon, LockClosedIcon, PlusIcon } from '@heroicons/react/24/outline'
 import { AddEncryptionKeyModal } from '@/components/auth/add-encryption-key-modal'
 import { useEncryptionKeyModal } from '@/hooks/use-encryption-key-modal'
 import { identityService } from '@/lib/services/identity-service'
+import { messagesAreAvailable } from '@/lib/constants'
 
 /** The key row's right-hand side: the stored key, or the way to enter or create one. */
 function EncryptionKeyStatus({ hasKey, hasKeyOnIdentity, onEnter, onSetUp }: {
@@ -94,7 +95,7 @@ export function EncryptionKeySettings({ onEncryptionKeyChanged }: EncryptionKeyS
           Encryption key
         </CardTitle>
         <CardDescription>
-          Messages, private feeds and store orders are encrypted with this key.
+          {messagesAreAvailable() ? 'Messages, private feeds and store orders are encrypted with this key.' : 'Private feeds are encrypted with this key.'}
         </CardDescription>
       </CardHeader>
       <CardContent>
