@@ -2,11 +2,13 @@ name: Deploy to GitHub Pages
 
 # Master is the only integration branch, and every site in the Pages artifact
 # is built from one master commit:
-#   - production at the root (yap.pr), from .env.testnet
+#   - production at the root (yap.pr): the MAINNET release, from .env.mainnet
+#     and its committed contract snapshot (npm run build:mainnet)
 #   - /testing, against the test contracts in .env.testing
-#   - /staging, the same release set as root under its own base path and
-#     storage scope (D20). Installed staging-testnet mobile builds open their
-#     web handoffs under https://yap.pr/staging, so it stays served.
+#   - /staging, the testnet release in .env.testnet under its own base path
+#     and storage scope (D20). Testnet stays reachable here, and installed
+#     staging-testnet mobile builds open their web handoffs under
+#     https://yap.pr/staging.
 #   - /staging-old, against the retired D36 rehearsal set in .env.staging-old
 #   - /beta, against that rehearsal group's "hide, don't delete" v18 members
 #     in .env.beta
@@ -27,6 +29,12 @@ name: Deploy to GitHub Pages
 # from the newest green master commit, so an old ref without those
 # scripts cannot take them down. A rollback holds only until the next master
 # CI run rebuilds from master.
+#
+# A production_ref from before mainnet (no .env.mainnet) has no mainnet build
+# to offer: root is then built with that ref's `npm run build`, its TESTNET
+# release, which is what it served when it was live. The run warns when it
+# does. Browser storage is scoped per release, so nothing a visitor stored on
+# mainnet is read by that build (docs/MAINNET_RELEASE.md, "Rollback").
 
 on:
   # Deploys are gated on CI: CI runs on every push to master, and this
@@ -162,11 +170,20 @@ jobs:
           cache: 'npm'
           cache-dependency-path: master/package-lock.json
 
+      # Root is the mainnet release. Only a rollback ref from before mainnet
+      # lacks .env.mainnet: it builds its testnet release instead (see the
+      # header), never a mainnet build from files it does not have.
       - name: Build production
         working-directory: master
         run: |
           npm ci
-          npm run build
+          if [ -f .env.mainnet ]; then
+            npm run build:mainnet
+          else
+            echo "::warning::$(git rev-parse --short HEAD) has no .env.mainnet: yap.pr is being built from this ref's TESTNET release (npm run build)."
+            echo "Root: TESTNET release of a ref from before mainnet (no .env.mainnet)" >> "$GITHUB_STEP_SUMMARY"
+            npm run build
+          fi
         env:
           # Set BASE_PATH via GitHub repository variables
           # Leave unset for root deployments (custom domains), set to /repo-name for subpath deployments
