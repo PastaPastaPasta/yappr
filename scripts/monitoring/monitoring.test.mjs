@@ -25,20 +25,31 @@ describe('release configuration', () => {
     try {
       writeFileSync(join(root, '.env.testing'), `NEXT_PUBLIC_YAPPR_CONTRACT_ID=${id}\n`);
       expect(readNetwork(root, 'production').skip).toContain('does not exist');
-      writeFileSync(join(root, '.env.testnet'), 'NEXT_PUBLIC_YAPPR_CONTRACT_ID=\n');
+      // Root is the mainnet release: a testnet file never stands in for it (a rollback ref from before mainnet has none).
+      writeFileSync(join(root, '.env.testnet'), `NEXT_PUBLIC_YAPPR_CONTRACT_ID=${id}\n`);
+      expect(readNetwork(root, 'production').skip).toContain('.env.mainnet does not exist');
+      expect(readNetwork(root, 'staging')).toMatchObject({ network: 'testnet', pins: [{ id }] });
+      writeFileSync(join(root, '.env.mainnet'), 'NEXT_PUBLIC_NETWORK=mainnet\nNEXT_PUBLIC_YAPPR_CONTRACT_ID=\n');
       expect(readNetwork(root, 'production').skip).toContain('no contract ids');
+      // A member left blank until it is registered is no pin; the network comes from the file.
+      writeFileSync(join(root, '.env.mainnet'), `NEXT_PUBLIC_NETWORK=mainnet\nNEXT_PUBLIC_YAPPR_CONTRACT_ID=${id}\nNEXT_PUBLIC_YAPPR_BLOCKS_CONTRACT_ID=\n`);
+      expect(readNetwork(root, 'production')).toMatchObject({ network: 'mainnet', pins: [{ id }] });
       expect(readNetwork(root, 'testing').pins).toEqual([{ id }]);
     } finally { rmSync(root, { recursive: true }); }
   });
-  it.each(['production', 'staging'])('pins the %s release set to its committed snapshot', async name => {
+  it.each([
+    { name: 'production', network: 'mainnet', anchor: '8wdd7V5bnmh87KJb4Uhk1Vb1K5HbaHjj6ETLVAXUfxf7' },
+    { name: 'staging', network: 'testnet', anchor: '2k28A2fi5hTpjknN2UEBw5TSupqcvRWX6o8fzoAGyWhq' },
+  ])('pins the $name release set to its committed $network snapshot', async ({ name, network, anchor }) => {
     const { expectations } = await import('./manifest.mjs');
     const config = await expectations(process.cwd(), name);
-    expect(config.network).toBe('testnet');
+    expect(config.network).toBe(network);
     // Every group member plus the DashPay profile, DPNS and token-history system contracts.
     expect(config.pins).toHaveLength(config.env.NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS.split(',').length + 3);
-    const snapshot = JSON.parse(readFileSync(new URL('../../lib/contracts/bundled/testnet.json', import.meta.url), 'utf8'));
+    const snapshot = JSON.parse(readFileSync(new URL(`../../lib/contracts/bundled/${network}.json`, import.meta.url), 'utf8'));
+    expect(snapshot.network).toBe(network);
     expect(config.pins.every(pin => snapshot.contracts[pin.id] && !pin.error && pin.schemaHash)).toBe(true);
-    expect(config.env.NEXT_PUBLIC_APP_CONNECT_APP_ID).toBe('2k28A2fi5hTpjknN2UEBw5TSupqcvRWX6o8fzoAGyWhq');
+    expect(config.env.NEXT_PUBLIC_APP_CONNECT_APP_ID).toBe(anchor);
   });
   it('hashes schema values independently of object key order', () => {
     expect(schemaHash({ b: { z: 1, a: 2 }, a: [1, 2] })).toBe(schemaHash({ a: [1, 2], b: { a: 2, z: 1 } }));
@@ -97,8 +108,9 @@ it('counts v17+ posts through the live timeline, never a time-first index that d
 it('takes approved charter leaders from the release record unless configured', async () => {
   const { charterLeaders } = await import('./config.mjs');
   const social = '63JuBhMjZKyBVJzj7ubCmGEacPsa8VtvgQomMsVrd36D';
-  expect(charterLeaders('production', social, {})).toEqual(['CcgaYFrJW44g1ANN9CzG37LnS76YxWnWa1iB4Qn98uYB']);
-  expect(charterLeaders('staging', social, {})).toEqual(charterLeaders('production', social, {}));
+  expect(charterLeaders('staging', social, {})).toEqual(['CcgaYFrJW44g1ANN9CzG37LnS76YxWnWa1iB4Qn98uYB']);
+  // Mainnet has no recorded team: a contract there allows its owner alone until the variable names leaders.
+  expect(charterLeaders('production', social, {})).toBeUndefined();
   expect(charterLeaders('production', social, { MONITOR_CHARTER_LEADERS: JSON.stringify({ production: { [social]: [id] } }) })).toEqual([id]);
   expect(charterLeaders('testing', social, {})).toBeUndefined();
 });
@@ -137,7 +149,7 @@ it('reads the deployed network set instead of the monitoring checkout', () => {
     try { execFileSync(process.execPath, [fileURLToPath(new URL('./run.mjs', import.meta.url)), '--chain-only', '--network', 'production', '--manifest', join(root, 'absent.json')], { cwd: root, encoding: 'utf8', timeout: 15000 }); }
     catch (error) { failed = error; }
     expect(failed?.stdout).toContain('FAIL monitor/expectations');
-    expect(failed?.stdout).toContain('SKIP diagnostic/chain/production: .env.testnet does not exist');
+    expect(failed?.stdout).toContain('SKIP diagnostic/chain/production: .env.mainnet does not exist');
     const recovered = incidentPlan([{ key: 'diagnostic/chain/testing/availability', status: 'pass' }], [{ title: '[monitoring] chain/testing/availability', number: 123 }]);
     expect(recovered[0].issues).toEqual([]);
   } finally { rmSync(root, { recursive: true }); }

@@ -103,7 +103,7 @@ template covers public application configuration; `BASE_PATH`, Git metadata and
    | `.github/workflows/ci.yml`, Build job | Keep `npm run build`; keep `check-export-sizes.mjs` immediately after it. |
    | Root `package.json`, `build:subpath` | Change to `BASE_PATH=/yappr npm run build` so this convenience script also inherits release config. |
    | `ipfs/entrypoint.sh`, `build_project` | Keep `npm run build --loglevel=warn`; ensure the publisher checks out the intended release master. |
-   | Cloudflare Pages **yappr** | Production branch **master**, build `npm run build`, output `out`; remove stale dashboard public env overrides and rebuild the same master revision as yap.pr. Verify IDs and buildId agree. |
+   | Cloudflare Pages **yappr** | Production branch **master**, build `npm run build` (`npm run build:mainnet` now that root is mainnet, [MAINNET_RELEASE.md](MAINNET_RELEASE.md#deployment)), output `out`; remove stale dashboard public env overrides and rebuild the same master revision as yap.pr. Verify IDs and buildId agree. |
    | Native `APP_VARIANT=testnet` / `staging-testnet` | Both load `.env.testnet` through the shared release loader/validator; rebuild and verify the emitted manifest before beta distribution. |
 
    D29: do **not** edit or rebuild the archived `yappr-v1`, `yappr-v2`, `yappr-v3`

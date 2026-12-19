@@ -7,6 +7,11 @@
 > Since 2026-12-19 the social contract of that set is **v22**
 > ([section 14, "Social v22"](#social-v22-2026-12-19)).
 > The file keeps its name so existing links hold.
+>
+> **Registration began on 2026-12-19.** The App Connect anchor and social v22
+> are registered on mainnet and `https://yap.pr` serves them
+> ([section 14, "Status"](#status-2026-12-19)). The line below describes the
+> state before that.
 
 **Status: preparation only. Nothing here has run on mainnet.** On
 2026-11-22 the mainnet path from a fresh maker through registration, charter
@@ -546,6 +551,17 @@ What this changes in the sections above:
 | 6 | three charters | one, for social |
 | 7 | eight `id:1` pins, YAPP ids, topology v20 | six `id:1` pins, no YAPP ids, topology v22, blog and storefront ids blank |
 | 10, 11 | sponsorship float; payment nonce handling (#929) | both moot: no token and no owner-paid gas |
+
+### Status (2026-12-19)
+
+The App Connect anchor and social v22 are registered on mainnet
+([below](#social-v22-2026-12-19)); blocks, DM v5, pollr and the passkey vault
+are not. `https://yap.pr` is built from that set
+([MAINNET_RELEASE.md](MAINNET_RELEASE.md)): the four missing members are
+blank in `.env.mainnet` and their features are off. Still open from the
+sections above: the other four registrations and their pins, the social
+charter and its election, and wallet sign-in against the mainnet anchor on a
+real device.
 
 ### Registering from a multisig maker
 

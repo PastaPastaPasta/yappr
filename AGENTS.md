@@ -6,7 +6,8 @@ This file provides guidance to coding agents (Claude Code, Codex and others) wor
 
 ```bash
 npm run dev        # Start development server
-npm run build      # Build for production
+npm run build      # Build the testnet release (.env.testnet), served at /staging
+npm run build:mainnet  # Build the mainnet release (.env.mainnet), served at yap.pr
 npm run lint       # ESLint over app/ components/ contexts/ hooks/ lib/ types/; warnings fail
 npm run test       # Vitest unit tests (lib/**/*.test.ts)
 npm run lint:dead  # knip: unused files, exports, and dependencies
@@ -18,7 +19,7 @@ When completing a task, commit the changes automatically unless directed otherwi
 
 ### Branches
 
-`master` is the only integration branch: branch from it and open every PR against it. Merging into master runs CI, and once CI passes, the Pages deploy rebuilds every site (root, `/testing`, `/staging`, `/staging-old`, `/beta`) from that one commit. The `staging` branch is frozen. Don't open PRs into it or build on it.
+`master` is the only integration branch: branch from it and open every PR against it. Merging into master runs CI, and once CI passes, the Pages deploy rebuilds every site (root, `/testing`, `/staging`, `/staging-old`, `/beta`) from that one commit. Root (`https://yap.pr`) is **mainnet**, built with `npm run build:mainnet`; testnet is `/staging`. A merge to master therefore changes the mainnet site. The `staging` branch is frozen. Don't open PRs into it or build on it.
 
 ## Validating Changes
 
@@ -82,6 +83,7 @@ Use the Task tool with subagent_type=Plan to review the changes for:
 | Linter | `npm run lint` | Always |
 | Unit tests | `npm run test` | Always |
 | Build | `npm run build` | Always |
+| Mainnet build | `npm run build:mainnet` | Changes to `.env.mainnet`, the mainnet snapshot or the release config |
 | Dead code | `npm run lint:dead` | When adding or removing modules/exports |
 | End-to-End | `npm run build:testing && npm run test:e2e` | Changes touching feeds, posts, or auth flows |
 | Code Review | Task sub-agent | Complex changes |
@@ -186,13 +188,22 @@ it is part of the release and ships before posting opens. Do not resurrect
 the password-era vault, key backup, key exchange or DM v4 for the release
 (D9/D10).
 
-**Keep deployment states separate.** The six-member v22 set was registered on
+**Keep deployment states separate.** Mainnet is the root site since
+2026-12-19: `.env.mainnet` and `lib/contracts/bundled/mainnet.json`, built by
+`npm run build:mainnet`. Two of the six release members are registered there,
+the App Connect anchor `8wdd7V5b…` and social v22 `2rPUcHxG…` (group
+`9sfdNJzH…`, owner `PA37TfAe…`). Blocks, DM v5, pollr and the passkey vault
+are not: their ids are blank in `.env.mainnet`, and the app offers no
+blocking, Messages, polls or passkeys there until each is registered and
+pinned ([docs/MAINNET_RELEASE.md](docs/MAINNET_RELEASE.md)). Mainnet social is
+registered with interim `notYetUsable`: nobody posts until a moderation team
+is seated. Testnet is `/staging`. The six-member v22 set was registered on
 testnet on 2026-12-19 by the maker `94SYnjpD…` with a new app and group
 (`4vzZ1CBM…`) in the shape mainnet registers: the five members with
 `keepsHistory` true and the anchor with false (owner decision 2026-12-18; the
 registrar's `--keeps-history`, never an edit to a contract file). The
-checked-in `.env.testnet` names it, and `npm run build` loads it for root and
-`/staging` (D20). The three six-member sets registered with social v21 on
+checked-in `.env.testnet` names it, and `npm run build` loads it; the deploy
+serves it at `/staging` (D20). The three six-member sets registered with social v21 on
 2026-12-18 are retired: the one `.env.testnet` named until v22 (`94SYnjpD…`
 group `3CugQ3hn…`, mainnet's shape) and the two before it (`7KzCS5oS…` group
 `8w7dSJC5…`, no history; `94SYnjpD…` group `3NXXynSq…`, history on all six).

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// `npm run build` (root, and /staging with BASE_PATH=/staging, per D20) builds
-// from the checked-in public release pins in .env.testnet, never ambient values.
-// --mainnet [env-file] builds from mainnet public pins (default .env.mainnet).
+// `npm run build` (the testnet release: served at /staging with
+// BASE_PATH=/staging, per D20) builds from the checked-in public release pins
+// in .env.testnet, never ambient values.
+// --mainnet [env-file] builds the root site, yap.pr, from mainnet public pins
+// (default .env.mainnet).
 // A QA build passes its own env file instead (QA_BUILDS in release-config.cjs:
 // `build:staging-old` and `build:beta`, the D36 rehearsal set's v17 and
 // v18 members), served at its own base path with its own contract snapshot

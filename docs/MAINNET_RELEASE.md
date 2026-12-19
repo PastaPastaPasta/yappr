@@ -1,13 +1,39 @@
 # Mainnet release
 
-`npm run build:mainnet` is a local static build. It does not register contracts
-or deploy the site. `npm run build` still loads `.env.testnet`.
+`npm run build:mainnet` builds the mainnet release from `.env.mainnet` and its
+committed contract snapshot. Since 2026-12-19 the Pages deploy runs it for the
+root site, `https://yap.pr`. It registers nothing and reads no network.
+`npm run build` still loads `.env.testnet`; the deploy serves that at
+`/staging`.
+
+## Registered on mainnet
+
+Read with proofs on 2026-12-19 (`NETWORK=mainnet npm run contracts:snapshot`
+and `node scripts/monitoring/chain.mjs production`):
+
+| Member | Id | Version |
+| --- | --- | --- |
+| App Connect anchor | `8wdd7V5bnmh87KJb4Uhk1Vb1K5HbaHjj6ETLVAXUfxf7` | 1 |
+| Social v22 | `2rPUcHxGxY9mN3BmcWywUEBtjv6jHzet33dif2cXfhqG` | 1 |
+
+Group `9sfdNJzHy2dFRfax2JhmRaq5i9jVyf2xhK7M9gSq7wm8`, owner
+`PA37TfAeTWv2yKrPNPVZiGt3yhMEF1ijLZdCRULS7wn`, no admins, exactly those two
+members. Blocks, DM v5, Pollr and the passkey vault are **not registered**:
+`.env.mainnet` leaves their ids blank, and the site offers no blocking,
+Messages, polls or passkeys ([below](#a-set-still-being-registered)).
+
+Social was created on 2026-12-19T00:49:36Z with interim `notYetUsable`: no
+post, reply, report or `yapprProfile` is accepted until a moderation team is
+seated. Teams can apply from 2026-12-22T00:49:36Z. The site shows this as its
+election notice and on Moderation teams, and links the masternode vote at
+`https://gov.dashhq.org/moderators/{contract}`.
 
 ## Public configuration
 
-Copy `.env.mainnet.template` to `.env.mainnet`. Fill the Yappr contract and the
-App Connect app, group and owner ids from the completed mainnet registration
-and its verified readback. Use social **v22** ([SOCIAL_V22.md](SOCIAL_V22.md):
+`.env.mainnet` is checked in. It was made from `.env.mainnet.template`, which
+stays the blank form: the Yappr contract and the App Connect app, group and
+owner ids come from the completed mainnet registration and its verified
+readback. Use social **v22** ([SOCIAL_V22.md](SOCIAL_V22.md):
 [v21](SOCIAL_V21.md)'s no token and banned tags, plus two rules that close a
 way around a ban; registered on testnet and on mainnet on 2026-12-19, see
 [MAINNET_V20_CHECKLIST.md](MAINNET_V20_CHECKLIST.md#14-the-six-member-v21-set-2026-12-18)),
@@ -86,6 +112,8 @@ On 2026-11-11, read-only `EvoSDK.mainnetTrusted()` queries with
 
 These are the template's only filled ids. No keys, signatures or broadcasts
 are needed to repeat the reads. The runtime DashPay constant uses the same id.
+The 2026-12-19 snapshot read DPNS and DashPay at version 3 and token history
+at version 2; none is a group member, so no pin names their version.
 
 Re-read on 2026-11-21 with SDK 5.0.0-rc.4 (DPNS warm-up, then
 `contracts.getMany`, as `contracts:snapshot` does): all three present, and the
@@ -124,8 +152,80 @@ successful build proves the static export and that the committed snapshot
 matches the pins. Only `contracts:snapshot` reads mainnet, so rerun it right
 before an activation build. Neither proves wallet interoperability.
 
-There is no mainnet deployment job. A separate activation change needs reviewed
-registered pins and snapshot, a chosen deployment path and storage epoch,
-CI checks for the mainnet build, an explicit gated artifact/deployment step,
-mainnet voting and wallet sign-in verification, and a rollback plan. Preserve
-the existing testnet and QA deployments when adding that job.
+## Deployment
+
+`.github/workflows/deploy.yml` builds root with `npm run build:mainnet` on
+every green master commit, and `/testing`, `/staging`, `/staging-old` and
+`/beta` as before. CI's Build job runs `npm run build:mainnet` on every pull
+request, so a broken `.env.mainnet` or a snapshot that no longer matches its
+pins fails there. Neither reads mainnet: only `contracts:snapshot` does.
+Production monitoring checks root against `.env.mainnet` on mainnet's nodes
+([MONITORING.md](MONITORING.md)).
+
+Wallet sign-in on mainnet is not covered by any automated check.
+
+### What the switch does not change by itself
+
+- **The Cloudflare Pages mirror** (`https://yappr.pages.dev`, project
+  **yappr**) builds with the command set in its dashboard, `npm run build`:
+  the testnet release. The monitor compares the mirror with root, so
+  `site/mirror` fails on every run until the command builds mainnet. Set it
+  at or before the merge to
+  `if [ -f .env.mainnet ]; then npm run build:mainnet; else npm run build; fi`,
+  which is right on both sides of the merge and never falls back to testnet
+  when a mainnet build fails.
+- **The IPFS publisher** (`ipfs/entrypoint.sh`, baked into its image) still
+  runs `npm run build`, so it publishes the testnet release.
+- **Yappr Beta**, the testnet mobile variant, opens and shares web links under
+  `https://yap.pr` (`mobile/app/src/variants.ts`). Those now land on the
+  mainnet site, which has none of testnet's posts or profiles. Installed
+  builds cannot be changed; a later Beta build can point at
+  `https://yap.pr/staging`.
+- **Monitoring variables.** Mainnet's social contract allows only its owner
+  as charter leader until `MONITOR_CHARTER_LEADERS` names `production`
+  leaders, so a team that applies (possible from 2026-12-22T00:49:36Z) raises
+  `chain/production/charter/…` until it is listed. `MONITOR_THRESHOLDS` now
+  applies to a mainnet set at root. Incidents still open for the testnet ids
+  root used to serve do not close on their own. Between the merge and its
+  deploy the monitor checks the previous (testnet) deploy with the new rules
+  and may raise a charter alert that the deploy clears.
+
+### Adding the remaining contracts
+
+For each of blocks, DM v5, Pollr and the passkey vault, once it is registered
+from the owner identity as a member of the same group:
+
+1. Put its id in `.env.mainnet`: `NEXT_PUBLIC_YAPPR_BLOCKS_CONTRACT_ID`,
+   `NEXT_PUBLIC_YAPPR_DM_V5_CONTRACT_ID`, `NEXT_PUBLIC_POLLR_CONTRACT_ID` or
+   `NEXT_PUBLIC_YAPPR_PASSKEY_VAULT_CONTRACT_ID`.
+2. Append `id:1` to `NEXT_PUBLIC_APP_CONNECT_GROUP_MEMBERS`, keeping the order
+   anchor, social, blocks, DM v5, Pollr, passkey vault.
+3. `NETWORK=mainnet npm run contracts:snapshot`. It refuses unless the group
+   on chain holds exactly the pinned members.
+4. `npm run build:mainnet`, then commit `.env.mainnet` and
+   `lib/contracts/bundled/mainnet.json` together and merge.
+
+Do steps 1 to 4 for every contract a registration run added, in one change:
+the group gains a member the moment its contract is registered, and from then
+until the site pins it the deployed site refuses **new wallet sign-ins**
+(sessions already signed in keep working). Register and merge close together.
+`STORAGE_EPOCH` stays as it is; the feature appears on the next deploy.
+
+### Rollback
+
+`gh workflow run deploy.yml -f production_ref=<ref>` rebuilds root and
+`/testing` from that ref; the other sites stay on green master.
+
+- A ref that has `.env.mainnet` builds its mainnet release.
+- A ref from before mainnet has none, so root is built with that ref's
+  `npm run build`: its **testnet** release, as it was served then. The run
+  prints a warning. Browser storage is scoped by `STORAGE_EPOCH`, so that
+  build reads nothing a visitor stored on mainnet, and they are signed out
+  there until root is mainnet again.
+
+Once another member is registered, an older mainnet ref pins fewer members
+than the group holds: the site it builds refuses new wallet sign-ins, as
+[above](#adding-the-remaining-contracts).
+
+A rollback holds until the next master CI run deploys master. To keep mainnet
+off root for longer, revert the activation commit on master.

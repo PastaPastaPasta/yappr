@@ -14,7 +14,7 @@ export async function expectations(root, name) {
   const { DataContract, PlatformVersion, ensureInitialized } = await import('@dashevo/evo-sdk');
   await ensureInitialized();
   const pv = PlatformVersion.latest();
-  const path = join(root, 'lib/contracts/bundled/testnet.json');
+  const path = join(root, `lib/contracts/bundled/${config.network}.json`);
   const snapshots = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).contracts : {};
   config.pins = config.pins.map(pin => {
     const snapshot = snapshots[pin.id];

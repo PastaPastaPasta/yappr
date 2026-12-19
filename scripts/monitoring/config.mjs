@@ -5,10 +5,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseEnv } from 'node:util';
 
-// D20: /staging builds from the same release file as root. `source` names the
-// deploy checkout each site is built from: root (the production ref) or sites
-// (green master; the same commit except during a rollback).
-export const NETWORKS = { production: '.env.testnet', staging: '.env.testnet', testing: '.env.testing' };
+// Root is the mainnet release (.env.mainnet); /staging is the testnet release
+// (.env.testnet). `source` names the deploy checkout each site is built from:
+// root (the production ref) or sites (green master; the same commit except
+// during a rollback).
+export const NETWORKS = { production: '.env.mainnet', staging: '.env.testnet', testing: '.env.testing' };
 export const SITES = [
   { name: 'production', url: 'https://yap.pr/', network: 'production', source: 'root' },
   { name: 'testing', url: 'https://yap.pr/testing/', network: 'testing', source: 'root' },
@@ -49,7 +50,7 @@ export function readNetwork(root, name) {
   const env = Object.fromEntries(Object.entries(raw).filter(([key]) => key.startsWith('NEXT_PUBLIC_') || key.endsWith('_MAKER_IDENTITY_ID')));
   const pins = [...contractPins(env)].map(([id, version]) => ({ id, ...(version ? { version } : {}) }));
   if (!pins.length) return { name, skip: `${file} contains no contract ids; release not registered` };
-  return { name, env, pins, network: 'testnet' };
+  return { name, env, pins, network: env.NEXT_PUBLIC_NETWORK === 'mainnet' ? 'mainnet' : 'testnet' };
 }
 
 function canonical(value) {
@@ -63,9 +64,9 @@ export function schemaHash(json) {
 
 const RECORDED_LEADERS = JSON.parse(readFileSync(new URL('./charter-leaders.json', import.meta.url), 'utf8'));
 
-// Approved team leaders per target contract on the release set's network (production
-// and /staging read one testnet election): the seated teams in
-// docs/TESTNET_RELEASE.md, unless MONITOR_CHARTER_LEADERS names the contract.
+// Approved team leaders per target contract. /staging has the seated testnet
+// teams in docs/TESTNET_RELEASE.md; every other contract (mainnet's included)
+// allows only its owner unless MONITOR_CHARTER_LEADERS names it.
 export function charterLeaders(network, contractId, env = process.env) {
   const configured = JSON.parse(env.MONITOR_CHARTER_LEADERS || '{}');
   return configured[network]?.[contractId] ?? (NETWORKS[network] === '.env.testnet' ? RECORDED_LEADERS.testnet[contractId] : undefined);
