@@ -38,7 +38,7 @@ async function hydrateRankedUsers(rankings: RankedGroupCount[][]): Promise<Ranke
       return {
         id: entry.key,
         count: entry.count,
-        displayName: displayName || username || `User ${entry.key.slice(-6)}`,
+        displayName: displayName || username?.replace(/\.dash$/i, '') || `User ${entry.key.slice(-6)}`,
         username,
       }
     })

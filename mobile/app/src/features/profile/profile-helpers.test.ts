@@ -113,6 +113,11 @@ describe('edit-profile-form', () => {
       avatar: null,
     });
     expect(formFromProfile(profile({ hasProfile: false, displayName: 'jana' }), 'thumbs').displayName).toBe('jana');
+    const longLabel = 'a-very-long-dpns-username-over-25-chars';
+    const unnamed = formFromProfile(profile({ hasProfile: true, hasDisplayName: false, username: longLabel, displayName: longLabel }), 'thumbs');
+    expect(unnamed.displayName).toBe('');
+    expect(validateForm(unnamed, DEV_LIMITS)).toEqual({});
+    expect(patchOf(unnamed, { ...unnamed, bio: 'Updated bio' }, false)).toEqual({ bio: 'Updated bio' });
   });
 
   it('reads the default avatar as none, and anything else as a choice', () => {

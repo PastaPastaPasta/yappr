@@ -423,6 +423,8 @@ export interface ProfileDTO {
    * would not load, rejects instead.
    */
   hasProfile: boolean
+  /** Whether the stored profile document has a non-empty `displayName` set. */
+  hasDisplayName?: boolean
   bio?: string
   location?: string
   website?: string
@@ -661,6 +663,7 @@ export function toProfileDTO(input: {
     usernames: input.usernames.map(stripDash),
     avatar: input.avatar,
     hasProfile: profile !== null,
+    hasDisplayName: Boolean(profile?.displayName),
     stats,
     viewer: input.viewer,
     bio: profile?.bio || undefined,

@@ -153,6 +153,7 @@ function EditProfileForm({ profile, viewerId }: { profile: ProfileDTO; viewerId:
     <TextField
       label="Name"
       value={form.displayName}
+      placeholder={profile.username ?? undefined}
       onChangeText={set('displayName')}
       maxLength={limits.profileLimits.displayName}
       error={errors.displayName}

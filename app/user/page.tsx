@@ -51,6 +51,7 @@ import { EditProfileModal } from '@/components/profile/edit-profile-modal'
 import type { ProfileDraft } from '@/components/profile/profile-edit-form'
 import { ListLimitError } from '@/lib/typed-array-codecs'
 import { isPublishedBlogPost } from '@/lib/blog/content-utils'
+import { authorName, dpnsRoot } from '@/lib/author-name'
 import { profileTextLimits } from '@/lib/profile/v10-profile'
 import { blogIsAvailable, storefrontIsAvailable } from '@/lib/constants'
 
@@ -152,9 +153,9 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
   const published = useProfileCreatedPosts(userId, posts, enrichProgressively)
   const displayedPostCount = published.count === null ? postCount : Math.max(postCount ?? 0, published.count)
 
-  const dpnsLabel = username?.replace(/\.dash$/, '')
-  const displayName = (profileDocumentMissing && dpnsLabel) || profile?.displayName || (userId ? `User ${userId.slice(-6)}` : 'Unknown')
-  const isDisplayNameLoading = isLoading || !profile?.displayName
+  const dpnsLabel = dpnsRoot(username) || undefined
+  const displayName = profile?.displayName || dpnsLabel || (userId ? `User ${userId.slice(-6)}` : 'Unknown')
+  const isDisplayNameLoading = isLoading
   let documentTitle: string | null = null
   if (!isLoading) documentTitle = dpnsLabel ? `${displayName} (@${dpnsLabel})` : displayName
   useDocumentTitle(documentTitle)
@@ -320,6 +321,15 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
           .then(() => unifiedProfileService.getProfile(userId))
           .catch(() => null)
 
+        const usernamesRead = (async (): Promise<string[]> => {
+          try {
+            const { dpnsService } = await import('@/lib/services/dpns-service')
+            return await dpnsService.getAllUsernamesSorted(userId)
+          } catch {
+            return []
+          }
+        })()
+
         const loadPosts = async (): Promise<Post[]> => {
           const postsResult = await postsRead
           const merged: Post[] = (postsResult.documents || []).map((post) =>
@@ -331,7 +341,8 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
             try {
               const { repostService } = await import('@/lib/services/repost-service')
               const reposts = await repostService.getUserReposts(userId)
-              const profileDisplayName = (await profileRead)?.displayName || `User ${userId.slice(-6)}`
+              const [resolvedProfile, resolvedNames] = await Promise.all([profileRead, usernamesRead])
+              const profileDisplayName = authorName({ id: userId, username: resolvedNames[0], displayName: resolvedProfile?.displayName })
               merged.push(...(await resolveUserReposts(userId, reposts, profileDisplayName)))
               merged.sort(byNewestActivity)
             } catch (repostError) {
@@ -341,21 +352,13 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
           await attachQuotedPosts(merged)
           return merged
         }
-        const loadUsernames = async (): Promise<string[]> => {
-          try {
-            const { dpnsService } = await import('@/lib/services/dpns-service')
-            return await dpnsService.getAllUsernamesSorted(userId)
-          } catch {
-            return []
-          }
-        }
 
         // The header waits for the stats, profile, names, follow state and the posts tab.
         const [statsResult, postsResult, profileResult, sortedUsernames, merged, viewerFollows] = await Promise.all([
           statsRead,
           postsRead,
           profileRead,
-          loadUsernames(),
+          usernamesRead,
           loadPosts(),
           viewerId && viewerId !== userId ? followService.isFollowing(userId, viewerId).catch(() => false) : Promise.resolve(false),
         ])
@@ -365,11 +368,11 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
         setProfileDocumentMissing(!profileResult)
 
         const { followers: followersCount, following: followingCount } = statsResult
-        const profileDisplayName = profileResult?.displayName || `User ${userId.slice(-6)}`
+        const storedDisplayName = profileResult?.displayName || ''
         setProfile(
           profileResult
             ? {
-                displayName: profileDisplayName,
+                displayName: storedDisplayName,
                 bio: profileResult.bio,
                 location: profileResult.location,
                 website: profileResult.website,
@@ -382,7 +385,7 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
                 bannerUri: profileResult.bannerUri,
                 joinedAt: profileResult.joinedAt,
               }
-            : { displayName: profileDisplayName, followersCount, followingCount }
+            : { displayName: '', followersCount, followingCount }
         )
         setIsFollowing(viewerFollows)
         setAllUsernames(sortedUsernames)
@@ -640,7 +643,7 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
             <EyeSlashIcon className="h-12 w-12 text-gray-400" />
             <div>
               <h2 className="text-xl font-semibold mb-1">This profile may contain adult content</h2>
-              <p className="text-sm text-gray-500">{profile?.displayName || 'This user'} marked their profile as NSFW.</p>
+              <p className="text-sm text-gray-500">{profile?.displayName || dpnsLabel || 'This user'} marked their profile as NSFW.</p>
             </div>
             <div className="flex items-center gap-3">
               <Button variant="outline" onClick={() => router.back()}>
@@ -772,6 +775,7 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
       <EditProfileModal
         initial={isOwnProfile ? editInitial : null}
         userId={userId}
+        displayNamePlaceholder={dpnsLabel}
         bannerUri={profile?.bannerUri}
         avatarKey={avatarKey}
         bannerKey={bannerKey}

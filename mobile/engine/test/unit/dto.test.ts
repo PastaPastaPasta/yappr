@@ -194,7 +194,7 @@ describe('toProfileDTO', () => {
   it('names a profile-less identity by its DPNS label', () => {
     const dto = toProfileDTO({ id: ID('X'), profile: null, avatar: thumbs(ID('X')), usernames: ['bob.dash', 'bobby.dash'], stats })
     expect(dto).toEqual({
-      id: ID('X'), username: 'bob', usernames: ['bob', 'bobby'], displayName: 'bob', avatar: thumbs(ID('X')), hasProfile: false, stats,
+      id: ID('X'), username: 'bob', usernames: ['bob', 'bobby'], displayName: 'bob', avatar: thumbs(ID('X')), hasProfile: false, hasDisplayName: false, stats,
     })
     expect(validate(profileDTO, dto)).toEqual([])
   })

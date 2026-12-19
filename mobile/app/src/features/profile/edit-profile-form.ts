@@ -59,7 +59,9 @@ export function avatarDtoOf(choice: AvatarChoice, identityId: string, defaultSty
  */
 export function formFromProfile(profile: ProfileDTO, defaultStyle: string): ProfileForm {
   return {
-    displayName: profile.hasProfile ? profile.displayName : (profile.username ?? ''),
+    displayName: profile.hasProfile
+      ? (profile.hasDisplayName === false ? '' : profile.displayName)
+      : (profile.username ?? ''),
     bio: profile.bio ?? '',
     pronouns: profile.pronouns ?? '',
     location: profile.location ?? '',

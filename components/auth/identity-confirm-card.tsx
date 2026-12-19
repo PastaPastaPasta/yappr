@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { logger } from '@/lib/logger'
 import { UserAvatar } from '@/components/ui/avatar-image'
+import { dpnsRoot } from '@/lib/author-name'
 import { Button } from '@/components/ui/button'
 
 interface IdentityLabel {
@@ -63,7 +64,8 @@ export function IdentityConfirmCard({
     }
   }, [identityId])
 
-  const handle = label?.username ? `@${label.username.replace(/\.dash$/, '')}` : null
+  const dpnsLabel = dpnsRoot(label?.username) || null
+  const handle = dpnsLabel ? `@${dpnsLabel}` : null
   // Only the username (from DPNS) or the id itself, never the free-form display name.
   const continueLabel = handle ?? shortId(identityId)
 
@@ -76,7 +78,7 @@ export function IdentityConfirmCard({
             <p className="text-sm text-gray-500 dark:text-gray-400">Loading account…</p>
           ) : (
             <>
-              <p className="font-semibold text-gray-900 dark:text-white truncate">{label.displayName ?? handle ?? 'No username'}</p>
+              <p className="font-semibold text-gray-900 dark:text-white truncate">{label.displayName ?? dpnsLabel ?? 'No username'}</p>
               <p className="text-sm text-gray-600 dark:text-gray-400 truncate">
                 {handle && <span>{handle} · </span>}
                 <span className="font-mono">{shortId(identityId)}</span>

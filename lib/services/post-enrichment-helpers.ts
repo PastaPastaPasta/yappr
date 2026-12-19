@@ -4,7 +4,6 @@ import { Post } from '../types';
 import { loadIdentityBatch } from './identity-batch';
 import { blockService } from './block-service';
 import { followService } from './follow-service';
-import { unifiedProfileService } from './unified-profile-service';
 import { blockStatusCache, followStatusCache } from '../caches/user-status-cache';
 import { targetOf, type KindedTarget } from '../contract-topology';
 import type { PostStats } from './post-service';
@@ -123,16 +122,7 @@ export async function enrichPostsBatch(
 }
 
 export async function resolvePostAuthor(post: Post): Promise<void> {
-  if (!post.author?.id || post.author.id === 'unknown') return;
-
-  try {
-    const author = await unifiedProfileService.getProfileWithUsername(post.author.id);
-    if (author) {
-      post.author = author;
-    }
-  } catch (error) {
-    logger.error('Error resolving post author:', error);
-  }
+  await resolvePostAuthorsBatch([post]);
 }
 
 /**

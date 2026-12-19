@@ -52,6 +52,7 @@ import { useDmV5Badge } from '@/components/messages/use-dm-engine'
 import { startVisibilityPolling } from '@/lib/poll-scheduling'
 import { dmIsV5, messagesAreAvailable } from '@/lib/constants'
 import { productIsAvailable } from '@/lib/feature-flags'
+import { dpnsRoot } from '@/lib/author-name'
 import { useLoginModal } from '@/hooks/use-login-modal'
 import { InlineLegalLinks, LegalLinksMenu } from './legal-links'
 import { ModeratorViewMenuItems } from '@/components/moderation/moderator-view'
@@ -196,7 +197,7 @@ export function Sidebar() {
       try {
         const { unifiedProfileService } = await import('@/lib/services/unified-profile-service')
         const profile = await unifiedProfileService.getProfile(identityId as string)
-        lastAccountName = { identityId: identityId as string, displayName: profile?.displayName ?? null }
+        lastAccountName = { identityId: identityId as string, displayName: profile?.displayName || null }
         if (mounted) {
           setDisplayName(lastAccountName.displayName)
         }
@@ -307,8 +308,9 @@ export function Sidebar() {
   // Get navigation based on auth status (use safe defaults during SSR)
   const navigation = getNavigation(isHydrated ? !!user : false, user?.identityId)
   
+  const dpnsLabel = dpnsRoot(user?.dpnsUsername) || null
   const handle = user?.dpnsUsername ? `@${user.dpnsUsername}` : null
-  const accountName = displayName || handle || 'Your account'
+  const accountName = displayName || dpnsLabel || 'Your account'
 
   // Below `xl` the rail collapses to icons, leaving the centre column room
   // beside the right sidebar (which appears at `lg`).

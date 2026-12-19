@@ -57,7 +57,7 @@ async function resolveEngagementUsers(
     return {
       id,
       username: username || id.slice(-8),
-      displayName: profileDisplayName || username || `User ${id.slice(-8)}`,
+      displayName: profileDisplayName || username?.replace(/\.dash$/i, '') || `User ${id.slice(-8)}`,
       bio: profile?.bio,
       hasDpnsName: !!username,
       hasProfile: !!profileDisplayName

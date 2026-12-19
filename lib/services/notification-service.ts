@@ -5,7 +5,6 @@ import { loadIdentityBatch } from './identity-batch';
 import { identifierToBase58, queryDocuments, QueryDocumentsOptions } from './sdk-helpers';
 import { YAPPR_CONTRACT_ID, blogIsAvailable, blogIsV2, storefrontIsAvailable, storefrontIsV6 } from '../constants';
 import { Notification, User, Post, StoreNotificationDetail, StoreNotificationType } from '../../types';
-import { truncateId } from '../utils';
 import { isBlogPostTombstone, isPublishedBlogPost } from '../blog/content-utils';
 import { privateFeedClientSupported, likesAreIndexOnly, likeNotificationsAreTimeless, likeNotificationsPinTarget, likeSurfacesAreSplit, likeIndexFor, mentionDocTypes, mentionsAreInline, notificationWindowFor, notificationsAreWindowed, replyLinkage, repostsAreQuotes, type TargetKind } from '../contract-topology';
 import { withoutHiddenTombstones } from '../feed/hidden-tombstones';
@@ -744,7 +743,7 @@ class NotificationService {
       return {
         id,
         username: username || '',
-        displayName: profile?.displayName || username || this.truncateId(id),
+        displayName: profile?.displayName || username?.replace(/\.dash$/i, '') || `User ${id.slice(-6)}`,
         avatar: avatarUrls.get(id) || unifiedProfileService.getDefaultAvatarUrl(id),
         bio: profile?.bio,
         followers: 0,
@@ -880,7 +879,7 @@ class NotificationService {
           author: {
             id: ownerId,
             username: '',
-            displayName: this.truncateId(ownerId),
+            displayName: '',
             avatar: unifiedProfileService.getDefaultAvatarUrl(ownerId),
             followers: 0,
             following: 0,
@@ -949,7 +948,7 @@ class NotificationService {
             author: {
               id: ownerId,
               username: '',
-              displayName: this.truncateId(ownerId),
+              displayName: '',
               avatar: unifiedProfileService.getDefaultAvatarUrl(ownerId),
               followers: 0,
               following: 0,
@@ -977,13 +976,6 @@ class NotificationService {
     }
 
     return result;
-  }
-
-  /**
-   * Helper to truncate identity ID for display
-   */
-  private truncateId(id: string): string {
-    return truncateId(id, 6, 4);
   }
 
   /**
