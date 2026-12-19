@@ -376,7 +376,7 @@ the value mainnet registers. Fees are in credits (1M credits ≈ 0.06¢).
 - **Verification:** `verify-appconnect.mjs --only g3 … --history <social id>` passed on the anchor and social: the anchor keeps no history, social does. The six ids are the ones the registrar plans for this maker from nonce 13, and the social contract read back from the chain carries both additions and `maxAddedModerators` 8.
 - **Cut-over:** `.env.testnet` names this set with `NEXT_PUBLIC_CONTRACT_TOPOLOGY=v22` and `STORAGE_EPOCH=testnet-release-6`; the bundled snapshot holds its six contracts in place of the set above. That set (group `3CugQ3hn…`, social `BtrwNwQR…`) is retired from the file; its contracts and its seated team stay on chain.
 - **Team:** the same leader and three members as the earlier sets. The sole contender seated at about 00:28Z, three minutes after its application, when the 180 s join window closed.
-- **Banned tags and the two new rules** (`prove-v21-banned-tags.mjs`): **17/17 PASS** on this set's social contract. The thirteen checks of the sections above, and four more:
+- **Banned tags and the two new rules** (`prove-v21-banned-tags.mjs`): **17/17 PASS** on this set's social contract, at 00:28Z and again at 01:30Z with the stricter verdicts the script now carries (each refusal must name its rule). The fees below are the first run's. The thirteen checks of the sections above, and four more:
   - a post created already retracted, naming the banned tag, is refused at broadcast on `notBornRetracted` (10422), with nothing paid;
   - the moderator's like of a live tagged post lands (20,216,560 credits, ≈1.21¢);
   - a like of a live untagged post lands (15,327,880 credits, ≈0.92¢);
