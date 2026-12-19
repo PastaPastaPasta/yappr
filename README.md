@@ -29,7 +29,8 @@ Everything the app needs is in the browser; there is nothing else to run. Contra
 
 | Command | What it does |
 |---------|--------------|
-| `npm run build` | Production static export into `out/` |
+| `npm run build` | Static export of the testnet release (`.env.testnet`) into `out/`; deployed at `/staging` |
+| `npm run build:mainnet` | Static export of the mainnet release (`.env.mainnet`); deployed at `https://yap.pr` |
 | `npm run build:subpath` | The same, for a `/yappr` sub-path (GitHub Pages) |
 | `npm run build:testing` | Export against the test contracts in `.env.testing` under `/testing` |
 | `npm run build:devnet` | Local-only export against `.env.devnet` under `/devnet`, for the devnet specs (not deployed) |
@@ -83,7 +84,9 @@ passkey-vault work package adds its own member. The release is a clean start:
 no legacy contracts are registered and old data is not migrated.
 
 The release set is registered on testnet (2026-10-21) and pinned in
-`.env.testnet`, which `npm run build` uses for root and `/staging`. `.env.devnet` (local
+`.env.testnet`, which `npm run build` uses (deployed at `/staging`). The root
+site is the mainnet release in `.env.mainnet` (`npm run build:mainnet`,
+[docs/MAINNET_RELEASE.md](docs/MAINNET_RELEASE.md)). `.env.devnet` (local
 devnet builds only; the `/devnet` site is retired) selects Sakura's release
 rehearsal set: **social v17**, **DM v5**, **blog v9**, **storefront v10**,
 **pollr v8** and the passkey vault, with App Connect enabled. Those paths stay supported until the

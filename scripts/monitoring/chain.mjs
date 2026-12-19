@@ -159,7 +159,7 @@ async function main() {
     return;
   }
   const { env } = config;
-  const quorumUrl = env.NEXT_PUBLIC_QUORUM_URL || 'https://quorums.testnet.networks.dash.org';
+  const quorumUrl = env.NEXT_PUBLIC_QUORUM_URL || `https://quorums.${config.network}.networks.dash.org`;
   let addresses = [...new Set((env.NEXT_PUBLIC_DAPI_ADDRESSES ?? '').split(',').map(address => address.trim()).filter(Boolean).map(address => new URL(address.includes('://') ? address : `https://${address}`).origin))];
   const discovery = await record('quorum', async () => {
     const list = JSON.parse(await fetchText(`${quorumUrl}/masternodes`));
