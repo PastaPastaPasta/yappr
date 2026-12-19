@@ -211,7 +211,7 @@ export function createBattery({ handle, contractId, socialId, agreementFor = und
   let socialContractPromise = null;
   const socialContract = () => (socialContractPromise ??= readback(() => sdk.contracts.fetch(socialId)));
   let mintDisabledPromise = null;
-  // Social v21 has no token at all: nothing to mint.
+  // Social v21 and v22 have no token at all: nothing to mint.
   const mintDisabled = () => (mintDisabledPromise ??= socialContract().then(contract => {
     const yapp = contract.toJSON(PlatformVersion.current()).tokens?.['0'];
     return !yapp || yapp.manualMintingRules?.authorizedToMakeChange?.$type === 'noOne';

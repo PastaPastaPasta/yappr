@@ -100,4 +100,24 @@ describe('recoverable removal contract cuts', () => {
     expect(v21.documentSchemas.like).toEqual(expected.documentSchemas.like);
     expect(v21.documentSchemas.like.propertyConstraints).toBeUndefined();
   });
+
+  it('social v22 is social v21 with a post never created retracted and a like naming a live post, and nothing else', () => {
+    const v21 = read('yappr-social-contract-v21.json');
+    // The file registered on testnet on 2026-12-18 stays byte-identical.
+    expect(createHash('sha256').update(v21).digest('hex')).toBe('a4090fefe353b5b38641b28423bb7718c19490c60640142c2fb0b07517157315');
+    const expected = JSON.parse(v21);
+    expect(expected.documentSchemas.post.propertyConstraints.notBornRetracted).toBeUndefined();
+    expect(expected.documentSchemas.like.properties.postId.refersTo.where).toEqual({ tags: 'tags', $ownerId: 'postAuthor' });
+    // `deleted` only from the second revision on: retraction stays a replace of an existing post.
+    expected.documentSchemas.post.propertyConstraints.notBornRetracted = { anyOf: [{ absent: 'deleted' }, { greaterThan: ['$revision', 1] }] };
+    // A like's post must be live, so a retracted post takes no new like.
+    expected.documentSchemas.like.properties.postId.refersTo.where.live = { const: true };
+    const v22 = read('yappr-social-contract-v22.json');
+    expect(createHash('sha256').update(v22).digest('hex')).toBe('ef9ec892bcf4bc1439d606a099c1a0eb27aaf5b2cea37366417ea63e18f8c4ef');
+    expect(JSON.parse(v22)).toEqual(expected);
+    // A tombstone carries no `live` (the `live` rule: exactly one of the two), which is what the like's condition reads.
+    expect(expected.documentSchemas.post.propertyConstraints.live).toBeDefined();
+    // Replies are untouched: likeReply names its reply as on v21.
+    expect(JSON.parse(v22).documentSchemas.likeReply).toEqual(JSON.parse(v21).documentSchemas.likeReply);
+  });
 });

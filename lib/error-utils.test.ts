@@ -126,6 +126,15 @@ describe('propertyAgreement rejections (40127)', () => {
     expect(isWriteGateError(new Error(gate))).toBe(true)
   })
 
+  it('reads a like of a retracted post (social v22: a like names a live post) as out of date, not as a dead target or a writer gate', () => {
+    // The `where` condition `live: { const: true }` on `like.postId`, in rs-dpp's format for a condition.
+    const retracted = 'the document\'s { "const": true } does not agree with the referenced document\'s live (where on postId)'
+    expect(isPropertyAgreementError(new Error(retracted))).toBe(true)
+    expect(isWriteGateError(new Error(retracted))).toBe(false)
+    expect(isReferenceNotFoundError(new Error(retracted))).toBe(false)
+    expect(categorizeError(new Error(retracted))).toBe('This is out of date — reload the page and try again.')
+  })
+
   it('does not treat an unrelated failure as an agreement rejection', () => {
     expect(isPropertyAgreementError(new Error('wait for state transition result timed out'))).toBe(false)
     expect(isWriteGateError(new Error('wait for state transition result timed out'))).toBe(false)
@@ -981,6 +990,7 @@ describe('v13 propertyConstraints rules', () => {
     ['boxOnContent', /profile report/],
     ['otherNote', /Say what is wrong/],
     ['noBannedTags', /moderators have banned one of this post's tags/],
+    ['notBornRetracted', /can't start out deleted/],
   ])('explains the v13 rule %s', (rule, copy) => {
     expect(categorizeError(broken(rule))).toMatch(copy)
   })

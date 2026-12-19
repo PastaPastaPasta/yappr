@@ -1,5 +1,5 @@
 /**
- * The six-member release set, in nonce order: anchor, social v21, blocks,
+ * The six-member release set, in nonce order: anchor, social v22, blocks,
  * DM v5, pollr v8 and passkey vault. This is the set selected by default for
  * fresh registrations on every network, mainnet included (owner decision
  * 2026-12-18: the release ships social only). Blog and the storefront are not

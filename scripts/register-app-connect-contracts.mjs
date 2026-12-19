@@ -66,7 +66,7 @@
  *                                    own history, never the documents'); the others register false.
  *                                    Frozen for good. Required on mainnet; elsewhere each file's
  *                                    value stands without it, which resumes an earlier journal.
- * The default set has six creates on every network, with social v21 (docs/SOCIAL_V21.md).
+ * The default set has six creates on every network, with social v22 (docs/SOCIAL_V22.md).
  * Testnet registers it from a new maker with a new anchor and group; the
  * historical v17 maker is refused. Later appends from the new group's maker are allowed:
  * that maker plans the group's nine entries (TESTNET_RELEASE_SET, social v19 kept as

@@ -39,6 +39,7 @@ import socialContractV18 from '@/contracts/yappr-social-contract-v18.json'
 import socialContractV19 from '@/contracts/yappr-social-contract-v19.json'
 import socialContractV20 from '@/contracts/yappr-social-contract-v20.json'
 import socialContractV21 from '@/contracts/yappr-social-contract-v21.json'
+import socialContractV22 from '@/contracts/yappr-social-contract-v22.json'
 import blocksContract from '@/contracts/yappr-blocks-contract.json'
 import { storedTags } from './post-helpers'
 import { indexLeadsOf, registeredActionFee, registeredIndexLead, registeredOr, settledRuleOf } from './registered-contracts'
@@ -614,6 +615,9 @@ const V20_DESCRIPTOR: ContractTopologyDescriptor = { ...V19_DESCRIPTOR, topology
 /** v21 is v20 with the moderators' table of banned tags ({@link tagsCanBeBanned}). */
 const V21_DESCRIPTOR: ContractTopologyDescriptor = { ...V20_DESCRIPTOR, topology: 'v21' }
 
+/** v22 is v21 with two rules only the contract applies: no post is created retracted, and a like needs a live post. */
+const V22_DESCRIPTOR: ContractTopologyDescriptor = { ...V21_DESCRIPTOR, topology: 'v22' }
+
 /** Recursively freezes a plain-object descriptor. */
 function deepFreeze<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -638,6 +642,7 @@ const DESCRIPTORS: Readonly<Record<ContractTopology, ContractTopologyDescriptor>
   v19: V19_DESCRIPTOR,
   v20: V20_DESCRIPTOR,
   v21: V21_DESCRIPTOR,
+  v22: V22_DESCRIPTOR,
 }
 
 let resolved: ContractTopologyDescriptor | null = null
@@ -654,7 +659,7 @@ function isHideModerationCut(): boolean {
 
 /**
  * True on `cut` and on every cut after it, in {@link CONTRACT_TOPOLOGIES}
- * order (v2 < v9 < … < v17 < v18 < v19 < v20 < v21). Each later cut keeps what the
+ * order (v2 < v9 < … < v17 < v18 < v19 < v20 < v21 < v22). Each later cut keeps what the
  * earlier ones introduced unless a predicate says otherwise.
  */
 function isAtLeast(cut: ContractTopology): boolean {
@@ -765,7 +770,7 @@ export function postListingsCarryLiveMarker(): boolean {
 
 /**
  * The `where` clauses every read of `post.timeline` and `post.tagAndTime`
- * starts with: `live == true` on v17 and v19 to v21, the listed lane on v18, nothing elsewhere. Only in `where`: on
+ * starts with: `live == true` on v17 and v19 to v22, the listed lane on v18, nothing elsewhere. Only in `where`: on
  * `tagAndTime` the tag sits between `live` and `$createdAt`, so the order
  * names `$createdAt` alone (an orderBy over an index must be a contiguous run
  * of its properties).
@@ -820,7 +825,7 @@ export function replyThreadIndexPrefix(): LanePin[] {
   return listedLane(replyThreadsCarryLiveMarker())
 }
 
-/** The `where` clauses every read of `reply.ownerAndTime` starts with: `live == true` on v17 and v19 to v21, the listed lane on v18. Paired with {@link replyOwnerIndexOrderPrefix}. */
+/** The `where` clauses every read of `reply.ownerAndTime` starts with: `live == true` on v17 and v19 to v22, the listed lane on v18. Paired with {@link replyOwnerIndexOrderPrefix}. */
 export function replyOwnerIndexPrefix(): LanePin[] {
   return listedLane(repliesCarryLiveMarker())
 }
@@ -870,7 +875,7 @@ export function authorsCanBeRestricted(): boolean {
 }
 
 /**
- * One equality pin on a listing's lane property: `live == true` (v13–v17 and v19 to v21),
+ * One equality pin on a listing's lane property: `live == true` (v13–v17 and v19 to v22),
  * or v18's `live == 1` / `mod == null`. Reads put these
  * first (`mentionedUserAndTime` after its `contains`), in this order.
  */
@@ -907,7 +912,7 @@ export function modLanePin(): LanePin[] {
 /**
  * The `live` a new post or reply is written with: v18's lane (2 while the
  * author has a restriction in force, 1 otherwise; the contract refuses the
- * other), `true` on v13–v17 and v19 to v21's marker, and `undefined` where there is none.
+ * other), `true` on v13–v17 and v19 to v22's marker, and `undefined` where there is none.
  */
 export function liveValueFor(kind: TargetKind, restricted: boolean): true | 1 | 2 | undefined {
   const carries = kind === 'post' ? postsCarryLiveMarker() : repliesCarryLiveMarker()
@@ -916,7 +921,7 @@ export function liveValueFor(kind: TargetKind, restricted: boolean): true | 1 | 
   return true
 }
 
-/** Whether a stored document is live (not an author's tombstone): `live` is `true` (v13–v17 and v19 to v21) or a v18 lane (1 or 2). */
+/** Whether a stored document is live (not an author's tombstone): `live` is `true` (v13–v17 and v19 to v22) or a v18 lane (1 or 2). */
 export function isLiveMarker(value: unknown): boolean {
   return value === true || value === 1 || value === 2
 }
@@ -1879,11 +1884,12 @@ interface SocialDocumentSchema {
   deleteConstraints?: Record<string, unknown>
 }
 
-type SocialContractJson = typeof socialContractV9 | typeof socialContractV10 | typeof socialContractV11 | typeof socialContractV12 | typeof socialContractV13 | typeof socialContractV14 | typeof socialContractV15 | typeof socialContractV16 | typeof socialContractV17 | typeof socialContractV18 | typeof socialContractV19 | typeof socialContractV20 | typeof socialContractV21
+type SocialContractJson = typeof socialContractV9 | typeof socialContractV10 | typeof socialContractV11 | typeof socialContractV12 | typeof socialContractV13 | typeof socialContractV14 | typeof socialContractV15 | typeof socialContractV16 | typeof socialContractV17 | typeof socialContractV18 | typeof socialContractV19 | typeof socialContractV20 | typeof socialContractV21 | typeof socialContractV22
 
 /** The committed JSON of the configured devnet cut; v2 reads v9's (see above). */
 function devnetContract(): SocialContractJson {
   switch (topologyDescriptor().topology) {
+    case 'v22': return socialContractV22
     case 'v21': return socialContractV21
     case 'v20': return socialContractV20
     case 'v19': return socialContractV19
@@ -2042,8 +2048,8 @@ export function removedRepliesKeepTheirParent(): boolean {
 }
 
 /**
- * True when the moderators keep a table of banned tags (v21's `bannedTag`
- * type): a post naming a tag banned in it is refused on create (`noBannedTags`,
+ * True when the moderators keep a table of banned tags (the `bannedTag` type
+ * of v21 and v22): a post naming a tag banned in it is refused on create (`noBannedTags`,
  * 10422), and nobody but a moderator can add or change a row. Read off the
  * file, as the kept fields are. A ban is judged when a post is written, so
  * posts written before it keep the tag (lib/services/banned-tag-service.ts).
@@ -2065,7 +2071,7 @@ export interface SettledDeletionRule {
 /**
  * The settled-deletion rule of `docType` as the committed file declares it
  * (post and reply: a week, then the leader plus two members on v11–v16; a
- * day (D39), then the leader plus one (D41) on v17 and v19 to v21). A registered contract
+ * day (D39), then the leader plus one (D41) on v17 and v19 to v22). A registered contract
  * may differ, so the moderation service reads the rule it judges by from the
  * chain. Null when moderators may delete it at any
  * age (no `deleteWithin`) or nobody may delete it once settled (no
@@ -2230,7 +2236,7 @@ export function privateFeedsAreMultiple(): boolean {
 /**
  * True when this build's private-feed client can read and write the
  * configured cut's feeds: the multi-feed client (crypto v2,
- * lib/private-feed/crypto.ts) speaks the v17/v19/v20/v21 shape, so earlier cuts offer
+ * lib/private-feed/crypto.ts) speaks the v17/v19/v20/v21/v22 shape, so earlier cuts offer
  * no private feed at all.
  */
 export function privateFeedClientSupported(): boolean {

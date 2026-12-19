@@ -45,7 +45,9 @@ const REGISTERED_V19_SET = {
  * (EIGHT_MEMBER_ENTRIES): social v20 with blog v11 and storefront v12. A build
  * that names one of them keeps all eight members, the store and the blog.
  * Every other release build, a fresh testnet set and mainnet included, is the
- * six-member set: social v21 (docs/SOCIAL_V21.md), no blog and no storefront.
+ * six-member set: social v22 (docs/SOCIAL_V22.md), no blog and no storefront. The
+ * six-member sets registered with social v21 on 2026-12-18 are retired: nothing
+ * names them, and a build that did would be refused as any other cut is.
  */
 const EIGHT_MEMBER_GROUPS = [
   // The 2026-11-12 testnet release group (docs/TESTNET_RELEASE.md), retired from .env.testnet on 2026-12-18.
@@ -55,7 +57,7 @@ const EIGHT_MEMBER_GROUPS = [
 ]
 const EIGHT_MEMBER_VALUES = { NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v20' }
 const RELEASE_VALUES = {
-  NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v21',
+  NEXT_PUBLIC_CONTRACT_TOPOLOGY: 'v22',
   NEXT_PUBLIC_STOREFRONT_TOPOLOGY: 'v12',
   NEXT_PUBLIC_BLOG_TOPOLOGY: 'v11',
   NEXT_PUBLIC_POLLR_TOPOLOGY: 'v8',

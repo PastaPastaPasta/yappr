@@ -814,6 +814,25 @@ CONSTRAINT_CASES[V21_FILE] = [
 DECLARED_DELETE_RULES[V21_FILE] = DECLARED_DELETE_RULES[V20_FILE];
 DELETE_CASES[V21_FILE] = DELETE_CASES[V20_FILE];
 
+// Social v22 (docs/SOCIAL_V22.md) is v21 with `post.notBornRetracted`: `deleted` only from the
+// second revision on, so a post is never created retracted. Every v21 post case carrying
+// `deleted` is therefore a replace here (revision 2), and the two creates below are refused.
+// The like's `live` condition is a `where` on its reference (40127), not a rule.
+const V22_FILE = 'yappr-social-contract-v22.json';
+const asRetraction = (entry) => {
+  const [label, docType, data, rule, options] = entry;
+  if (docType !== 'post' || data.deleted === undefined) return entry;
+  return [label, docType, data, rule, { ...options, replace: true, stored: options?.stored ?? v13Post(), at: { ...options?.at, revision: 2n } }];
+};
+DECLARED_RULES[V22_FILE] = { ...DECLARED_RULES[V21_FILE], post: [...DECLARED_RULES[V21_FILE].post, 'notBornRetracted'] };
+CONSTRAINT_CASES[V22_FILE] = [
+  ...CONSTRAINT_CASES[V21_FILE].map(asRetraction),
+  ['post: created already retracted', 'post', { deleted: true }, 'notBornRetracted'],
+  ['post: created already retracted, keeping tags', 'post', { deleted: true, tags: ['dash'] }, 'notBornRetracted'],
+];
+DECLARED_DELETE_RULES[V22_FILE] = DECLARED_DELETE_RULES[V21_FILE];
+DELETE_CASES[V22_FILE] = DELETE_CASES[V21_FILE];
+
 /**
  * The 40147 refusal of an owner's delete breaking the `deleteConstraints` rule
  * `rule`: Drive's DocumentDeleteConstraintViolatedError Display, naming the
