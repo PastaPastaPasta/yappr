@@ -28,7 +28,7 @@ export function staticNotFound(basePath = '') {
     }
     document.getElementById('code').textContent = 'Yappr Dev';
     document.getElementById('title').textContent = 'Yappr Dev has been retired';
-    document.getElementById('detail').textContent = 'The Dash devnet behind Yappr Dev has been shut down, so its posts, profiles and messages are gone. Yappr itself carries on, on Dash testnet.';
+    document.getElementById('detail').textContent = 'The Dash devnet behind Yappr Dev has been shut down, so its posts, profiles and messages are gone. Yappr itself carries on.';
     var home = document.getElementById('home');
     home.href = '/';
     home.textContent = 'Go to Yappr';

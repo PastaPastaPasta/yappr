@@ -44,7 +44,8 @@ describe('GitHub Pages shared root 404', () => {
     expect(redirects).toEqual([])
     expect(links.title.textContent).toBe('Yappr Dev has been retired')
     expect(links.detail.textContent).toContain('devnet')
-    expect(links.detail.textContent).toContain('testnet')
+    // "Go to Yappr" opens the root site, which is mainnet: the page names no network for it.
+    expect(links.detail.textContent).not.toContain('testnet')
     expect(links.home).toEqual({ href: '/', textContent: 'Go to Yappr' })
     expect(links.explore.removed).toBe(true)
   })
