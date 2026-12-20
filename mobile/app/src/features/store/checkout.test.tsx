@@ -1,6 +1,7 @@
 import type { CheckoutQuoteDTO, SessionDTO, ShippingAddress } from '@engine/api';
 import { notifyManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import * as Clipboard from 'expo-clipboard';
 import { Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -14,6 +15,7 @@ import { CheckoutScreen } from './CheckoutScreen';
 import { FormScroll } from './parts';
 
 jest.mock('~/engine', () => jest.requireActual('~/data/testing/fake-engine').engineModule);
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => true) }));
 jest.mock('expo-router', () => ({
   router: { push: jest.fn(), back: jest.fn(), replace: jest.fn(), canGoBack: jest.fn(() => true) },
   Stack: { Screen: () => null },
@@ -139,6 +141,32 @@ describe('checkout', () => {
     });
     expect(fakeEngine.method('store.paymentAmount')).toHaveBeenCalledWith({ paymentUri: preset, total: 1900, currency: 'USD' });
     expect(screen.getByTestId('qr-value').props.children).toBe(`${NANO}?label=Shop`);
+    await act(async () => {
+      fireEvent.press(screen.getByText('Copy address'));
+    });
+    expect(Clipboard.setStringAsync).toHaveBeenLastCalledWith(`${NANO}?label=Shop`);
+  });
+  it('copies the quoted payment link, not the preset amount saved in the store URI', async () => {
+    const NANO = 'nano:nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3';
+    const preset = `${NANO}?amount=1000&label=Shop`;
+    const quoted = `${NANO}?label=Shop&amount=2500000000000000000000000000000`;
+    fakeEngine.method('store.checkout').mockImplementation(async ({ shipTo }: { shipTo: ShippingAddress | null }) => {
+      const q = quote(shipTo);
+      return { ...q, store: { ...q.store, paymentUris: [{ scheme: 'nano:', uri: preset }] } };
+    });
+    fakeEngine.method('store.paymentAmount').mockResolvedValue({ amount: 2.5, display: '2.5 XNO', uri: quoted });
+    renderCheckout();
+    await act(async () => {});
+    await fillAddress();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('checkout-to-payment'));
+    });
+    expect(screen.getByTestId('qr-value').props.children).toBe(quoted);
+    await act(async () => {
+      fireEvent.press(screen.getByText('Copy address'));
+    });
+    expect(Clipboard.setStringAsync).toHaveBeenLastCalledWith(quoted);
+    expect(Clipboard.setStringAsync).not.toHaveBeenCalledWith(preset);
   });
 });
 

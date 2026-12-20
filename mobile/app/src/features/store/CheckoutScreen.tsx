@@ -261,6 +261,10 @@ function Payment(props: PaymentProps) {
   const open = () => {
     Linking.openURL(payUri).catch(() => toast.error('No wallet on this device opens this payment link. Copy it instead.'));
   };
+  // The same link as the QR code and the wallet link: never the stored URI with an amount the seller saved in it.
+  const copy = () => {
+    Clipboard.setStringAsync(payUri).then(() => toast.success('Payment address copied')).catch(() => undefined);
+  };
   return (
     <View>
       <Section title="Pay the seller">
@@ -277,7 +281,7 @@ function Payment(props: PaymentProps) {
             <View className="rounded-lg bg-white p-3"><QRCode value={payUri} size={180} /></View>
             <View className="flex-row gap-2">
               <Button variant="outline" size="sm" label="Open in wallet" onPress={open} />
-              <Button variant="outline" size="sm" label="Copy address" onPress={() => { Clipboard.setStringAsync(paymentUri).then(() => toast.success('Payment address copied')).catch(() => undefined); }} />
+              <Button variant="outline" size="sm" label="Copy address" onPress={copy} />
             </View>
           </View>
         ) : null}
