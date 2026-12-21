@@ -4,6 +4,7 @@ set -euo pipefail
 # Configuration from environment
 REPO_URL="${REPO_URL:-https://github.com/PastaPastaPasta/yappr.git}"
 BRANCH="${BRANCH:-master}"
+BUILD_SCRIPT="${BUILD_SCRIPT:-build:mainnet}"
 BUILD_DIR_REL="${BUILD_DIR_REL:-out}"
 IPNS_KEY="${IPNS_KEY:-yappr-latest}"
 POLL_SECONDS="${POLL_SECONDS:-300}"
@@ -11,7 +12,7 @@ IPFS_API="${IPFS_API:-/dns/ipfs/tcp/5001}"
 
 WORKDIR="${WORKDIR:-/work}"
 REPO_DIR="$WORKDIR/repo"
-LAST_COMMIT_FILE="$WORKDIR/.last_commit"
+LAST_BUILD_FILE="$WORKDIR/.last_commit"
 
 log() {
   echo "[$(date -Iseconds)] $*"
@@ -63,25 +64,26 @@ get_current_commit() {
   git rev-parse HEAD
 }
 
-get_last_built_commit() {
-  if [ -f "$LAST_COMMIT_FILE" ]; then
-    cat "$LAST_COMMIT_FILE"
+get_last_build() {
+  if [ -f "$LAST_BUILD_FILE" ]; then
+    cat "$LAST_BUILD_FILE"
   else
     echo ""
   fi
 }
 
-save_commit() {
-  echo "$1" > "$LAST_COMMIT_FILE"
+save_build() {
+  echo "$1" > "$LAST_BUILD_FILE"
 }
 
 build_project() {
   log "Installing dependencies..."
   cd "$REPO_DIR"
-  npm ci --loglevel=warn
+  rm -rf "${REPO_DIR:?}/$BUILD_DIR_REL" || return 1
+  npm ci --loglevel=warn || return 1
 
-  log "Building project..."
-  npm run build --loglevel=warn
+  log "Building project (npm run $BUILD_SCRIPT)..."
+  npm run "$BUILD_SCRIPT" --loglevel=warn || return 1
 
   if [ ! -d "$REPO_DIR/$BUILD_DIR_REL" ]; then
     log "ERROR: Build directory $BUILD_DIR_REL not found!"
@@ -111,9 +113,8 @@ publish_to_ipfs() {
   log "Latest CID : /ipfs/$CID"
   log "Latest IPNS: /ipns/$IPNS_ID"
   log ""
-  log "Access via public gateway:"
-  log "  https://ipfs.io/ipfs/$CID/"
-  log "  https://dweb.link/ipfs/$CID/"
+  log "Access via a subdomain gateway:"
+  log "  https://$CID.ipfs.dweb.link/"
   log "=========================================="
   log ""
 }
@@ -122,6 +123,7 @@ main() {
   log "Starting Yappr IPFS Publisher"
   log "Repository: $REPO_URL"
   log "Branch: $BRANCH"
+  log "Build script: $BUILD_SCRIPT"
   log "Poll interval: ${POLL_SECONDS}s"
 
   wait_for_ipfs
@@ -131,15 +133,16 @@ main() {
     clone_or_pull
 
     CURRENT_COMMIT=$(get_current_commit)
-    LAST_COMMIT=$(get_last_built_commit)
+    CURRENT_BUILD="$CURRENT_COMMIT $BUILD_SCRIPT"
+    LAST_BUILD=$(get_last_build)
 
-    if [ "$CURRENT_COMMIT" != "$LAST_COMMIT" ]; then
-      log "New commit detected: $CURRENT_COMMIT"
-      log "Previous commit: ${LAST_COMMIT:-<none>}"
+    if [ "$CURRENT_BUILD" != "$LAST_BUILD" ]; then
+      log "New build: $CURRENT_BUILD"
+      log "Previous build: ${LAST_BUILD:-<none>}"
 
       if build_project; then
         publish_to_ipfs
-        save_commit "$CURRENT_COMMIT"
+        save_build "$CURRENT_BUILD"
       else
         log "Build failed, will retry next poll"
       fi

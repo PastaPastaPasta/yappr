@@ -174,8 +174,11 @@ Wallet sign-in on mainnet is not covered by any automated check.
   `if [ -f .env.mainnet ]; then npm run build:mainnet; else npm run build; fi`,
   which is right on both sides of the merge and never falls back to testnet
   when a mainnet build fails.
-- **The IPFS publisher** (`ipfs/entrypoint.sh`, baked into its image) still
-  runs `npm run build`, so it publishes the testnet release.
+- **The IPFS publisher** (`ipfs/entrypoint.sh`) runs `npm run build:mainnet`
+  (its `BUILD_SCRIPT`), but the script is baked into its image: a running
+  publisher keeps publishing the testnet release until it is rebuilt with
+  `docker compose up -d --build`. It then republishes once, even if master
+  has not moved.
 - **Yappr Beta**, the testnet mobile variant, opens and shares web links under
   `https://yap.pr` (`mobile/app/src/variants.ts`). Those now land on the
   mainnet site, which has none of testnet's posts or profiles. Installed
