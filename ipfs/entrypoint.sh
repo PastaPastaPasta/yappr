@@ -79,7 +79,7 @@ save_build() {
 build_project() {
   log "Installing dependencies..."
   cd "$REPO_DIR"
-  rm -rf "${REPO_DIR:?}/$BUILD_DIR_REL"
+  rm -rf "${REPO_DIR:?}/$BUILD_DIR_REL" || return 1
   npm ci --loglevel=warn || return 1
 
   log "Building project (npm run $BUILD_SCRIPT)..."

@@ -327,9 +327,11 @@ describe('mainnet release', () => {
     expect(entrypoint).toContain('BUILD_SCRIPT="${BUILD_SCRIPT:-build:mainnet}"')
     expect(compose).toMatch(/^ {6}BUILD_SCRIPT: "build:mainnet"$/m)
     expect(scripts['build:mainnet']).toBeDefined()
-    expect(entrypoint).toContain('rm -rf "${REPO_DIR:?}/$BUILD_DIR_REL"')
-    expect(entrypoint).toContain('npm ci --loglevel=warn || return 1')
-    expect(entrypoint).toContain('npm run "$BUILD_SCRIPT" --loglevel=warn || return 1')
+    const steps = ['rm -rf "${REPO_DIR:?}/$BUILD_DIR_REL" || return 1', 'npm ci --loglevel=warn || return 1',
+      'npm run "$BUILD_SCRIPT" --loglevel=warn || return 1', 'if build_project; then', 'publish_to_ipfs\n', 'save_build "$CURRENT_BUILD"']
+    const positions = steps.map(step => entrypoint.lastIndexOf(step))
+    expect(positions.every(position => position > -1), JSON.stringify(positions)).toBe(true)
+    expect(positions).toEqual([...positions].sort((a, b) => a - b))
     expect(entrypoint).not.toMatch(/npm run build\b/)
     expect(entrypoint).toContain('CURRENT_BUILD="$CURRENT_COMMIT $BUILD_SCRIPT"')
   })
