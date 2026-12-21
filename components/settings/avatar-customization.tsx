@@ -116,9 +116,11 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   // Where the stored custom image is kept: an image chosen for Yappr alone, else the Dash profile.
   const storedTarget: AvatarTarget = sources?.yappr && isImageAvatar(sources.yappr) ? 'yappr' : 'dash'
   const [chosenTarget, setChosenTarget] = useState<AvatarTarget | null>(null)
-  const available = (candidate: AvatarTarget) => (candidate === 'dash' ? canEditDash : yapprOpen)
-  // A choice that becomes unavailable waits to be made again, and the stored place waits for the check, rather than moving the image.
-  const target: AvatarTarget = chosenTarget ?? (available(storedTarget) || yapprState === 'unknown' ? storedTarget : storedTarget === 'dash' ? 'yappr' : 'dash')
+  // Moving an image kept for Yappr alone to the Dash profile takes it off the Yappr profile, so that waits for it to open too.
+  const dashBlocked = storedTarget === 'yappr' && yapprState === false
+  const available = (candidate: AvatarTarget) => (candidate === 'dash' ? canEditDash && !dashBlocked : yapprOpen)
+  // A choice that becomes unavailable waits to be made again, and an image kept for Yappr stays there, rather than moving.
+  const target: AvatarTarget = chosenTarget ?? (storedTarget === 'dash' && !available('dash') && yapprOpen ? 'yappr' : storedTarget)
 
   // Tab state - determine initial tab based on current avatar type
   const [avatarSource, setAvatarSource] = useState<AvatarSource>('generated')
@@ -317,7 +319,11 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
 
       {avatarSource === 'generated' ? (
         <>
-          {split && (yapprState !== false ? (
+          {split && (yapprState === 'unknown' ? (
+            <p role="status" data-testid="avatar-generated-checking" className="text-sm text-gray-600 dark:text-gray-400">
+              Checking whether generated avatars are open…
+            </p>
+          ) : yapprOpen ? (
             <p data-testid="avatar-generated-note" className="text-sm text-gray-600 dark:text-gray-400">
               A generated avatar shows only on Yappr. Your Dash profile keeps the picture it has.
             </p>
@@ -426,7 +432,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
                 onSelect={setChosenTarget}
                 title="Everywhere on Dash"
                 detail="Saved to your Dash profile. Yappr, Dash wallets and other Dash apps show it."
-                unavailable={dashRefusal ?? undefined}
+                unavailable={dashRefusal ?? (dashBlocked ? yapprUnavailable : undefined)}
                 disabled={saving}
               />
               <TargetChoice

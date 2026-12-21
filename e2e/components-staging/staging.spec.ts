@@ -265,6 +265,7 @@ test.describe('the avatar editor before it knows whether the Yappr profile is op
     await expect(page.getByTestId('avatar-target-dash').getByRole('radio')).not.toBeChecked()
     await expect(page.getByRole('button', { name: 'Use my Dash profile picture' })).toBeDisabled()
     await page.getByRole('button', { name: 'Generated' }).click()
+    await expect(page.getByTestId('avatar-generated-checking')).toHaveText('Checking whether generated avatars are open…')
     await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
     expect(await saves(page)).toEqual([])
   })

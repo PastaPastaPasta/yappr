@@ -97,3 +97,26 @@ export function normalizeWebsite(value: string, maxLength = Infinity): string {
   const withScheme = `https://${trimmed}`
   return withScheme.length <= maxLength ? withScheme : trimmed
 }
+
+/** The profile fields the Yappr profile keeps: every one but the name and bio. */
+interface YapprFields {
+  location: string
+  website: string
+  pronouns: string
+  nsfw: boolean
+  paymentUris: readonly string[]
+  socialLinks: readonly SocialLink[]
+}
+
+/**
+ * Whether a saved form's `draft` changes a Yappr profile field from the
+ * stored `initial`, read the way the form writes them: the website with its
+ * scheme, links trimmed and blank ones dropped.
+ */
+export function changesYapprFields(draft: YapprFields, initial: YapprFields, websiteMaxLength = Infinity): boolean {
+  const key = ({ location, website, pronouns, nsfw, paymentUris, socialLinks }: YapprFields) => JSON.stringify([
+    location, normalizeWebsite(website, websiteMaxLength), pronouns, nsfw, paymentUris,
+    socialLinks.flatMap((link) => (link.handle.trim() ? [[link.platform, link.handle.trim()]] : [])),
+  ])
+  return key(draft) !== key(initial)
+}

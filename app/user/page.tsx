@@ -48,7 +48,9 @@ import { ProfileTabs, type ProfileBlog } from '@/components/profile/profile-tabs
 import { ProfileModerationPanel } from '@/components/profile/profile-moderation-panel'
 import { useIsSeatedModerator } from '@/hooks/use-moderator-view'
 import { EditProfileModal } from '@/components/profile/edit-profile-modal'
-import { changesYapprFields, type ProfileDraft } from '@/components/profile/profile-edit-form'
+import type { ProfileDraft } from '@/components/profile/profile-edit-form'
+import { changesYapprFields } from '@/lib/profile/edit-rows'
+import { fieldLimits } from '@/lib/field-limits'
 import { isPublishedBlogPost } from '@/lib/blog/content-utils'
 import { authorName, dpnsRoot } from '@/lib/author-name'
 import { profileExtensionSource, profileTextLimits } from '@/lib/profile/v10-profile'
@@ -577,7 +579,7 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
       return
     }
     // It closed after those fields were edited: saving the name and bio alone would drop the rest unsaid.
-    if (!profileWritable && editInitial && changesYapprFields(draft, editInitial)) {
+    if (!profileWritable && editInitial && changesYapprFields(draft, editInitial, fieldLimits('social', 'yapprProfile', 'website').maxLength)) {
       toast.error('The rest of your profile isn\'t open right now, so those changes can\'t be saved. Cancel to discard them, then save your name and bio.', { duration: 8000 })
       return
     }
