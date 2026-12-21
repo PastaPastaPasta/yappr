@@ -18,6 +18,8 @@ function Fixture() {
   const bytesParam = params.get('bytes')
 
   document.documentElement.classList.toggle('dark', dark)
+  // next-themes sets this in the app; text without its own color follows it.
+  document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
 
   const uri = bytesParam
     ? `dashpay://connect?v=2&n=m&r=${'a'.repeat(Math.max(0, Number(bytesParam) - 'dashpay://connect?v=2&n=m&r='.length))}`
@@ -44,7 +46,9 @@ function Fixture() {
     <Modal open onOpenChange={() => undefined} className="w-[420px] max-w-[90vw] max-h-[90vh] overflow-y-auto">
       <ModalTitle>Approve in your wallet</ModalTitle>
       <Dialog.Description className="text-sm text-gray-600 dark:text-gray-400 mb-4">
-        Scan this code with your Dash wallet to sign the request.
+        {params.has('sign')
+          ? 'Approve adding a messaging key to your account in your Dash wallet.'
+          : 'Scan this code with your Dash wallet to sign the request.'}
       </Dialog.Description>
       <KeyExchangeQR uri={uri} />
       <div className="mt-4 flex flex-col gap-2">
