@@ -319,4 +319,18 @@ describe('mainnet release', () => {
       expect(run(['--mainnet', file, 'extra']).stderr).toContain('Usage:')
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
+
+  it('the IPFS publisher builds the mainnet release by default and never republishes a stale build, and rebuilds when its build script changes', () => {
+    const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    const entrypoint = readFileSync(new URL('../ipfs/entrypoint.sh', import.meta.url), 'utf8')
+    const compose = readFileSync(new URL('../ipfs/docker-compose.yml', import.meta.url), 'utf8')
+    expect(entrypoint).toContain('BUILD_SCRIPT="${BUILD_SCRIPT:-build:mainnet}"')
+    expect(compose).toMatch(/^ {6}BUILD_SCRIPT: "build:mainnet"$/m)
+    expect(scripts['build:mainnet']).toBeDefined()
+    expect(entrypoint).toContain('rm -rf "${REPO_DIR:?}/$BUILD_DIR_REL"')
+    expect(entrypoint).toContain('npm ci --loglevel=warn || return 1')
+    expect(entrypoint).toContain('npm run "$BUILD_SCRIPT" --loglevel=warn || return 1')
+    expect(entrypoint).not.toMatch(/npm run build\b/)
+    expect(entrypoint).toContain('CURRENT_BUILD="$CURRENT_COMMIT $BUILD_SCRIPT"')
+  })
 })

@@ -102,7 +102,7 @@ template covers public application configuration; `BASE_PATH`, Git metadata and
    | `.github/workflows/deploy.yml`, staging step | Keep `BASE_PATH=/staging` and `npm run build`; D20 uses the same production contracts. |
    | `.github/workflows/ci.yml`, Build job | Keep `npm run build`; keep `check-export-sizes.mjs` immediately after it. |
    | Root `package.json`, `build:subpath` | Change to `BASE_PATH=/yappr npm run build` so this convenience script also inherits release config. |
-   | `ipfs/entrypoint.sh`, `build_project` | Keep `npm run build --loglevel=warn`; ensure the publisher checks out the intended release master. |
+   | `ipfs/entrypoint.sh`, `build_project` | Runs `npm run "$BUILD_SCRIPT"`, `build:mainnet` by default now that root is mainnet ([MAINNET_RELEASE.md](MAINNET_RELEASE.md#deployment)); ensure the publisher checks out the intended release master. |
    | Cloudflare Pages **yappr** | Production branch **master**, build `npm run build` (`npm run build:mainnet` now that root is mainnet, [MAINNET_RELEASE.md](MAINNET_RELEASE.md#deployment)), output `out`; remove stale dashboard public env overrides and rebuild the same master revision as yap.pr. Verify IDs and buildId agree. |
    | Native `APP_VARIANT=testnet` / `staging-testnet` | Both load `.env.testnet` through the shared release loader/validator; rebuild and verify the emitted manifest before beta distribution. |
 
