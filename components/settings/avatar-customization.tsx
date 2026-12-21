@@ -49,10 +49,12 @@ function useDashProfileRefusal(identityId: string | undefined): string | null {
   useEffect(() => {
     if (!identityId) return
     let live = true
+    let latest = 0
     const { contractId, documentType } = profileBaseSource()
     const check = () => {
+      const attempt = ++latest
       sessionSigning(identityId, documentSigningRequest(contractId, documentType))
-        .then((answer) => { if (live) setRefusal(answer === 'ok' ? null : { identityId, reason: DASH_PROFILE_UNAVAILABLE[answer] }) })
+        .then((answer) => { if (live && attempt === latest) setRefusal(answer === 'ok' ? null : { identityId, reason: DASH_PROFILE_UNAVAILABLE[answer] }) })
         .catch((error: unknown) => logger.warn('AvatarCustomization: could not tell whether the Dash profile can be edited:', error))
     }
     check()
@@ -116,8 +118,8 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   // Where the stored custom image is kept: an image chosen for Yappr alone, else the Dash profile.
   const storedTarget: AvatarTarget = sources?.yappr && isImageAvatar(sources.yappr) ? 'yappr' : 'dash'
   const [chosenTarget, setChosenTarget] = useState<AvatarTarget | null>(null)
-  // Moving an image kept for Yappr alone to the Dash profile takes it off the Yappr profile, so that waits for it to open too.
-  const dashBlocked = storedTarget === 'yappr' && yapprState === false
+  // A Dash picture takes off an avatar kept for Yappr alone, which writes the Yappr profile, so that waits for it to open too.
+  const dashBlocked = Boolean(sources?.yappr) && yapprState !== true
   const available = (candidate: AvatarTarget) => (candidate === 'dash' ? canEditDash && !dashBlocked : yapprOpen)
   // A choice that becomes unavailable waits to be made again, and an image kept for Yappr stays there, rather than moving.
   const target: AvatarTarget = chosenTarget ?? (storedTarget === 'dash' && !available('dash') && yapprOpen ? 'yappr' : storedTarget)

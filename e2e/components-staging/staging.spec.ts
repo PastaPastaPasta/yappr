@@ -196,6 +196,15 @@ test.describe('the avatar editor while the Yappr profile is closed', () => {
     expect(await saves(page)).toEqual([])
   })
 
+  test('holds a Dash picture that would take off an avatar kept for Yappr alone', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=0&own=1')
+    await pasteCustomImage(page)
+    await expect(page.getByTestId('avatar-target-dash').getByRole('radio')).toBeDisabled()
+    await expect(page.getByTestId('avatar-target-dash')).toContainText('Opens with posting.')
+    await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
+    expect(await saves(page)).toEqual([])
+  })
+
   test('says why an image the Dash profile cannot take was not saved, without pointing at a closed choice', async ({ page }) => {
     await openAvatarEditor(page, 'seated=0&unreadable=1')
     await pasteCustomImage(page)
@@ -262,8 +271,11 @@ test.describe('the avatar editor before it knows whether the Yappr profile is op
     await page.getByRole('button', { name: 'Custom Image' }).click()
     await expect(page.getByTestId('avatar-target-yappr')).toContainText('Checking whether this is open…')
     await expect(page.getByTestId('avatar-target-yappr').getByRole('radio')).toBeDisabled()
-    await expect(page.getByTestId('avatar-target-dash').getByRole('radio')).not.toBeChecked()
+    await expect(page.getByTestId('avatar-target-dash').getByRole('radio')).toBeDisabled()
+    await expect(page.getByTestId('avatar-target-dash')).toContainText('Checking whether this is open…')
     await expect(page.getByRole('button', { name: 'Use my Dash profile picture' })).toBeDisabled()
+    await pasteCustomImage(page, { replaces: true })
+    await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
     await page.getByRole('button', { name: 'Generated' }).click()
     await expect(page.getByTestId('avatar-generated-checking')).toHaveText('Checking whether generated avatars are open…')
     await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
