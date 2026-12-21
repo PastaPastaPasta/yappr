@@ -104,7 +104,7 @@ Yappr's request (two auth bindings, one encryption binding, a connection id) is 
 
 ## Carriers in the DIP
 
-> **Who takes them.** Yappr builds and parses `dashpay://connect` (`buildAppConnectUri` in vendored platform-auth; see the status box for which builds emit it) and `dashpay://sign` (`buildSignUri` and `parseSignUri`, `vendor/platform-auth/src/app-connect/sign.ts`). dashwallet-desktop takes both (`sign` since rc.52, its `dw-uri` crate's `sign` module). The body is the request v2 body above, unchanged. Only the carrier changes. The DIP is the reference for these URIs (its URIs section); the tables below summarise it. Its Request Vector section has the `dashpay://connect` URI for the test-vector request.
+> **Who takes them.** Yappr builds and parses `dashpay://connect` (`buildAppConnectUri` in vendored platform-auth; see the status box for which builds emit it) and `dashpay://sign` (`buildSignUri` and `parseSignUri`, `vendor/platform-auth/src/app-connect/sign.ts`). dashwallet-desktop takes both (`sign` since rc.52, its `dw-uri` crate's `sign` module). As of 2026-12-21 it is the only wallet that takes `sign`: the DashPay iOS (9.1.6) and Android (12.1.1) apps answer it with "This link needs a newer version of the wallet", so Yappr's approval sheets name DashPay Desktop and link to it (`components/auth/key-exchange-qr.tsx`). The body is the request v2 body above, unchanged. Only the carrier changes. The DIP is the reference for these URIs (its URIs section); the tables below summarise it. Its Request Vector section has the `dashpay://connect` URI for the test-vector request.
 
 ### `dashpay://connect`
 

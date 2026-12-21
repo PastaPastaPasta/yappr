@@ -9,6 +9,8 @@ import '@/app/globals.css'
 const SAMPLE_CONNECT_URI =
   'dashpay://connect?v=2&n=m&r=AgPoPLkn6F-WrlCpXKO-Icx6N1UTmpQbFdmbAa9P7PDScPiDPHotWKuBbCSukV_iqpRnZYi0Z7oenyskwaPff9t4BVlhcHByAjICAbBZDlkmnGiFrPcdJ9386FGH4syXNsQulYEnzTW-bTjoAAAAC6Q7dAAAAAGi9760AAI6AQKiobSsb-8i6ioaaOgSNkSzV4dfa0EsGBCSgcFG57JxvAAAAAA7msoAAAABove-tAAHcHJvZmlsZQMQppsbT2ZmgUU97Dc0ZnpasgQh-IM8ei1Yq4FsJK6RX-KqlGdliLRnuh6fKyTBo99_23gBBggAAAGhKEJcAA&cb=https%3A%2F%2Fyap.pr%2Fconnect%3Fr%3Dd77dc0da9df83a47755a15c42c5d9db9d7a7fd62000'
 
+const SAMPLE_SIGN_URI = `dashpay://sign?v=2&n=m&exp=1798761600&st=${'A'.repeat(600)}`
+
 function Fixture() {
   const params = new URLSearchParams(window.location.search)
   const dark = params.has('dark')
@@ -19,7 +21,7 @@ function Fixture() {
 
   const uri = bytesParam
     ? `dashpay://connect?v=2&n=m&r=${'a'.repeat(Math.max(0, Number(bytesParam) - 'dashpay://connect?v=2&n=m&r='.length))}`
-    : SAMPLE_CONNECT_URI
+    : params.has('sign') ? SAMPLE_SIGN_URI : SAMPLE_CONNECT_URI
 
   if (mode === 'login') {
     return (
