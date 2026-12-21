@@ -28,7 +28,7 @@ services:
     environment:
       REPO_URL: "https://github.com/PastaPastaPasta/yappr.git"
       BRANCH: "master"
-      BUILD_SCRIPT: "build:mainnet"
+      BUILD_SCRIPT: "${BUILD_SCRIPT:-build:mainnet}"
       BUILD_DIR_REL: "out"
       IPNS_KEY: "yappr-latest"
       POLL_SECONDS: "300"

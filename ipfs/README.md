@@ -43,7 +43,7 @@ Edit environment variables in `docker-compose.yml`:
 |----------|---------|-------------|
 | `REPO_URL` | `https://github.com/PastaPastaPasta/yappr.git` | Git repository to build |
 | `BRANCH` | `master` | Branch to track |
-| `BUILD_SCRIPT` | `build:mainnet` | npm script that builds the site: `build:mainnet` for mainnet (yap.pr), `build` for the testnet release |
+| `BUILD_SCRIPT` | `build:mainnet` | npm script that builds the site: `build:mainnet` for mainnet (yap.pr), `build` for the testnet release. Also read from the shell: `BUILD_SCRIPT=build docker compose up -d` |
 | `BUILD_DIR_REL` | `out` | Build output directory |
 | `IPNS_KEY` | `yappr-latest` | IPNS key name |
 | `POLL_SECONDS` | `300` | Polling interval for new commits |

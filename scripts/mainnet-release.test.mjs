@@ -325,7 +325,7 @@ describe('mainnet release', () => {
     const entrypoint = readFileSync(new URL('../ipfs/entrypoint.sh', import.meta.url), 'utf8')
     const compose = readFileSync(new URL('../ipfs/docker-compose.yml', import.meta.url), 'utf8')
     expect(entrypoint).toContain('BUILD_SCRIPT="${BUILD_SCRIPT:-build:mainnet}"')
-    expect(compose).toMatch(/^ {6}BUILD_SCRIPT: "build:mainnet"$/m)
+    expect(compose).toMatch(/^ {6}BUILD_SCRIPT: "\$\{BUILD_SCRIPT:-build:mainnet\}"$/m)
     expect(scripts['build:mainnet']).toBeDefined()
     const steps = ['rm -rf "${REPO_DIR:?}/$BUILD_DIR_REL" || return 1', 'npm ci --loglevel=warn || return 1',
       'npm run "$BUILD_SCRIPT" --loglevel=warn || return 1', 'if build_project; then', 'publish_to_ipfs\n', 'save_build "$CURRENT_BUILD"']
