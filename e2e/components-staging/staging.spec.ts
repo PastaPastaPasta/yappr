@@ -242,6 +242,32 @@ test.describe('the avatar editor once the Yappr profile is open', () => {
     await expect(page.getByText('Now showing your Dash profile picture')).toBeVisible()
     expect(await saves(page)).toEqual([{ avatar: '', avatarTarget: 'yappr' }])
   })
+
+  test('puts the place an image shows back on Reset, leaving nothing to save', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=1&dash=1&own=image')
+    await page.getByRole('button', { name: 'Custom Image' }).click()
+    await expect(page.getByTestId('avatar-target-yappr').getByRole('radio')).toBeChecked()
+    await page.getByTestId('avatar-target-dash').getByRole('radio').check()
+    await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeEnabled()
+    await page.getByRole('button', { name: 'Reset' }).click()
+    await expect(page.getByTestId('avatar-target-yappr').getByRole('radio')).toBeChecked()
+    await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
+    expect(await saves(page)).toEqual([])
+  })
+})
+
+test.describe('the avatar editor before it knows whether the Yappr profile is open', () => {
+  test('offers nothing that writes the Yappr profile, and keeps an image chosen for Yappr where it is', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=pending&dash=1&own=image')
+    await page.getByRole('button', { name: 'Custom Image' }).click()
+    await expect(page.getByTestId('avatar-target-yappr')).toContainText('Checking whether this is open…')
+    await expect(page.getByTestId('avatar-target-yappr').getByRole('radio')).toBeDisabled()
+    await expect(page.getByTestId('avatar-target-dash').getByRole('radio')).not.toBeChecked()
+    await expect(page.getByRole('button', { name: 'Use my Dash profile picture' })).toBeDisabled()
+    await page.getByRole('button', { name: 'Generated' }).click()
+    await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
+    expect(await saves(page)).toEqual([])
+  })
 })
 
 test.describe('the avatar editor when this sign-in cannot edit the Dash profile', () => {
@@ -266,6 +292,20 @@ test.describe('the avatar editor when this sign-in cannot edit the Dash profile'
     await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
     await page.getByRole('button', { name: 'Generated' }).click()
     await expect(page.getByTestId('avatar-generated-closed')).toHaveText('Generated avatars open with posting.')
+  })
+
+  test('offers the Dash profile again once the access is renewed', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=0&dashkey=renew')
+    await pasteCustomImage(page)
+    await expect(page.getByTestId('avatar-target-dash').getByRole('radio')).toBeDisabled()
+    await page.evaluate(() => {
+      window.fixture.dashProfileSigning.answer = 'ok'
+      window.dispatchEvent(new CustomEvent('yappr-app-connect-renewed'))
+    })
+    await expect(page.getByTestId('avatar-target-dash').getByRole('radio')).toBeChecked()
+    await page.getByRole('button', { name: 'Save Avatar' }).click()
+    await expect(page.getByText('Saved to your Dash profile', { exact: true })).toBeVisible()
+    expect(await saves(page)).toEqual([{ avatar: PICTURE, avatarTarget: 'dash' }])
   })
 })
 

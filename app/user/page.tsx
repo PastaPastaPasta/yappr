@@ -48,7 +48,7 @@ import { ProfileTabs, type ProfileBlog } from '@/components/profile/profile-tabs
 import { ProfileModerationPanel } from '@/components/profile/profile-moderation-panel'
 import { useIsSeatedModerator } from '@/hooks/use-moderator-view'
 import { EditProfileModal } from '@/components/profile/edit-profile-modal'
-import type { ProfileDraft } from '@/components/profile/profile-edit-form'
+import { changesYapprFields, type ProfileDraft } from '@/components/profile/profile-edit-form'
 import { isPublishedBlogPost } from '@/lib/blog/content-utils'
 import { authorName, dpnsRoot } from '@/lib/author-name'
 import { profileExtensionSource, profileTextLimits } from '@/lib/profile/v10-profile'
@@ -574,6 +574,11 @@ function UserProfileView({ requestedUserId, userId }: { requestedUserId: string 
     // The name and bio are the Dash profile's and save now; a profile kept in one document waits whole.
     if (!profileWritable && !profileExtensionSource()) {
       toast.error(POSTING_CLOSED_COPY)
+      return
+    }
+    // It closed after those fields were edited: saving the name and bio alone would drop the rest unsaid.
+    if (!profileWritable && editInitial && changesYapprFields(draft, editInitial)) {
+      toast.error('The rest of your profile isn\'t open right now, so those changes can\'t be saved. Cancel to discard them, then save your name and bio.', { duration: 8000 })
       return
     }
     setIsSaving(true)

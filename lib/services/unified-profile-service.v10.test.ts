@@ -269,6 +269,14 @@ describe('v10 profile writes', () => {
     expect(createDocument).toHaveBeenCalledExactlyOnceWith(YAPPR_CONTRACT_ID, 'yapprProfile', ownerId, { location: 'Porto' });
   });
 
+  it('when it cannot tell whether the Yappr profile is open, writes neither half of an edit of both', async () => {
+    moderatedTypeOpen.mockRejectedValue(new Error('DAPI timeout'));
+    const profiles = await service();
+    await expect(profiles.updateProfile(ownerId, { displayName: 'Ava B', location: 'Porto' })).rejects.toThrow(/couldn't check/);
+    expect(updateDocument).not.toHaveBeenCalled();
+    expect(createDocument).not.toHaveBeenCalled();
+  });
+
   it('keeps an image it cannot fingerprint in the extension rather than failing the save', async () => {
     imageDigestForUrl.mockRejectedValueOnce(new Error('CORS'));
     const profiles = await service();

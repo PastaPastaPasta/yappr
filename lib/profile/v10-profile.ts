@@ -225,6 +225,14 @@ export class YapprProfileClosedError extends ListLimitError {
   }
 }
 
+/** The edit changes both profiles, and whether the extension is open could not be read, so neither is written. */
+export class YapprProfileUncheckedError extends ListLimitError {
+  constructor() {
+    super('Yappr couldn\'t check whether that part of your profile is open. Try again in a moment.')
+    this.name = 'YapprProfileUncheckedError'
+  }
+}
+
 /** The sha256 of the bytes at an image URL and the dHash of the decoded image. */
 export interface ImageDigest {
   readonly hash: Uint8Array

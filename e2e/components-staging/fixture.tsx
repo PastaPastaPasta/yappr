@@ -13,7 +13,7 @@ import { useAppStore } from '@/lib/store'
 import { bindCurrentIdentity } from '@/lib/auth/active-identity'
 import { storePrivateKey } from '@/lib/secure-storage'
 import { hasSkippedUsername } from '@/lib/username-skip'
-import { fixtureAuth, gate, profileSaves, router, seatedTeam, settleRegistration } from './mocks'
+import { dashProfileSigning, fixtureAuth, gate, profileSaves, router, seatedTeam, settleRegistration } from './mocks'
 import '@/app/globals.css'
 
 declare global {
@@ -26,11 +26,12 @@ declare global {
       gate: typeof gate
       profileSaves: typeof profileSaves
       savedDrafts: ProfileDraft[]
+      dashProfileSigning: typeof dashProfileSigning
     }
   }
 }
 const savedDrafts: ProfileDraft[] = []
-window.fixture = { auth: fixtureAuth, settleRegistration, hasSkippedUsername, pushed: router.pushed, gate, profileSaves, savedDrafts }
+window.fixture = { auth: fixtureAuth, settleRegistration, hasSkippedUsername, pushed: router.pushed, gate, profileSaves, savedDrafts, dashProfileSigning }
 
 // WIF for public scalar 1. Never use with an actual identity or funds.
 for (const id of ['fixture-alice', 'fixture-bob']) storePrivateKey(id, 'cMahea7zqjxrtgAbB7LSGbcQUr1uX1ojuat9jZodMN87JcbXMTcA')

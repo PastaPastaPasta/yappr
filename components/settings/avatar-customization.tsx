@@ -13,7 +13,8 @@ import {
 } from '@/lib/services/unified-profile-service'
 import { Button } from '@/components/ui/button'
 import { avatarSeedMaxLength, isImageAvatar, profileBaseSource, profileExtensionSource, type AvatarTarget } from '@/lib/profile/v10-profile'
-import { useModeratedTypeOpen } from '@/hooks/use-moderated-type-open'
+import { useModeratedTypeState } from '@/hooks/use-moderated-type-open'
+import { APP_CONNECT_RENEWED_EVENT } from '@/hooks/use-renew-modal'
 import { sessionSigning } from '@/lib/auth/signing-keys'
 import { documentSigningRequest } from '@/lib/app-connect/signing-plan'
 import { cn } from '@/lib/utils'
@@ -49,10 +50,18 @@ function useDashProfileRefusal(identityId: string | undefined): string | null {
     if (!identityId) return
     let live = true
     const { contractId, documentType } = profileBaseSource()
-    sessionSigning(identityId, documentSigningRequest(contractId, documentType))
-      .then((answer) => { if (live) setRefusal(answer === 'ok' ? null : { identityId, reason: DASH_PROFILE_UNAVAILABLE[answer] }) })
-      .catch((error: unknown) => logger.warn('AvatarCustomization: could not tell whether the Dash profile can be edited:', error))
-    return () => { live = false }
+    const check = () => {
+      sessionSigning(identityId, documentSigningRequest(contractId, documentType))
+        .then((answer) => { if (live) setRefusal(answer === 'ok' ? null : { identityId, reason: DASH_PROFILE_UNAVAILABLE[answer] }) })
+        .catch((error: unknown) => logger.warn('AvatarCustomization: could not tell whether the Dash profile can be edited:', error))
+    }
+    check()
+    // A renewal in the wallet gives the session its keys again.
+    window.addEventListener(APP_CONNECT_RENEWED_EVENT, check)
+    return () => {
+      live = false
+      window.removeEventListener(APP_CONNECT_RENEWED_EVENT, check)
+    }
   }, [identityId])
   return refusal && refusal.identityId === identityId ? refusal.reason : null
 }
@@ -98,15 +107,18 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   // The name, bio and picture live in the Dash profile, the rest in the Yappr profile; other builds keep one profile.
   const split = profileExtensionSource() !== null
   // The Yappr profile opens with posting; until then only the Dash profile can be changed.
-  const yapprOpen = useModeratedTypeOpen('yapprProfile')
+  // Nothing that writes it is offered before a read says it is open.
+  const yapprState = useModeratedTypeState('yapprProfile')
+  const yapprOpen = yapprState === true
+  const yapprUnavailable = yapprState === 'unknown' ? 'Checking whether this is open…' : 'Opens with posting.'
   const dashRefusal = useDashProfileRefusal(user?.identityId)
   const canEditDash = dashRefusal === null
   // Where the stored custom image is kept: an image chosen for Yappr alone, else the Dash profile.
   const storedTarget: AvatarTarget = sources?.yappr && isImageAvatar(sources.yappr) ? 'yappr' : 'dash'
   const [chosenTarget, setChosenTarget] = useState<AvatarTarget | null>(null)
   const available = (candidate: AvatarTarget) => (candidate === 'dash' ? canEditDash : yapprOpen)
-  const preferred = chosenTarget ?? storedTarget
-  const target: AvatarTarget = available(preferred) ? preferred : preferred === 'dash' ? 'yappr' : 'dash'
+  // A choice that becomes unavailable waits to be made again, and the stored place waits for the check, rather than moving the image.
+  const target: AvatarTarget = chosenTarget ?? (available(storedTarget) || yapprState === 'unknown' ? storedTarget : storedTarget === 'dash' ? 'yappr' : 'dash')
 
   // Tab state - determine initial tab based on current avatar type
   const [avatarSource, setAvatarSource] = useState<AvatarSource>('generated')
@@ -207,6 +219,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
 
   const handleReset = () => {
     // Reset to the current saved state
+    setChosenTarget(null)
     if (isCustomImage && customImageUrl) {
       setAvatarSource('custom')
       setCustomUrl(customImageUrl)
@@ -304,7 +317,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
 
       {avatarSource === 'generated' ? (
         <>
-          {split && (yapprOpen ? (
+          {split && (yapprState !== false ? (
             <p data-testid="avatar-generated-note" className="text-sm text-gray-600 dark:text-gray-400">
               A generated avatar shows only on Yappr. Your Dash profile keeps the picture it has.
             </p>
@@ -422,7 +435,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
                 onSelect={setChosenTarget}
                 title="Only on Yappr"
                 detail="Your Dash profile keeps the picture it has."
-                unavailable={yapprOpen ? undefined : 'Opens with posting.'}
+                unavailable={yapprOpen ? undefined : yapprUnavailable}
                 disabled={saving}
               />
             </fieldset>

@@ -19,6 +19,8 @@ const SCALAR_ONE_PUBLIC_KEY = Uint8Array.from(
 
 const params = new URLSearchParams(window.location.search)
 export const seatedTeam = params.get('seated') === '1'
+/** `seated=pending`: whether a team is seated is never answered. */
+export const seatedUnread = params.get('seated') === 'pending'
 /** Seconds until applications open (`opens=`); absent, the election has no opening date. */
 const opensInSeconds = params.get('opens')
 /** How often the composer's gate has been told whether a team is seated. */
@@ -126,12 +128,13 @@ export function usePathname() {
   return window.location.pathname
 }
 
-/** The Dash profile's picture (`dash=1`) and an avatar chosen for Yappr alone (`own=1`), as the avatar editor reads them. */
+/** The Dash profile's picture (`dash=1`) and an avatar chosen for Yappr alone (`own=1` a recipe, `own=image` an image), as the avatar editor reads them. */
 let dashPicture = params.get('dash') === '1' ? 'https://images.example/dash-picture.png' : null
-let ownAvatar = params.get('own') === '1' ? '{"style":"bottts","seed":"s"}' : null
-/** `dashkey=renew|wallet`: why this sign-in can't edit the Dash profile; without it, it can. */
+const OWN_AVATARS: Record<string, string> = { '1': '{"style":"bottts","seed":"s"}', image: 'https://images.example/own.png' }
+let ownAvatar: string | null = OWN_AVATARS[params.get('own') ?? ''] ?? null
+/** `dashkey=renew|wallet`: why this sign-in can't edit the Dash profile; without it, it can. A test may change the answer. */
 const dashKey = params.get('dashkey')
-export const dashProfileSigning: 'ok' | 'renew' | 'wallet' = dashKey === 'renew' || dashKey === 'wallet' ? dashKey : 'ok'
+export const dashProfileSigning: { answer: 'ok' | 'renew' | 'wallet' } = { answer: dashKey === 'renew' || dashKey === 'wallet' ? dashKey : 'ok' }
 /** Every profile save the fixture was asked for, in order. */
 export const profileSaves: UpdateUnifiedProfileData[] = []
 

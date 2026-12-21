@@ -18,6 +18,7 @@ import {
   placeholderAvatar,
   planV10ProfileWrite,
   YapprProfileClosedError,
+  YapprProfileUncheckedError,
   dashpayKeyBoundsRefusal,
   profileExtensionSource,
   profileSources,
@@ -1134,12 +1135,14 @@ class UnifiedProfileService extends BaseDocumentService<User> {
       plan = planWith(extensionOpen);
     } else {
       // Not known to be open: an edit that leaves the extension alone writes DashPay only, so
-      // nothing can be refused after it; one that needs the extension goes ahead and finds out.
+      // nothing can be refused after it; one that is the extension's alone goes ahead and finds out.
+      // One of both waits, since a refused extension would come after DashPay landed.
       try {
         plan = planWith(false);
       } catch (error) {
         if (!(error instanceof YapprProfileClosedError)) throw error;
         plan = planWith(true);
+        if (plan.base) throw new YapprProfileUncheckedError();
       }
     }
 

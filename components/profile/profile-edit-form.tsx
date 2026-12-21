@@ -11,7 +11,7 @@ import { fieldLimits } from '@/lib/field-limits'
 import { textBytes } from '@/lib/text-limits'
 import { APPROVED_PAYMENT_SCHEMES } from '@/lib/utils/payment-uri'
 import { profileExtensionSource, profileTextLimits } from '@/lib/profile/v10-profile'
-import { rowKey, splitPaymentUri, type Keyed, type TipRow } from '@/lib/profile/edit-rows'
+import { normalizeWebsite, rowKey, splitPaymentUri, type Keyed, type TipRow } from '@/lib/profile/edit-rows'
 import type { TextLimits } from '@/lib/text-limits'
 import { cn } from '@/lib/utils'
 
@@ -35,6 +35,16 @@ export const EMPTY_DRAFT: ProfileDraft = {
   nsfw: false,
   paymentUris: [],
   socialLinks: [],
+}
+
+/** Whether `draft` changes a field the Yappr profile keeps (every field but the name and bio) from `initial`. */
+export function changesYapprFields(draft: ProfileDraft, initial: ProfileDraft): boolean {
+  const websiteMax = fieldLimits('social', 'yapprProfile', 'website').maxLength
+  const yapprKey = ({ location, website, pronouns, nsfw, paymentUris, socialLinks }: ProfileDraft) => JSON.stringify([
+    location, normalizeWebsite(website, websiteMax), pronouns, nsfw, paymentUris,
+    socialLinks.map((link) => [link.platform, link.handle]),
+  ])
+  return yapprKey(draft) !== yapprKey(initial)
 }
 
 /** The text fields and the NSFW flag; links and tips are edited as rows. */
