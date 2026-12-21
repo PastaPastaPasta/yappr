@@ -52,9 +52,29 @@ describe('mergeV10ProfileRecords', () => {
     })
   })
 
-  it("prefers DashPay's image avatar over the extension's recipe", async () => {
-    const { mergeV10ProfileRecords } = await profileModule('v10')
-    expect(mergeV10ProfileRecords({ ...base, avatarUrl: 'https://x/a.png' }, extension)?.avatar).toBe('https://x/a.png')
+  it("shows an avatar chosen for Yappr alone over DashPay's picture, and DashPay's picture over any other recipe", async () => {
+    const { mergeV10ProfileRecords, placeholderAvatar, ownAvatarOf, avatarSourcesOf } = await profileModule('v10')
+    const dash = { ...base, avatarUrl: 'https://x/a.png' }
+    const placeholder = placeholderAvatar('owner')
+    expect(placeholder).toBe('{"seed":"owner","style":"thumbs"}')
+    expect(mergeV10ProfileRecords(dash, { ...extension, avatar: placeholder })?.avatar).toBe('https://x/a.png')
+    expect(mergeV10ProfileRecords(base, { ...extension, avatar: placeholder })?.avatar).toBe(placeholder)
+    // A seed-first recipe is the placeholder or one saved before a picture could be kept apart
+    // from DashPay's (a later upload left it in place): it never covers the picture.
+    expect(mergeV10ProfileRecords(dash, extension)?.avatar).toBe('https://x/a.png')
+    expect(mergeV10ProfileRecords(base, extension)?.avatar).toBe(recipe)
+    // Chosen for Yappr alone: an image, or a recipe written style first.
+    const chosen = JSON.stringify({ style: 'bottts', seed: 'seed' })
+    expect(mergeV10ProfileRecords(dash, { ...extension, avatar: chosen })?.avatar).toBe(chosen)
+    expect(mergeV10ProfileRecords(dash, { ...extension, avatar: 'ipfs://own' })?.avatar).toBe('ipfs://own')
+
+    expect(ownAvatarOf({ avatar: placeholder })).toBeNull()
+    expect(ownAvatarOf({ avatar: recipe })).toBeNull()
+    expect(ownAvatarOf({ location: 'Lisbon' })).toBeNull()
+    expect(ownAvatarOf(null)).toBeNull()
+    expect(avatarSourcesOf(dash, { avatar: chosen })).toEqual({ dash: 'https://x/a.png', yappr: chosen })
+    expect(avatarSourcesOf({ data: { avatarUrl: 'https://x/a.png' } }, { avatar: placeholder })).toEqual({ dash: 'https://x/a.png', yappr: null })
+    expect(avatarSourcesOf(null, null)).toEqual({ dash: null, yappr: null })
   })
 
   it('reads records nested under data, and either document alone', async () => {
@@ -208,6 +228,106 @@ describe('dashpayKeyBoundsRefusal', () => {
     expect(dashpayKeyBoundsRefusal(new Error('ContractBoundedKeyOutOfBoundsError: key 3'))).not.toBeNull()
     expect(dashpayKeyBoundsRefusal(new Error('Broadcast refused (code=40120)'))).toBeNull()
     expect(dashpayKeyBoundsRefusal(new Error('timeout'))).toBeNull()
+  })
+})
+
+describe('an avatar edit that says where it goes', () => {
+  const picture = { avatarUrl: 'https://x/a.png', avatarHash: digest.hash, avatarFingerprint: digest.fingerprint }
+  const base = { displayName: 'Ava', ...picture }
+  const placeholder = JSON.stringify({ seed: 'owner', style: 'thumbs' })
+  const other = JSON.stringify({ seed: 'other', style: 'bottts' })
+  const otherChosen = JSON.stringify({ style: 'bottts', seed: 'other' })
+
+  it("keeps an image or a recipe for Yappr alone in the extension and leaves DashPay's picture as it is", async () => {
+    const { avatarNeedingDigest, mergeV10ProfileRecords, planV10ProfileWrite } = await profileModule('v10')
+    expect(avatarNeedingDigest(base, { avatar: 'ipfs://own', avatarTarget: 'yappr' })).toBeNull()
+    expect(planV10ProfileWrite({ base, extension: { location: 'Lisbon' }, fallbackAvatar: placeholder, patch: { avatar: 'ipfs://own', avatarTarget: 'yappr' } }))
+      .toEqual({ base: null, extension: { location: 'Lisbon', avatar: 'ipfs://own' } })
+    // A recipe is written style first, which is what marks it as chosen; the placeholder's own recipe too.
+    const plan = planV10ProfileWrite({ base, extension: { avatar: placeholder }, fallbackAvatar: placeholder, patch: { avatar: other, avatarTarget: 'yappr' } })
+    expect(plan).toEqual({ base: null, extension: { avatar: otherChosen } })
+    expect(mergeV10ProfileRecords(base, plan.extension)?.avatar).toBe(otherChosen)
+    expect(planV10ProfileWrite({ base, extension: { avatar: placeholder }, fallbackAvatar: placeholder, patch: { avatar: placeholder, avatarTarget: 'yappr' } }).extension)
+      .toEqual({ avatar: '{"style":"thumbs","seed":"owner"}' })
+    // Saved again unchanged, it writes nothing.
+    expect(planV10ProfileWrite({ base, extension: { avatar: otherChosen }, fallbackAvatar: placeholder, patch: { avatar: other, avatarTarget: 'yappr' } }))
+      .toEqual({ base: null, extension: null })
+  })
+
+  it("drops the avatar chosen for Yappr alone, to show DashPay's picture again", async () => {
+    const { planV10ProfileWrite } = await profileModule('v10')
+    expect(planV10ProfileWrite({ base, extension: { location: 'Lisbon', avatar: otherChosen }, fallbackAvatar: placeholder, patch: { avatar: '', avatarTarget: 'yappr' } }))
+      .toEqual({ base: null, extension: { location: 'Lisbon' } })
+    expect(planV10ProfileWrite({ base, extension: { avatar: 'ipfs://own' }, fallbackAvatar: placeholder, patch: { avatar: '', avatarTarget: 'yappr' } }))
+      .toEqual({ base: null, extension: { avatar: placeholder } })
+  })
+
+  it('takes the avatar chosen for Yappr alone away when DashPay gets a picture, and leaves a seed-first recipe', async () => {
+    const { planV10ProfileWrite } = await profileModule('v10')
+    const next = { displayName: 'Ava', avatarUrl: 'ipfs://new', avatarHash: digest.hash, avatarFingerprint: digest.fingerprint }
+    for (const avatarTarget of ['dash', undefined] as const) {
+      expect(planV10ProfileWrite({ base, extension: { location: 'Lisbon', avatar: otherChosen }, fallbackAvatar: placeholder, patch: { avatar: 'ipfs://new', avatarTarget }, avatarDigest: digest }))
+        .toEqual({ base: next, extension: { location: 'Lisbon' } })
+      // What the planner did before there was a target: the stored recipe stays, and DashPay's picture shows.
+      expect(planV10ProfileWrite({ base, extension: { location: 'Lisbon', avatar: other }, fallbackAvatar: placeholder, patch: { avatar: 'ipfs://new', avatarTarget }, avatarDigest: digest }))
+        .toEqual({ base: next, extension: null })
+    }
+    // The picture DashPay already has, chosen again for everywhere: only the own avatar goes.
+    expect(planV10ProfileWrite({ base, extension: { avatar: 'ipfs://own' }, fallbackAvatar: placeholder, patch: { avatar: 'https://x/a.png', avatarTarget: 'dash' } }))
+      .toEqual({ base: null, extension: { avatar: placeholder } })
+  })
+
+  it('refuses an image for the Dash profile that could not be read, rather than keeping it somewhere else', async () => {
+    const { AvatarUnreadableError, planV10ProfileWrite } = await profileModule('v10')
+    const plan = () => planV10ProfileWrite({ base, extension: null, fallbackAvatar: placeholder, patch: { avatar: 'https://no-cors.example/b.png', avatarTarget: 'dash' } })
+    expect(plan).toThrow(AvatarUnreadableError)
+    expect(plan).toThrow(/Try an image from another host/)
+  })
+
+  it('refuses a generated avatar for the Dash profile, and says a long address is too long to keep only on Yappr', async () => {
+    const { planV10ProfileWrite } = await profileModule('v10')
+    expect(() => planV10ProfileWrite({ base, extension: null, fallbackAvatar: placeholder, patch: { avatar: other, avatarTarget: 'dash' } }))
+      .toThrow(/can only be kept on Yappr/)
+    expect(() => planV10ProfileWrite({ base, extension: null, fallbackAvatar: placeholder, patch: { avatar: `https://x/${'a'.repeat(130)}`, avatarTarget: 'yappr' } }))
+      .toThrow(/too long to keep only on Yappr/)
+  })
+})
+
+describe('a profile edit while the Yappr profile is closed', () => {
+  const placeholder = JSON.stringify({ seed: 'owner', style: 'thumbs' })
+  const closed = { fallbackAvatar: placeholder, extensionWritable: false }
+
+  it('writes the DashPay profile alone and creates no extension', async () => {
+    const { planV10ProfileWrite } = await profileModule('v10')
+    expect(planV10ProfileWrite({ base: null, extension: null, ...closed, patch: { displayName: 'Ava', bio: 'hi' } }))
+      .toEqual({ base: { displayName: 'Ava', publicMessage: 'hi' }, extension: null })
+    expect(planV10ProfileWrite({ base: { displayName: 'Ava' }, extension: null, ...closed, patch: { avatar: 'ipfs://new', avatarTarget: 'dash' }, avatarDigest: digest }))
+      .toEqual({ base: { displayName: 'Ava', avatarUrl: 'ipfs://new', avatarHash: digest.hash, avatarFingerprint: digest.fingerprint }, extension: null })
+  })
+
+  it('leaves an extension that does not change alone', async () => {
+    const { planV10ProfileWrite } = await profileModule('v10')
+    expect(planV10ProfileWrite({ base: { displayName: 'Ava' }, extension: { location: 'Lisbon' }, ...closed, patch: { bio: 'hi', location: 'Lisbon' } }))
+      .toEqual({ base: { displayName: 'Ava', publicMessage: 'hi' }, extension: null })
+  })
+
+  it('refuses, before either write, an edit that needs the extension', async () => {
+    const { YapprProfileClosedError, planV10ProfileWrite } = await profileModule('v10')
+    const refused = (patch: Record<string, unknown>, extension: Record<string, unknown> | null = null) =>
+      () => planV10ProfileWrite({ base: { displayName: 'Ava' }, extension, ...closed, patch })
+    expect(refused({ bio: 'hi', location: 'Lisbon' })).toThrow(YapprProfileClosedError)
+    expect(refused({ bannerUri: 'ipfs://banner' })).toThrow(/opens with posting/)
+    expect(refused({ avatar: JSON.stringify({ seed: 's', style: 'bottts' }), avatarTarget: 'yappr' })).toThrow(YapprProfileClosedError)
+    expect(refused({ avatar: 'ipfs://own', avatarTarget: 'yappr' })).toThrow(YapprProfileClosedError)
+    expect(refused({ location: '' }, { location: 'Lisbon' })).toThrow(YapprProfileClosedError)
+    expect(refused({ nsfw: true })).toThrow(YapprProfileClosedError)
+  })
+
+  it('takes a whole draft that changes only the name: empty fields and "not adult content" ask for nothing', async () => {
+    const { planV10ProfileWrite } = await profileModule('v10')
+    const draft = { displayName: 'Ava B', bio: '', location: '', website: '', pronouns: '', nsfw: false, paymentUris: [], socialLinks: [] }
+    expect(planV10ProfileWrite({ base: { displayName: 'Ava' }, extension: null, ...closed, patch: draft }))
+      .toEqual({ base: { displayName: 'Ava B' }, extension: null })
   })
 })
 

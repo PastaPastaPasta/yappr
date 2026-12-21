@@ -69,6 +69,19 @@ async function trustedGroups(): Promise<PinnedGroup[]> {
   return [(await appConnectSessions.trust()).group]
 }
 
+/**
+ * Whether this tab's session can sign `request` now, so a screen can say
+ * beforehand that it can't: `renew` when the key for it has run out (its time
+ * or its budget), `wallet` when the wallet gave no key for it. A raw-key
+ * session counts as able: its key's bounds are read when it signs.
+ */
+export async function sessionSigning(ownerId: string, request: SigningRequest): Promise<'ok' | SigningUnavailableReason> {
+  const session = appConnectSessions.current(ownerId)
+  if (!session) return 'ok'
+  const ctx = { now: Date.now(), groups: await trustedGroups() }
+  return selectSigningKey(session.authKeys, request, ctx).ok ? 'ok' : explainNoCoveringKey(session.authKeys, request, ctx)
+}
+
 export async function resolveSigningKey(
   ownerId: string,
   publicKeys: WasmIdentityPublicKey[],

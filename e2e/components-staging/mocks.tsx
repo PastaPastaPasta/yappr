@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import type { AuthUser } from '@/contexts/auth-context'
 import type { ElectionStatus } from '@/lib/services/moderation-election-service'
+import type { UpdateUnifiedProfileData } from '@/lib/services/unified-profile-service'
+import { AvatarUnreadableError } from '@/lib/profile/v10-profile'
 import { moderatedContract } from '@/lib/moderated-contracts'
 
 /** The /staging social v20 team as recorded in #963 / #1002. */
@@ -17,6 +19,8 @@ const SCALAR_ONE_PUBLIC_KEY = Uint8Array.from(
 
 const params = new URLSearchParams(window.location.search)
 export const seatedTeam = params.get('seated') === '1'
+/** `seated=pending`: whether a team is seated is never answered. */
+export const seatedUnread = params.get('seated') === 'pending'
 /** Seconds until applications open (`opens=`); absent, the election has no opening date. */
 const opensInSeconds = params.get('opens')
 /** How often the composer's gate has been told whether a team is seated. */
@@ -122,4 +126,32 @@ export function useSearchParams() {
 }
 export function usePathname() {
   return window.location.pathname
+}
+
+/** The Dash profile's picture (`dash=1`) and an avatar chosen for Yappr alone (`own=1` a recipe, `own=image` an image), as the avatar editor reads them. */
+let dashPicture = params.get('dash') === '1' ? 'https://images.example/dash-picture.png' : null
+const OWN_AVATARS: Record<string, string> = { '1': '{"style":"bottts","seed":"s"}', image: 'https://images.example/own.png' }
+let ownAvatar: string | null = OWN_AVATARS[params.get('own') ?? ''] ?? null
+/** `dashkey=renew|wallet`: why this sign-in can't edit the Dash profile; without it, it can. A test may change the answer. */
+const dashKey = params.get('dashkey')
+export const dashProfileSigning: { answer: 'ok' | 'renew' | 'wallet' } = { answer: dashKey === 'renew' || dashKey === 'wallet' ? dashKey : 'ok' }
+/** Every profile save the fixture was asked for, in order. */
+export const profileSaves: UpdateUnifiedProfileData[] = []
+
+export const profileMock = {
+  getStoredAvatar: async () => ownAvatar ?? dashPicture ?? undefined,
+  getAvatarSources: async () => ({ dash: dashPicture, yappr: ownAvatar }),
+  getAvatarUrl: async () => dashPicture ?? '',
+  getProfile: async () => null,
+  // `unreadable=1`: the image can't be fetched from its host to fingerprint it for the Dash profile.
+  async updateProfile(_ownerId: string, update: UpdateUnifiedProfileData) {
+    profileSaves.push(update)
+    if (params.get('unreadable') === '1' && update.avatarTarget === 'dash') throw new AvatarUnreadableError()
+    // A saved avatar is what the editor reads back, as on chain.
+    if (update.avatar !== undefined) {
+      if (update.avatarTarget === 'dash') [dashPicture, ownAvatar] = [update.avatar, null]
+      else ownAvatar = update.avatar || null
+    }
+    return null
+  },
 }

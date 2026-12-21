@@ -58,17 +58,17 @@ export function ProfileImageUpload({
   const [urlInput, setUrlInput] = useState('')
   const [showUrlInput, setShowUrlInput] = useState(false)
 
-  const [imageLoading, setImageLoading] = useState(false)
+  // The address whose image has loaded or failed. Loading is derived from it: an
+  // image the browser already has loads before this component's effects run, and
+  // an effect that then said "loading" would never be answered.
+  const [settledUrl, setSettledUrl] = useState<string | null>(null)
+  const imageLoading = Boolean(currentUrl) && settledUrl !== currentUrl
 
   useEffect(() => {
     checkProvider().catch(() => {
       // Silently handle - state will be updated
     })
   }, [checkProvider])
-
-  useEffect(() => {
-    setImageLoading(Boolean(currentUrl))
-  }, [currentUrl])
 
   const processFile = useCallback(async (file: File) => {
     setLocalError(null)
@@ -181,8 +181,8 @@ export function ProfileImageUpload({
           size={aspectRatio === 'square' ? 'avatar' : 'full'}
           alt="Preview"
           className={imageClass}
-          onLoad={() => setImageLoading(false)}
-          onError={() => setImageLoading(false)}
+          onLoad={() => setSettledUrl(currentUrl)}
+          onError={() => setSettledUrl(currentUrl)}
           fallback={
             <div className="absolute inset-0 flex items-center justify-center bg-gray-100 dark:bg-gray-800">
               <PhotoIcon className="h-8 w-8 text-gray-400" />

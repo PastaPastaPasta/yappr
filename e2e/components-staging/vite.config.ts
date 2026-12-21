@@ -4,7 +4,7 @@ import { defineConfig } from 'vite'
 const fromHere = (relative: string) => fileURLToPath(new URL(relative, import.meta.url))
 const mocks = fromHere('./mocks.tsx')
 const exact = (name: string) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)
-const services = ['dpns-service', 'identity-service', 'moderation-service', 'moderation-election-service']
+const services = ['dpns-service', 'identity-service', 'moderation-service', 'moderation-election-service', 'unified-profile-service']
 
 // The /staging build's social v20 cut (.env.testnet), with every chain read replaced by mocks.tsx.
 export default defineConfig({
@@ -14,6 +14,7 @@ export default defineConfig({
     alias: [
       ...['next/navigation', '@/contexts/auth-context', '@/contexts/sdk-context'].map((name) => ({ find: exact(name), replacement: mocks })),
       ...services.map((name) => ({ find: exact(`@/lib/services/${name}`), replacement: fromHere(`./boundaries/${name}.ts`) })),
+      { find: exact('@/lib/auth/signing-keys'), replacement: fromHere('./boundaries/signing-keys.ts') },
       { find: '@', replacement: fromHere('../../') },
     ],
     dedupe: ['react', 'react-dom'],

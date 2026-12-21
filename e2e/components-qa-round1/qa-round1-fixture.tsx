@@ -41,7 +41,7 @@ function EditProfileFixture() {
   return <>
     <p data-testid="edit-state">{open ? 'open' : 'closed'}</p>
     <pre data-testid="saved">{saved}</pre>
-    <EditProfileModal initial={open ? initial : null} userId="owner" avatarKey={0} bannerKey={0} isSaving={false} createsProfile={creates}
+    <EditProfileModal initial={open ? initial : null} userId="owner" avatarKey={0} bannerKey={0} isSaving={false} createsProfile={creates} yapprClosed={false}
       onCancel={() => setOpen(false)} onSave={(draft) => { setSaved(JSON.stringify(draft)); setOpen(false) }} onAvatarSaved={noop} onBannerSaved={noop} />
   </>
 }

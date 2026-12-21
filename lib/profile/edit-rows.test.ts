@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkLinkRows, checkTipRows, normalizeWebsite, splitPaymentUri, tipRowFromUri } from './edit-rows'
+import { changesYapprFields, checkLinkRows, checkTipRows, normalizeWebsite, splitPaymentUri, tipRowFromUri } from './edit-rows'
 
 const testnetAddress = 'yWUs17ht6ZcAw2EgZkEetnaLW9uX3aWfsw'
 const bitcoinAddress = '1BoatSLRHtKNngkdXEeobR76b53LETtpyT'
@@ -75,5 +75,31 @@ describe('normalizeWebsite', () => {
 
   it('leaves the value alone when the scheme would not fit', () => {
     expect(normalizeWebsite('a'.repeat(195), 200)).toBe('a'.repeat(195))
+  })
+})
+
+describe('changesYapprFields', () => {
+  const stored = {
+    displayName: 'Ava', bio: 'hi', location: 'Lisbon', website: 'x.com', pronouns: '', nsfw: false,
+    paymentUris: [`dash:${testnetAddress}`], socialLinks: [{ platform: 'twitter', handle: ' foo ' }],
+  }
+  // What the form hands back for that profile untouched: the website with its scheme, the links through the row checks.
+  const untouched = {
+    ...stored,
+    website: normalizeWebsite(stored.website),
+    paymentUris: checkTipRows(stored.paymentUris.map((uri) => tipRowFromUri(uri, 'dash:')), label, stored.paymentUris).values,
+    socialLinks: checkLinkRows(stored.socialLinks, label, stored.socialLinks).values,
+  }
+
+  it('reads a form that only changed the name and bio as leaving the Yappr profile alone', () => {
+    const renamed = { ...untouched, displayName: 'Ava B', bio: 'hello' }
+    expect(changesYapprFields(renamed, stored)).toBe(false)
+  })
+
+  it('sees each Yappr field that changed', () => {
+    expect(changesYapprFields({ ...untouched, location: 'Porto' }, stored)).toBe(true)
+    expect(changesYapprFields({ ...untouched, nsfw: true }, stored)).toBe(true)
+    expect(changesYapprFields({ ...untouched, paymentUris: [] }, stored)).toBe(true)
+    expect(changesYapprFields({ ...untouched, socialLinks: [{ platform: 'twitter', handle: 'bar' }] }, stored)).toBe(true)
   })
 })

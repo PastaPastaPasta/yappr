@@ -11,13 +11,19 @@ import { generateAvatarDataUri } from './avatar-generator';
 import { documentToPlainObject } from './sdk-helpers';
 import { stateTransitionService } from './state-transition-service';
 import {
+  DEFAULT_RECIPE_STYLE,
   avatarNeedingDigest,
+  avatarSourcesOf,
   mergeV10ProfileRecords,
+  placeholderAvatar,
   planV10ProfileWrite,
+  YapprProfileClosedError,
+  YapprProfileUncheckedError,
   dashpayKeyBoundsRefusal,
   profileExtensionSource,
   profileSources,
   profileTextLimits,
+  type AvatarTarget,
   type ProfileRole,
   type ImageDigest,
   type ProfileSource,
@@ -61,7 +67,7 @@ export const DICEBEAR_STYLES = [
 
 export type DiceBearStyle = typeof DICEBEAR_STYLES[number];
 
-export const DEFAULT_AVATAR_STYLE: DiceBearStyle = 'thumbs';
+export const DEFAULT_AVATAR_STYLE: DiceBearStyle = DEFAULT_RECIPE_STYLE;
 
 // Human-readable labels for DiceBear styles
 export const DICEBEAR_STYLE_LABELS: Record<DiceBearStyle, string> = {
@@ -138,6 +144,8 @@ export interface UpdateUnifiedProfileData {
   website?: string;
   bannerUri?: string;
   avatar?: string;
+  /** Where `avatar` goes on a DashPay + extension profile (lib/profile/v10-profile.ts); other profiles ignore it. */
+  avatarTarget?: AvatarTarget;
   paymentUris?: string[];
   pronouns?: string;
   nsfw?: boolean;
@@ -1111,16 +1119,32 @@ class UnifiedProfileService extends BaseDocumentService<User> {
     if (socialLinks) assertListLimits(socialLinks, LIST_LIMITS.profileSocialLinks);
     const patch: V10ProfilePatch = { ...data, paymentUris, socialLinks };
 
-    const stored = await this.getV10ProfileDocuments(ownerId);
+    const [stored, extensionOpen] = await Promise.all([this.getV10ProfileDocuments(ownerId), this.yapprProfileOpen()]);
     // A first save of only an avatar or a banner still has to name the new DashPay profile.
     if (!stored.base && !patch.displayName?.trim()) patch.displayName = await this.defaultDisplayName(ownerId);
     const digestUrl = avatarNeedingDigest(stored.base, patch);
-    const plan = planV10ProfileWrite({
+    const planned = {
       ...stored,
       patch,
       avatarDigest: digestUrl ? await this.imageDigestOrUndefined(digestUrl) : undefined,
-      fallbackAvatar: this.encodeAvatarData(ownerId, DEFAULT_AVATAR_STYLE),
-    });
+      fallbackAvatar: placeholderAvatar(ownerId),
+    };
+    const planWith = (extensionWritable: boolean) => planV10ProfileWrite({ ...planned, extensionWritable });
+    let plan: ReturnType<typeof planV10ProfileWrite>;
+    if (extensionOpen !== 'unknown') {
+      plan = planWith(extensionOpen);
+    } else {
+      // Not known to be open: an edit that leaves the extension alone writes DashPay only, so
+      // nothing can be refused after it; one that is the extension's alone goes ahead and finds out.
+      // One of both waits, since a refused extension would come after DashPay landed.
+      try {
+        plan = planWith(false);
+      } catch (error) {
+        if (!(error instanceof YapprProfileClosedError)) throw error;
+        plan = planWith(true);
+        if (plan.base) throw new YapprProfileUncheckedError();
+      }
+    }
 
     const total = (plan.base ? 1 : 0) + (plan.extension ? 1 : 0);
     let step = 0;
@@ -1161,6 +1185,34 @@ class UnifiedProfileService extends BaseDocumentService<User> {
   }
 
   /**
+   * Whether the extension can be written now: false while its type waits for
+   * the first moderation team (a `notYetUsable` interim), when the save keeps
+   * to the DashPay profile; `unknown` when that could not be read.
+   */
+  private async yapprProfileOpen(): Promise<boolean | 'unknown'> {
+    const extension = profileExtensionSource();
+    if (!extension) return true;
+    try {
+      const { moderationServiceFor } = await import('./moderation-service');
+      return await moderationServiceFor('social').moderatedTypeOpen(extension.documentType);
+    } catch (error) {
+      logger.warn('UnifiedProfileService: could not tell whether the Yappr profile is open:', error);
+      return 'unknown';
+    }
+  }
+
+  /**
+   * Where the avatar of a DashPay + extension profile comes from, read fresh:
+   * DashPay's picture, and the avatar chosen for Yappr alone (which Yappr
+   * shows in its place). Null on a build whose profile is one document.
+   */
+  async getAvatarSources(ownerId: string): Promise<{ dash: string | null; yappr: string | null } | null> {
+    if (!profileExtensionSource()) return null;
+    const { base, extension } = await this.getV10ProfileDocuments(ownerId);
+    return avatarSourcesOf(base, extension);
+  }
+
+  /**
    * The digest DashPay stores beside an image avatar, or undefined when the
    * image cannot be fetched or decoded here (a host without CORS headers, an
    * SVG); the plan then keeps the image in the extension instead.
@@ -1169,7 +1221,7 @@ class UnifiedProfileService extends BaseDocumentService<User> {
     try {
       return await (await import('../media/image-digest')).imageDigestForUrl(url);
     } catch (error) {
-      logger.warn('UnifiedProfileService: could not fingerprint the avatar; storing it in the Yappr profile only:', error);
+      logger.warn('UnifiedProfileService: could not fingerprint the avatar for the Dash profile:', error);
       return undefined;
     }
   }

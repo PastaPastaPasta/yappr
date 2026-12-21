@@ -10,7 +10,7 @@ import { SOCIAL_PLATFORMS, getPlatformLabel, getPlatformPlaceholder } from '@/co
 import { fieldLimits } from '@/lib/field-limits'
 import { textBytes } from '@/lib/text-limits'
 import { APPROVED_PAYMENT_SCHEMES } from '@/lib/utils/payment-uri'
-import { profileTextLimits } from '@/lib/profile/v10-profile'
+import { profileExtensionSource, profileTextLimits } from '@/lib/profile/v10-profile'
 import { rowKey, splitPaymentUri, type Keyed, type TipRow } from '@/lib/profile/edit-rows'
 import type { TextLimits } from '@/lib/text-limits'
 import { cn } from '@/lib/utils'
@@ -88,14 +88,22 @@ interface ProfileEditFormProps {
   extrasOpen: boolean
   onExtrasOpenChange: (open: boolean) => void
   disabled: boolean
+  /**
+   * The Yappr profile (everything but the name and bio) is closed until
+   * posting opens: its fields are shown as they are and can't be changed.
+   */
+  yapprClosed?: boolean
 }
 
 /** The fields of the edit-profile dialog; the dialog owns the state and saves it. */
 export function ProfileEditForm({
   fields, onFieldsChange, displayNamePlaceholder, links, onLinksChange, linkErrors, tips, onTipsChange, tipErrors,
-  showAllErrors, extrasOpen, onExtrasOpenChange, disabled,
+  showAllErrors, extrasOpen, onExtrasOpenChange, disabled, yapprClosed = false,
 }: ProfileEditFormProps) {
   const id = useId()
+  // Where the name, bio and picture live in the Dash profile, say so: other Dash apps show them too.
+  const split = profileExtensionSource() !== null
+  const yapprDisabled = disabled || yapprClosed
   const set = <K extends keyof ProfileFields>(key: K, value: ProfileFields[K]) => onFieldsChange({ ...fields, [key]: value })
   // v10 keeps the name and bio in the DashPay profile, which caps them lower.
   const limits = profileTextLimits()
@@ -124,16 +132,26 @@ export function ProfileEditForm({
       <Field label="Bio" htmlFor={`${id}-bio`}>
         <LimitedTextarea limits={{ maxLength: limits.bio }} id={`${id}-bio`} value={fields.bio} onChange={(e) => set('bio', e.target.value)} disabled={disabled} className={cn(FIELD, 'min-h-[88px] resize-none')} rows={3} />
       </Field>
+      {split && (
+        <p data-testid="profile-dash-note" className="text-sm text-gray-500 dark:text-gray-400">
+          Your name, bio and picture are your Dash profile. Dash wallets and other Dash apps show them too.
+        </p>
+      )}
+      {yapprClosed && (
+        <p role="status" data-testid="profile-yappr-closed" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+          The rest of your profile opens with posting: pronouns, location, website, links, tips, your banner and the adult content setting.
+        </p>
+      )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label="Pronouns" htmlFor={`${id}-pronouns`}>
-          <LimitedInput contract="social" document="yapprProfile" field="pronouns" id={`${id}-pronouns`} type="text" value={fields.pronouns} onChange={(e) => set('pronouns', e.target.value)} placeholder="e.g. she/her" disabled={disabled} className={FIELD} />
+          <LimitedInput contract="social" document="yapprProfile" field="pronouns" id={`${id}-pronouns`} type="text" value={fields.pronouns} onChange={(e) => set('pronouns', e.target.value)} placeholder="e.g. she/her" disabled={yapprDisabled} className={FIELD} />
         </Field>
         <Field label="Location" htmlFor={`${id}-location`}>
-          <LimitedInput contract="social" document="yapprProfile" field="location" id={`${id}-location`} type="text" value={fields.location} onChange={(e) => set('location', e.target.value)} disabled={disabled} className={FIELD} />
+          <LimitedInput contract="social" document="yapprProfile" field="location" id={`${id}-location`} type="text" value={fields.location} onChange={(e) => set('location', e.target.value)} disabled={yapprDisabled} className={FIELD} />
         </Field>
       </div>
       <Field label="Website" htmlFor={`${id}-website`}>
-        <LimitedInput contract="social" document="yapprProfile" field="website" id={`${id}-website`} type="url" inputMode="url" autoComplete="url" value={fields.website} onChange={(e) => set('website', e.target.value)} placeholder="yoursite.com" disabled={disabled} className={FIELD} />
+        <LimitedInput contract="social" document="yapprProfile" field="website" id={`${id}-website`} type="url" inputMode="url" autoComplete="url" value={fields.website} onChange={(e) => set('website', e.target.value)} placeholder="yoursite.com" disabled={yapprDisabled} className={FIELD} />
       </Field>
 
       <div className="rounded-xl border border-gray-200 dark:border-gray-800">
@@ -156,7 +174,7 @@ export function ProfileEditForm({
               title="Links"
               addLabel="Add link"
               canAdd={links.length < MAX_ROWS}
-              disabled={disabled}
+              disabled={yapprDisabled}
               onAdd={() => onLinksChange([...links, { key: rowKey(), platform: 'twitter', handle: '' }])}
             >
               {links.map((row, index) => (
@@ -165,9 +183,9 @@ export function ProfileEditForm({
                     error={errorFor(row.key, linkErrors[index] ?? null)}
                     removeLabel={`Remove ${getPlatformLabel(row.platform)} link`}
                     onRemove={() => onLinksChange(links.filter((l) => l.key !== row.key))}
-                    disabled={disabled}
+                    disabled={yapprDisabled}
                   >
-                    <select aria-label="Link type" value={row.platform} onChange={(e) => updateLink(row.key, { platform: e.target.value })} disabled={disabled} className={SELECT}>
+                    <select aria-label="Link type" value={row.platform} onChange={(e) => updateLink(row.key, { platform: e.target.value })} disabled={yapprDisabled} className={SELECT}>
                       {SOCIAL_PLATFORMS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
                       {!SOCIAL_PLATFORMS.some((p) => p.id === row.platform) && <option value={row.platform}>{getPlatformLabel(row.platform)}</option>}
                     </select>
@@ -179,7 +197,7 @@ export function ProfileEditForm({
                       onChange={(e) => updateLink(row.key, { handle: e.target.value })}
                       onBlur={() => touch(row.key)}
                       placeholder={getPlatformPlaceholder(row.platform)}
-                      disabled={disabled}
+                      disabled={yapprDisabled}
                       className={FIELD}
                     />
                   </Row>
@@ -190,7 +208,7 @@ export function ProfileEditForm({
               title="Tip addresses"
               addLabel="Add address"
               canAdd={tips.length < MAX_ROWS}
-              disabled={disabled}
+              disabled={yapprDisabled}
               onAdd={() => onTipsChange([...tips, { key: rowKey(), scheme: DEFAULT_TIP_SCHEME, address: '' }])}
             >
               {tips.map((row, index) => (
@@ -199,9 +217,9 @@ export function ProfileEditForm({
                   error={errorFor(row.key, tipErrors[index] ?? null)}
                   removeLabel={`Remove ${tipSchemeLabel(row.scheme)} address`}
                   onRemove={() => onTipsChange(tips.filter((t) => t.key !== row.key))}
-                  disabled={disabled}
+                  disabled={yapprDisabled}
                 >
-                  <select aria-label="Currency" value={row.scheme} onChange={(e) => updateTip(row.key, { scheme: e.target.value })} disabled={disabled} className={SELECT}>
+                  <select aria-label="Currency" value={row.scheme} onChange={(e) => updateTip(row.key, { scheme: e.target.value })} disabled={yapprDisabled} className={SELECT}>
                     {tipSchemes.map((scheme) => <option key={scheme} value={scheme}>{tipSchemeLabel(scheme)}</option>)}
                   </select>
                   <LimitedInput
@@ -218,7 +236,7 @@ export function ProfileEditForm({
                     placeholder="Address"
                     spellCheck={false}
                     autoComplete="off"
-                    disabled={disabled}
+                    disabled={yapprDisabled}
                     className={cn(FIELD, 'font-mono text-sm')}
                   />
                 </Row>
@@ -233,7 +251,7 @@ export function ProfileEditForm({
           <span className="block font-medium">Adult content</span>
           <span className="block text-sm text-gray-500">People see a warning before viewing your profile.</span>
         </label>
-        <Switch id={`${id}-nsfw`} checked={fields.nsfw} onCheckedChange={(checked) => set('nsfw', checked)} disabled={disabled} />
+        <Switch id={`${id}-nsfw`} checked={fields.nsfw} onCheckedChange={(checked) => set('nsfw', checked)} disabled={yapprDisabled} />
       </div>
     </div>
   )

@@ -26,8 +26,16 @@ import { moderationServiceFor } from '@/lib/services/moderation-service'
  * SdkProvider has initialised it, and a read then would only fail.
  */
 export function useModeratedTypeOpen(docType: string, active = true, contract: ModeratedContractKey = 'social'): boolean {
+  return useModeratedTypeState(docType, active, contract) !== false
+}
+
+/**
+ * {@link useModeratedTypeOpen} for a choice that must not be offered on a
+ * guess: `unknown` until a read answers, and while none has.
+ */
+export function useModeratedTypeState(docType: string, active = true, contract: ModeratedContractKey = 'social'): boolean | 'unknown' {
   const moderated = moderatedContract(contract).elected()?.moderatedDocumentTypes[docType] !== undefined
-  const [closed, setClosed] = useState<string | null>(null)
+  const [answer, setAnswer] = useState<{ key: string; open: boolean } | null>(null)
   const key = `${contract}:${docType}`
   const { isReady: sdkReady } = useSdk()
 
@@ -35,10 +43,11 @@ export function useModeratedTypeOpen(docType: string, active = true, contract: M
     if (!moderated || !active || !sdkReady) return
     return watchModeratedTypeOpen(
       () => moderationServiceFor(contract).moderatedTypeOpen(docType),
-      (open) => setClosed(open ? null : key),
+      (open) => setAnswer({ key, open }),
       { targets: typeof window === 'undefined' ? [] : [window, document] }
     )
   }, [contract, docType, key, moderated, active, sdkReady])
 
-  return closed !== key
+  if (!moderated) return true
+  return answer?.key === key ? answer.open : 'unknown'
 }
