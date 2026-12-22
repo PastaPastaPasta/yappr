@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils'
 /** The most bytes a QR code holds at error correction L (version 40); a longer link is offered without one. */
 const QR_MAX_BYTES = 2953
 
+const DASHPAY_DESKTOP_URL = 'https://github.com/PastaPastaPasta/dashpay-desktop/releases/latest'
+
 interface KeyExchangeQRProps {
   /** The dashpay://connect, dashpay://sign, dash-key: or dash-st: URI to display */
   uri: string
@@ -16,10 +18,33 @@ interface KeyExchangeQRProps {
   size?: number
 }
 
+function instructions(desktopOnly: boolean, scannable: boolean, isTouchDevice: boolean): string {
+  if (desktopOnly) {
+    return isTouchDevice
+      ? 'Send the link to your computer, then in DashPay Desktop choose File, Open URI and paste it.'
+      : 'Open it in DashPay Desktop on this computer, or copy the link and paste it there under File, Open URI.'
+  }
+  if (!scannable) return 'This request is too large for a QR code. Open it in a wallet on this device, or copy the link into your wallet.'
+  return isTouchDevice
+    ? 'Open in a wallet on this device, or scan with a wallet on another device'
+    : 'Open your wallet on this computer, or scan with your phone'
+}
+
+function nothingOpenedHint(desktopOnly: boolean, isTouchDevice: boolean): string {
+  if (desktopOnly) {
+    return isTouchDevice
+      ? 'Nothing opened? This needs DashPay Desktop on a computer.'
+      : 'Nothing opened? Check that DashPay Desktop is installed on this computer, or paste the link into it.'
+  }
+  return isTouchDevice
+    ? 'Nothing opened? No wallet app on this device handles Dash links. Scan the QR code with a wallet on another device, or copy the link into your wallet.'
+    : 'Nothing opened? No wallet on this computer handles Dash links. Scan the QR code with your phone, or copy the link into your wallet.'
+}
+
 /**
  * QR code component for key exchange URI.
  *
- * Displays a dashpay://connect, dash-key: or dash-st: URI as a QR code that can be scanned by a
+ * Displays a dashpay://connect, dashpay://sign, dash-key: or dash-st: URI as a QR code that can be scanned by a
  * wallet app, and offers an "Open in wallet app" deep link into whichever
  * wallet is registered for the URI scheme on this device. The deep link
  * matters on desktop too: Dash Evo Tool runs on the same machine as the
@@ -29,11 +54,16 @@ interface KeyExchangeQRProps {
  * Copy link always show together, on every device: a desktop may run a wallet
  * app, and a phone may sign in through a wallet on another phone.
  *
+ * Only DashPay Desktop takes dashpay://sign (the DashPay iOS and Android apps
+ * refuse it as needing a newer wallet), from a clicked link or File ▸ Open URI,
+ * so that request says so and never points at a phone.
+ *
  * Deliberately shows no countdown: the request's lifetime is an internal
  * polling budget, and surfacing it made users wonder what happens at zero.
  * Callers render their own "check again" state when the request expires.
  */
 export function KeyExchangeQR({ uri, size = 272 }: KeyExchangeQRProps) {
+  const desktopOnly = uri.startsWith('dashpay://sign')
   const scannable = new TextEncoder().encode(uri).length <= QR_MAX_BYTES
   const [copied, setCopied] = useState(false)
   const [isTouchDevice, setIsTouchDevice] = useState<boolean | null>(null)
@@ -62,6 +92,16 @@ export function KeyExchangeQR({ uri, size = 272 }: KeyExchangeQRProps) {
 
   return (
     <div className="w-full flex flex-col items-center gap-4">
+      {desktopOnly && (
+        <div data-testid="key-exchange-desktop-only" className="w-full rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+          Only DashPay Desktop can approve this for now. The DashPay apps for iPhone and Android don&apos;t support it yet.{' '}
+          <a href={DASHPAY_DESKTOP_URL} target="_blank" rel="noopener noreferrer" className="font-semibold underline underline-offset-2">
+            Get DashPay Desktop
+            <span className="sr-only"> (opens in new tab)</span>
+          </a>
+        </div>
+      )}
+
       {/* Deep link into a wallet registered for the scheme on this device */}
       <a
         href={uri}
@@ -94,11 +134,7 @@ export function KeyExchangeQR({ uri, size = 272 }: KeyExchangeQRProps) {
 
       {/* Instructions */}
       <p data-testid="key-exchange-instructions" className="text-sm text-center text-gray-600 dark:text-gray-400 max-w-xs">
-        {!scannable
-          ? 'This request is too large for a QR code. Open it in a wallet on this device, or copy the link into your wallet.'
-          : isTouchDevice
-            ? 'Open in a wallet on this device, or scan with a wallet on another device'
-            : 'Open your wallet on this computer, or scan with your phone'}
+        {instructions(desktopOnly, scannable, isTouchDevice === true)}
       </p>
 
       <button
@@ -129,9 +165,7 @@ export function KeyExchangeQR({ uri, size = 272 }: KeyExchangeQRProps) {
       {/* Browsers stay silent when no app handles the scheme, so say what to do */}
       {launchAttempted && (
         <p className="text-xs text-center text-gray-500 dark:text-gray-400 max-w-xs">
-          {isTouchDevice
-            ? 'Nothing opened? No wallet app on this device handles Dash links. Scan the QR code with a wallet on another device, or copy the link into your wallet.'
-            : 'Nothing opened? No wallet on this computer handles Dash links. Scan the QR code with your phone, or copy the link into your wallet.'}
+          {nothingOpenedHint(desktopOnly, isTouchDevice === true)}
         </p>
       )}
     </div>

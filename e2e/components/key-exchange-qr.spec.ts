@@ -89,3 +89,37 @@ test('honors the level-L byte limit (2953 renders, 2954 falls back without QR)',
   await expect(qrLocator(page)).toHaveCount(0)
   await expect(page.getByTestId('key-exchange-instructions')).toContainText('too large for a QR code')
 })
+
+test('a dashpay://sign request names DashPay Desktop as the only wallet for it, with a download link', async ({ page }) => {
+  await page.goto('/key-exchange-qr.html?sign')
+  const notice = page.getByTestId('key-exchange-desktop-only')
+  await expect(notice).toContainText('Only DashPay Desktop can approve this for now.')
+  await expect(notice.getByRole('link', { name: /^Get DashPay Desktop/ }))
+    .toHaveAttribute('href', 'https://github.com/PastaPastaPasta/dashpay-desktop/releases/latest')
+  await expect(page.getByTestId('key-exchange-instructions')).toContainText('Open it in DashPay Desktop on this computer')
+  await expect(page.getByText(/scan with your phone/i)).toHaveCount(0)
+
+  await page.getByTestId('key-exchange-open-link').evaluate((link) => {
+    link.addEventListener('click', (event) => event.preventDefault())
+    if (link instanceof HTMLElement) link.click()
+  })
+  await expect(page.getByText(/^Nothing opened\? Check that DashPay Desktop is installed/)).toBeVisible()
+})
+
+test('a sign-in request does not mention DashPay Desktop as the only wallet', async ({ page }) => {
+  await page.goto('/key-exchange-qr.html')
+  await expect(qrLocator(page)).toBeVisible()
+  await expect(page.getByTestId('key-exchange-desktop-only')).toHaveCount(0)
+})
+
+test.describe('on a phone', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 667 } })
+
+  test('a dashpay://sign request sends the user to their computer and fits the screen', async ({ page }) => {
+    await page.goto('/key-exchange-qr.html?sign')
+    await expect(page.getByTestId('key-exchange-desktop-only')).toBeVisible()
+    await expect(page.getByTestId('key-exchange-instructions')).toContainText('Send the link to your computer')
+    const overflow = await page.getByRole('dialog').evaluate((dialog) => dialog.scrollWidth > dialog.clientWidth)
+    expect(overflow).toBe(false)
+  })
+})
