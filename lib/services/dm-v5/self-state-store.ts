@@ -383,7 +383,8 @@ export class SelfStateStore {
     if (this.timer !== null || this.stopped) return
     this.timer = this.scheduler.setTimeout(() => {
       this.timer = null
-      this.runSave(() => this.flush()).catch((error) => logger.warn('DM v5 self-state save failed:', error))
+      // A save queued behind other work may run after stop(): it is skipped then.
+      this.runSave(() => (this.stopped ? Promise.resolve(false) : this.flush())).catch((error) => logger.warn('DM v5 self-state save failed:', error))
     }, COALESCE_MS)
   }
 

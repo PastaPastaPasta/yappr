@@ -110,24 +110,42 @@ export const curWeek = (ctx: DmContext): number => weekOf(ctx.chain.now())
 export const isMe = (ctx: DmContext, id: IdentityId): boolean => bytesEqual(id, ctx.me.id)
 
 /**
- * The identity's encryption key, fetched once per session (`fresh` reads it
- * again, past every cache). A lookup that fails (network) returns null without
- * caching, so a later call retries; an identity that has no key is cached as
- * null.
+ * The identity's encryption key, fetched once per session. A lookup that
+ * fails (network) returns null without caching, so a later call retries; an
+ * identity that has no key is cached as null.
  */
-export async function peerKey(ctx: DmContext, id: IdentityId, { fresh = false }: { fresh?: boolean } = {}): Promise<Uint8Array | null> {
+export async function peerKey(ctx: DmContext, id: IdentityId): Promise<Uint8Array | null> {
   if (isMe(ctx, id)) return ctx.me.encPub
   const cacheKey = hexId(id)
-  if (fresh) ctx.peerKeys.delete(cacheKey)
-  else if (ctx.peerKeys.has(cacheKey)) return ctx.peerKeys.get(cacheKey) ?? null
+  if (ctx.peerKeys.has(cacheKey)) return ctx.peerKeys.get(cacheKey) ?? null
   let key: Uint8Array | null
   try {
-    key = await ctx.chain.encryptionKey(id, { fresh })
+    key = await ctx.chain.encryptionKey(id)
   } catch (error) {
     logger.debug('DM v5: encryption key lookup failed, will retry:', error)
     return null
   }
   ctx.peerKeys.set(cacheKey, key)
+  return key
+}
+
+/**
+ * The key for a decision that leaves the identity out when it has none (a
+ * keyring or roster): a known key, else a read past every cache. Null only
+ * when that read itself finds no key; a read that fails throws
+ * `PeerKeyLookupError`.
+ */
+export async function confirmedPeerKey(ctx: DmContext, id: IdentityId): Promise<Uint8Array | null> {
+  const known = await peerKey(ctx, id)
+  if (known) return known
+  let key: Uint8Array | null
+  try {
+    key = await ctx.chain.encryptionKey(id, { fresh: true })
+  } catch (error) {
+    logger.debug('DM v5: fresh encryption key lookup failed:', error)
+    throw new PeerKeyLookupError()
+  }
+  ctx.peerKeys.set(hexId(id), key)
   return key
 }
 
