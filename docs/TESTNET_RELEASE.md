@@ -466,7 +466,7 @@ For example, when preparing blog after social with shared actors, append `--prio
 The mechanism can land before registration: `.env.testnet.template`,
 `build:release`, release-only validation in `next.config.js`, and an opt-in
 storage epoch. Activation remains a separate post-registration PR following
-[TESTNET_DEPLOY.md](TESTNET_DEPLOY.md). Issue [#784](https://github.com/PastaPastaPasta/yappr/issues/784)
+[TESTNET_DEPLOY.md](TESTNET_DEPLOY.md). Issue [#784](https://github.com/dashpay/yappr/issues/784)
 stays open until the built production configuration proves DM v5 is active.
 
 **Activated on staging 2026-10-21.** `.env.testnet` holds the registered set, `build` loads it for root and `/staging`, and the D36 staging rehearsal set is retired. What was done and what is left before the master merge is in the [TESTNET_DEPLOY.md activation record](TESTNET_DEPLOY.md#activation-record-2026-10-21).

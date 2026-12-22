@@ -26,7 +26,7 @@ services:
     depends_on:
       - ipfs
     environment:
-      REPO_URL: "https://github.com/PastaPastaPasta/yappr.git"
+      REPO_URL: "https://github.com/dashpay/yappr.git"
       BRANCH: "master"
       BUILD_SCRIPT: "${BUILD_SCRIPT:-build:mainnet}"
       BUILD_DIR_REL: "out"
