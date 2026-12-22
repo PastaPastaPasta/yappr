@@ -662,7 +662,10 @@ against about 33 for one feed load. No credits.
 - **Remove:** a keyring at `b+1` (§5.3), then an immediate roster replace. The
   removed member cannot compute any tag on the new base. Messages other members
   send in the seconds before their clients see the keyring are still on the
-  old base, so the removed member can read those. Readers look at old-base tags
+  old base, so the removed member can read those. A remaining member who has
+  no encryption key any more gets no slot and leaves the roster, as in the
+  repair (§6.5), so they cannot block the removal; one whose key lookup fails
+  stops it, and it is retried. Readers look at old-base tags
   only for the 10-minute stale window, and drop anything there from a
   non-member dated after the keyring. If the roster replace failed, readers
   still list the removed member until the owner's repair loop fixes it (§6.5).
@@ -803,6 +806,11 @@ bug or a lost key. A device without it rebuilds what it can:
 **Lost for good:** 1:1s you started with people you have no follow link to.
 Also, anything older than the sender's retention, which is gone for everyone
 anyway. Read positions are lost too, so recovered conversations start as read.
+So is the retention setting: a lost, unreadable or newer-format self-state
+keeps every message ("never") until the user chooses again, because the
+sweep's deletes cannot be undone. Whether a missing self-state is lost or was
+never written is decided by the identity's DM contract nonce; if that read
+fails, the load is retried on the next poll rather than assumed to be new.
 
 ## 10. Migration
 

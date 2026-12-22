@@ -134,6 +134,21 @@ export class SelfStateStore {
     return this.status
   }
 
+  /** Forget a load whose follow-up check failed, so the next poll loads again. */
+  unload(): void {
+    this.status = 'idle'
+    this.doc = null
+  }
+
+  /**
+   * A lost or unreadable state's retention is unknown, and the sweep's deletes
+   * cannot be undone: keep every message until the user chooses again. At
+   * `updatedAt` 0, any saved choice wins a merge.
+   */
+  keepMessagesUntilChosen(): void {
+    if (this.state.settings.updatedAt === 0) this.state.settings = { retention: 'never', updatedAt: 0 }
+  }
+
   /**
    * Pick up another device's saves: re-read, and merge when the revision moved
    * or the document is a different one (deleted and created again elsewhere).

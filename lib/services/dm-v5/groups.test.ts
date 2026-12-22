@@ -9,7 +9,7 @@ import { weekOf } from '@/lib/dm/kdf'
 import { ALICE_ID, ALICE_PRIV, BOB_ID, BOB_PRIV, CAROL_ID, CAROL_PRIV } from '@/lib/dm/test-fixtures'
 import type { IdentityId } from '@/lib/dm/types'
 import { currentEpoch, members, stream, timeline, type GroupConv } from './conversation'
-import { NoEncryptionKeyError, attachGroup, attachSaved, groupConv, type DmContext } from './context'
+import { NoEncryptionKeyError, PeerKeyLookupError, attachGroup, attachSaved, groupConv, type DmContext } from './context'
 import { startedDirect } from './directs'
 import { addMember, createGroup, endGroup, leaveGroup, recoverOwnedGroups, removeMember, renameGroup, repairOwnedGroups, resendKeys } from './groups'
 import { applyGroups, markApplied } from './group-apply'
@@ -1405,5 +1405,34 @@ describe('members without a key', () => {
     const error = await addMember(alice.ctx, conv, CAROL_ID).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(NoEncryptionKeyError)
     expect((error as NoEncryptionKeyError).identityId).toBe(carol58)
+  })
+
+  it('removes a member while another has lost their key, leaving the keyless one out of the new base', async () => {
+    const { alice, bob, dave } = world()
+    const { conv } = await createGroup(alice.ctx, 'Team', [BOB_ID, CAROL_ID, DAVE_ID])
+    await pollOnce(bob.ctx)
+    await pollOnce(dave.ctx)
+    alice.ctx.peerKeys.set(hexId(CAROL_ID), null)
+
+    await removeMember(alice.ctx, conv, DAVE_ID)
+    expect(currentEpoch(conv)).toEqual({ b: 1, r: 0 })
+    expect(members(conv, ALICE_ID)).toEqual([ALICE_ID, BOB_ID])
+    await say(alice.ctx, conv, 'new base')
+    await pollOnce(bob.ctx)
+    await pollOnce(bob.ctx)
+    expect(groupTexts(theGroup(bob.ctx, ALICE_ID, conv.gid))).toEqual(['new base'])
+  })
+
+  it('still refuses a removal when a remaining member\'s key lookup fails, rather than dropping them', async () => {
+    const { alice, bob } = world()
+    const { conv } = await createGroup(alice.ctx, 'Team', [BOB_ID, CAROL_ID, DAVE_ID])
+    await pollOnce(bob.ctx)
+    alice.ctx.peerKeys.delete(hexId(CAROL_ID))
+    alice.chain.encryptionKey = async () => {
+      throw new Error('DAPI timeout')
+    }
+    await expect(removeMember(alice.ctx, conv, DAVE_ID)).rejects.toBeInstanceOf(PeerKeyLookupError)
+    expect(currentEpoch(conv)).toEqual({ b: 0, r: 0 })
+    expect(has(members(conv, ALICE_ID), CAROL_ID)).toBe(true)
   })
 })

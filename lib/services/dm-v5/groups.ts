@@ -26,7 +26,7 @@ import {
 import type { Epoch, GroupConversation, IdentityId, KeyringMember, RosterContent } from '@/lib/dm/types'
 import { logger } from '@/lib/logger'
 import { isMember, markStale, newGroupConv, type GroupConv } from './conversation'
-import { attachGroup, curWeek, groupConv, isMe, peerKey, requirePeerKey, type Backoff, type DmContext } from './context'
+import { PeerKeyLookupError, attachGroup, curWeek, groupConv, isMe, peerKey, requirePeerKey, type Backoff, type DmContext } from './context'
 import { ensureStarted, openDirect, startedDirect } from './directs'
 import { applyGroups, markApplied, switchEpoch } from './group-apply'
 import { sendContent } from './sender'
@@ -81,6 +81,21 @@ async function publicKeysOf(ctx: DmContext, ids: IdentityId[]): Promise<KeyringM
   const out: KeyringMember[] = []
   for (const id of ids) {
     out.push({ id, publicKey: await requirePeerKey(ctx, id) })
+  }
+  return out
+}
+
+/**
+ * The keys of `ids` for a new keyring. An identity that has no encryption key
+ * gets no slot, as in the repair step (§6.5), so it cannot block a removal; a
+ * lookup that failed throws, since a live member would be dropped.
+ */
+async function keyHolders(ctx: DmContext, ids: IdentityId[]): Promise<KeyringMember[]> {
+  const out: KeyringMember[] = []
+  for (const id of ids) {
+    const publicKey = await peerKey(ctx, id)
+    if (publicKey) out.push({ id, publicKey })
+    else if (!ctx.peerKeys.has(hexId(id))) throw new PeerKeyLookupError()
   }
   return out
 }
@@ -355,7 +370,8 @@ export async function removeMember(ctx: DmContext, conv: GroupConv, member: Iden
   if (bytesEqual(member, conv.owner)) throw new GroupError('The owner cannot be removed; end the group instead.')
   await ownerWrite(ctx, conv, async (roster) => {
     if (!includesId(roster.members, member)) return 'noop'
-    const remaining = roster.members.filter((m) => !bytesEqual(m, member))
+    const holders = await keyHolders(ctx, roster.members.filter((m) => !bytesEqual(m, member) && !bytesEqual(m, conv.owner)))
+    const remaining = [conv.owner, ...holders.map(({ id }) => id)]
     const b = roster.b + 1
     const built = buildKeyring({
       ownerPrivateKey: ctx.me.encPriv,
@@ -363,7 +379,7 @@ export async function removeMember(ctx: DmContext, conv: GroupConv, member: Iden
       gid: conv.gid,
       b,
       groupSecret: secret,
-      members: await publicKeysOf(ctx, remaining.filter((m) => !bytesEqual(m, conv.owner))),
+      members: holders,
     })
     const keyring = await writeGroupDoc(ctx, keyringHandle(conv.gid, b), built.blob, null)
     if (!keyring.ok) return keyring
