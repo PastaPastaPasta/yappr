@@ -237,6 +237,95 @@ describe('DmEngine views', () => {
     expect(fresh.getSnapshot().recovery).toBeNull()
     expect(fresh.getSnapshot().conversations.map((c) => c.peerId)).toEqual([carol58])
     expect(fresh.messages(fresh.getSnapshot().conversations[0].key).map((m) => m.text)).toEqual(['hello'])
+    expect(fresh.getSnapshot().retention).toBe('never')
+  })
+
+  it('keeps every message when the self-state cannot be read, instead of sweeping at the default retention', async () => {
+    const ledger = new MemoryLedger()
+    const alice = await started(engine(ledger, ALICE_ID, ALICE_PRIV))
+    alice.setRetention('1y')
+    await alice.flush()
+    const saved = ledger.selfStates.find((s) => bytesEqual(s.owner, ALICE_ID))
+    if (!saved) throw new Error('no self-state')
+    saved.fields = { ...saved.fields, blob: saved.fields.blob.map((byte) => byte ^ 0xff) }
+    const fresh = await started(engine(ledger, ALICE_ID, ALICE_PRIV))
+    expect(fresh.getSnapshot().retention).toBe('never')
+  })
+
+  it('lets a retention the user chose on another device win over the recovered "never"', async () => {
+    const ledger = new MemoryLedger()
+    await started(engine(ledger, CAROL_ID, CAROL_PRIV))
+    const alice = await started(engine(ledger, ALICE_ID, ALICE_PRIV))
+    await alice.send(await alice.startDirect(carol58), 'hello')
+    ledger.selfStates = ledger.selfStates.filter((s) => !bytesEqual(s.owner, ALICE_ID))
+    const fresh = await started(engine(ledger, ALICE_ID, ALICE_PRIV))
+    expect(fresh.getSnapshot().retention).toBe('never')
+    const other = await started(engine(ledger, ALICE_ID, ALICE_PRIV))
+    other.setRetention('1y')
+    await other.flush()
+    await fresh.tick()
+    expect(fresh.getSnapshot().retention).toBe('1y')
+  })
+
+  it('keeps the default retention for someone who has never used messages', async () => {
+    const ledger = new MemoryLedger()
+    const alice = await started(engine(ledger, ALICE_ID, ALICE_PRIV))
+    expect(alice.getSnapshot().recovery).toBeNull()
+    expect(alice.getSnapshot().retention).toBe('30d')
+  })
+
+  it('loads again when the "has this identity written" check fails, rather than skipping recovery', async () => {
+    const ledger = new MemoryLedger()
+    await started(engine(ledger, CAROL_ID, CAROL_PRIV))
+    const alice = await started(engine(ledger, ALICE_ID, ALICE_PRIV))
+    await alice.send(await alice.startDirect(carol58), 'hello')
+    ledger.selfStates = ledger.selfStates.filter((s) => !bytesEqual(s.owner, ALICE_ID))
+    const chain = new MemoryChain(ledger, ALICE_ID)
+    const hasWritten = chain.hasWritten.bind(chain)
+    chain.hasWritten = async () => {
+      throw new Error('DAPI timeout')
+    }
+    const fresh = engine(ledger, ALICE_ID, ALICE_PRIV, new MapKv(), chain)
+    await fresh.start()
+    expect(fresh.getSnapshot().recovery).toBeNull()
+    expect(fresh.getSnapshot().error).toBe('DAPI timeout')
+    expect(ledger.selfStates.some((s) => bytesEqual(s.owner, ALICE_ID))).toBe(false)
+    fresh.setBlocked(carol58, true)
+    await fresh.flush()
+    expect(ledger.selfStates.some((s) => bytesEqual(s.owner, ALICE_ID))).toBe(false)
+    chain.hasWritten = hasWritten
+    await fresh.tick()
+    expect(fresh.getSnapshot().recovery).not.toBeNull()
+    expect(fresh.getSnapshot().blocked).toEqual([carol58])
+    fresh.stop()
+  })
+
+  it('keeps a conversation started while the load waited to retry, when another device saved meanwhile', async () => {
+    const ledger = new MemoryLedger()
+    await started(engine(ledger, CAROL_ID, CAROL_PRIV))
+    engine(ledger, BOB_ID, BOB_PRIV)
+    const alice = await started(engine(ledger, ALICE_ID, ALICE_PRIV))
+    await alice.send(await alice.startDirect(carol58), 'hello')
+    ledger.selfStates = ledger.selfStates.filter((s) => !bytesEqual(s.owner, ALICE_ID))
+    const chain = new MemoryChain(ledger, ALICE_ID)
+    const hasWritten = chain.hasWritten.bind(chain)
+    chain.hasWritten = async () => {
+      throw new Error('DAPI timeout')
+    }
+    const fresh = engine(ledger, ALICE_ID, ALICE_PRIV, new MapKv(), chain)
+    await fresh.start()
+    await fresh.send(await fresh.startDirect(bob58), 'hi bob')
+    const other = await started(engine(ledger, ALICE_ID, ALICE_PRIV))
+    other.setRetention('1y')
+    await other.flush()
+    chain.hasWritten = hasWritten
+    await fresh.tick()
+    await fresh.flush()
+    const { ctx } = makeContext(ledger, ALICE_ID, ALICE_PRIV)
+    await ctx.store.load()
+    expect(ctx.store.findDirect(BOB_ID)).not.toBeNull()
+    expect(ctx.store.state.settings.retention).toBe('1y')
+    fresh.stop()
   })
 })
 

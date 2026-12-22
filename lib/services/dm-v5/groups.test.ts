@@ -9,7 +9,7 @@ import { weekOf } from '@/lib/dm/kdf'
 import { ALICE_ID, ALICE_PRIV, BOB_ID, BOB_PRIV, CAROL_ID, CAROL_PRIV } from '@/lib/dm/test-fixtures'
 import type { IdentityId } from '@/lib/dm/types'
 import { currentEpoch, members, stream, timeline, type GroupConv } from './conversation'
-import { NoEncryptionKeyError, attachGroup, attachSaved, groupConv, type DmContext } from './context'
+import { NoEncryptionKeyError, PeerKeyLookupError, attachGroup, attachSaved, directConv, groupConv, isUnreachable, type DmContext } from './context'
 import { startedDirect } from './directs'
 import { addMember, createGroup, endGroup, leaveGroup, recoverOwnedGroups, removeMember, renameGroup, repairOwnedGroups, resendKeys } from './groups'
 import { applyGroups, markApplied } from './group-apply'
@@ -567,6 +567,24 @@ describe('leave path after a refused roster write', () => {
     expect(g.lastRoster?.b).toBe(1)
     expect(g.lastRoster && has(g.lastRoster.members, CAROL_ID)).toBe(true)
     expect(g.lastRoster && has(g.lastRoster.members, BOB_ID)).toBe(false)
+  })
+
+  it('confirms a member cached as keyless with a fresh read before a repaired roster leaves them out', async () => {
+    const { ledger, alice, conv } = await leftGroup()
+    refuseReplaces(alice.chain, () => true)
+    await pollOnce(alice.ctx)
+    alice.chain.hook = null
+    // A reloaded owner device whose ordinary lookups still see Carol without a key, though she holds a slot.
+    const reloaded = makeContext(ledger, ALICE_ID, ALICE_PRIV)
+    const { chain } = reloaded.ctx
+    const lookup = chain.encryptionKey.bind(chain)
+    chain.encryptionKey = async (id, options) => (bytesEqual(id, CAROL_ID) && !options?.fresh ? null : lookup(id, options))
+    await reloaded.ctx.store.load()
+    await attachSaved(reloaded.ctx)
+    await pollOnce(reloaded.ctx)
+    const g = theGroup(reloaded.ctx, ALICE_ID, conv.gid)
+    expect(g.lastRoster?.b).toBe(1)
+    expect(g.lastRoster && has(g.lastRoster.members, CAROL_ID)).toBe(true)
   })
 
   it('keeps the last roster in memory when the owner loop cannot re-read the group (leave review #4)', async () => {
@@ -1405,5 +1423,92 @@ describe('members without a key', () => {
     const error = await addMember(alice.ctx, conv, CAROL_ID).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(NoEncryptionKeyError)
     expect((error as NoEncryptionKeyError).identityId).toBe(carol58)
+  })
+
+  it('removes a member while another has lost their key, leaving the keyless one out of the new base', async () => {
+    const { ledger, alice, bob, dave } = world()
+    const { conv } = await createGroup(alice.ctx, 'Team', [BOB_ID, CAROL_ID, DAVE_ID])
+    await pollOnce(bob.ctx)
+    await pollOnce(dave.ctx)
+    ledger.keys.delete(hexId(CAROL_ID))
+    alice.ctx.peerKeys.delete(hexId(CAROL_ID))
+
+    await removeMember(alice.ctx, conv, DAVE_ID)
+    expect(currentEpoch(conv)).toEqual({ b: 1, r: 0 })
+    expect(members(conv, ALICE_ID)).toEqual([ALICE_ID, BOB_ID])
+    await say(alice.ctx, conv, 'new base')
+    await pollOnce(bob.ctx)
+    await pollOnce(bob.ctx)
+    expect(groupTexts(theGroup(bob.ctx, ALICE_ID, conv.gid))).toEqual(['new base'])
+  })
+
+  it('still refuses a removal when a remaining member\'s key lookup fails, rather than dropping them', async () => {
+    const { alice, bob } = world()
+    const { conv } = await createGroup(alice.ctx, 'Team', [BOB_ID, CAROL_ID, DAVE_ID])
+    await pollOnce(bob.ctx)
+    alice.ctx.peerKeys.delete(hexId(CAROL_ID))
+    alice.chain.encryptionKey = async () => {
+      throw new Error('DAPI timeout')
+    }
+    await expect(removeMember(alice.ctx, conv, DAVE_ID)).rejects.toBeInstanceOf(PeerKeyLookupError)
+    expect(currentEpoch(conv)).toEqual({ b: 0, r: 0 })
+    expect(has(members(conv, ALICE_ID), CAROL_ID)).toBe(true)
+  })
+
+  it('refuses a removal when the fresh lookup fails, even if another lookup cached the key meanwhile', async () => {
+    const { alice, bob } = world()
+    const { conv } = await createGroup(alice.ctx, 'Team', [BOB_ID, CAROL_ID, DAVE_ID])
+    await pollOnce(bob.ctx)
+    alice.ctx.peerKeys.delete(hexId(CAROL_ID))
+    const { chain } = alice.ctx
+    const lookup = chain.encryptionKey.bind(chain)
+    chain.encryptionKey = async (id, options) => {
+      if (!bytesEqual(id, CAROL_ID)) return lookup(id, options)
+      if (options?.fresh) alice.ctx.peerKeys.set(hexId(CAROL_ID), await lookup(id))
+      throw new Error('DAPI timeout')
+    }
+    await expect(removeMember(alice.ctx, conv, DAVE_ID)).rejects.toBeInstanceOf(PeerKeyLookupError)
+    expect(has(members(conv, ALICE_ID), CAROL_ID)).toBe(true)
+  })
+
+  it('looks up a member cached as keyless again before a removal leaves them out', async () => {
+    const { alice, bob } = world()
+    const { conv } = await createGroup(alice.ctx, 'Team', [BOB_ID, CAROL_ID, DAVE_ID])
+    await pollOnce(bob.ctx)
+    alice.ctx.peerKeys.set(hexId(CAROL_ID), null)
+    await removeMember(alice.ctx, conv, DAVE_ID)
+    expect(members(conv, ALICE_ID)).toEqual([ALICE_ID, BOB_ID, CAROL_ID])
+  })
+
+  it('confirms with a fresh read that a member has no key before a removal leaves them out', async () => {
+    const { alice, bob } = world()
+    const { conv } = await createGroup(alice.ctx, 'Team', [BOB_ID, CAROL_ID, DAVE_ID])
+    await pollOnce(bob.ctx)
+    alice.ctx.peerKeys.delete(hexId(CAROL_ID))
+    // A cached identity read from before Carol added her key again.
+    const { chain } = alice.ctx
+    const lookup = chain.encryptionKey.bind(chain)
+    chain.encryptionKey = async (id, options) => (bytesEqual(id, CAROL_ID) && !options?.fresh ? null : lookup(id, options))
+    await removeMember(alice.ctx, conv, DAVE_ID)
+    expect(members(conv, ALICE_ID)).toEqual([ALICE_ID, BOB_ID, CAROL_ID])
+  })
+
+  it('gives a 1:1 that loaded without a key the key a removal later found for its peer', async () => {
+    const { ledger, alice, bob } = world()
+    const { conv } = await createGroup(alice.ctx, 'Team', [BOB_ID, CAROL_ID, DAVE_ID])
+    await pollOnce(bob.ctx)
+    // A reloaded owner device whose ordinary lookups still see Carol without a key.
+    const reloaded = makeContext(ledger, ALICE_ID, ALICE_PRIV)
+    const { chain } = reloaded.ctx
+    const lookup = chain.encryptionKey.bind(chain)
+    chain.encryptionKey = async (id, options) => (bytesEqual(id, CAROL_ID) && !options?.fresh ? null : lookup(id, options))
+    await reloaded.ctx.store.load()
+    await attachSaved(reloaded.ctx)
+    await pollOnce(reloaded.ctx)
+    const direct = directConv(reloaded.ctx, CAROL_ID)
+    expect(direct && isUnreachable(reloaded.ctx, direct)).toBe(true)
+    await removeMember(reloaded.ctx, theGroup(reloaded.ctx, ALICE_ID, conv.gid), DAVE_ID)
+    await pollOnce(reloaded.ctx)
+    expect(directConv(reloaded.ctx, CAROL_ID)?.convKey).toBeTruthy()
   })
 })

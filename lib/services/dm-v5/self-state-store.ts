@@ -90,8 +90,10 @@ export class SelfStateStore {
   /** Blocks that did not fit: applied on this device, not saved. */
   private unsavedBlocks: BlockEntry[] = []
   private dirty = false
+  private reloadPending = false
   private version = 0
   private timer: unknown = null
+  private stopped = false
   private saving: Promise<boolean> | null = null
   /** Called after a remote state was merged in, so the engine can resync. */
   onMerged: (() => void) | null = null
@@ -118,20 +120,42 @@ export class SelfStateStore {
 
   /** Read and decrypt the saved state. `missing` and `unreadable` both start from an empty state (§9). */
   async load(): Promise<SelfStateStatus> {
+    // Until a read succeeds, nothing is saved: a save now would skip recovery (§9).
+    this.reloadPending = true
     const remote = await this.chain.selfState()
+    this.reloadPending = false
     if (!remote) {
       this.status = 'missing'
       return this.status
     }
     this.doc = { id: remote.id, revision: remote.revision }
     try {
-      this.state = await decryptSelfState(this.stateKey, remote.fields)
+      const saved = await decryptSelfState(this.stateKey, remote.fields)
+      // Edits made while an earlier load waited to retry (a conversation started) join the saved
+      // state; this device has not scanned invites yet, so the saved scan position stands.
+      this.state = this.dirty ? this.fitByOverflow({ ...mergeSelfStates(saved, this.state), inviteScanCursor: saved.inviteScanCursor }, saved) : saved
       this.status = 'loaded'
     } catch (error) {
       this.status = isNewerFormat(error) ? 'newer' : 'unreadable'
       logger.warn(`DM v5 self-state cannot be read (${this.status}); rebuilding it:`, error)
     }
     return this.status
+  }
+
+  /** Forget a load whose follow-up check failed, so the next poll loads again; edits wait for it. */
+  unload(): void {
+    this.status = 'idle'
+    this.doc = null
+    this.reloadPending = true
+  }
+
+  /**
+   * A lost or unreadable state's retention is unknown, and the sweep's deletes
+   * cannot be undone: keep every message until the user chooses again. At
+   * `updatedAt` 0, any saved choice wins a merge.
+   */
+  keepMessagesUntilChosen(): void {
+    if (this.state.settings.updatedAt === 0) this.state.settings = { retention: 'never', updatedAt: 0 }
   }
 
   /**
@@ -356,15 +380,21 @@ export class SelfStateStore {
   }
 
   private armTimer(): void {
-    if (this.timer !== null) return
+    if (this.timer !== null || this.stopped) return
     this.timer = this.scheduler.setTimeout(() => {
       this.timer = null
-      this.runSave(() => this.flush()).catch((error) => logger.warn('DM v5 self-state save failed:', error))
+      // A save queued behind other work may run after stop(): it is skipped then.
+      this.runSave(() => (this.stopped ? Promise.resolve(false) : this.flush())).catch((error) => logger.warn('DM v5 self-state save failed:', error))
     }, COALESCE_MS)
   }
 
-  /** Cancel a pending coalesced save (the engine stopped). */
-  cancelTimer(): void {
+  /** The engine stopped: no coalesced save runs or is scheduled again; an explicit `flush()` still saves. */
+  stop(): void {
+    this.stopped = true
+    this.cancelTimer()
+  }
+
+  private cancelTimer(): void {
     if (this.timer === null) return
     this.scheduler.clearTimeout(this.timer)
     this.timer = null
@@ -377,8 +407,12 @@ export class SelfStateStore {
     if (!this.dirty) return Promise.resolve(true)
     // No signing key on this device: stay dirty rather than prompt from a background save.
     if (!this.chain.canWrite()) return Promise.resolve(false)
-    // Never replace a state a newer client wrote.
+    // Never replace a state a newer client wrote, nor save before recovery has been decided.
     if (this.status === 'newer') return Promise.resolve(false)
+    if (this.reloadPending) {
+      this.armTimer()
+      return Promise.resolve(false)
+    }
     this.saving = this.save()
       .catch((error: unknown) => {
         logger.warn('DM v5 self-state save failed:', error)

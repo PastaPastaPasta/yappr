@@ -93,8 +93,8 @@ export interface DmChain {
   replaceGroupDoc(doc: { id: string; revision: number }, handle: Uint8Array, blob: Uint8Array): Promise<WriteOutcome>
   createSelfState(fields: SelfStateFields): Promise<WriteOutcome>
   replaceSelfState(doc: { id: string; revision: number }, fields: SelfStateFields): Promise<WriteOutcome>
-  /** The identity's active ENCRYPTION key (compressed secp256k1), or null if it has none. */
-  encryptionKey(identity: IdentityId): Promise<Uint8Array | null>
+  /** The identity's active ENCRYPTION key (compressed secp256k1), or null if it has none. `fresh` skips any cache. */
+  encryptionKey(identity: IdentityId, options?: { fresh?: boolean }): Promise<Uint8Array | null>
   /** Everyone the signed-in identity follows or is followed by (§9 recovery). */
   contacts(): Promise<IdentityId[]>
 }

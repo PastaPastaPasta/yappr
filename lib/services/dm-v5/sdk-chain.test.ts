@@ -2,7 +2,8 @@ import bs58 from 'bs58'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PENDING_WRITE_ERROR } from '@/lib/error-utils'
 
-const { createDocument, updateDocument, deleteDocument, settlePendingWrites } = vi.hoisted(() => ({
+const { createDocument, updateDocument, deleteDocument, settlePendingWrites, appConnect } = vi.hoisted(() => ({
+  appConnect: { build: false },
   createDocument: vi.fn(),
   updateDocument: vi.fn(),
   deleteDocument: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock('../identity-service', () => ({ identityService: {} }))
 vi.mock('../follow-service', () => ({ followService: {} }))
 vi.mock('@/lib/secure-storage', () => ({ hasPrivateKey: () => true }))
 vi.mock('@/lib/auth/signing-keys', () => ({ hasAppConnectSession: () => false }))
+vi.mock('@/lib/app-connect/config', () => ({ isAppConnectBuild: () => appConnect.build, appConnectPins: () => null }))
 import { SdkDmChain } from './sdk-chain'
 
 const ME = Uint8Array.from({ length: 32 }, (_, i) => i + 1)
@@ -127,5 +129,16 @@ describe('SdkDmChain.invitesSince', () => {
   it('rejects when a later page fails, so no scan moves its cursor on part of the answer', async () => {
     const { chain } = await chainServing([busyBucket, new Error('DAPI unavailable')])
     await expect(chain.invitesSince(BUCKETS, 1_000)).rejects.toThrow('DAPI unavailable')
+  })
+})
+
+describe('SdkDmChain.encryptionKey', () => {
+  it('fails the lookup on an App Connect build without pins, rather than reporting no key', async () => {
+    appConnect.build = true
+    try {
+      await expect(new SdkDmChain(ME, CONTRACT).encryptionKey(ME)).rejects.toThrow('App Connect pins')
+    } finally {
+      appConnect.build = false
+    }
   })
 })

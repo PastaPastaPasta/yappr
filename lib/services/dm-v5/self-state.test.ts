@@ -100,6 +100,56 @@ describe('self-state store', () => {
     expect(store.isDirty).toBe(false)
   })
 
+  it('saves nothing until a read succeeds after a failed first read, and keeps the save armed', async () => {
+    const ledger = new MemoryLedger()
+    const timers = new Map<number, () => void>()
+    let nextHandle = 0
+    const scheduler = {
+      setTimeout: (fn: () => void) => (timers.set(++nextHandle, fn), nextHandle),
+      clearTimeout: (handle: unknown) => void timers.delete(handle as number),
+    }
+    const phone = makeContext(ledger, ALICE_ID, ALICE_PRIV)
+    const store = new SelfStateStore(phone.chain, deriveStateKey(deriveSelfRoot(ALICE_PRIV)), scheduler)
+    const read = phone.chain.selfState.bind(phone.chain)
+    phone.chain.selfState = async () => {
+      throw new Error('DAPI timeout')
+    }
+    await expect(store.load()).rejects.toThrow('DAPI timeout')
+    store.addDirect(direct(BOB_ID))
+    expect(await store.flush()).toBe(false)
+    expect(ledger.selfStates).toHaveLength(0)
+    expect(timers.size).toBe(1)
+    phone.chain.selfState = read
+    expect(await store.load()).toBe('missing')
+    expect(await store.flush()).toBe(true)
+    expect(ledger.selfStates).toHaveLength(1)
+  })
+
+  it('schedules no save once stopped, while an explicit flush still saves', async () => {
+    const ledger = new MemoryLedger()
+    const timers = new Map<number, () => void>()
+    let nextHandle = 0
+    const scheduler = {
+      setTimeout: (fn: () => void) => (timers.set(++nextHandle, fn), nextHandle),
+      clearTimeout: (handle: unknown) => void timers.delete(handle as number),
+    }
+    const phone = makeContext(ledger, ALICE_ID, ALICE_PRIV)
+    const store = new SelfStateStore(phone.chain, deriveStateKey(deriveSelfRoot(ALICE_PRIV)), scheduler)
+    const read = phone.chain.selfState.bind(phone.chain)
+    phone.chain.selfState = async () => {
+      throw new Error('DAPI timeout')
+    }
+    await expect(store.load()).rejects.toThrow('DAPI timeout')
+    store.addDirect(direct(BOB_ID))
+    store.stop()
+    expect(await store.flush()).toBe(false)
+    expect(timers.size).toBe(0)
+    phone.chain.selfState = read
+    await store.load()
+    expect(await store.flush()).toBe(true)
+    expect(timers.size).toBe(0)
+  })
+
   it('keeps an uncertain replace that is not visible yet dirty and schedules another save', async () => {
     const ledger = new MemoryLedger()
     const phone = makeContext(ledger, ALICE_ID, ALICE_PRIV)

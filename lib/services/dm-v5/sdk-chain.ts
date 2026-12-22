@@ -16,6 +16,7 @@ import { logger } from '@/lib/logger'
 import { YAPPR_DM_V5_CONTRACT_ID } from '@/lib/constants'
 import { normalizeBytes } from '@/lib/bytes'
 import { resolveEncryptionPublicKey } from '@/lib/crypto/encryption-key-lookup'
+import { appConnectPins, isAppConnectBuild } from '@/lib/app-connect/config'
 import { extractErrorMessage, isTimeoutError } from '@/lib/error-utils'
 import type { SelfStateFields } from '@/lib/dm/self-state'
 import type { DmInvite, IdentityId } from '@/lib/dm/types'
@@ -318,9 +319,11 @@ export class SdkDmChain implements DmChain {
     return this.afterWrite(fromReplace(result, doc.id))
   }
 
-  async encryptionKey(identity: IdentityId): Promise<Uint8Array | null> {
+  async encryptionKey(identity: IdentityId, { fresh = false }: { fresh?: boolean } = {}): Promise<Uint8Array | null> {
+    // Without the pins the key cannot be looked up at all: that is a failed lookup, not "has no key".
+    if (isAppConnectBuild() && !appConnectPins()) throw new Error('App Connect pins are not configured')
     const identityId = bs58.encode(identity)
-    const bytes = await resolveEncryptionPublicKey(identityId, async () => (await identityService.getIdentity(identityId))?.publicKeys ?? null)
+    const bytes = await resolveEncryptionPublicKey(identityId, async () => (await identityService.getIdentity(identityId, { fresh }))?.publicKeys ?? null)
     return bytes?.length === ENCRYPTION_KEY_LENGTH ? bytes : null
   }
 

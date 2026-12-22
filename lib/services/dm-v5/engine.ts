@@ -187,6 +187,17 @@ export class DmEngine {
     const { store } = this.ctx
     if (store.status !== 'idle') return
     const status = await store.load()
+    let lost = status !== 'loaded' && status !== 'missing'
+    if (status === 'missing') {
+      try {
+        lost = await this.ctx.chain.hasWritten()
+      } catch (error) {
+        // Unknown whether this identity ever wrote: a state saved now would skip recovery for good.
+        store.unload()
+        throw error
+      }
+    }
+    if (lost) store.keepMessagesUntilChosen()
     this.ctx.scanCursor = store.state.inviteScanCursor
     await attachSaved(this.ctx)
     for (const block of this.ctx.cache.blocks()) {
@@ -194,10 +205,8 @@ export class DmEngine {
       if (id.length === 32) store.restoreBlock({ id, blocked: block.blocked, changedAt: block.changedAt })
     }
     this.restorePositions()
-    if (status !== 'loaded' && (await this.ctx.chain.hasWritten().catch(() => false))) {
-      // The user has written DM v5 documents but has no readable self-state: rebuild (§9).
-      this.startRecovery()
-    }
+    // The user has written DM v5 documents but has no readable self-state: rebuild (§9).
+    if (lost) this.startRecovery()
     // An edit the last page did not live to save is saved now (§5.5); recovery saves what it rebuilt itself.
     if (!this.recovery && store.isDirty) this.saveNow('edits from the last visit')
   }
@@ -224,7 +233,7 @@ export class DmEngine {
     this.stopped = true
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
-    this.ctx.store.cancelTimer()
+    this.ctx.store.stop()
   }
 
   /**

@@ -389,7 +389,9 @@ not current + 1 (error 40106). The losing device re-reads, merges
 group's anchor takes the lower step on the same base, and otherwise the newer
 `anchorChangedAt`, keeping the saved one on a tie, so an older device cannot
 bring back a key that a removal cut off; each block entry and the settings take
-the newer `changedAt`; the scan position takes the minimum, so no invite is
+the newer `changedAt`, and settings tied on it keep the longer retention, so a
+recovered "never" (§9) is not undone by another device's untouched default;
+the scan position takes the minimum, so no invite is
 skipped) and saves again. The loser often
 sees only a DAPI timeout, not the 40106, so a write whose result is uncertain
 is read back once: exactly its fields (at the next revision, for a replace)
@@ -662,7 +664,10 @@ against about 33 for one feed load. No credits.
 - **Remove:** a keyring at `b+1` (§5.3), then an immediate roster replace. The
   removed member cannot compute any tag on the new base. Messages other members
   send in the seconds before their clients see the keyring are still on the
-  old base, so the removed member can read those. Readers look at old-base tags
+  old base, so the removed member can read those. A remaining member who has
+  no encryption key any more gets no slot and leaves the roster, as in the
+  repair (§6.5), so they cannot block the removal; one whose key lookup fails
+  stops it, and it is retried. Readers look at old-base tags
   only for the 10-minute stale window, and drop anything there from a
   non-member dated after the keyring. If the roster replace failed, readers
   still list the removed member until the owner's repair loop fixes it (§6.5).
@@ -803,6 +808,13 @@ bug or a lost key. A device without it rebuilds what it can:
 **Lost for good:** 1:1s you started with people you have no follow link to.
 Also, anything older than the sender's retention, which is gone for everyone
 anyway. Read positions are lost too, so recovered conversations start as read.
+So is the retention setting: a lost, unreadable or newer-format self-state
+keeps every message ("never") until the user chooses again, because the
+sweep's deletes cannot be undone. Whether a missing self-state is lost or was
+never written is decided by the identity's DM contract nonce; if that read
+fails, the load is retried on the next poll rather than assumed to be new;
+nothing is saved until it succeeds, and edits made meanwhile (a conversation
+started) are merged into the state it reads.
 
 ## 10. Migration
 

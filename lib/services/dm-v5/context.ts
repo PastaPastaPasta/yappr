@@ -129,6 +129,26 @@ export async function peerKey(ctx: DmContext, id: IdentityId): Promise<Uint8Arra
   return key
 }
 
+/**
+ * The key for a decision that leaves the identity out when it has none (a
+ * keyring or roster): a known key, else a read past every cache. Null only
+ * when that read itself finds no key; a read that fails throws
+ * `PeerKeyLookupError`.
+ */
+export async function confirmedPeerKey(ctx: DmContext, id: IdentityId): Promise<Uint8Array | null> {
+  const known = await peerKey(ctx, id)
+  if (known) return known
+  let key: Uint8Array | null
+  try {
+    key = await ctx.chain.encryptionKey(id, { fresh: true })
+  } catch (error) {
+    logger.debug('DM v5: fresh encryption key lookup failed:', error)
+    throw new PeerKeyLookupError()
+  }
+  ctx.peerKeys.set(hexId(id), key)
+  return key
+}
+
 /** The identity was fetched and has no encryption key: messaging it cannot work until it adds one. */
 export class NoEncryptionKeyError extends Error {
   /** `identityId` is base58, so the UI can name the person. */
@@ -152,10 +172,13 @@ export async function requirePeerKey(ctx: DmContext, id: IdentityId): Promise<Ui
   throw ctx.peerKeys.has(hexId(id)) ? new NoEncryptionKeyError(bs58.encode(id)) : new PeerKeyLookupError()
 }
 
-/** Retry the peer keys of 1:1s whose key lookup failed earlier. */
+/**
+ * Give 1:1s without a conversation key their peer's key: one another lookup
+ * already found (a group removal), or a retry of one that failed earlier.
+ */
 export async function retryPeerKeys(ctx: DmContext): Promise<void> {
   for (const conv of Array.from(ctx.convs.values())) {
-    if (conv.kind !== 'direct' || conv.convKey || ctx.peerKeys.has(hexId(conv.peer))) continue
+    if (conv.kind !== 'direct' || conv.convKey || ctx.peerKeys.get(hexId(conv.peer)) === null) continue
     const key = await peerKey(ctx, conv.peer)
     if (key) {
       setPeerKey(conv, ctx.me, key)
