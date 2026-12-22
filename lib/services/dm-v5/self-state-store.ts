@@ -119,6 +119,8 @@ export class SelfStateStore {
 
   /** Read and decrypt the saved state. `missing` and `unreadable` both start from an empty state (§9). */
   async load(): Promise<SelfStateStatus> {
+    // Until a read succeeds, nothing is saved: a save now would skip recovery (§9).
+    this.reloadPending = true
     const remote = await this.chain.selfState()
     this.reloadPending = false
     if (!remote) {
@@ -399,7 +401,11 @@ export class SelfStateStore {
     // No signing key on this device: stay dirty rather than prompt from a background save.
     if (!this.chain.canWrite()) return Promise.resolve(false)
     // Never replace a state a newer client wrote, nor save before recovery has been decided.
-    if (this.status === 'newer' || this.reloadPending) return Promise.resolve(false)
+    if (this.status === 'newer') return Promise.resolve(false)
+    if (this.reloadPending) {
+      this.armTimer()
+      return Promise.resolve(false)
+    }
     this.saving = this.save()
       .catch((error: unknown) => {
         logger.warn('DM v5 self-state save failed:', error)

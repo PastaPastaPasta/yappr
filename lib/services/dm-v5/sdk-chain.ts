@@ -318,9 +318,9 @@ export class SdkDmChain implements DmChain {
     return this.afterWrite(fromReplace(result, doc.id))
   }
 
-  async encryptionKey(identity: IdentityId): Promise<Uint8Array | null> {
+  async encryptionKey(identity: IdentityId, { fresh = false }: { fresh?: boolean } = {}): Promise<Uint8Array | null> {
     const identityId = bs58.encode(identity)
-    const bytes = await resolveEncryptionPublicKey(identityId, async () => (await identityService.getIdentity(identityId))?.publicKeys ?? null)
+    const bytes = await resolveEncryptionPublicKey(identityId, async () => (await identityService.getIdentity(identityId, { fresh }))?.publicKeys ?? null)
     return bytes?.length === ENCRYPTION_KEY_LENGTH ? bytes : null
   }
 

@@ -1445,4 +1445,17 @@ describe('members without a key', () => {
     await removeMember(alice.ctx, conv, DAVE_ID)
     expect(members(conv, ALICE_ID)).toEqual([ALICE_ID, BOB_ID, CAROL_ID])
   })
+
+  it('confirms with a fresh read that a member has no key before a removal leaves them out', async () => {
+    const { alice, bob } = world()
+    const { conv } = await createGroup(alice.ctx, 'Team', [BOB_ID, CAROL_ID, DAVE_ID])
+    await pollOnce(bob.ctx)
+    alice.ctx.peerKeys.delete(hexId(CAROL_ID))
+    // A cached identity read from before Carol added her key again.
+    const { chain } = alice.ctx
+    const lookup = chain.encryptionKey.bind(chain)
+    chain.encryptionKey = async (id, options) => (bytesEqual(id, CAROL_ID) && !options?.fresh ? null : lookup(id, options))
+    await removeMember(alice.ctx, conv, DAVE_ID)
+    expect(members(conv, ALICE_ID)).toEqual([ALICE_ID, BOB_ID, CAROL_ID])
+  })
 })
