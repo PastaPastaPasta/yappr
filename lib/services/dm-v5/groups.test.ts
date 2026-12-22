@@ -1408,11 +1408,12 @@ describe('members without a key', () => {
   })
 
   it('removes a member while another has lost their key, leaving the keyless one out of the new base', async () => {
-    const { alice, bob, dave } = world()
+    const { ledger, alice, bob, dave } = world()
     const { conv } = await createGroup(alice.ctx, 'Team', [BOB_ID, CAROL_ID, DAVE_ID])
     await pollOnce(bob.ctx)
     await pollOnce(dave.ctx)
-    alice.ctx.peerKeys.set(hexId(CAROL_ID), null)
+    ledger.keys.delete(hexId(CAROL_ID))
+    alice.ctx.peerKeys.delete(hexId(CAROL_ID))
 
     await removeMember(alice.ctx, conv, DAVE_ID)
     expect(currentEpoch(conv)).toEqual({ b: 1, r: 0 })
@@ -1434,5 +1435,14 @@ describe('members without a key', () => {
     await expect(removeMember(alice.ctx, conv, DAVE_ID)).rejects.toBeInstanceOf(PeerKeyLookupError)
     expect(currentEpoch(conv)).toEqual({ b: 0, r: 0 })
     expect(has(members(conv, ALICE_ID), CAROL_ID)).toBe(true)
+  })
+
+  it('looks up a member cached as keyless again before a removal leaves them out', async () => {
+    const { alice, bob } = world()
+    const { conv } = await createGroup(alice.ctx, 'Team', [BOB_ID, CAROL_ID, DAVE_ID])
+    await pollOnce(bob.ctx)
+    alice.ctx.peerKeys.set(hexId(CAROL_ID), null)
+    await removeMember(alice.ctx, conv, DAVE_ID)
+    expect(members(conv, ALICE_ID)).toEqual([ALICE_ID, BOB_ID, CAROL_ID])
   })
 })

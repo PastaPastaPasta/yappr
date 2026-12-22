@@ -290,9 +290,13 @@ describe('DmEngine views', () => {
     expect(fresh.getSnapshot().recovery).toBeNull()
     expect(fresh.getSnapshot().error).toBe('DAPI timeout')
     expect(ledger.selfStates.some((s) => bytesEqual(s.owner, ALICE_ID))).toBe(false)
+    fresh.setBlocked(carol58, true)
+    await fresh.flush()
+    expect(ledger.selfStates.some((s) => bytesEqual(s.owner, ALICE_ID))).toBe(false)
     chain.hasWritten = hasWritten
     await fresh.tick()
     expect(fresh.getSnapshot().recovery).not.toBeNull()
+    expect(fresh.getSnapshot().blocked).toEqual([carol58])
     fresh.stop()
   })
 })

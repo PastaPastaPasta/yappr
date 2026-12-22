@@ -90,6 +90,7 @@ export class SelfStateStore {
   /** Blocks that did not fit: applied on this device, not saved. */
   private unsavedBlocks: BlockEntry[] = []
   private dirty = false
+  private reloadPending = false
   private version = 0
   private timer: unknown = null
   private saving: Promise<boolean> | null = null
@@ -119,6 +120,7 @@ export class SelfStateStore {
   /** Read and decrypt the saved state. `missing` and `unreadable` both start from an empty state (§9). */
   async load(): Promise<SelfStateStatus> {
     const remote = await this.chain.selfState()
+    this.reloadPending = false
     if (!remote) {
       this.status = 'missing'
       return this.status
@@ -134,10 +136,11 @@ export class SelfStateStore {
     return this.status
   }
 
-  /** Forget a load whose follow-up check failed, so the next poll loads again. */
+  /** Forget a load whose follow-up check failed, so the next poll loads again; edits wait for it. */
   unload(): void {
     this.status = 'idle'
     this.doc = null
+    this.reloadPending = true
   }
 
   /**
@@ -392,8 +395,8 @@ export class SelfStateStore {
     if (!this.dirty) return Promise.resolve(true)
     // No signing key on this device: stay dirty rather than prompt from a background save.
     if (!this.chain.canWrite()) return Promise.resolve(false)
-    // Never replace a state a newer client wrote.
-    if (this.status === 'newer') return Promise.resolve(false)
+    // Never replace a state a newer client wrote, nor save before recovery has been decided.
+    if (this.status === 'newer' || this.reloadPending) return Promise.resolve(false)
     this.saving = this.save()
       .catch((error: unknown) => {
         logger.warn('DM v5 self-state save failed:', error)

@@ -87,12 +87,14 @@ async function publicKeysOf(ctx: DmContext, ids: IdentityId[]): Promise<KeyringM
 
 /**
  * The keys of `ids` for a new keyring. An identity that has no encryption key
- * gets no slot, as in the repair step (§6.5), so it cannot block a removal; a
- * lookup that failed throws, since a live member would be dropped.
+ * now (an absence cached earlier is looked up again) gets no slot, as in the
+ * repair step (§6.5), so it cannot block a removal; a lookup that failed
+ * throws, since a live member would be dropped.
  */
 async function keyHolders(ctx: DmContext, ids: IdentityId[]): Promise<KeyringMember[]> {
   const out: KeyringMember[] = []
   for (const id of ids) {
+    if (ctx.peerKeys.get(hexId(id)) === null) ctx.peerKeys.delete(hexId(id))
     const publicKey = await peerKey(ctx, id)
     if (publicKey) out.push({ id, publicKey })
     else if (!ctx.peerKeys.has(hexId(id))) throw new PeerKeyLookupError()
