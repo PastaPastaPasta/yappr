@@ -127,7 +127,10 @@ export class SelfStateStore {
     }
     this.doc = { id: remote.id, revision: remote.revision }
     try {
-      this.state = await decryptSelfState(this.stateKey, remote.fields)
+      const saved = await decryptSelfState(this.stateKey, remote.fields)
+      // Edits made while an earlier load waited to retry (a conversation started) join the saved
+      // state; this device has not scanned invites yet, so the saved scan position stands.
+      this.state = this.dirty ? this.fitByOverflow({ ...mergeSelfStates(saved, this.state), inviteScanCursor: saved.inviteScanCursor }, saved) : saved
       this.status = 'loaded'
     } catch (error) {
       this.status = isNewerFormat(error) ? 'newer' : 'unreadable'

@@ -245,13 +245,17 @@ describe('self-state merge (§5.5)', () => {
     expect(tie.groups[0].earliestEpoch).toEqual({ b: 2, r: 0 })
   })
 
-  it('takes the newer settings, the saved ones on a tie', () => {
+  it('takes the newer settings, the longer retention on a tie', () => {
     const remote = { ...emptySelfState(), settings: { retention: '90d' as const, updatedAt: 200 } }
     const newer = { ...emptySelfState(), settings: { retention: 'never' as const, updatedAt: 300 } }
     const tie = { ...emptySelfState(), settings: { retention: '1y' as const, updatedAt: 200 } }
     expect(mergeSelfStates(remote, newer).settings.retention).toBe('never')
     expect(mergeSelfStates(newer, remote).settings.retention).toBe('never')
-    expect(mergeSelfStates(remote, tie).settings.retention).toBe('90d')
+    expect(mergeSelfStates(remote, tie).settings.retention).toBe('1y')
+    expect(mergeSelfStates(tie, remote).settings.retention).toBe('1y')
+    const recovered = { ...emptySelfState(), settings: { retention: 'never' as const, updatedAt: 0 } }
+    expect(mergeSelfStates(emptySelfState(), recovered).settings.retention).toBe('never')
+    expect(mergeSelfStates(recovered, emptySelfState()).settings.retention).toBe('never')
   })
 
   it('never reuses a group number and never skips invites', () => {

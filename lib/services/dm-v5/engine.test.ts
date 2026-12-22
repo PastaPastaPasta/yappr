@@ -299,6 +299,34 @@ describe('DmEngine views', () => {
     expect(fresh.getSnapshot().blocked).toEqual([carol58])
     fresh.stop()
   })
+
+  it('keeps a conversation started while the load waited to retry, when another device saved meanwhile', async () => {
+    const ledger = new MemoryLedger()
+    await started(engine(ledger, CAROL_ID, CAROL_PRIV))
+    engine(ledger, BOB_ID, BOB_PRIV)
+    const alice = await started(engine(ledger, ALICE_ID, ALICE_PRIV))
+    await alice.send(await alice.startDirect(carol58), 'hello')
+    ledger.selfStates = ledger.selfStates.filter((s) => !bytesEqual(s.owner, ALICE_ID))
+    const chain = new MemoryChain(ledger, ALICE_ID)
+    const hasWritten = chain.hasWritten.bind(chain)
+    chain.hasWritten = async () => {
+      throw new Error('DAPI timeout')
+    }
+    const fresh = engine(ledger, ALICE_ID, ALICE_PRIV, new MapKv(), chain)
+    await fresh.start()
+    await fresh.send(await fresh.startDirect(bob58), 'hi bob')
+    const other = await started(engine(ledger, ALICE_ID, ALICE_PRIV))
+    other.setRetention('1y')
+    await other.flush()
+    chain.hasWritten = hasWritten
+    await fresh.tick()
+    await fresh.flush()
+    const { ctx } = makeContext(ledger, ALICE_ID, ALICE_PRIV)
+    await ctx.store.load()
+    expect(ctx.store.findDirect(BOB_ID)).not.toBeNull()
+    expect(ctx.store.state.settings.retention).toBe('1y')
+    fresh.stop()
+  })
 })
 
 describe('DmEngine.pollOwn', () => {

@@ -228,6 +228,12 @@ function newerBlock(a: BlockEntry, b: BlockEntry): BlockEntry {
 
 const keepFirst = <T>(a: T) => a
 
+/** The newer choice; on a tie the longer retention, because the sweep's deletes cannot be undone. */
+function newerSettings(a: SelfState['settings'], b: SelfState['settings']): SelfState['settings'] {
+  if (a.updatedAt !== b.updatedAt) return a.updatedAt > b.updatedAt ? a : b
+  return RETENTIONS.indexOf(b.retention) > RETENTIONS.indexOf(a.retention) ? b : a
+}
+
 /**
  * Merge the saved state (`remote`) with this device's (`local`).
  * Conversations and past keys are unions; `readAt` and `hiddenAt` take the
@@ -253,7 +259,7 @@ export function mergeSelfStates(remote: SelfState, local: SelfState): SelfState 
       mergeGroup
     ),
     blocks: unionBy(remote.blocks, local.blocks, (a, b) => bytesEqual(a.id, b.id), newerBlock),
-    settings: local.settings.updatedAt > remote.settings.updatedAt ? local.settings : remote.settings,
+    settings: newerSettings(remote.settings, local.settings),
     inviteScanCursor: Math.min(remote.inviteScanCursor, local.inviteScanCursor),
     nextGroupNumber: Math.max(remote.nextGroupNumber, local.nextGroupNumber),
     pastKeys: unionBy(remote.pastKeys, local.pastKeys, bytesEqual, keepFirst),
