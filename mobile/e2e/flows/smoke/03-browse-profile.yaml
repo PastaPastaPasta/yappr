@@ -17,24 +17,24 @@ tags:
 - tapOn:
     id: "avatar-.*"
     index: 0
-# A read that fails while sakura's quorum cache lags shows the error state with
-# "Try again" (PRD G-11): try once more, as a reader would, and keep the evidence.
+# A profile query can take two 30 s engine calls plus TanStack's retry delay.
 - extendedWaitUntil:
     visible:
       id: "profile-header|profile-error"
-    timeout: 60000
+    timeout: 90000
+# NET-03 keeps the error visible while it retries. Tapping Try again cancels
+# that read. Keep the evidence and allow two recovery queries (2 s, then 4 s
+# backoff) to finish. Only the loaded header passes.
 - runFlow:
     when:
       visible:
         id: profile-error
     commands:
       - takeScreenshot: profile-error
-      - tapOn:
-          id: profile-error-action
 - extendedWaitUntil:
     visible:
       id: profile-header
-    timeout: 60000
+    timeout: 135000
 - assertVisible:
     id: profile-tabs
 - assertVisible:
