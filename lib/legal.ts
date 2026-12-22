@@ -11,9 +11,9 @@ export const SUPPORT_EMAIL = 'support@dash.org'
 export const SUPPORT_MAILTO = `mailto:${SUPPORT_EMAIL}`
 
 /** Bugs and feature requests. */
-export const ISSUES_URL = 'https://github.com/PastaPastaPasta/yappr/issues'
+export const ISSUES_URL = 'https://github.com/dashpay/yappr/issues'
 
-export const SOURCE_URL = 'https://github.com/PastaPastaPasta/yappr'
+export const SOURCE_URL = 'https://github.com/dashpay/yappr'
 
 /** The youngest age the Terms allow. */
 export const MINIMUM_AGE = 18

@@ -1,4 +1,4 @@
-> **Activated on staging 2026-10-21 ([#784](https://github.com/PastaPastaPasta/yappr/issues/784)).** The production release set registered that day is in the checked-in `.env.testnet`, and `npm run build` builds from it. `/staging` builds the same file with `BASE_PATH=/staging` (D20), so the D36 rehearsal override is retired: `.env.staging`, its separate snapshot and the epoch `testnet-staging-20261018` are gone, and [TESTNET_STAGING_REHEARSAL.md](TESTNET_STAGING_REHEARSAL.md) keeps the rehearsal's record. Root switches when the owner merges staging into master. See the [activation record](#activation-record-2026-10-21). **Re-registered 2026-11-12 (D46):** `.env.testnet` now names the fresh social v19 / blog v11 / storefront v12 set; see the [cut-over record](#cut-over-record-2026-11-12).
+> **Activated on staging 2026-10-21 ([#784](https://github.com/dashpay/yappr/issues/784)).** The production release set registered that day is in the checked-in `.env.testnet`, and `npm run build` builds from it. `/staging` builds the same file with `BASE_PATH=/staging` (D20), so the D36 rehearsal override is retired: `.env.staging`, its separate snapshot and the epoch `testnet-staging-20261018` are gone, and [TESTNET_STAGING_REHEARSAL.md](TESTNET_STAGING_REHEARSAL.md) keeps the rehearsal's record. Root switches when the owner merges staging into master. See the [activation record](#activation-record-2026-10-21). **Re-registered 2026-11-12 (D46):** `.env.testnet` now names the fresh social v19 / blog v11 / storefront v12 set; see the [cut-over record](#cut-over-record-2026-11-12).
 
 # Testnet configuration and cut-over
 
@@ -167,7 +167,7 @@ template covers public application configuration; `BASE_PATH`, Git metadata and
    passkey vault. If the old prefix remains only in the snapshot, verify pruning
    removed all retired entries. Confirm `/about` shows the release ID/topology,
    App Connect is selected, and DM v5 is active on web and mobile. Only then
-   close [#784](https://github.com/PastaPastaPasta/yappr/issues/784): the prep
+   close [#784](https://github.com/dashpay/yappr/issues/784): the prep
    mechanism alone cannot prove the production legacy poller unreachable.
 7. Merge the configuration PR into **staging**. Verify `/staging` and its release
    pins first; this merge redeploys staging while master remains today's site.
@@ -242,7 +242,7 @@ staging into master. Since Next.js 16 this is required for the build to
 work at all: a plain `next build` defaults to Turbopack and stops on the webpack
 config, so only `npm run build` (or `next build --webpack` outside a release)
 builds. Tracked in
-[#989](https://github.com/PastaPastaPasta/yappr/issues/989).
+[#989](https://github.com/dashpay/yappr/issues/989).
 
 ## Cut-over record (2026-11-12)
 

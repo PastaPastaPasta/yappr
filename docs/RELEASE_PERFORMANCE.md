@@ -232,7 +232,7 @@ and retryable cursors, finish healthy work, then trigger polling backoff.
 The legacy v3/v4 active-conversation poller is outside this DM-v5 engine policy.
 The current default config still selects that older path. The release audit
 assigns the v5 production config cut-over to R-B1 / WP15 and deletion of legacy
-DMs to R-C2 / WP17. [Issue #784](https://github.com/PastaPastaPasta/yappr/issues/784)
+DMs to R-C2 / WP17. [Issue #784](https://github.com/dashpay/yappr/issues/784)
 tracks ensuring that poller is unreachable/removed before testnet go-live; these
 measurements do not establish a legacy active-conversation request budget.
 

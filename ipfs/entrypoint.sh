@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Configuration from environment
-REPO_URL="${REPO_URL:-https://github.com/PastaPastaPasta/yappr.git}"
+REPO_URL="${REPO_URL:-https://github.com/dashpay/yappr.git}"
 BRANCH="${BRANCH:-master}"
 BUILD_SCRIPT="${BUILD_SCRIPT:-build:mainnet}"
 BUILD_DIR_REL="${BUILD_DIR_REL:-out}"

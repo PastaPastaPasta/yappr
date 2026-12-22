@@ -6,7 +6,7 @@ Deploy Yappr on IPFS with a simple docker-compose setup. This allows anyone to r
 
 ```bash
 # Clone the repository
-git clone https://github.com/PastaPastaPasta/yappr.git
+git clone https://github.com/dashpay/yappr.git
 cd yappr/ipfs
 
 # Start the containers
@@ -41,7 +41,7 @@ Edit environment variables in `docker-compose.yml`:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `REPO_URL` | `https://github.com/PastaPastaPasta/yappr.git` | Git repository to build |
+| `REPO_URL` | `https://github.com/dashpay/yappr.git` | Git repository to build |
 | `BRANCH` | `master` | Branch to track |
 | `BUILD_SCRIPT` | `build:mainnet` | npm script that builds the site: `build:mainnet` for mainnet (yap.pr), `build` for the testnet release. Also read from the shell: `BUILD_SCRIPT=build docker compose up -d` |
 | `BUILD_DIR_REL` | `out` | Build output directory |
