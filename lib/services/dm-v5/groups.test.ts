@@ -9,7 +9,7 @@ import { weekOf } from '@/lib/dm/kdf'
 import { ALICE_ID, ALICE_PRIV, BOB_ID, BOB_PRIV, CAROL_ID, CAROL_PRIV } from '@/lib/dm/test-fixtures'
 import type { IdentityId } from '@/lib/dm/types'
 import { currentEpoch, members, stream, timeline, type GroupConv } from './conversation'
-import { NoEncryptionKeyError, PeerKeyLookupError, attachGroup, attachSaved, groupConv, type DmContext } from './context'
+import { NoEncryptionKeyError, PeerKeyLookupError, attachGroup, attachSaved, directConv, groupConv, isUnreachable, type DmContext } from './context'
 import { startedDirect } from './directs'
 import { addMember, createGroup, endGroup, leaveGroup, recoverOwnedGroups, removeMember, renameGroup, repairOwnedGroups, resendKeys } from './groups'
 import { applyGroups, markApplied } from './group-apply'
@@ -1457,5 +1457,24 @@ describe('members without a key', () => {
     chain.encryptionKey = async (id, options) => (bytesEqual(id, CAROL_ID) && !options?.fresh ? null : lookup(id, options))
     await removeMember(alice.ctx, conv, DAVE_ID)
     expect(members(conv, ALICE_ID)).toEqual([ALICE_ID, BOB_ID, CAROL_ID])
+  })
+
+  it('gives a 1:1 that loaded without a key the key a removal later found for its peer', async () => {
+    const { ledger, alice, bob } = world()
+    const { conv } = await createGroup(alice.ctx, 'Team', [BOB_ID, CAROL_ID, DAVE_ID])
+    await pollOnce(bob.ctx)
+    // A reloaded owner device whose ordinary lookups still see Carol without a key.
+    const reloaded = makeContext(ledger, ALICE_ID, ALICE_PRIV)
+    const { chain } = reloaded.ctx
+    const lookup = chain.encryptionKey.bind(chain)
+    chain.encryptionKey = async (id, options) => (bytesEqual(id, CAROL_ID) && !options?.fresh ? null : lookup(id, options))
+    await reloaded.ctx.store.load()
+    await attachSaved(reloaded.ctx)
+    await pollOnce(reloaded.ctx)
+    const direct = directConv(reloaded.ctx, CAROL_ID)
+    expect(direct && isUnreachable(reloaded.ctx, direct)).toBe(true)
+    await removeMember(reloaded.ctx, theGroup(reloaded.ctx, ALICE_ID, conv.gid), DAVE_ID)
+    await pollOnce(reloaded.ctx)
+    expect(directConv(reloaded.ctx, CAROL_ID)?.convKey).toBeTruthy()
   })
 })

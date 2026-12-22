@@ -93,6 +93,7 @@ export class SelfStateStore {
   private reloadPending = false
   private version = 0
   private timer: unknown = null
+  private stopped = false
   private saving: Promise<boolean> | null = null
   /** Called after a remote state was merged in, so the engine can resync. */
   onMerged: (() => void) | null = null
@@ -379,15 +380,20 @@ export class SelfStateStore {
   }
 
   private armTimer(): void {
-    if (this.timer !== null) return
+    if (this.timer !== null || this.stopped) return
     this.timer = this.scheduler.setTimeout(() => {
       this.timer = null
       this.runSave(() => this.flush()).catch((error) => logger.warn('DM v5 self-state save failed:', error))
     }, COALESCE_MS)
   }
 
-  /** Cancel a pending coalesced save (the engine stopped). */
-  cancelTimer(): void {
+  /** The engine stopped: no coalesced save runs or is scheduled again; an explicit `flush()` still saves. */
+  stop(): void {
+    this.stopped = true
+    this.cancelTimer()
+  }
+
+  private cancelTimer(): void {
     if (this.timer === null) return
     this.scheduler.clearTimeout(this.timer)
     this.timer = null

@@ -154,10 +154,13 @@ export async function requirePeerKey(ctx: DmContext, id: IdentityId): Promise<Ui
   throw ctx.peerKeys.has(hexId(id)) ? new NoEncryptionKeyError(bs58.encode(id)) : new PeerKeyLookupError()
 }
 
-/** Retry the peer keys of 1:1s whose key lookup failed earlier. */
+/**
+ * Give 1:1s without a conversation key their peer's key: one another lookup
+ * already found (a group removal), or a retry of one that failed earlier.
+ */
 export async function retryPeerKeys(ctx: DmContext): Promise<void> {
   for (const conv of Array.from(ctx.convs.values())) {
-    if (conv.kind !== 'direct' || conv.convKey || ctx.peerKeys.has(hexId(conv.peer))) continue
+    if (conv.kind !== 'direct' || conv.convKey || ctx.peerKeys.get(hexId(conv.peer)) === null) continue
     const key = await peerKey(ctx, conv.peer)
     if (key) {
       setPeerKey(conv, ctx.me, key)

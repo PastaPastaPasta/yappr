@@ -233,7 +233,7 @@ export class DmEngine {
     this.stopped = true
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
-    this.ctx.store.cancelTimer()
+    this.ctx.store.stop()
   }
 
   /**
