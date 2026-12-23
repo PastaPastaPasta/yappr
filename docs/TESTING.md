@@ -161,8 +161,10 @@ variables, which take precedence over the organization's:
 
 Then cancel and re-run a CI run that is stuck. For a stuck deploy, run
 `gh workflow run deploy.yml` instead: it cancels the stuck run and builds the
-newest green commit. Don't use "Re-run failed jobs" on an old deploy, because
-its publish job would put that run's older build back on yap.pr.
+newest green commit. If the stuck deploy is a rollback, pass its ref again with
+`-f production_ref=<ref>`, or root is built from master instead. Don't use
+"Re-run failed jobs" on an old deploy, because its publish job would put that
+run's older build back on yap.pr.
 
 Pull requests always use GitHub-hosted runners.
 
