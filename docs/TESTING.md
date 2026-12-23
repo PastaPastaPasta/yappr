@@ -140,6 +140,26 @@ run blocks production. The testing site reuses the master checkout (same commit,
 same `node_modules`) and just rebuilds with `npm run build:testing` after moving
 the production `out/` aside and deleting `.next`.
 
+### Runners
+
+GitHub-hosted runners are shared by every dashpay repository, and a job can
+wait hours for one. The runs that put a change on yap.pr, master's CI and the
+deploy, therefore use the org's own single-use runners. Two Actions variables
+name them:
+
+| Variable | Value | Jobs |
+|----------|-------|------|
+| `RUNNER_SELFHOSTED` (repository) | `dash-x64-build`: 16 GiB, sudo | every job that installs, builds or tests |
+| `DASH_LIGHT_RUNNER` (organization) | `dash-x64-light`: 2 GiB, no sudo | Dependency audit, the Pages publish |
+
+If the runners are down, delete `RUNNER_SELFHOSTED`: new runs go back to
+`ubuntu-latest`. Cancel and re-run anything already queued. Pull requests always
+use GitHub-hosted runners.
+
+A deploy that follows CI waits for the running deploy instead of cancelling it.
+A manual dispatch, such as a rollback, cancels the running deploy and starts at
+once.
+
 ### Test suite
 
 `playwright.config.ts` serves the already-built `out/` with

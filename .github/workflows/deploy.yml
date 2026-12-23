@@ -63,13 +63,22 @@ permissions:
   pages: write
   id-token: write
 
+# A deploy that follows CI lets the running one finish: cancelling it would let
+# steady merges keep any deploy from publishing. Only the newest waiting deploy
+# is kept. A manual dispatch (a rollback) takes over at once. A run that will
+# deploy nothing (see the build job's `if`) gets its own group, so it cannot
+# replace a waiting deploy.
 concurrency:
-  group: "pages"
-  cancel-in-progress: true
+  group: >-
+    ${{ (github.event_name != 'workflow_run'
+        || (github.event.workflow_run.conclusion == 'success'
+            && github.event.workflow_run.event == 'push'))
+        && 'pages' || format('pages-skipped-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_SELFHOSTED || 'ubuntu-latest' }}
     # workflow_run runs only proceed when the CI run they follow passed and was
     # a real push to master (a fork PR whose head branch happens to be named
     # "master" also matches the branch filter). Manual dispatches are
@@ -312,7 +321,7 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.DASH_LIGHT_RUNNER || 'ubuntu-latest' }}
     needs: build
     # Redundant with `needs` (a skipped build skips this job too), but kept
     # explicit so the CI gate is readable from either job.
