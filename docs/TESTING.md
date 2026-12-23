@@ -152,9 +152,19 @@ name them:
 | `RUNNER_SELFHOSTED` (repository) | `dash-x64-build`: 16 GiB, sudo | every job that installs, builds or tests |
 | `DASH_LIGHT_RUNNER` (organization) | `dash-x64-light`: 2 GiB, no sudo | Dependency audit, the Pages publish |
 
-If the runners are down, delete `RUNNER_SELFHOSTED`: new runs go back to
-`ubuntu-latest`. Cancel and re-run anything already queued. Pull requests always
-use GitHub-hosted runners.
+If a pool is down, send new runs back to GitHub-hosted runners with repository
+variables, which take precedence over the organization's:
+
+- `dash-x64-build` down: delete `RUNNER_SELFHOSTED`.
+- `dash-x64-light` down: set `DASH_LIGHT_RUNNER` to `ubuntu-latest` on this
+  repository, and delete it afterwards.
+
+Then cancel and re-run a CI run that is stuck. For a stuck deploy, run
+`gh workflow run deploy.yml` instead: it cancels the stuck run and builds the
+newest green commit. Don't use "Re-run failed jobs" on an old deploy, because
+its publish job would put that run's older build back on yap.pr.
+
+Pull requests always use GitHub-hosted runners.
 
 A deploy that follows CI waits for the running deploy instead of cancelling it.
 A manual dispatch, such as a rollback, cancels the running deploy and starts at
