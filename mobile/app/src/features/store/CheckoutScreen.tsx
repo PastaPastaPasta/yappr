@@ -223,10 +223,22 @@ function ShippingSummary({ q, fetching }: { q: CheckoutQuoteDTO; fetching: boole
   );
 }
 
+/** A parameter named `amount` once percent-decoded (web `isAmountParam`). */
+function isAmountParam(param: string): boolean {
+  const key = param.split('=')[0];
+  let name = key;
+  try {
+    name = decodeURIComponent(key.replace(/\+/g, ' '));
+  } catch {
+    // Malformed escapes: compare the name as written.
+  }
+  return name.trim().toLowerCase() === 'amount';
+}
+
 /** `uri` with every `amount=` parameter removed (web `paymentUriWithoutAmount`); its other parameters are kept. */
 function withoutAmount(uri: string): string {
   const [base, query = ''] = uri.split('?', 2);
-  const params = query.split('&').filter((param) => param && param.split('=')[0].toLowerCase() !== 'amount');
+  const params = query.split('&').filter((param) => param && !isAmountParam(param));
   return params.length ? `${base}?${params.join('&')}` : base;
 }
 

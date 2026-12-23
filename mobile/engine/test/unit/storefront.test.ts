@@ -557,6 +557,18 @@ describe('payment amount (D-952)', () => {
     expect(uriWithAmount(nano, 'nano:', 2)).toBe(`${nano}?amount=2000000000000000000000000000000`)
   })
 
+  it('asks a Solana Pay link for the quote, replacing a preset amount', async () => {
+    const { uriWithAmount } = await import('../../src/api/store')
+    expect(uriWithAmount('solana:So1ana111?amount=10&label=Shop', 'solana:', 0.5)).toBe('solana:So1ana111?amount=0.50000000&label=Shop')
+  })
+
+  it('drops a preset amount whose name is percent-encoded', async () => {
+    const { uriWithAmount } = await import('../../src/api/store')
+    expect(uriWithAmount(`${uri}?%61mount=9&message=Thanks`, 'dash:', 0.6333)).toBe(`${uri}?amount=0.63330000&message=Thanks`)
+    const nano = 'nano:nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3'
+    expect(uriWithAmount(`${nano}?%61mount=1000`, 'nano:', 2)).toBe(`${nano}?amount=2000000000000000000000000000000`)
+  })
+
   it('needs no price for a store priced in the coin itself', async () => {
     await expect(engine().store.paymentAmount({ paymentUri: uri, total: 150_000_000, currency: 'DASH' })).resolves.toMatchObject({ amount: 1.5, uri: `${uri}?amount=1.50000000` })
     expect(m.convertToCrypto).not.toHaveBeenCalled()

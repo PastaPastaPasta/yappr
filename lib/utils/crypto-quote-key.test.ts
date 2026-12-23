@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cryptoQuoteKey } from './use-crypto-price'
+import { cryptoQuoteKey } from './crypto-quote-key'
 
 describe('cryptoQuoteKey', () => {
   it('differs when the coin changes, so the previous coin\'s amount is never shown for the new one', () => {

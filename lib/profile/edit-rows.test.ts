@@ -10,6 +10,14 @@ describe('splitPaymentUri', () => {
     expect(splitPaymentUri(` BITCOIN:${bitcoinAddress} `)).toEqual({ scheme: 'bitcoin:', address: bitcoinAddress })
   })
 
+  it('files legacy xrb: and nano:// / xrb:// Nano links under nano:', () => {
+    const nano = 'nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3'
+    const xrb = nano.replace('nano_', 'xrb_')
+    expect(splitPaymentUri(`xrb:${xrb}`)).toEqual({ scheme: 'nano:', address: xrb })
+    expect(splitPaymentUri(`xrb://${xrb}`)).toEqual({ scheme: 'nano:', address: xrb })
+    expect(splitPaymentUri(`nano://${nano}`)).toEqual({ scheme: 'nano:', address: nano })
+  })
+
   it('leaves bare addresses and unknown schemes alone', () => {
     expect(splitPaymentUri(testnetAddress)).toBeNull()
     expect(splitPaymentUri('https://example.com')).toBeNull()

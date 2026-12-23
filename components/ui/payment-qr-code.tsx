@@ -79,7 +79,9 @@ function ValidPaymentQRCode({
   const shouldWatch = watchForTransaction
 
   // Convert order total from smallest unit (cents) to display value
-  const displayTotal = orderTotal && orderCurrency
+  // A zero total (a free item with free shipping) is still an order: it must not
+  // fall through to the tip path, which keeps the stored URI's preset amount.
+  const displayTotal = orderTotal != null && orderCurrency
     ? fromSmallestUnit(orderTotal, orderCurrency)
     : null
 

@@ -11,7 +11,7 @@ import { storeStatsService } from '@/lib/services/store-stats-service'
 import { getEncryptionKeyBytes } from '@/lib/secure-storage'
 import { ORDER_PAYMENT_FIELD_LIMITS, orderPaymentBudgetError } from '@/lib/storefront/storefront-contract'
 import { parseStorePolicies } from '@/lib/utils/policies'
-import { filterPaymentUris, parsePaymentUri, paymentUriWithAmount } from '@/lib/utils/payment-uri'
+import { filterPaymentUris, isAmountParam, parsePaymentUri, paymentUriWithAmount } from '@/lib/utils/payment-uri'
 import { cryptoPriceService } from '@/lib/services/crypto-price-service'
 import { formatCryptoAmount, fromSmallestUnit, getCryptoSymbol } from '@/lib/utils/format'
 import type { CartItem, ShippingAddress, ShippingZone, Store, StoreItem, StorePolicy, ParsedPaymentUri, BuyerContact } from '@/lib/types'
@@ -79,20 +79,24 @@ export interface PaymentAmountDTO {
   uri: string
 }
 
-/** Schemes whose URIs ask for an amount with BIP-21 `amount=` in coin units. Others (EIP-681, Monero, BOLT11) encode it otherwise. */
-const BIP21_SCHEMES = new Set(['dash:', 'tdash:', 'bitcoin:', 'litecoin:', 'dogecoin:', 'bitcoincash:', 'zcash:'])
+/**
+ * Schemes whose URIs ask for an amount with `amount=` in coin units: BIP-21, and
+ * Solana Pay, which reads the same parameter. Others (EIP-681, Monero, BOLT11)
+ * encode it otherwise.
+ */
+const BIP21_SCHEMES = new Set(['dash:', 'tdash:', 'bitcoin:', 'litecoin:', 'dogecoin:', 'bitcoincash:', 'zcash:', 'solana:'])
 
 /**
  * `uri` asking for `amount` (eight decimals, as web): an amount it already
- * carries is replaced, its other parameters kept. `nano:` asks in raw
- * (1 XNO = 10^30 raw) through web's encoder. Any other scheme that is not
- * BIP-21 keeps its URI as it is.
+ * carries is replaced (also when its name is percent-encoded, `%61mount`), its
+ * other parameters kept. `nano:` asks in raw (1 XNO = 10^30 raw) through web's
+ * encoder. Any other scheme that does not use `amount=` keeps its URI as it is.
  */
 export function uriWithAmount(uri: string, scheme: string, amount: number): string {
   if (scheme.toLowerCase() === 'nano:') return paymentUriWithAmount(uri, scheme, amount)
   if (!BIP21_SCHEMES.has(scheme.toLowerCase())) return uri
   const [base, query = ''] = uri.split('?', 2)
-  const params = query.split('&').filter(param => param && param.split('=')[0].toLowerCase() !== 'amount')
+  const params = query.split('&').filter(param => param && !isAmountParam(param))
   return `${base}?${[`amount=${amount.toFixed(8)}`, ...params].join('&')}`
 }
 

@@ -91,6 +91,22 @@ const PAYMENT_LABELS: Record<typeof APPROVED_PAYMENT_SCHEMES[number], string> = 
 }
 
 /**
+ * True for a query parameter whose name is `amount` once percent-decoded
+ * (`amount`, `AMOUNT`, `%61mount`), the way a wallet reads it. A name that
+ * does not decode is compared as written.
+ */
+export function isAmountParam(param: string): boolean {
+  const key = param.split('=')[0]
+  let name = key
+  try {
+    name = decodeURIComponent(key.replace(/\+/g, ' '))
+  } catch {
+    // Malformed escapes: compare the name as written.
+  }
+  return name.trim().toLowerCase() === 'amount'
+}
+
+/**
  * A decimal coin amount in raw, Nano's smallest unit (1 XNO = 10^30 raw), as an
  * integer string. Works on the decimal text so no digit is lost to floating point.
  */
@@ -109,7 +125,7 @@ export function nanoToRaw(amount: string): string {
 export function paymentUriWithAmount(uri: string, scheme: string, amount: number | null): string {
   if (!amount || !Number.isFinite(amount) || amount <= 0) return uri
   const [base, query = ''] = uri.split('?', 2)
-  const params = query.split('&').filter(param => param && param.split('=')[0].toLowerCase() !== 'amount')
+  const params = query.split('&').filter(param => param && !isAmountParam(param))
   const coins = amount.toFixed(8)
   const value = scheme.toLowerCase() === 'nano:' ? nanoToRaw(coins) : coins
   return `${base}?${[...params, `amount=${value}`].join('&')}`
@@ -118,7 +134,7 @@ export function paymentUriWithAmount(uri: string, scheme: string, amount: number
 /** `uri` with every `amount=` parameter removed; its other parameters are kept. */
 export function paymentUriWithoutAmount(uri: string): string {
   const [base, query = ''] = uri.split('?', 2)
-  const params = query.split('&').filter(param => param && param.split('=')[0].toLowerCase() !== 'amount')
+  const params = query.split('&').filter(param => param && !isAmountParam(param))
   return params.length ? `${base}?${params.join('&')}` : base
 }
 

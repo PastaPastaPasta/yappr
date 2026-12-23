@@ -1,7 +1,7 @@
 import bs58check from 'bs58check'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getCryptoSymbol } from './format'
-import { isValidDashAddress, isValidPaymentAddress, parsePaymentUri, filterPaymentUris, keepOtherNetworkPaymentEntries, keepStoredOtherNetworkUris, otherNetworkPaymentEntries, nanoToRaw, paymentUriWithAmount, checkoutPaymentUri } from './payment-uri'
+import { isValidDashAddress, isValidPaymentAddress, parsePaymentUri, filterPaymentUris, keepOtherNetworkPaymentEntries, keepStoredOtherNetworkUris, otherNetworkPaymentEntries, nanoToRaw, paymentUriWithAmount, checkoutPaymentUri, isAmountParam } from './payment-uri'
 
 const mainnetAddress = 'XdZgS6gbprXuu2SpRgv2ygVL9FNqBrWAHJ'
 const testnetAddress = 'yWUs17ht6ZcAw2EgZkEetnaLW9uX3aWfsw'
@@ -276,6 +276,26 @@ describe('checkout never asks for an amount the order total did not set', () => 
     expect(checkoutPaymentUri(`nano:${nanoAddress}?amount=1000`, 'nano:', amount)).toBe(`nano:${nanoAddress}`)
     expect(checkoutPaymentUri(`dash:${mainnetAddress}?amount=0.25&message=Thanks`, 'dash:', amount))
       .toBe(`dash:${mainnetAddress}?message=Thanks`)
+  })
+})
+
+describe('an amount parameter is found by its decoded name', () => {
+  it('recognises amount however its name is written', () => {
+    for (const param of ['amount=1', 'AMOUNT=1', '%61mount=1', '%61%6D%6F%75%6E%74=1', 'Amount']) {
+      expect(isAmountParam(param)).toBe(true)
+    }
+    for (const param of ['label=Shop', 'amounts=1', 'tx_amount=1', '%E0%A4%A=1']) {
+      expect(isAmountParam(param)).toBe(false)
+    }
+  })
+
+  it('drops a percent-encoded amount the seller saved, with or without a quote', () => {
+    expect(checkoutPaymentUri(`nano:${nanoAddress}?%61mount=1000&label=Shop`, 'nano:', 0.1))
+      .toBe(`nano:${nanoAddress}?label=Shop&amount=100000000000000000000000000000`)
+    expect(checkoutPaymentUri(`nano:${nanoAddress}?%61mount=1000&label=Shop`, 'nano:', null))
+      .toBe(`nano:${nanoAddress}?label=Shop`)
+    expect(checkoutPaymentUri(`dash:${mainnetAddress}?%41MOUNT=0.25`, 'dash:', null))
+      .toBe(`dash:${mainnetAddress}`)
   })
 })
 

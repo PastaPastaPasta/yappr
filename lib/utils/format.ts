@@ -114,7 +114,7 @@ const CRYPTO_DISPLAY_DECIMALS: Record<string, number> = {
   'polkadot:': 4,
   'tron:': 6,
   'lightning:': 8,
-  'nano:': 6,
+  'nano:': 8,
 }
 
 /**
