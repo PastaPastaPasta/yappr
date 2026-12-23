@@ -17,13 +17,10 @@ concurrency:
   group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# The deploy waits for the master run, so pushes use the org's own runners when
-# the variables name them. Pull requests stay on GitHub-hosted runners
-# (docs/TESTING.md, "Runners").
 jobs:
   lint:
     name: Lint
-    runs-on: ${{ github.event_name == 'push' && vars.RUNNER_SELFHOSTED || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -42,7 +39,7 @@ jobs:
 
   typecheck:
     name: Type Check
-    runs-on: ${{ github.event_name == 'push' && vars.RUNNER_SELFHOSTED || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -72,7 +69,7 @@ jobs:
 
   unit:
     name: Unit Tests
-    runs-on: ${{ github.event_name == 'push' && vars.RUNNER_SELFHOSTED || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -96,7 +93,7 @@ jobs:
 
   browser-components:
     name: Browser Component Tests
-    runs-on: ${{ github.event_name == 'push' && vars.RUNNER_SELFHOSTED || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -123,7 +120,7 @@ jobs:
 
   dead-code:
     name: Dead Code (knip)
-    runs-on: ${{ github.event_name == 'push' && vars.RUNNER_SELFHOSTED || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -163,7 +160,7 @@ jobs:
 
   build:
     name: Build
-    runs-on: ${{ github.event_name == 'push' && vars.RUNNER_SELFHOSTED || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -216,7 +213,7 @@ jobs:
 
   e2e:
     name: End-to-End
-    runs-on: ${{ github.event_name == 'push' && vars.RUNNER_SELFHOSTED || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     # Only for master and master-bound changes: the suite writes to the test
     # contracts in .env.testing, so a PR into another branch could pair

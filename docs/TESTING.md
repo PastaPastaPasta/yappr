@@ -143,30 +143,24 @@ the production `out/` aside and deleting `.next`.
 ### Runners
 
 GitHub-hosted runners are shared by every dashpay repository, and a job can
-wait hours for one. The runs that put a change on yap.pr, master's CI and the
-deploy, therefore use the org's own single-use runners. Two Actions variables
-name them:
+wait hours for one. Two light jobs on the way to yap.pr, master CI's Dependency
+audit and the deploy's publish step, use the org's own `dash-x64-light` runners
+(2 GiB, no sudo), named by the organization variable `DASH_LIGHT_RUNNER`. They
+start within minutes. The site build needs more than 2 GiB, so it stays on
+GitHub-hosted runners with the rest of CI. Pull requests use only those.
 
-| Variable | Value | Jobs |
-|----------|-------|------|
-| `RUNNER_SELFHOSTED` (repository) | `dash-x64-build`: 16 GiB, sudo | every job that installs, builds or tests |
-| `DASH_LIGHT_RUNNER` (organization) | `dash-x64-light`: 2 GiB, no sudo | Dependency audit, the Pages publish |
+The larger `dash-x64-build` runners are not a substitute: when their host is
+busy, unit tests hit their five-second timeouts and builds take several times
+longer.
 
-If a pool is down, send new runs back to GitHub-hosted runners with repository
-variables, which take precedence over the organization's:
-
-- `dash-x64-build` down: delete `RUNNER_SELFHOSTED`.
-- `dash-x64-light` down: set `DASH_LIGHT_RUNNER` to `ubuntu-latest` on this
-  repository, and delete it afterwards.
-
-Then cancel and re-run a CI run that is stuck. For a stuck deploy, run
-`gh workflow run deploy.yml` instead: it cancels the stuck run and builds the
-newest green commit. If the stuck deploy is a rollback, pass its ref again with
-`-f production_ref=<ref>`, or root is built from master instead. Don't use
+If the light runners are down, set `DASH_LIGHT_RUNNER` to `ubuntu-latest` on
+this repository, which takes precedence over the organization's value, and
+delete it afterwards. Then cancel and re-run a stuck CI run. For a stuck deploy,
+run `gh workflow run deploy.yml` instead: it cancels the stuck run and builds
+the newest green commit. If the stuck deploy is a rollback, pass its ref again
+with `-f production_ref=<ref>`, or root is built from master instead. Don't use
 "Re-run failed jobs" on an old deploy, because its publish job would put that
 run's older build back on yap.pr.
-
-Pull requests always use GitHub-hosted runners.
 
 A deploy that follows CI waits for the running deploy instead of cancelling it.
 A manual dispatch, such as a rollback, cancels the running deploy and starts at

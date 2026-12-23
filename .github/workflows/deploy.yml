@@ -78,7 +78,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ${{ vars.RUNNER_SELFHOSTED || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     # workflow_run runs only proceed when the CI run they follow passed and was
     # a real push to master (a fork PR whose head branch happens to be named
