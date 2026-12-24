@@ -140,6 +140,32 @@ run blocks production. The testing site reuses the master checkout (same commit,
 same `node_modules`) and just rebuilds with `npm run build:testing` after moving
 the production `out/` aside and deleting `.next`.
 
+### Runners
+
+GitHub-hosted runners are shared by every dashpay repository, and a job can
+wait hours for one. Two light jobs on the way to yap.pr, master CI's Dependency
+audit and the deploy's publish step, use the org's own `dash-x64-light` runners
+(2 GiB, no sudo), named by the organization variable `DASH_LIGHT_RUNNER`. They
+start within minutes. The site build needs more than 2 GiB, so it stays on
+GitHub-hosted runners with the rest of CI. Pull requests use only those.
+
+The larger `dash-x64-build` runners are not a substitute: when their host is
+busy, unit tests hit their five-second timeouts and builds take several times
+longer.
+
+If the light runners are down, set `DASH_LIGHT_RUNNER` to `ubuntu-latest` on
+this repository, which takes precedence over the organization's value, and
+delete it afterwards. Then cancel and re-run a stuck CI run. For a stuck deploy,
+run `gh workflow run deploy.yml` instead: it cancels the stuck run and builds
+the newest green commit. If the stuck deploy is a rollback, pass its ref again
+with `-f production_ref=<ref>`, or root is built from master instead. Don't use
+"Re-run failed jobs" on an old deploy, because its publish job would put that
+run's older build back on yap.pr.
+
+A deploy that follows CI waits for the running deploy instead of cancelling it.
+A manual dispatch, such as a rollback, cancels the running deploy and starts at
+once.
+
 ### Test suite
 
 `playwright.config.ts` serves the already-built `out/` with
