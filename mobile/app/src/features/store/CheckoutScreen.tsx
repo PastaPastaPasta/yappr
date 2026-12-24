@@ -223,6 +223,25 @@ function ShippingSummary({ q, fetching }: { q: CheckoutQuoteDTO; fetching: boole
   );
 }
 
+/** A parameter named `amount` once percent-decoded (web `isAmountParam`). */
+function isAmountParam(param: string): boolean {
+  const key = param.split('=')[0];
+  let name = key;
+  try {
+    name = decodeURIComponent(key.replace(/\+/g, ' '));
+  } catch {
+    // Malformed escapes: compare the name as written.
+  }
+  return name.trim().toLowerCase() === 'amount';
+}
+
+/** `uri` with every `amount=` parameter removed (web `paymentUriWithoutAmount`); its other parameters are kept. */
+function withoutAmount(uri: string): string {
+  const [base, query = ''] = uri.split('?', 2);
+  const params = query.split('&').filter((param) => param && !isAmountParam(param));
+  return params.length ? `${base}?${params.join('&')}` : base;
+}
+
 interface PaymentProps {
   q: CheckoutQuoteDTO;
   currency: string;
@@ -248,10 +267,15 @@ function Payment(props: PaymentProps) {
     (api) => api.store.paymentAmount({ paymentUri, total: q.total, currency }),
     { enabled: Boolean(paymentUri), staleTime: 60_000 },
   );
-  const payUri = coin.data?.uri ?? paymentUri;
+  // No quote (loading, or no price): ask for no amount, never a preset the seller saved in the URI.
+  const payUri = coin.data?.uri ?? withoutAmount(paymentUri);
   const options = useMemo(() => q.store.paymentUris.map((payment) => ({ value: payment.uri, title: payment.label || payment.scheme.replace(/:$/, '').toUpperCase(), description: payment.uri })), [q.store.paymentUris]);
   const open = () => {
     Linking.openURL(payUri).catch(() => toast.error('No wallet on this device opens this payment link. Copy it instead.'));
+  };
+  // The same link as the QR code and the wallet link: never the stored URI with an amount the seller saved in it.
+  const copy = () => {
+    Clipboard.setStringAsync(payUri).then(() => toast.success('Payment address copied')).catch(() => undefined);
   };
   return (
     <View>
@@ -269,7 +293,7 @@ function Payment(props: PaymentProps) {
             <View className="rounded-lg bg-white p-3"><QRCode value={payUri} size={180} /></View>
             <View className="flex-row gap-2">
               <Button variant="outline" size="sm" label="Open in wallet" onPress={open} />
-              <Button variant="outline" size="sm" label="Copy address" onPress={() => { Clipboard.setStringAsync(paymentUri).then(() => toast.success('Payment address copied')).catch(() => undefined); }} />
+              <Button variant="outline" size="sm" label="Copy address" onPress={copy} />
             </View>
           </View>
         ) : null}

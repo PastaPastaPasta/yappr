@@ -38,9 +38,13 @@ export function splitPaymentUri(value: string): TipRow | null {
   const trimmed = value.trim()
   const colon = trimmed.indexOf(':')
   if (colon <= 0) return null
-  const scheme = trimmed.slice(0, colon + 1).toLowerCase()
+  let scheme = trimmed.slice(0, colon + 1).toLowerCase()
+  let address = trimmed.slice(colon + 1)
+  // Nano's legacy `xrb:` alias and the `nano://` / `xrb://` forms the parser accepts.
+  if (scheme === 'xrb:') scheme = 'nano:'
+  if (scheme === 'nano:') address = address.replace(/^\/\//, '')
   if (!APPROVED_PAYMENT_SCHEMES.some((approved) => approved === scheme)) return null
-  return { scheme, address: trimmed.slice(colon + 1) }
+  return { scheme, address }
 }
 
 /**

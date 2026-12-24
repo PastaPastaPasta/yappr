@@ -24,6 +24,7 @@ const SCHEME_TO_IDS: Record<string, { coingecko: string; cryptocompare: string }
   'polkadot:': { coingecko: 'polkadot', cryptocompare: 'DOT' },
   'tron:': { coingecko: 'tron', cryptocompare: 'TRX' },
   'lightning:': { coingecko: 'bitcoin', cryptocompare: 'BTC' },
+  'nano:': { coingecko: 'nano', cryptocompare: 'XNO' },
 }
 
 // Cache duration in milliseconds (60 seconds)

@@ -2,6 +2,9 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { cryptoPriceService } from '@/lib/services/crypto-price-service'
+import { cryptoQuoteKey } from '@/lib/utils/crypto-quote-key'
+
+export { cryptoQuoteKey }
 
 export interface UseCryptoPriceResult {
   cryptoAmount: number | null
@@ -25,6 +28,11 @@ export function useCryptoPrice(
   scheme: string | undefined | null
 ): UseCryptoPriceResult {
   const [cryptoAmount, setCryptoAmount] = useState<number | null>(null)
+  // The inputs the stored amount and price were quoted for. Until a quote for the
+  // current inputs lands, none is returned: switching from one coin to another
+  // must never put the previous coin's amount into the new coin's QR code.
+  const [quotedFor, setQuotedFor] = useState<string | null>(null)
+  const inputKey = cryptoQuoteKey(fiatAmount, fiatCurrency, scheme)
   const [cryptoPrice, setCryptoPrice] = useState<number | null>(null)
   const [priceSources, setPriceSources] = useState<string[]>([])
   const [isLoading, setIsLoading] = useState(false)
@@ -76,6 +84,7 @@ export function useCryptoPrice(
 
         if (result) {
           setCryptoAmount(result.cryptoAmount)
+          setQuotedFor(cryptoQuoteKey(fiatAmount, fiatCurrency, scheme))
           setCryptoPrice(result.price)
           setPriceSources(result.sources)
           setError(null)
@@ -105,10 +114,11 @@ export function useCryptoPrice(
     }
   }, [fiatAmount, fiatCurrency, scheme, fetchTrigger])
 
+  const current = quotedFor === inputKey
   return {
-    cryptoAmount,
-    cryptoPrice,
-    priceSources,
+    cryptoAmount: current ? cryptoAmount : null,
+    cryptoPrice: current ? cryptoPrice : null,
+    priceSources: current ? priceSources : [],
     isLoading,
     error,
     refetch,
