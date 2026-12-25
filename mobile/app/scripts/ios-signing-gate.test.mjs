@@ -1,6 +1,8 @@
 // The export-compliance check of `ios-signing-gate.sh app` (ITMS-90592). Uses plutil on
 // macOS, and test-support/plutil-shim elsewhere (another OS's plutil takes other arguments).
-import { spawnSync } from 'node:child_process';
+// mobile-scripts-macos.yml runs this on a Mac: the shim reads XML only, and Xcode builds ship
+// binary plists.
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -13,7 +15,9 @@ const SHIM = fileURLToPath(new URL('./test-support/plutil-shim', import.meta.url
 const dir = mkdtempSync(join(tmpdir(), 'ios-signing-gate-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-function gate(extra) {
+const NEEDS_PLUTIL = process.platform === 'darwin' ? false : "needs macOS's plutil";
+
+function gate(extra, { binary = false } = {}) {
   const plist = join(dir, `Info-${Math.random().toString(36).slice(2)}.plist`);
   writeFileSync(
     plist,
@@ -31,6 +35,7 @@ ${extra}
 </plist>
 `,
   );
+  if (binary) execFileSync('plutil', ['-convert', 'binary1', plist]);
   const PATH = process.platform === 'darwin' ? process.env.PATH : `${SHIM}${delimiter}${process.env.PATH}`;
   return spawnSync('bash', [GATE, 'app', plist, 'pr.yap.app.beta', '1.0.0', '42'], {
     encoding: 'utf8',
@@ -62,4 +67,32 @@ test('exempt encryption (NO) passes without a code', () => {
   const run = gate('  <key>ITSAppUsesNonExemptEncryption</key><false/>');
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /ITSAppUsesNonExemptEncryption: `false`/);
+});
+
+test('an empty compliance code counts as missing', () => {
+  const run = gate('  <key>ITSAppUsesNonExemptEncryption</key><true/>\n  <key>ITSEncryptionExportComplianceCode</key><string></string>');
+  assert.equal(run.status, 1);
+  assert.match(run.stdout, /ITSAppUsesNonExemptEncryption is YES without ITSEncryptionExportComplianceCode/);
+});
+
+test('binary plist: non-exempt encryption without a compliance code fails', { skip: NEEDS_PLUTIL }, () => {
+  const run = gate('  <key>ITSAppUsesNonExemptEncryption</key><true/>', { binary: true });
+  assert.equal(run.status, 1);
+  assert.match(run.stdout, /ITSAppUsesNonExemptEncryption is YES without ITSEncryptionExportComplianceCode/);
+});
+
+test('binary plist: non-exempt encryption with a compliance code passes', { skip: NEEDS_PLUTIL }, () => {
+  const run = gate(
+    '  <key>ITSAppUsesNonExemptEncryption</key><true/>\n  <key>ITSEncryptionExportComplianceCode</key><string>abc-123</string>',
+    { binary: true },
+  );
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /ITSEncryptionExportComplianceCode: `abc-123`/);
+});
+
+test('binary plist: neither key passes, reported absent', { skip: NEEDS_PLUTIL }, () => {
+  const run = gate('', { binary: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /ITSAppUsesNonExemptEncryption: `absent`/);
+  assert.match(run.stdout, /ITSEncryptionExportComplianceCode: `absent`/);
 });
