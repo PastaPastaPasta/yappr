@@ -25,6 +25,15 @@ appId: ${APP_ID}
       - launchApp:
           appId: ${APP_ID}
           stopApp: true
+# iOS can lose the first tap of a Maestro session: it sometimes registers XCTest's first virtual
+# touchscreen twice, drops the finger up, and then cancels the touch. Spend that tap on the top
+# edge of the screen, where there is nothing to press.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          point: "50%,1%"
 # iOS: an "Open in …?" question left up by a link an interrupted run opened (open-link.yaml)
 # outlives the app and covers it: refuse that stale link.
 - runFlow:
@@ -41,15 +50,6 @@ appId: ${APP_ID}
     visible:
       id: "welcome|home-header|terms-gate"
     timeout: 120000
-# iOS can lose the first tap of a Maestro session: it sometimes registers XCTest's first virtual
-# touchscreen twice, drops the finger up, and then cancels the touch. Spend that tap on the top
-# edge of the screen, where there is nothing to press.
-- runFlow:
-    when:
-      platform: iOS
-    commands:
-      - tapOn:
-          point: "50%,1%"
 - runFlow:
     when:
       visible:

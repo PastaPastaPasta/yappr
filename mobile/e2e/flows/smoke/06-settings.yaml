@@ -24,6 +24,8 @@ tags:
     id: settings-about
 
 # Theme: applies at once, and the root row shows it.
+# iOS can show the rows while the deep link's push is still running: let it finish first.
+- waitForAnimationToEnd
 - tapOn:
     id: settings-appearance
 - extendedWaitUntil:
