@@ -14,8 +14,8 @@ concurrency:
 
 jobs:
   monitor:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    runs-on: ${{ vars.DASH_LIGHT_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 35
     # Read-only: the checks hold this token (the mirror's GitHub compare), never one that writes.
     permissions:
       contents: read
@@ -73,7 +73,7 @@ jobs:
   incidents:
     needs: monitor
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.DASH_LIGHT_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read

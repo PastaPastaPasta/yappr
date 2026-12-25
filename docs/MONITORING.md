@@ -2,6 +2,8 @@
 
 Yappr has no application backend. `.github/workflows/monitoring.yml` runs static-site smoke checks and read-only Dash Platform probes every 30 minutes, with a manual **Run workflow** option. Schedules run from the repository's default branch (`master`). No client error reporting is added.
 
+Only one run is active at a time, and only the newest waiting run is kept: while one run waits for a runner, each new scheduled run cancels the previous waiting one. Both jobs therefore use the org's light runners instead of the shared GitHub-hosted queue ([TESTING.md](TESTING.md#runners)).
+
 The workflow needs only the repository `GITHUB_TOKEN`: the checks run in a job with `contents: read`, `actions: read` and `deployments: read`, and a separate job with `issues: write` files the incidents from their results. It never loads a seed, private key, credential file, signer, or state transition. The only writes are monitoring artifacts and GitHub incident issues. There is no chain write mode.
 
 ## Checks
