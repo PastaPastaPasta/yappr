@@ -84,7 +84,8 @@ jobs:
       - name: Unit tests
         run: npm test -- --ci
 
-      # Node's runner for the release scripts (asc-testflight.mjs with fetch stubbed).
+      # Node's runner for the release scripts (asc-testflight.mjs with fetch stubbed, and the iOS
+      # signing gate with a plutil shim; mobile-scripts-macos.yml runs them with the real plutil).
       - name: Script tests
         run: npm run test:scripts
 

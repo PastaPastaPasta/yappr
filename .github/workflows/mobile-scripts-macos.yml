@@ -1,0 +1,48 @@
+name: Mobile scripts (macOS)
+
+# The release scripts' tests against macOS's own plutil. The Mobile workflow runs them on Linux,
+# where a shim stands in for plutil and the tests that need the real one are skipped. Its own
+# workflow, so only changes to the scripts, or to package.json's command for them, wait for a
+# macOS runner.
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'mobile/app/scripts/**'
+      - 'mobile/app/package.json'
+      - '.github/workflows/mobile-scripts-macos.yml'
+  pull_request:
+    paths:
+      - 'mobile/app/scripts/**'
+      - 'mobile/app/package.json'
+      - '.github/workflows/mobile-scripts-macos.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-scripts-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    name: Release scripts (plutil)
+    runs-on: macos-26
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: mobile/app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # The scripts and their tests use Node built-ins only, so nothing is installed.
+      - name: Script tests
+        run: npm run test:scripts
