@@ -2,16 +2,19 @@ name: Mobile scripts (macOS)
 
 # The release scripts' tests against macOS's own plutil. The Mobile workflow runs them on Linux,
 # where a shim stands in for plutil and the tests that need the real one are skipped. Its own
-# workflow, so only changes to the scripts wait for a macOS runner.
+# workflow, so only changes to the scripts, or to package.json's command for them, wait for a
+# macOS runner.
 on:
   push:
     branches: [master]
     paths:
       - 'mobile/app/scripts/**'
+      - 'mobile/app/package.json'
       - '.github/workflows/mobile-scripts-macos.yml'
   pull_request:
     paths:
       - 'mobile/app/scripts/**'
+      - 'mobile/app/package.json'
       - '.github/workflows/mobile-scripts-macos.yml'
 
 permissions:
