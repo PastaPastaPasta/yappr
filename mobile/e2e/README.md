@@ -115,6 +115,8 @@ never argv. Never commit a key, and don't run a flow that types one outside
   app (and, with `CLEAR: 'true'`, clears its data). A dev client loads its
   bundle from Metro there and has its floating tools button turned off
   (`subflows/dev-client.yaml`); a release build skips that.
+  On iOS it also spends the session's first tap on an empty spot, because XCTest
+  can lose that one on a loaded machine: don't launch the app any other way.
 - Signed-in flows call `subflows/ensure-signed-in.yaml` next (it signs out
   any account that isn't the run's persona), so each one also runs alone.
   Flows that act on the peer call `subflows/peer-unblocked.yaml` too.
