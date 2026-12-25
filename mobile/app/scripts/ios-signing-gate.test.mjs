@@ -1,6 +1,6 @@
 // The export-compliance check of `ios-signing-gate.sh app` (ITMS-90592). Uses plutil on
 // macOS, and test-support/plutil-shim elsewhere (another OS's plutil takes other arguments).
-// mobile-scripts-macos.yml runs this on a Mac: the shim reads XML only, and Xcode builds ship
+// mobile-scripts-macos.yml runs this on a Mac: the shim reads XML only, and Xcode writes
 // binary plists.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
