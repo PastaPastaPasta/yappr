@@ -25,15 +25,6 @@ appId: ${APP_ID}
       - launchApp:
           appId: ${APP_ID}
           stopApp: true
-# iOS can lose the first tap of a Maestro session: it sometimes registers XCTest's first virtual
-# touchscreen twice, drops the finger up, and then cancels the touch. Spend that tap on the top
-# edge of the screen, where there is nothing to press.
-- runFlow:
-    when:
-      platform: iOS
-    commands:
-      - tapOn:
-          point: "50%,1%"
 # iOS: an "Open in …?" question left up by a link an interrupted run opened (open-link.yaml)
 # outlives the app and covers it: refuse that stale link.
 - runFlow:
@@ -42,6 +33,16 @@ appId: ${APP_ID}
       visible: "Open in .*\\?"
     commands:
       - tapOn: "Cancel"
+# iOS can lose the first tap the app gets after a launch: the simulator sometimes registers
+# XCTest's virtual touchscreen twice, drops the finger up, and then cancels the touch. Spend that
+# tap on an empty spot in the header row. It must land in the app: SpringBoard takes taps on the
+# status bar, and then the next tap is still at risk.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          point: "75%,9%"
 - runFlow:
     when:
       true: ${DEV_CLIENT_URL != ''}
