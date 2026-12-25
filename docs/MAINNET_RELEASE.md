@@ -159,8 +159,8 @@ every green master commit, and `/testing`, `/staging`, `/staging-old` and
 `/beta` as before. CI's Build job runs `npm run build:mainnet` on every pull
 request, so a broken `.env.mainnet` or a snapshot that no longer matches its
 pins fails there. Neither reads mainnet: only `contracts:snapshot` does.
-Production monitoring checks root against `.env.mainnet` on mainnet's nodes
-([MONITORING.md](MONITORING.md)).
+The monitoring probes check root against `.env.mainnet` on mainnet's nodes
+when somebody runs them ([MONITORING.md](MONITORING.md)).
 
 Wallet sign-in on mainnet is not covered by any automated check.
 
@@ -168,8 +168,8 @@ Wallet sign-in on mainnet is not covered by any automated check.
 
 - **The Cloudflare Pages mirror** (`https://yappr.pages.dev`, project
   **yappr**) builds with the command set in its dashboard, `npm run build`:
-  the testnet release. The monitor compares the mirror with root, so
-  `site/mirror` fails on every run until the command builds mainnet. Set it
+  the testnet release. The monitoring probes compare the mirror with root,
+  so `site/mirror` fails until the command builds mainnet. Set it
   at or before the merge to
   `if [ -f .env.mainnet ]; then npm run build:mainnet; else npm run build; fi`,
   which is right on both sides of the merge and never falls back to testnet
@@ -184,14 +184,12 @@ Wallet sign-in on mainnet is not covered by any automated check.
   mainnet site, which has none of testnet's posts or profiles. Installed
   builds cannot be changed; a later Beta build can point at
   `https://yap.pr/staging`.
-- **Monitoring variables.** Mainnet's social contract allows only its owner
-  as charter leader until `MONITOR_CHARTER_LEADERS` names `production`
-  leaders, so a team that applies (possible from 2026-12-22T00:49:36Z) raises
-  `chain/production/charter/…` until it is listed. `MONITOR_THRESHOLDS` now
-  applies to a mainnet set at root. Incidents still open for the testnet ids
-  root used to serve do not close on their own. Between the merge and its
-  deploy the monitor checks the previous (testnet) deploy with the new rules
-  and may raise a charter alert that the deploy clears.
+- **Charter leaders.** Mainnet's social contract allows only its owner as
+  charter leader until `MONITOR_CHARTER_LEADERS` names `production` leaders,
+  so a team that applies (possible from 2026-12-22T00:49:36Z) fails
+  `chain/production/charter/…` until it is listed. Nothing runs that probe on
+  a schedule: run it daily while the election is open
+  ([MONITORING.md](MONITORING.md#running-the-probes)).
 
 ### Adding the remaining contracts
 
