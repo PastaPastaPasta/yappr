@@ -41,9 +41,9 @@ appId: ${APP_ID}
     visible:
       id: "welcome|home-header|terms-gate"
     timeout: 120000
-# iOS: on a loaded runner XCTest can lose the first tap of a Maestro session. It sends the
-# finger down, then detaches its virtual touchscreen before the finger up, and iOS cancels
-# the touch. Spend that tap on the top edge of the screen, where there is nothing to press.
+# iOS can lose the first tap of a Maestro session: it sometimes registers XCTest's first virtual
+# touchscreen twice, drops the finger up, and then cancels the touch. Spend that tap on the top
+# edge of the screen, where there is nothing to press.
 - runFlow:
     when:
       platform: iOS
