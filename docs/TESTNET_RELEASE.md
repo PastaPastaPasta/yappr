@@ -6,7 +6,7 @@ This is the committed record of Yappr's first true release on Dash testnet. It h
 - Conventions: **D-numbers** are the owner's release decisions (section 2). **R-numbers** are backlog items from the pre-release audit. Neither is related to the D-numbers in `docs/mobile/` (those are older, mobile-only decisions).
 - **[O]** marks a step only the owner can do or approve. **[A]** marks work an agent does.
 - **Pre-cut-over cleanup:** [RELEASE_CLEANUP.md](RELEASE_CLEANUP.md) records removals and the legacy paths retained until production configuration changes. [The archive index](archive/README.md) locates historical contract and deployment evidence.
-- **Monitoring and incident response:** [MONITORING.md](MONITORING.md) describes the scheduled site/chain probes, thresholds, incident issues, and recurring operator tasks. `.env.testnet` holds the registered release IDs since the 2026-10-21 activation; production-chain coverage starts when that reaches master.
+- **Monitoring and incident response:** [MONITORING.md](MONITORING.md) describes who watches the sites, the on-demand site/chain probes and their thresholds, and recurring operator tasks.
 - **Configuration and cut-over:** [TESTNET_DEPLOY.md](TESTNET_DEPLOY.md) documents the opt-in release build, public env template, exact build switch, all web/mobile/mirror call sites, storage epoch and post-registration deployment order. Since the 2026-10-21 activation, `npm run build` uses it for root and `/staging`.
 
 ## 1. Goal and scope
@@ -518,7 +518,7 @@ stays open until the built production configuration proves DM v5 is active.
 
 - **Soft launch** immediately (D8): the App Connect build with raw-key onboarding and the wallet QR relabelled. The mobile TestFlight and Play internal betas go out with it (D26).
 - **Public announcement** only once a DashPay build (TestFlight or internal at least) completes App Connect v2 sign-in, renewal and revoke on testnet against the production anchor. The wallet must be on a platform build at rc.1 or later, because the Core V24 activation on testnet is pending and beta-era wallets break when it activates.
-- [A] Scheduled monitoring every 30 to 60 minutes: a smoke test against `yap.pr`, a chain probe of contract ids and hashes, DAPI and quorum health, maker and pot balances, rival charter contenders, and post and report rate. Failures open a GitHub incident issue.
+- [A] (Superseded: [MONITORING.md](MONITORING.md) says who watches what now.) Scheduled monitoring every 30 to 60 minutes: a smoke test against `yap.pr`, a chain probe of contract ids and hashes, DAPI and quorum health, maker and pot balances, rival charter contenders, and post and report rate. Failures open a GitHub incident issue.
 - Recurring work: watch the charter seats, pot claims by the seated teams, App Connect grant expiries (each user renews in their own wallet, so an operator can only watch the signal, not renew), and every contract update following the same choreography (update, `id:version` pin, web deploy, mobile rebuild). The testnet update tool must exist before the first update.
 - After release: the "after release" issues in section 5, the Yappr-run upload bucket (D24), the public store listing, and account deletion before that listing.
 
@@ -583,7 +583,7 @@ The root of trust is the maker identity `hbGEc…`. It owns every contract, owns
 **Prevention.** Key file mode 0600 outside `~/Downloads`, signing only from an explicit key source, two encrypted backups with named holders, and a dedicated signing machine for owner-level keys.
 
 **Response.**
-1. **Detect.** The monitoring probes alert on a balance drop, an unexpected contract version, or an unexpected new group member.
+1. **Detect.** The [monitoring probes](MONITORING.md#running-the-probes) report a missing maker, an unexpected contract version, or an unexpected new group member. They run only when somebody runs them, so run them at the first suspicion.
 2. **Contain.** Freeze deploys that depend on the maker. Where the identity's key hierarchy allows it, disable the leaked key with a higher-authority key and add a replacement. Move any remaining funds.
 3. **Assess.** Read the journal and chain history to list every update, member and transfer made with the key.
 4. **Recover.** Clients pin `id:version`, so an unexpected update does not reach users automatically. Ship a client release that unpins the affected members if needed. If the identity can no longer be trusted, re-cut under a new maker (new ids, a new environment, a mobile rebuild) and notify users.

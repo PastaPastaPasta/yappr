@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SITES, contractPins, contractRoles, readNetwork, schemaHash, siteTopologies, thresholds } from './config.mjs';
-import { incidentPlan } from './incident-plan.mjs';
 import { activityFilters, checkFresh, checkAppConnectGroup, countActivity } from './chain.mjs';
 import { lazyChunks, mirrorInFlight, siteChecks, smokeSite } from './sites.mjs';
 
@@ -61,14 +60,6 @@ describe('release configuration', () => {
     expect(() => thresholds({ MONITOR_NODE_MIN: '1' })).toThrow();
     expect(() => thresholds({ MONITOR_POST_MAX: '-1' })).toThrow();
   });
-});
-
-it('updates incidents by stable title, closes duplicates on recovery, and never closes skips', () => {
-  const existing = [{ number: 1, title: '[monitoring] site/production' }, { number: 2, title: '[monitoring] site/production' }];
-  expect(incidentPlan([{ key: 'site/production', status: 'fail' }], existing)[0]).toMatchObject({ action: 'update', issues: existing });
-  expect(incidentPlan([{ key: 'site/production', status: 'pass' }], existing)[0].action).toBe('close');
-  expect(incidentPlan([{ key: 'site/production', status: 'skip' }], existing)).toEqual([]);
-  expect(incidentPlan([{ key: 'chain/staging', status: 'fail' }], existing)[0].action).toBe('open');
 });
 
 it('rejects stale proofs and old protocol data', () => {
@@ -150,8 +141,6 @@ it('reads the deployed network set instead of the monitoring checkout', () => {
     catch (error) { failed = error; }
     expect(failed?.stdout).toContain('FAIL monitor/expectations');
     expect(failed?.stdout).toContain('SKIP diagnostic/chain/production: .env.mainnet does not exist');
-    const recovered = incidentPlan([{ key: 'diagnostic/chain/testing/availability', status: 'pass' }], [{ title: '[monitoring] chain/testing/availability', number: 123 }]);
-    expect(recovered[0].issues).toEqual([]);
   } finally { rmSync(root, { recursive: true }); }
 }, 30000);
 

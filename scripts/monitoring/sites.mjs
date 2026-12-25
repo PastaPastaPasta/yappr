@@ -113,7 +113,7 @@ async function firstParentLine(repo, token, base, head) {
  * (usually a merge), so later merges do not extend it.
  */
 export async function mirrorInFlight(expected, build, options = {}) {
-  const { repo, token, now } = { repo: process.env.GITHUB_REPOSITORY, token: process.env.GH_TOKEN, now: Date.now(), ...options };
+  const { repo, token, now } = { repo: process.env.GITHUB_REPOSITORY ?? 'dashpay/yappr', token: process.env.GH_TOKEN, now: Date.now(), ...options };
   if (!/^[\w-]+(?:\.[\w-]+)*\/[\w-]+(?:\.[\w-]+)*$/.test(repo ?? '') || !SHA.test(build ?? '') || !SHA.test(expected.commit ?? '')) return undefined;
   let line = await firstParentLine(repo, token, expected.commit, 'master');
   if (!line) return undefined;

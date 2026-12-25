@@ -18,7 +18,6 @@
     "scripts/sdk-wasm-asset.cjs",
     "scripts/measure-social-fees.mjs",
     "scripts/monitoring/chain.mjs",
-    "scripts/monitoring/incidents.mjs",
     "scripts/monitoring/manifest.mjs",
     "scripts/monitoring/run.mjs",
     "scripts/prove-merged-counts.mjs",
