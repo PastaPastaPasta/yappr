@@ -202,7 +202,6 @@ test.describe('the avatar editor while the Yappr profile is closed', () => {
     const field = page.getByLabel('Image URL')
     await field.fill('http://images.example/me.png')
     await field.press('Enter')
-    await field.blur()
     await expect(page.getByText('Enter a link that starts with https://')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
     await field.fill(PICTURE)

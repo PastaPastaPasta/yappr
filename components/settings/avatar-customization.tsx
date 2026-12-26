@@ -134,7 +134,8 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   const [style, setStyle] = useState<DiceBearStyle>(DEFAULT_AVATAR_STYLE)
   const [seed, setSeed] = useState('')
   const [address, setAddress] = useState('')
-  const [addressFocused, setAddressFocused] = useState(false)
+  // An address still being typed is not called wrong; leaving the field or pressing Enter ends the typing.
+  const [typingAddress, setTypingAddress] = useState(false)
   const [previewAddress, setPreviewAddress] = useState('')
   const addressId = useId()
   const customUrl = address.trim()
@@ -142,6 +143,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   const addressError = customUrl && customUrl !== storedUrl
     ? imageAddressError(customUrl, split && target === 'dash' ? DASH_PICTURE_URL_LIMITS : fieldLimits('social', 'yapprProfile', 'avatar'))
     : null
+  const shownAddressError = typingAddress ? null : addressError
   const [hasChanges, setHasChanges] = useState(false)
   const [avatarsReady, setAvatarsReady] = useState(false)
 
@@ -447,22 +449,23 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
               id={addressId}
               type="url"
               value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              onFocus={() => setAddressFocused(true)}
-              onBlur={() => setAddressFocused(false)}
+              onChange={(e) => { setAddress(e.target.value); setTypingAddress(true) }}
+              onBlur={() => setTypingAddress(false)}
               onKeyDown={(e) => {
-                if (e.key !== 'Enter' || !canSave) return
+                if (e.key !== 'Enter') return
                 e.preventDefault()
+                setTypingAddress(false)
+                if (!canSave) return
                 handleSave().catch((error: unknown) => logger.error('AvatarCustomization: save failed:', error))
               }}
               placeholder="https://example.com/image.jpg"
               autoComplete="off"
-              disabled={saving}
-              aria-invalid={addressError !== null && !addressFocused}
+              readOnly={saving}
+              aria-invalid={shownAddressError !== null}
               aria-describedby={`${addressId}-hint`}
             />
-            <p id={`${addressId}-hint`} className={cn('mt-1 text-xs', addressError && !addressFocused ? 'text-red-500' : 'text-gray-500')}>
-              {addressError && !addressFocused ? addressError : 'Paste a link to an image. Square images look best.'}
+            <p id={`${addressId}-hint`} aria-live="polite" className={cn('mt-1 text-xs', shownAddressError ? 'text-red-500' : 'text-gray-500')}>
+              {shownAddressError ?? 'Paste a link to an image. Square images look best.'}
             </p>
           </div>
           {split && (

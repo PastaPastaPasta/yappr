@@ -16,5 +16,10 @@ describe('imageAddressError', () => {
 
   it('refuses an address longer than its field holds', () => {
     expect(imageAddressError(`https://images.example/${'a'.repeat(60)}`, LIMITS)).toContain('too long')
+    expect(imageAddressError(`https://images.example/${'a'.repeat(3000)}`, { maxLength: 2048, maxBytes: 2048 })).toContain('too long')
+  })
+
+  it('does not ask for https:// on a link that has it', () => {
+    expect(imageAddressError('https://user@images.example/me.png', LIMITS)).toBe('Yappr can\'t show this link. Try another one.')
   })
 })
