@@ -191,6 +191,7 @@ test.describe('the avatar editor while the Yappr profile is closed', () => {
     await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
     await pasteCustomImage(page)
     await expect(page.getByRole('img', { name: 'Preview' })).toHaveAttribute('src', new RegExp(encodeURIComponent(PICTURE)))
+    await page.getByLabel('Image URL').fill(PICTURE.replace('https', 'HTTPS'))
     await page.getByLabel('Image URL').press('Enter')
     await expect(page.getByText('Saved to your Dash profile', { exact: true })).toBeVisible()
     expect(await saves(page)).toEqual([{ avatar: PICTURE, avatarTarget: 'dash' }])

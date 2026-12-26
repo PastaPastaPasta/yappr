@@ -138,7 +138,8 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   const [typingAddress, setTypingAddress] = useState(false)
   const [previewAddress, setPreviewAddress] = useState('')
   const addressId = useId()
-  const customUrl = address.trim()
+  // Pictures are recognised by a lowercase scheme once stored.
+  const customUrl = address.trim().replace(/^[a-z]+:/i, (scheme) => scheme.toLowerCase())
   const storedUrl = customImageUrl ?? ''
   const addressError = customUrl && customUrl !== storedUrl
     ? imageAddressError(customUrl, split && target === 'dash' ? DASH_PICTURE_URL_LIMITS : fieldLimits('social', 'yapprProfile', 'avatar'))
@@ -262,8 +263,8 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   }
 
   const handleCustomImageUpload = (ipfsUrl: string) => {
-    setAddress(ipfsUrl)
-    setPreviewAddress(ipfsUrl)
+    // `address` is the one the upload started from; one typed since then is the newer choice.
+    setAddress((current) => (current === address ? ipfsUrl : current))
   }
 
   const canSave = !saving && hasChanges && (avatarSource === 'generated'
@@ -289,7 +290,8 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
     )
   }
 
-  const showsCustomImage = customUrl && !addressError && (customUrl === previewAddress || customUrl === storedUrl)
+  // An ipfs:// address is only valid once it is whole, so it needs no wait.
+  const showsCustomImage = customUrl && !addressError && (customUrl === previewAddress || customUrl === storedUrl || customUrl.startsWith('ipfs://'))
 
   return (
     <div className="space-y-6">
