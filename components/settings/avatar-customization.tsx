@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useId, useMemo } from 'react'
 import { useAuth } from '@/contexts/auth-context'
 import { useAvatarSettings } from '@/hooks/use-avatar'
 import { invalidateAvatarImageCache } from '@/components/ui/avatar-image'
@@ -12,6 +12,7 @@ import {
   type DiceBearStyle,
 } from '@/lib/services/unified-profile-service'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { avatarSeedMaxLength, isImageAvatar, profileBaseSource, profileExtensionSource, type AvatarTarget } from '@/lib/profile/v10-profile'
 import { useModeratedTypeState } from '@/hooks/use-moderated-type-open'
 import { APP_CONNECT_RENEWED_EVENT } from '@/hooks/use-renew-modal'
@@ -20,6 +21,7 @@ import { documentSigningRequest } from '@/lib/app-connect/signing-plan'
 import { cn } from '@/lib/utils'
 import { logger } from '@/lib/logger'
 import { fieldLimits } from '@/lib/field-limits'
+import { imageAddressError } from '@/lib/profile/image-address'
 import { ProfileImageUpload } from '@/components/ui/profile-image-upload'
 import { IpfsImage } from '@/components/ui/ipfs-image'
 import { ArrowPathIcon, SparklesIcon, PhotoIcon } from '@heroicons/react/24/outline'
@@ -31,6 +33,9 @@ type AvatarSource = 'generated' | 'custom'
 
 /** DashPay's own limit on a picture's address, which is longer than the Yappr profile's. */
 const DASH_PICTURE_URL_LIMITS = { maxLength: 2048, maxBytes: 2048 }
+
+/** How long typing in the address field rests before its image is loaded. */
+const PREVIEW_DELAY_MS = 400
 
 /** Why the Dash profile can't be edited from this sign-in, in the words shown under its choice. */
 const DASH_PROFILE_UNAVAILABLE = {
@@ -128,7 +133,15 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   const [avatarSource, setAvatarSource] = useState<AvatarSource>('generated')
   const [style, setStyle] = useState<DiceBearStyle>(DEFAULT_AVATAR_STYLE)
   const [seed, setSeed] = useState('')
-  const [customUrl, setCustomUrl] = useState<string | null>(null)
+  const [address, setAddress] = useState('')
+  const [addressFocused, setAddressFocused] = useState(false)
+  const [previewAddress, setPreviewAddress] = useState('')
+  const addressId = useId()
+  const customUrl = address.trim()
+  const storedUrl = customImageUrl ?? ''
+  const addressError = customUrl && customUrl !== storedUrl
+    ? imageAddressError(customUrl, split && target === 'dash' ? DASH_PICTURE_URL_LIMITS : fieldLimits('social', 'yapprProfile', 'avatar'))
+    : null
   const [hasChanges, setHasChanges] = useState(false)
   const [avatarsReady, setAvatarsReady] = useState(false)
 
@@ -140,14 +153,20 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
     return () => clearTimeout(timer)
   }, [])
 
+  // Load a typed address once typing rests, not at every key.
+  useEffect(() => {
+    const timer = setTimeout(() => setPreviewAddress(customUrl), PREVIEW_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [customUrl])
+
   // Initialize from settings and detect current avatar type
   useEffect(() => {
     if (isCustomImage && customImageUrl) {
       setAvatarSource('custom')
-      setCustomUrl(customImageUrl)
+      setAddress(customImageUrl)
     } else {
       setAvatarSource('generated')
-      setCustomUrl(null)
+      setAddress('')
     }
 
     if (settings) {
@@ -163,7 +182,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   useEffect(() => {
     if (avatarSource === 'custom') {
       // For custom images, check if the URL changed, or the user chose another place for it
-      const isChanged = customUrl !== customImageUrl || (split && isCustomImage && chosenTarget !== null && chosenTarget !== storedTarget)
+      const isChanged = customUrl !== storedUrl || (split && isCustomImage && chosenTarget !== null && chosenTarget !== storedTarget)
       setHasChanges(isChanged)
     } else {
       // For generated avatars
@@ -179,7 +198,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
         setHasChanges(isChanged)
       }
     }
-  }, [style, seed, settings, user?.identityId, avatarSource, customUrl, customImageUrl, isCustomImage, split, chosenTarget, storedTarget])
+  }, [style, seed, settings, user?.identityId, avatarSource, customUrl, storedUrl, isCustomImage, split, chosenTarget, storedTarget])
 
   // Preview URL
   const previewUrl = useMemo(() => {
@@ -212,7 +231,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
       return
     }
     // "Only on Yappr" is a way out only where it is open and the address fits there.
-    const fitsYappr = (customUrl?.length ?? 0) <= (fieldLimits('social', 'yapprProfile', 'avatar').maxLength ?? Infinity)
+    const fitsYappr = customUrl.length <= (fieldLimits('social', 'yapprProfile', 'avatar').maxLength ?? Infinity)
     const message = outcome.unreadable && yapprOpen && fitsYappr ? `${outcome.message} Or choose "Only on Yappr".` : outcome.message
     toast.error(message, { duration: 8000 })
   }
@@ -226,10 +245,10 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
     setChosenTarget(null)
     if (isCustomImage && customImageUrl) {
       setAvatarSource('custom')
-      setCustomUrl(customImageUrl)
+      setAddress(customImageUrl)
     } else {
       setAvatarSource('generated')
-      setCustomUrl(null)
+      setAddress('')
       if (settings) {
         setStyle(settings.style)
         setSeed(settings.seed)
@@ -241,12 +260,13 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   }
 
   const handleCustomImageUpload = (ipfsUrl: string) => {
-    setCustomUrl(ipfsUrl)
+    setAddress(ipfsUrl)
+    setPreviewAddress(ipfsUrl)
   }
 
-  const handleClearCustomImage = () => {
-    setCustomUrl(null)
-  }
+  const canSave = !saving && hasChanges && (avatarSource === 'generated'
+    ? Boolean(seed) && (!split || yapprOpen)
+    : Boolean(customUrl) && !addressError && (!split || available(target)))
 
   if (loadingSettings || !avatarsReady) {
     return (
@@ -267,10 +287,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
     )
   }
 
-  // Compute preview URL based on current source
-  const currentPreviewUrl = avatarSource === 'custom' && customUrl
-    ? customUrl
-    : previewUrl
+  const showsCustomImage = customUrl && !addressError && (customUrl === previewAddress || customUrl === storedUrl)
 
   return (
     <div className="space-y-6">
@@ -337,7 +354,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
           {/* Preview */}
           <div className="flex justify-center">
             <IpfsImage
-              src={currentPreviewUrl ?? ''}
+              src={previewUrl}
               size="avatar"
               alt="Avatar preview"
               className="w-24 h-24 rounded-full border-4 border-gray-200 dark:border-gray-700"
@@ -413,18 +430,41 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
       ) : (
         /* Custom Image Tab */
         <div className="space-y-4">
-          <ProfileImageUpload urlLimits={split && target === 'dash' ? DASH_PICTURE_URL_LIMITS : fieldLimits('social', 'yapprProfile', 'avatar')}
-            currentUrl={customUrl || undefined}
+          <ProfileImageUpload
+            currentUrl={showsCustomImage ? customUrl : undefined}
             onUpload={handleCustomImageUpload}
-            onClear={handleClearCustomImage}
+            onClear={() => setAddress('')}
             aspectRatio="square"
             maxSizeMB={2}
             label=""
-            placeholder="Click to upload your avatar"
+            placeholder="Click to upload"
+            previewClassName="mx-auto w-40"
+            pasteUrl={false}
           />
-          <p className="text-xs text-gray-500 text-center">
-            Upload a custom image for your avatar. Recommended: square image, at least 200x200px.
-          </p>
+          <div>
+            <label htmlFor={addressId} className="mb-2 block text-sm font-medium">Image URL</label>
+            <Input
+              id={addressId}
+              type="url"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              onFocus={() => setAddressFocused(true)}
+              onBlur={() => setAddressFocused(false)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || !canSave) return
+                e.preventDefault()
+                handleSave().catch((error: unknown) => logger.error('AvatarCustomization: save failed:', error))
+              }}
+              placeholder="https://example.com/image.jpg"
+              autoComplete="off"
+              disabled={saving}
+              aria-invalid={addressError !== null && !addressFocused}
+              aria-describedby={`${addressId}-hint`}
+            />
+            <p id={`${addressId}-hint`} className={cn('mt-1 text-xs', addressError && !addressFocused ? 'text-red-500' : 'text-gray-500')}>
+              {addressError && !addressFocused ? addressError : 'Paste a link to an image. Square images look best.'}
+            </p>
+          </div>
           {split && (
             <fieldset data-testid="avatar-target" className="space-y-2">
               <legend className="mb-2 text-sm font-medium">Where it shows</legend>
@@ -465,7 +505,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
         )}
         <Button
           onClick={handleSave}
-          disabled={saving || !hasChanges || (avatarSource === 'generated' && (!seed || (split && !yapprOpen))) || (avatarSource === 'custom' && (!customUrl || (split && !available(target))))}
+          disabled={!canSave}
           className="flex-1"
         >
           {saving ? (
