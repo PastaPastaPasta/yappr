@@ -41,3 +41,4 @@ env:
                 visible:
                   id: ${EXPECT}
                 timeout: 45000
+- runFlow: wake-touch.yaml

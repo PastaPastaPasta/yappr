@@ -126,6 +126,10 @@ never argv. Never commit a key, and don't run a flow that types one outside
   `openLink` directly): web-form links (`${SCHEME}://post?id=…`, `user?id=`, `hashtag?tag=`,
   `settings?section=`), which every build accepts. App-route links such as
   `yappr-dev:///settings/diagnostics` work in dev builds only.
+- The iOS simulator can lose a tap that follows 20 s or more without one.
+  `launch.yaml` and `open-link.yaml` end their waits with
+  `subflows/wake-touch.yaml`, which spends that tap on the status bar; run it
+  after any other long wait that a tap follows.
 - Match by `id` (testID) first. A post card on iOS is one accessibility
   element whose label holds the author and the text, so match text with
   `.*…*`, which works on both platforms.

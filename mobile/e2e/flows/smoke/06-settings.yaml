@@ -24,8 +24,7 @@ tags:
     id: settings-about
 
 # Theme: applies at once, and the root row shows it.
-# iOS can expose the rows before the deep-link transition finishes. Let the
-# list settle and confirm each push before interacting with the theme picker.
+# iOS can show the rows while the deep link's push is still running: let it finish first.
 - waitForAnimationToEnd
 - tapOn:
     id: settings-appearance

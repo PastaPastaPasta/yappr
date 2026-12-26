@@ -41,6 +41,7 @@ appId: ${APP_ID}
     visible:
       id: "welcome|home-header|terms-gate"
     timeout: 120000
+- runFlow: wake-touch.yaml
 - runFlow:
     when:
       visible:
