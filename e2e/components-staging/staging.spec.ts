@@ -245,6 +245,16 @@ test.describe('the avatar editor once the Yappr profile is open', () => {
     expect(await saves(page)).toEqual([{ avatar: PICTURE, avatarTarget: 'yappr' }])
   })
 
+  test('says a stored picture is too long to keep only on Yappr, and does not save it', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=1&dash=long')
+    await page.getByTestId('avatar-target-yappr').getByRole('radio').check()
+    await expect(page.getByText('This link is too long.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
+    await page.getByTestId('avatar-target-dash').getByRole('radio').check()
+    await expect(page.getByText('This link is too long.')).toHaveCount(0)
+    expect(await saves(page)).toEqual([])
+  })
+
   test('saves a generated avatar for Yappr alone and says the Dash profile keeps its picture', async ({ page }) => {
     await openAvatarEditor(page, 'seated=1&dash=1')
     await page.getByRole('button', { name: 'Generated' }).click()

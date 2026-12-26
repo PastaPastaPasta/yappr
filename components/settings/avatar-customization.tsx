@@ -141,7 +141,9 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   // Pictures are recognised by a lowercase scheme once stored.
   const customUrl = address.trim().replace(/^[a-z]+:/i, (scheme) => scheme.toLowerCase())
   const storedUrl = customImageUrl ?? ''
-  const addressError = customUrl && customUrl !== storedUrl
+  // The user moved the stored image: its address has to fit its new place too.
+  const movesImage = split && isCustomImage && chosenTarget !== null && chosenTarget !== storedTarget
+  const addressError = customUrl && (customUrl !== storedUrl || movesImage)
     ? imageAddressError(customUrl, split && target === 'dash' ? DASH_PICTURE_URL_LIMITS : fieldLimits('social', 'yapprProfile', 'avatar'))
     : null
   const shownAddressError = typingAddress ? null : addressError
@@ -185,7 +187,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
   useEffect(() => {
     if (avatarSource === 'custom') {
       // For custom images, check if the URL changed, or the user chose another place for it
-      const isChanged = customUrl !== storedUrl || (split && isCustomImage && chosenTarget !== null && chosenTarget !== storedTarget)
+      const isChanged = customUrl !== storedUrl || movesImage
       setHasChanges(isChanged)
     } else {
       // For generated avatars
@@ -201,7 +203,7 @@ export function AvatarCustomization({ onSave, compact = false }: AvatarCustomiza
         setHasChanges(isChanged)
       }
     }
-  }, [style, seed, settings, user?.identityId, avatarSource, customUrl, storedUrl, isCustomImage, split, chosenTarget, storedTarget])
+  }, [style, seed, settings, user?.identityId, avatarSource, customUrl, storedUrl, isCustomImage, movesImage])
 
   // Preview URL
   const previewUrl = useMemo(() => {
