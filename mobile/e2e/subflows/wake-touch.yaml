@@ -1,0 +1,12 @@
+# Run after a long wait, before the next tap. When XCTest has sent no touch for 20 s or more,
+# the iOS simulator can register its virtual touchscreen twice for the next one, drop the finger
+# up, and cancel the touch, so the tap does nothing. Spend that touch on the status bar, which
+# SpringBoard handles: it must not reach the app, where a slow launch can merge it with the next tap.
+appId: ${APP_ID}
+---
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          point: "50%,1%"
