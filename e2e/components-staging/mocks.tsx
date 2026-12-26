@@ -128,8 +128,9 @@ export function usePathname() {
   return window.location.pathname
 }
 
-/** The Dash profile's picture (`dash=1`) and an avatar chosen for Yappr alone (`own=1` a recipe, `own=image` an image), as the avatar editor reads them. */
-let dashPicture = params.get('dash') === '1' ? 'https://images.example/dash-picture.png' : null
+/** The Dash profile's picture (`dash=1`, or `dash=long` at an address too long for the Yappr profile) and an avatar chosen for Yappr alone (`own=1` a recipe, `own=image` an image), as the avatar editor reads them. */
+const DASH_PICTURES: Record<string, string> = { '1': 'https://images.example/dash-picture.png', long: `https://images.example/${'a'.repeat(200)}.png` }
+let dashPicture: string | null = DASH_PICTURES[params.get('dash') ?? ''] ?? null
 const OWN_AVATARS: Record<string, string> = { '1': '{"style":"bottts","seed":"s"}', image: 'https://images.example/own.png' }
 let ownAvatar: string | null = OWN_AVATARS[params.get('own') ?? ''] ?? null
 /** `dashkey=renew|wallet`: why this sign-in can't edit the Dash profile; without it, it can. A test may change the answer. */

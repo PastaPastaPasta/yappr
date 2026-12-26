@@ -76,7 +76,8 @@ const OWNER = vectors.inputs.ownerId as string
 const MAKER = bs58.encode(crypto.getRandomValues(new Uint8Array(32)))
 const SOCIAL = YAPPR_CONTRACT_ID
 const RETURN_TO = { webBasePath: '/devnet', scheme: 'yappr-dev' }
-const EXPIRES_AT = vectors.inputs.expiresAt as number
+/** Counted from today: the vectors' own expiry is a fixed date, and keys close to it ask to be renewed. */
+const EXPIRES_AT = Date.now() + 90 * 24 * 60 * 60 * 1000
 
 /** The chain the port serves: each identity's keys, and each budgeted key's remaining credits. */
 const chain = new Map<string, ChainKey[]>()

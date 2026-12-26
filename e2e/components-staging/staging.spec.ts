@@ -166,13 +166,10 @@ async function openAvatarEditor(page: Page, query: string) {
   await page.goto(`/?fixture=avatar&${query}`)
 }
 
-/** Replaces the custom image with a pasted address. */
-async function pasteCustomImage(page: Page, { replaces = false } = {}) {
+/** Pastes an address over the custom image, if there is one. */
+async function pasteCustomImage(page: Page) {
   await page.getByRole('button', { name: 'Custom Image' }).click()
-  if (replaces) await page.getByRole('button', { name: 'Remove image' }).click()
-  await page.getByRole('button', { name: 'Paste image URL' }).click()
-  await page.getByPlaceholder('https://example.com/image.jpg').fill(PICTURE)
-  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await page.getByLabel('Image URL').fill(PICTURE)
 }
 
 test.describe('the avatar editor while the Yappr profile is closed', () => {
@@ -186,6 +183,31 @@ test.describe('the avatar editor while the Yappr profile is closed', () => {
     await page.getByRole('button', { name: 'Save Avatar' }).click()
     await expect(page.getByText('Saved to your Dash profile', { exact: true })).toBeVisible()
     expect(await saves(page)).toEqual([{ avatar: PICTURE, avatarTarget: 'dash' }])
+  })
+
+  test('replaces a stored picture with a pasted address, saved with Enter', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=0&dash=1')
+    await expect(page.getByLabel('Image URL')).not.toHaveValue('')
+    await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
+    await pasteCustomImage(page)
+    await expect(page.getByRole('img', { name: 'Preview' })).toHaveAttribute('src', new RegExp(encodeURIComponent(PICTURE)))
+    await page.getByLabel('Image URL').fill(PICTURE.replace('https', 'HTTPS'))
+    await page.getByLabel('Image URL').press('Enter')
+    await expect(page.getByText('Saved to your Dash profile', { exact: true })).toBeVisible()
+    expect(await saves(page)).toEqual([{ avatar: PICTURE, avatarTarget: 'dash' }])
+  })
+
+  test('says what is wrong with an address it cannot show, and does not save it', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=0')
+    await page.getByRole('button', { name: 'Custom Image' }).click()
+    const field = page.getByLabel('Image URL')
+    await field.fill('http://images.example/me.png')
+    await field.press('Enter')
+    await expect(page.getByText('Enter a link that starts with https://')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
+    await field.fill(PICTURE)
+    await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeEnabled()
+    expect(await saves(page)).toEqual([])
   })
 
   test('says generated avatars open with posting and does not save one', async ({ page }) => {
@@ -216,11 +238,21 @@ test.describe('the avatar editor while the Yappr profile is closed', () => {
 test.describe('the avatar editor once the Yappr profile is open', () => {
   test('keeps a custom image only on Yappr when asked to', async ({ page }) => {
     await openAvatarEditor(page, 'seated=1&dash=1')
-    await pasteCustomImage(page, { replaces: true })
+    await pasteCustomImage(page)
     await page.getByTestId('avatar-target-yappr').getByRole('radio').check()
     await page.getByRole('button', { name: 'Save Avatar' }).click()
     await expect(page.getByText('Avatar saved!')).toBeVisible()
     expect(await saves(page)).toEqual([{ avatar: PICTURE, avatarTarget: 'yappr' }])
+  })
+
+  test('says a stored picture is too long to keep only on Yappr, and does not save it', async ({ page }) => {
+    await openAvatarEditor(page, 'seated=1&dash=long')
+    await page.getByTestId('avatar-target-yappr').getByRole('radio').check()
+    await expect(page.getByText('This link is too long.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
+    await page.getByTestId('avatar-target-dash').getByRole('radio').check()
+    await expect(page.getByText('This link is too long.')).toHaveCount(0)
+    expect(await saves(page)).toEqual([])
   })
 
   test('saves a generated avatar for Yappr alone and says the Dash profile keeps its picture', async ({ page }) => {
@@ -274,7 +306,7 @@ test.describe('the avatar editor before it knows whether the Yappr profile is op
     await expect(page.getByTestId('avatar-target-dash').getByRole('radio')).toBeDisabled()
     await expect(page.getByTestId('avatar-target-dash')).toContainText('Checking whether this is open…')
     await expect(page.getByRole('button', { name: 'Use my Dash profile picture' })).toBeDisabled()
-    await pasteCustomImage(page, { replaces: true })
+    await pasteCustomImage(page)
     await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
     await page.getByRole('button', { name: 'Generated' }).click()
     await expect(page.getByTestId('avatar-generated-checking')).toHaveText('Checking whether generated avatars are open…')
@@ -292,7 +324,7 @@ test.describe('the avatar editor when this sign-in cannot edit the Dash profile'
     await expect(page.getByTestId('avatar-target-yappr').getByRole('radio')).toBeChecked()
     // The Dash profile's picture is on show and nothing was chosen: there is nothing to save.
     await expect(page.getByRole('button', { name: 'Save Avatar' })).toBeDisabled()
-    await pasteCustomImage(page, { replaces: true })
+    await pasteCustomImage(page)
     await page.getByRole('button', { name: 'Save Avatar' }).click()
     await expect(page.getByText('Avatar saved!')).toBeVisible()
     expect(await saves(page)).toEqual([{ avatar: PICTURE, avatarTarget: 'yappr' }])

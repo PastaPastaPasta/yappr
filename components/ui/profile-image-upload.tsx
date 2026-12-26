@@ -31,10 +31,12 @@ export interface ProfileImageUploadProps {
   urlLimits?: TextLimits
   /** Sizes the image area alone (e.g. a small logo), leaving the paste-URL row the full width. */
   previewClassName?: string
+  /** Offers the paste-URL row; false where the caller has its own address field. */
+  pasteUrl?: boolean
 }
 
-/** Shown when an upload finds no storage provider; "Paste image URL" names the link below the uploader. */
-const NO_STORAGE_MESSAGE = 'To upload images, connect storage in Settings → Storage, or use Paste image URL.'
+/** Shown when an upload finds no storage provider. */
+const NO_STORAGE_MESSAGE = 'To upload images, connect storage in Settings → Storage, or paste an image URL.'
 
 /**
  * Profile image upload component for avatars and banners.
@@ -50,6 +52,7 @@ export function ProfileImageUpload({
   placeholder = 'Click or drag to upload',
   urlLimits = { maxLength: 512, maxBytes: 512 },
   previewClassName = '',
+  pasteUrl = true,
 }: ProfileImageUploadProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const { upload, isUploading, progress, error, isProviderConnected, checkProvider, clearError } = useImageUpload()
@@ -273,7 +276,7 @@ export function ProfileImageUpload({
       </div>
 
       {/* URL paste toggle + input */}
-      {!currentUrl && !previewUrl && (
+      {pasteUrl && !currentUrl && !previewUrl && (
         showUrlInput ? (
           <div className="flex gap-1.5">
             <LimitedInput limits={urlLimits}
